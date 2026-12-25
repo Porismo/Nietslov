@@ -280,13 +280,14 @@ impl Graph {
                 }
                 match *op {
                     "=" | "!=" => {
-                        let delta = put(Node::Binary('-', a, b));
-                        let square = put(Node::Power(delta, 2));
+                        let (up, down) = (Node::Binary('-', a, b), Node::Binary('-', b, a));
+                        let (up, down) = (put(up), put(down));
+                        let apart = put(Node::Binary('>', up, down));
                         if *op == "=" {
-                            let test = put(Node::Binary('-', one, square));
+                            let test = put(Node::Binary('-', one, apart));
                             put(Node::Binary('>', zero, test))
                         } else {
-                            put(Node::Binary('<', one, square))
+                            put(Node::Binary('<', one, apart))
                         }
                     }
                     _ => {

@@ -3,7 +3,7 @@
 use super::{assignment, Domain, Goal, Graph, Id, Measure, Node, Problem, OVERFLOW};
 use crate::{
     goal::{
-        parts::{Form, Link, Links, List, Op, Question, Step, BOUND},
+        parts::{Form, Link, Links, List, Op, Question, Step, BASE, BOUND},
         Answer, ResourceUsage,
     },
     Rational as Q, Result,
@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 const EMPTY: &str = "empty conditioning space";
 /// An unknown with more values than this is read as two digits.
 const WIDE: usize = 128;
+const DIGIT: usize = BASE as usize;
 
 /// What is known about a node before any choice.
 #[derive(Clone)]
@@ -33,6 +34,9 @@ struct Reader<'a> {
     /// The place in its declared list of every value that is left.
     seats: Vec<Vec<i64>>,
     values: Vec<Value>,
+    /// The first unknown of the search for each unknown here. A second one
+    /// follows for the high digit of a long list.
+    first: Vec<u32>,
 }
 
 /// A sum of nodes, with everything that one unknown decides put together.
@@ -90,6 +94,7 @@ impl<'a> Reader<'a> {
             lists: lists.collect::<Option<_>>()?,
             seats: vec![],
             values: vec![],
+            first: vec![],
         };
         r.seats = (r.lists.iter())
             .map(|xs| (0..xs.len() as i64).collect())
@@ -116,7 +121,56 @@ impl<'a> Reader<'a> {
             out.push(v);
         }
         self.values = out;
+        let mut next = 0;
+        self.first = (self.lists.iter())
+            .map(|xs| {
+                next += 1 + u32::from(xs.len() > WIDE);
+                next - 1 - u32::from(xs.len() > WIDE)
+            })
+            .collect();
         Some(())
+    }
+
+    /// A function of one unknown as a sum over unknowns of the search. None:
+    /// the digits of a long list do not add up to it.
+    fn reads(&self, v: u32, xs: &[i64]) -> Option<Vec<(u32, Vec<i64>)>> {
+        let at = self.first[v as usize];
+        if xs.len() <= WIDE {
+            return Some(vec![(at, xs.to_vec())]);
+        }
+        let low: Vec<i64> = xs[..DIGIT].iter().map(|x| x - xs[0]).collect();
+        let high: Vec<i64> = xs.iter().step_by(DIGIT).copied().collect();
+        let adds = |(p, x): (usize, &i64)| *x == low[p % DIGIT] + high[p / DIGIT];
+        (xs.iter().enumerate().all(adds)).then(|| vec![(at, low), (at + 1, high)])
+    }
+
+    /// The steps that read an unknown off the digits of a long list.
+    fn long(&self, v: usize, out: &mut Vec<Step>) -> Step {
+        let (xs, low) = (&self.lists[v], self.first[v]);
+        let mut put = |s: Step| {
+            out.push(s);
+            out.len() as u32 - 1
+        };
+        let mut terms = vec![(
+            1,
+            put(Step::Read(
+                low + 1,
+                xs.iter().step_by(DIGIT).copied().collect(),
+            )),
+        )];
+        let blocks = xs.len().div_ceil(DIGIT);
+        for (i, block) in xs.chunks(DIGIT).enumerate() {
+            let more: List = (0..DIGIT)
+                .map(|p| block.get(p).map_or(0, |x| x - block[0]))
+                .collect();
+            let a = put(Step::Read(low, more));
+            let b = put(Step::Read(
+                low + 1,
+                (0..blocks).map(|j| i64::from(i == j)).collect(),
+            ));
+            terms.push((1, put(Step::Times(a, b))));
+        }
+        Step::Sum(0, terms)
     }
 
     fn combine(&self, n: &Node, a: &Value, b: &Value) -> Option<Value> {
@@ -247,23 +301,30 @@ impl<'a> Reader<'a> {
                 Value::Known(n) => Some(n),
                 _ => None,
             };
-            match (&self.values[i], &self.nodes[i]) {
-                (Value::Known(n), _) => out.base = out.base.checked_add(n.checked_mul(k)?)?,
-                (Value::One(v, xs), _) => {
-                    let list = out.reads.entry(*v).or_insert_with(|| vec![0; xs.len()]);
-                    for (a, x) in list.iter_mut().zip(xs) {
-                        *a = a.checked_add(x.checked_mul(k)?)?;
-                    }
+            let reads = match &self.values[i] {
+                Value::Known(n) => {
+                    out.base = out.base.checked_add(n.checked_mul(k)?)?;
+                    continue;
                 }
-                (_, Node::Binary('+', a, b)) => {
-                    push(&mut open, *a, k)?;
-                    push(&mut open, *b, k)?;
+                Value::One(v, xs) => self.reads(*v, xs),
+                Value::Many(..) => None,
+            };
+            if let Some(reads) = reads {
+                reads
+                    .into_iter()
+                    .try_for_each(|(v, xs)| out.read(v, &xs, k))?;
+                continue;
+            }
+            match self.nodes[i] {
+                Node::Binary('+', a, b) => {
+                    push(&mut open, a, k)?;
+                    push(&mut open, b, k)?;
                 }
-                (_, Node::Binary('-', a, b)) => {
-                    push(&mut open, *a, k)?;
-                    push(&mut open, *b, -k)?;
+                Node::Binary('-', a, b) => {
+                    push(&mut open, a, k)?;
+                    push(&mut open, b, -k)?;
                 }
-                (_, &Node::Binary('*', a, b)) => match (known(a), known(b)) {
+                Node::Binary('*', a, b) => match (known(a), known(b)) {
                     (Some(n), _) => push(&mut open, b, k.checked_mul(n)?)?,
                     (_, Some(n)) => push(&mut open, a, k.checked_mul(n)?)?,
                     _ => out.rest.push((k, i)),
@@ -283,7 +344,11 @@ impl<'a> Reader<'a> {
         let top = self.sum(of)?;
         let mut open: BTreeMap<Id, ()> = top.rest.iter().map(|r| (r.1, ())).collect();
         let mut defs: BTreeMap<Id, Def> = BTreeMap::new();
-        let mut many = |i: Id| matches!(self.values[i], Value::Many(..)).then_some(i);
+        let deep = |i: Id| match &self.values[i] {
+            Value::Known(_) => false,
+            Value::One(v, xs) => self.reads(*v, xs).is_none(),
+            Value::Many(..) => true,
+        };
         while let Some((i, ())) = open.pop_last() {
             let known = |j: Id| matches!(self.values[j], Value::Known(_));
             let def = match self.nodes[i] {
@@ -294,9 +359,11 @@ impl<'a> Reader<'a> {
             match &def {
                 Def::Sum(s) => open.extend(s.rest.iter().map(|r| (r.1, ()))),
                 Def::Op => match self.nodes[i] {
-                    Node::Power(a, _) => open.extend(many(a).map(|i| (i, ()))),
+                    Node::Var(_) => {}
+                    Node::Power(a, _) => open.extend(Some((a, ())).filter(|_| deep(a))),
                     Node::Binary(_, a, b) => {
-                        open.extend([a, b].into_iter().filter_map(&mut many).map(|i| (i, ())))
+                        let args = [a, b].into_iter().filter(|&i| deep(i));
+                        open.extend(args.map(|i| (i, ())))
                     }
                     _ => return None,
                 },
@@ -313,15 +380,25 @@ impl<'a> Reader<'a> {
                         if let Some(&s) = at.get(&j) {
                             return s;
                         }
-                        out.push(match &self.values[j] {
-                            Value::Known(n) => Step::Sum(*n, vec![]),
-                            Value::One(v, xs) => Step::Read(*v, xs.as_slice().into()),
+                        let reads = match &self.values[j] {
+                            Value::Known(n) => {
+                                out.push(Step::Sum(*n, vec![]));
+                                vec![]
+                            }
+                            Value::One(v, xs) => self.reads(*v, xs).unwrap(),
                             Value::Many(..) => unreachable!(),
-                        });
+                        };
+                        let digits = reads.len() as u32;
+                        out.extend(reads.into_iter().map(|(v, xs)| Step::Read(v, xs.into())));
+                        if digits > 1 {
+                            let last = out.len() as u32;
+                            out.push(Step::Sum(0, vec![(1, last - 2), (1, last - 1)]));
+                        }
                         at.insert(j, out.len() as u32 - 1);
                         out.len() as u32 - 1
                     };
                     match self.nodes[i] {
+                        Node::Var(v) => self.long(v, &mut out),
                         Node::Power(a, k) => Step::Power(arg(a), k),
                         Node::Binary(op, a, b) => {
                             let (a, b) = (arg(a), arg(b));
@@ -373,9 +450,6 @@ impl<'a> Reader<'a> {
     }
 
     fn question(&self, rows: &[(Id, &'static str, Id)], event: bool) -> Option<Question> {
-        if self.lists.iter().any(|xs| xs.len() > WIDE) {
-            return None;
-        }
         let mut forms = rows
             .iter()
             .filter(|r| !self.settled(r))
@@ -392,23 +466,46 @@ impl<'a> Reader<'a> {
                     .collect::<Option<_>>()?,
             );
         }
-        let seat = |v: usize, k: i64| {
-            let xs = self.seats[v].iter().map(|x| k * x);
-            Step::Read(v as u32, xs.collect())
+        // The place of an unknown in its list, or the difference of two.
+        let seats = |of: &[(usize, i64)]| {
+            let mut sum = Sum::default();
+            for &(v, k) in of {
+                for (u, xs) in self.reads(v as u32, &self.seats[v])? {
+                    sum.read(u, &xs, k)?;
+                }
+            }
+            let mut steps = vec![];
+            let last = sum_step(sum, &HashMap::new(), &mut steps)?;
+            steps.push(last);
+            Some(steps)
         };
         for d in &self.graph.drawn {
             if d.ordered {
                 for w in d.axes.windows(2) {
-                    let sum = Step::Sum(0, vec![(1, 0), (1, 1)]);
-                    let steps = vec![seat(w[0], 1), seat(w[1], -1), sum];
-                    forms.push(Form::new(Op::AtMost, -1, steps));
+                    forms.push(Form::new(Op::AtMost, -1, seats(&[(w[0], 1), (w[1], -1)])?));
                 }
             } else {
-                distinct.push(d.axes.iter().map(|&v| vec![seat(v, 1)]).collect());
+                let places = d.axes.iter().map(|&v| seats(&[(v, 1)]));
+                distinct.push(places.collect::<Option<_>>()?);
             }
         }
+        let mut sizes = vec![];
+        for (xs, &low) in self.lists.iter().zip(&self.first) {
+            if xs.len() <= WIDE {
+                sizes.push(xs.len());
+                continue;
+            }
+            let blocks = xs.len().div_ceil(DIGIT);
+            sizes.extend([DIGIT, blocks]);
+            let steps = vec![
+                Step::Read(low, (0..BASE).collect()),
+                Step::Read(low + 1, (0..blocks as i64).map(|i| i * BASE).collect()),
+                Step::Sum(0, vec![(1, 0), (1, 1)]),
+            ];
+            forms.push(Form::new(Op::AtMost, xs.len() as i64 - 1, steps));
+        }
         let mut q = Question {
-            sizes: self.lists.iter().map(Vec::len).collect(),
+            sizes,
             forms,
             distinct,
             ..Question::default()
@@ -435,12 +532,13 @@ impl<'a> Reader<'a> {
                         }
                         continue;
                     }
-                    Some((_, Value::One(v, xs))) => {
+                    Some((_, Value::One(v, xs))) if xs.len() <= WIDE => {
                         let bit = |(i, x): (usize, &i64)| u128::from(*x != 0) << i;
-                        (*v, xs.iter().enumerate().map(bit).sum())
+                        let v = self.first[*v as usize];
+                        (v, xs.iter().enumerate().map(bit).sum())
                     }
                     // One more unknown says whether the condition holds.
-                    Some((i, Value::Many(..))) => match known.get(&i) {
+                    Some((i, _)) => match known.get(&i) {
                         Some(v) => (*v, 2),
                         None => {
                             let mut steps = self.steps(&[(1, i)])?;
@@ -471,6 +569,16 @@ fn holds(op: &str, a: i64, b: i64) -> bool {
         "<=" => a <= b,
         ">" => a > b,
         _ => a >= b,
+    }
+}
+
+impl Sum {
+    fn read(&mut self, v: u32, xs: &[i64], k: i64) -> Option<()> {
+        let list = self.reads.entry(v).or_insert_with(|| vec![0; xs.len()]);
+        for (a, x) in list.iter_mut().zip(xs) {
+            *a = a.checked_add(x.checked_mul(k)?)?;
+        }
+        Some(())
     }
 }
 
@@ -551,6 +659,8 @@ impl Graph {
         if p.task == Goal::Count {
             let count = if self.alike.is_empty() {
                 q.count(left, usage)?
+            } else if r.lists.iter().any(|xs| xs.len() > WIDE) {
+                return None;
             } else {
                 self.alike.count(&q, &r.seats, left, usage)?
             };
@@ -594,8 +704,12 @@ impl Graph {
                 Err(e) => Err(e),
                 Ok(None) => none(self),
                 Ok(Some((v, at))) => {
-                    let x: Vec<i128> = (r.lists.iter().zip(at))
-                        .map(|(xs, p)| xs[p].into())
+                    let place = |xs: &[i64], low: usize| match xs.len() > WIDE {
+                        true => at[low] + DIGIT * at[low + 1],
+                        false => at[low],
+                    };
+                    let x: Vec<i128> = (r.lists.iter().zip(&r.first))
+                        .map(|(xs, &low)| xs[place(xs, low as usize)].into())
                         .collect();
                     Ok(assignment(p, (sign * v).into(), &x, None))
                 }

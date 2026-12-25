@@ -23,7 +23,7 @@ mod setup;
 mod thin;
 pub(super) use form::{Form, Step};
 pub(super) use links::{Link, Links};
-pub(super) use setup::Question;
+pub(super) use setup::{Question, BASE};
 
 /// A set of positions in the value list of one unknown.
 pub(super) type Mask = u128;

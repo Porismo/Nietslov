@@ -24,6 +24,8 @@ pub(crate) struct Question {
 /// Tables with more entries or more values stay expressions.
 const ENTRIES: usize = 1 << 14;
 const VALUES: usize = 128;
+/// Longer lists and larger numbers are split into digits up to this.
+pub(crate) const BASE: i64 = 64;
 
 struct Setup {
     sizes: Vec<usize>,
@@ -102,6 +104,11 @@ impl Setup {
         }
         let form = Form::new(Op::Equal, 0, super::form::compact(steps.to_vec(), i));
         let scope = form.scope.clone();
+        if let [v] = scope[..] {
+            let mut regs = vec![];
+            let all = 0..self.sizes[v as usize];
+            return Some((v, all.map(|p| form.run(|_| p, &mut regs)).collect()));
+        }
         let size = scope
             .iter()
             .fold(1usize, |n, &v| n.saturating_mul(self.sizes[v as usize]));
@@ -174,6 +181,43 @@ impl Setup {
         }
     }
 
+    /// Read step `i` off as a sum. A term with many values gets an unknown
+    /// for each digit of what it exceeds its least value by.
+    fn digits(&mut self, steps: &[Step], i: u32) -> (i64, Vec<(u32, List)>) {
+        if let Some(one) = self.read(steps, i) {
+            return (0, vec![one]);
+        }
+        if let Step::Sum(c, ts) = &steps[i as usize] {
+            let (mut base, mut terms) = (*c, vec![]);
+            for (k, j) in ts {
+                let (c, part) = self.digits(steps, *j);
+                base += k * c;
+                for (v, xs) in part {
+                    super::add(&mut terms, v, xs.iter().map(|x| k * x).collect());
+                }
+            }
+            return (base, terms);
+        }
+        let mut steps = super::form::compact(steps.to_vec(), i);
+        let (lo, hi) = Form::new(Op::Equal, 0, steps.clone()).range(&self.sizes);
+        let value = steps.len() as u32 - 1;
+        let (mut out, mut sum) = (vec![], vec![(1, value)]);
+        let (mut unit, mut rest) = (1, hi - lo);
+        while rest > 0 || out.is_empty() {
+            let digit: Vec<i64> = (0..=rest.min(BASE - 1)).map(|d| d * unit).collect();
+            let new = self.unknown(&digit);
+            sum.push((-1, steps.len() as u32));
+            steps.push(Step::Read(new.0, new.1.clone()));
+            out.push(new);
+            unit *= BASE;
+            rest /= BASE;
+        }
+        steps.push(Step::Sum(0, sum));
+        let form = Form::new(Op::Equal, lo, steps);
+        self.funs.push(Con::Form(Rc::new(form)));
+        (lo, out)
+    }
+
     /// A condition as a sum, with new unknowns for its harder terms.
     fn condition(&mut self, form: &Form) -> Option<Con> {
         let size = form
@@ -216,11 +260,19 @@ impl Setup {
 
 impl Setup {
     /// Values that all differ are labels, if each can be read off.
-    fn differ(&mut self, all: &[Vec<Step>]) -> Option<Option<Con>> {
-        let mut reads = vec![];
-        for steps in all {
-            reads.push(self.read(steps, steps.len() as u32 - 1)?);
-        }
+    fn differ(&mut self, all: &[Vec<Step>]) -> Vec<Con> {
+        let reads = (all.iter()).map(|steps| self.read(steps, steps.len() as u32 - 1));
+        let reads = reads.collect::<Option<Vec<_>>>().filter(|r| r.len() < 512);
+        let Some(reads) = reads else {
+            let mut out = vec![];
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[..i] {
+                    let form = Form::new(Op::Differ, 0, super::form::minus(a, b));
+                    out.extend(self.condition(&form));
+                }
+            }
+            return out;
+        };
         if let [(a, xs), (b, ys)] = &reads[..] {
             let down = |ys: &List| ys.iter().map(|y| -y).collect();
             let terms = vec![(*a, xs.clone()), (*b, down(ys))];
@@ -231,7 +283,7 @@ impl Setup {
                 rhs,
                 terms,
             });
-            return Some(None);
+            return vec![];
         }
         let mut names: Vec<i64> = reads.iter().flat_map(|r| r.1.iter().copied()).collect();
         names.sort_unstable();
@@ -242,7 +294,7 @@ impl Setup {
             (v, l.collect())
         });
         let terms = terms.collect();
-        Some((labels <= 1 << 16).then(|| Con::Group(Rc::new(Group { terms, labels }))))
+        vec![Con::Group(Rc::new(Group { terms, labels }))]
     }
 }
 
@@ -671,7 +723,7 @@ impl Question {
             cons.extend(s.condition(f));
         }
         for all in &self.distinct {
-            cons.extend(s.differ(all)?);
+            cons.extend(s.differ(all));
         }
         let mut base = 0;
         let mut worth: BTreeMap<u32, Vec<i64>> = BTreeMap::new();
@@ -685,9 +737,12 @@ impl Question {
                 _ => vec![(1, last)],
             };
             for (k, j) in ts {
-                let (v, xs) = s.read(&self.target, j)?;
-                let w = worth.entry(v).or_insert_with(|| vec![0; xs.len()]);
-                w.iter_mut().zip(xs.iter()).for_each(|(w, x)| *w += k * x);
+                let (c, terms) = s.digits(&self.target, j);
+                base += k * c;
+                for (v, xs) in terms {
+                    let w = worth.entry(v).or_insert_with(|| vec![0; xs.len()]);
+                    w.iter_mut().zip(xs.iter()).for_each(|(w, x)| *w += k * x);
+                }
             }
         }
         let mut rows = std::mem::take(&mut s.rows);

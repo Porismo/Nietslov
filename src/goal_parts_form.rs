@@ -1,6 +1,7 @@
 //! A condition on an exact integer expression. Whatever becomes known is
 //! put in, and an expression of one unknown becomes a list of its values.
 use super::{add, bits, first, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row};
+use num_integer::Integer;
 
 /// One step of an expression. Steps refer to earlier ones by index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -82,13 +83,13 @@ impl Form {
         *regs.last().unwrap()
     }
 
-    /// The least and the greatest value still possible, or wider.
-    fn reach(&self, f: &Field) -> (i64, i64) {
+    /// The least and the greatest value still possible of each step, or wider.
+    fn reach(&self, get: impl Fn(u32) -> Mask) -> Vec<(i64, i64)> {
         let mut at: Vec<(i64, i64)> = Vec::with_capacity(self.steps.len());
         for s in &self.steps {
             let r = |i: &u32| at[*i as usize];
             let v = match s {
-                Step::Read(v, xs) => super::ends(xs, f.get(*v)),
+                Step::Read(v, xs) => super::ends(xs, get(*v)),
                 Step::Sum(c, ts) => ts.iter().fold((*c, *c), |(lo, hi), (k, i)| {
                     let (a, b) = (r(i).0 * k, r(i).1 * k);
                     (lo + a.min(b), hi + a.max(b))
@@ -113,7 +114,84 @@ impl Form {
             };
             at.push(v);
         }
-        *at.last().unwrap()
+        at
+    }
+
+    /// The least and the greatest value over all positions, or wider.
+    pub(super) fn range(&self, sizes: &[usize]) -> (i64, i64) {
+        let all = |v: u32| Mask::MAX >> (128 - sizes[v as usize]);
+        *self.reach(all).last().unwrap()
+    }
+
+    /// What the rest of the expression allows bounds each part of it, down
+    /// to the positions of the unknowns. False: nothing fits.
+    fn narrow(&self, f: &mut Field, at: &[(i64, i64)]) -> bool {
+        let mut want = at.to_vec();
+        let last = at.len() - 1;
+        want[last] = match self.op {
+            Op::Equal => (self.rhs, self.rhs),
+            Op::AtMost => (at[last].0, self.rhs),
+            Op::Differ => return true,
+        };
+        let meet = |x: &mut (i64, i64), lo: i64, hi: i64| *x = (x.0.max(lo), x.1.min(hi));
+        for i in (0..=last).rev() {
+            let (lo, hi) = (want[i].0.max(at[i].0), want[i].1.min(at[i].1));
+            if lo > hi {
+                return false;
+            }
+            match &self.steps[i] {
+                Step::Read(v, xs) => {
+                    if (lo, hi) == at[i] {
+                        continue;
+                    }
+                    let fits = bits(f.get(*v)).filter(|&p| (lo..=hi).contains(&xs[p]));
+                    let keep = fits.fold(0, |m, p| m | 1 << p);
+                    if !f.keep(*v, keep) {
+                        return false;
+                    }
+                }
+                Step::Sum(_, ts) => {
+                    for &(k, j) in ts.iter().filter(|t| t.0 != 0) {
+                        let (a, b) = at[j as usize];
+                        let (a, b) = ((a * k).min(b * k), (a * k).max(b * k));
+                        // The others add up to at least this and at most that.
+                        let (low, high) = (at[i].0 - a, at[i].1 - b);
+                        let (a, b) = quotient((lo - high, hi - low), (k, k));
+                        meet(&mut want[j as usize], a, b);
+                    }
+                }
+                &Step::Times(a, b) if a != b => {
+                    for (x, y) in [(a, b), (b, a)] {
+                        let by = at[y as usize];
+                        if by.0 > 0 || by.1 < 0 {
+                            let (a, b) = quotient((lo, hi), by);
+                            meet(&mut want[x as usize], a, b);
+                        }
+                    }
+                }
+                &Step::Times(a, _) | &Step::Power(a, 2) => {
+                    let r = root(hi, 2);
+                    meet(&mut want[a as usize], -r, r);
+                }
+                &Step::Power(a, k) if at[a as usize].0 >= 0 => {
+                    meet(&mut want[a as usize], 0, root(hi, k));
+                }
+                &Step::Most(a, b) => {
+                    for (x, y) in [(a, b), (b, a)] {
+                        let least = if at[y as usize].1 < lo { lo } else { i64::MIN };
+                        meet(&mut want[x as usize], least, hi);
+                    }
+                }
+                &Step::Fewest(a, b) => {
+                    for (x, y) in [(a, b), (b, a)] {
+                        let most = if at[y as usize].0 > hi { hi } else { i64::MAX };
+                        meet(&mut want[x as usize], lo, most);
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
     }
 
     /// Put in what is known. The result reads open unknowns only.
@@ -184,7 +262,8 @@ impl Form {
                 return Rc::new(row).revise(f, out);
             }
         }
-        let (lo, hi) = form.reach(f);
+        let at = form.reach(|v| f.get(v));
+        let (lo, hi) = at[at.len() - 1];
         match self.op {
             Op::AtMost if lo > self.rhs => return false,
             Op::AtMost if hi <= self.rhs => return true,
@@ -198,8 +277,9 @@ impl Form {
             n.saturating_mul(f.get(v).count_ones() as usize)
         });
         if ways > 4096 {
+            let fits = form.narrow(f, &at);
             out.cons.push(Con::Form(form));
-            return true;
+            return fits;
         }
         let n = form.scope.len();
         let mut seen: Vec<Mask> = vec![0; n];
@@ -277,6 +357,29 @@ impl Form {
             }
         }
     }
+}
+
+/// Whole numbers x with x*y between lo and hi for some y between c and d,
+/// which have the same sign.
+fn quotient((lo, hi): (i64, i64), (c, d): (i64, i64)) -> (i64, i64) {
+    if d < 0 {
+        return quotient((-hi, -lo), (-d, -c));
+    }
+    let low = if lo > 0 { d } else { c };
+    let high = if hi > 0 { c } else { d };
+    (Integer::div_ceil(&lo, &low), Integer::div_floor(&hi, &high))
+}
+
+/// The greatest r >= 0 whose power is at most x >= 0.
+fn root(x: i64, k: u32) -> i64 {
+    let (mut r, mut step) = (0, 1i64 << (62 / k.max(1)));
+    while step > 0 {
+        if (r + step).checked_pow(k).is_some_and(|p| p <= x) {
+            r += step;
+        }
+        step /= 2;
+    }
+    r
 }
 
 fn square((lo, hi): (i64, i64), k: u32) -> (i64, i64) {
@@ -413,6 +516,26 @@ fn sum(
     Val::Many(out.len() as u32 - 1)
 }
 
+/// The steps of a difference.
+pub(super) fn minus(a: &[Step], b: &[Step]) -> Vec<Step> {
+    let mut out = vec![];
+    let (mut base, mut terms) = (0, vec![]);
+    for (sign, steps) in [(1, a), (-1, b)] {
+        let (start, last) = (out.len() as u32, steps.len() as u32 - 1);
+        match &steps[last as usize] {
+            Step::Sum(c, ts) => {
+                base += sign * c;
+                terms.extend(ts.iter().map(|(k, j)| (sign * k, start + j)));
+            }
+            _ => terms.push((sign, start + last)),
+        }
+        out.extend(steps.iter().map(|s| s.moved(|j| start + j)));
+    }
+    out.push(Step::Sum(base, terms));
+    let last = out.len() as u32 - 1;
+    compact(out, last)
+}
+
 /// Keep the steps that the last one needs.
 pub(super) fn compact(steps: Vec<Step>, last: u32) -> Vec<Step> {
     let mut need = vec![false; last as usize + 1];
@@ -424,25 +547,28 @@ pub(super) fn compact(steps: Vec<Step>, last: u32) -> Vec<Step> {
     }
     let mut new = vec![0; need.len()];
     let mut out = vec![];
-    for (i, s) in steps.into_iter().enumerate().take(need.len()) {
+    for (i, s) in steps.iter().enumerate().take(need.len()) {
         if need[i] {
             new[i] = out.len() as u32;
-            let at = |j: u32| new[j as usize];
-            out.push(match s {
-                Step::Read(..) => s,
-                Step::Sum(c, ts) => Step::Sum(c, ts.into_iter().map(|(k, j)| (k, at(j))).collect()),
-                Step::Times(a, b) => Step::Times(at(a), at(b)),
-                Step::Power(a, k) => Step::Power(at(a), k),
-                Step::Most(a, b) => Step::Most(at(a), at(b)),
-                Step::Fewest(a, b) => Step::Fewest(at(a), at(b)),
-                Step::Rest(a, b) => Step::Rest(at(a), at(b)),
-            });
+            out.push(s.moved(|j| new[j as usize]));
         }
     }
     out
 }
 
 impl Step {
+    /// The same step on other places.
+    fn moved(&self, at: impl Fn(u32) -> u32) -> Step {
+        match self {
+            Step::Read(..) => self.clone(),
+            Step::Sum(c, ts) => Step::Sum(*c, ts.iter().map(|&(k, j)| (k, at(j))).collect()),
+            &Step::Times(a, b) => Step::Times(at(a), at(b)),
+            &Step::Power(a, k) => Step::Power(at(a), k),
+            &Step::Most(a, b) => Step::Most(at(a), at(b)),
+            &Step::Fewest(a, b) => Step::Fewest(at(a), at(b)),
+            &Step::Rest(a, b) => Step::Rest(at(a), at(b)),
+        }
+    }
     pub(super) fn args(&self, mut see: impl FnMut(u32)) {
         match self {
             Step::Read(..) => {}
