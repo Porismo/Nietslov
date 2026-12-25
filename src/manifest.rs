@@ -232,7 +232,6 @@ pub enum Constraint {
 #[serde(rename_all = "lowercase")]
 pub enum Goal {
     Measure(Box<goal::measure::Measure>),
-    Integral(Box<goal::measure::integrals::Integral>),
     Evaluate(String),
     Find(String),
     /// All attained values, or a cofinite image with sorted exclusions
@@ -252,18 +251,11 @@ pub enum Goal {
     Maximizer(String),
     Maximum(String),
     Count(String),
-    Volume(Volume),
     Sum(String),
     Expectation(String),
     Probability(String),
     #[serde(untagged)]
     Observable(Box<goal::measure::Observable>),
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Volume {
-    NormalizedLattice,
 }
 
 /// One original coordinate and the symbol used for it by the compiler.

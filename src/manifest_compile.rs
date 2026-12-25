@@ -1492,10 +1492,7 @@ fn lower(
             return Err("impossible requires true, scalar unknowns and constraints".into());
         }
     }
-    if matches!(
-        d.goal,
-        Goal::Measure(_) | Goal::Integral(_) | Goal::Observable(_)
-    ) {
+    if matches!(d.goal, Goal::Measure(_) | Goal::Observable(_)) {
         if !(d.unknowns.is_empty()
             && d.constraints.is_empty()
             && d.definitions.is_empty()
@@ -1506,7 +1503,6 @@ fn lower(
         }
         return match &d.goal {
             Goal::Measure(m) => m.compile(),
-            Goal::Integral(i) => i.compile(),
             Goal::Observable(c) => c.compile(),
             _ => unreachable!(),
         };
@@ -1669,12 +1665,6 @@ fn lower(
         }
     }
     let mut facts = tests.into_iter().collect::<Vec<_>>();
-    if matches!(d.goal, Goal::Volume(_)) {
-        if finite || !c.definitions.is_empty() || !d.definitions.is_empty() {
-            return Err("volume requires explicit nonnegative coordinates".into());
-        }
-        return goal::measure::volume::compile(&rows, &facts);
-    }
     if let Some(model) = c.ordered(d, &facts) {
         return Ok(model);
     }

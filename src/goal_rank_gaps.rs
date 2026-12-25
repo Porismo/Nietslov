@@ -2,7 +2,8 @@
 //! inversion and a larger element, all above the end of the rise.
 //! A balanced word records which gaps are blocked until higher values
 //! are exhausted. Patience sorting supplies the earliest active gap.
-use super::{characters, Int, Meter, Result, Subsequence, INVALID};
+use super::{Int, Meter, Result, Subsequence, INVALID};
+use num_traits::{One, Zero};
 const WIDTH: &str = "subsequence table too wide";
 const BITS: usize = u64::BITS as usize;
 const TERMS: usize = BITS + BITS / 2;
@@ -335,24 +336,17 @@ impl Plan {
         Ok(Self { n, rules })
     }
     pub(super) fn count(&self, m: &mut Meter) -> Result<Int> {
-        use characters::Restriction::*;
         let n = self.n as usize;
-        let limits = self
-            .rules
-            .iter()
-            .map(|r| {
-                let k = r.len() as u16 - 1;
-                if r.windows(2).all(|w| w[0] < w[1]) {
-                    Some(LongestIncreasingAtMost(k))
-                } else if r.windows(2).all(|w| w[0] > w[1]) {
-                    Some(LongestDecreasingAtMost(k))
-                } else {
-                    None
-                }
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(bounds) = limits {
-            return characters::bounded_orders(self.n, &bounds, m);
+        let (mut width, mut height) = (n, n);
+        let all = self.rules.iter().all(|r| {
+            let up = r.windows(2).all(|w| w[0] < w[1]);
+            let down = r.windows(2).all(|w| w[0] > w[1]);
+            let limit = if up { &mut width } else { &mut height };
+            *limit = (*limit).min(r.len() - 1);
+            up || down
+        });
+        if all {
+            return bounded(n, width, height, m);
         }
         if let [r] = &self.rules[..] {
             if let Some(p) = rise(r) {
@@ -361,4 +355,63 @@ impl Plan {
         }
         enumerate(&mut vec![], low(n), &self.rules, m).map(Int::from)
     }
+}
+
+/// Orders without a long rise or a long fall. Each pairs two standard
+/// fillings of one shape, and the hook lengths count those.
+fn bounded(n: usize, mut width: usize, mut height: usize, m: &mut Meter) -> Result<Int> {
+    m.spend(n + 1)?;
+    let population = (2..=n).fold(Int::one(), |v, k| v * k);
+    if width * height < n {
+        return Ok(Int::zero());
+    }
+    if width == n && height == n {
+        return Ok(population);
+    }
+    // Transposition preserves hook lengths.
+    if height > width {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let slots = width + height;
+    m.spend(slots + n)?;
+    m.reserve(slots * (slots * 2 + 32) + height * 24)?;
+    let mut factorials = vec![Int::one()];
+    for i in 1..slots {
+        factorials.push(&factorials[i - 1] * i);
+    }
+    let mut count = Int::zero();
+    // Enumerate only shapes inside both bounds.
+    let mut rows = vec![0; height];
+    let mut stack = vec![(0, n, n.div_ceil(height), width)];
+    while let Some((i, left, lo, hi)) = stack.pop() {
+        if lo > hi {
+            continue;
+        }
+        m.spend(1)?;
+        rows[i] = lo;
+        if lo < hi {
+            stack.push((i, left, lo + 1, hi));
+        }
+        if i + 1 < height {
+            stack.push((
+                i + 1,
+                left - lo,
+                (left - lo).div_ceil(height - i - 1),
+                lo.min(left - lo),
+            ));
+        } else {
+            m.spend(height * (height + 1) / 2)?;
+            let mut num = population.clone();
+            let mut den = Int::one();
+            for (j, &x) in rows.iter().enumerate() {
+                den *= &factorials[x + height - 1 - j];
+                for (i, &y) in rows[..j].iter().enumerate() {
+                    num *= y + j - i - x;
+                }
+            }
+            let f = num / den;
+            count += &f * &f;
+        }
+    }
+    Ok(count)
 }
