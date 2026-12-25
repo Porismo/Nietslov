@@ -14,12 +14,16 @@ mod matrix;
 pub(super) mod permutations;
 #[path = "manifest_power_series.rs"]
 mod power_series;
+#[path = "manifest_random.rs"]
+mod random;
 #[path = "manifest_series.rs"]
 mod series;
+#[path = "manifest_tables.rs"]
+mod tables;
 #[path = "manifest_vectors.rs"]
 mod vectors;
 use indexmap::IndexSet;
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap};
 
 const LIMIT: &str = "manifest expansion limit";
 const INDEX: &str = "expected an exact bounded integer index";
@@ -41,6 +45,8 @@ const FUNCTIONS: &[&str] = &[
 
 #[derive(Default)]
 struct Compiler {
+    // An index can be an entry too, so reading one can work out others.
+    tables: RefCell<tables::Tables>,
     definitions: Vec<String>,
     frequencies: BTreeMap<(String, i64), String>,
     share_entries: bool,
@@ -69,6 +75,7 @@ struct Compiler {
     set_functions: IndexSet<String>,
     expressions: Names<BTreeMap<Vec<i64>, String>>,
     cells: Names<BTreeMap<Vec<i64>, String>>,
+    laws: Names<Law>,
     used: IndexSet<String>,
     complete_sequence: Option<String>,
     visits: usize,
@@ -200,6 +207,17 @@ impl Compiler {
                 return Err(INDEX.into());
             }
         }
+        if let Some((id, body)) = s.split_once('(').filter(|(id, _)| !id.trim().is_empty()) {
+            if let Some(body) = body.strip_suffix(')') {
+                let key = goal::parts(body, ',')?
+                    .into_iter()
+                    .map(next)
+                    .collect::<Result<Vec<_>>>()?;
+                if let Some(v) = self.entry(id.trim(), &key)? {
+                    return v.index().ok_or_else(|| format!("{INDEX}, not {s}={v}"));
+                }
+            }
+        }
         if let Some(x) = s.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
             return next(x);
         }
@@ -213,6 +231,10 @@ impl Compiler {
             }
         }
         Err(format!("invalid integer index {s}"))
+    }
+
+    fn entry(&self, id: &str, key: &[i64]) -> Result<Option<tables::Num>> {
+        self.tables.borrow_mut().entry(id, key).transpose()
     }
 
     fn test(&self, s: &str) -> Result<bool> {
@@ -269,6 +291,7 @@ impl Compiler {
             .keys()
             .chain(d.unknowns.keys())
             .chain(d.definitions.keys())
+            .chain(d.tables.keys())
         {
             name(id)?;
             if !self.names.insert(id.clone()) {
@@ -294,15 +317,24 @@ impl Compiler {
             };
             self.numbers.insert(id.clone(), n);
         }
-        for (id, g) in &d.given {
-            if !self.numbers.contains_key(id) {
-                let v = match g {
-                    Given::Map { .. } | Given::Matrix { .. } => continue,
-                    Given::Values(xs) => values(xs)?,
-                    Given::Exact(s) => self.domain(s)?,
-                    _ => unreachable!(),
-                };
-                self.domains.insert(id.clone(), v);
+        // A range can end at an entry, and a rule can run over a range.
+        for last in [false, true] {
+            for (id, g) in &d.given {
+                if !self.numbers.contains_key(id) && !self.domains.contains_key(id) {
+                    let v = match g {
+                        Given::Map { .. } | Given::Matrix { .. } => continue,
+                        Given::Values(xs) => values(xs),
+                        Given::Exact(s) => self.domain(s),
+                        _ => unreachable!(),
+                    };
+                    match v {
+                        Err(_) if !last && !d.tables.is_empty() => continue,
+                        v => self.domains.insert(id.clone(), v?),
+                    };
+                }
+            }
+            if !last {
+                self.rules(d)?;
             }
         }
         for (id, g) in &d.given {
@@ -327,6 +359,44 @@ impl Compiler {
             }
         }
         Ok(())
+    }
+
+    // Only numbers can enter a rule. An unknown is not one yet.
+    fn rules(&mut self, d: &Declaration) -> Result<()> {
+        let mut scope = tables::Scope::default();
+        for (id, n) in &self.numbers {
+            let n = n.parse::<crate::Rational>().map_err(|_| INDEX)?;
+            scope.numbers.insert(id.clone(), n.into());
+        }
+        for (id, axis) in &self.domains {
+            let axis = match axis.split_once("..") {
+                Some((a, b)) => tables::Axis::Range(
+                    a.parse().map_err(|_| DOMAIN)?,
+                    b.parse().map_err(|_| DOMAIN)?,
+                ),
+                None => {
+                    let xs: Vec<i64> = serde_json::from_str(axis).map_err(|_| DOMAIN)?;
+                    tables::Axis::List(xs.into())
+                }
+            };
+            scope.domains.insert(id.clone(), axis);
+        }
+        for (id, g) in &d.given {
+            if let Given::Matrix { entries } = g {
+                let read = |x: &Entry| match x {
+                    Entry::Integer(n) => Some(tables::Num::Small(*n)),
+                    Entry::Symbol(s) => match scope.numbers.get(s) {
+                        Some(n) => Some(n.clone()),
+                        None => s.parse::<crate::Rational>().ok().map(Into::into),
+                    },
+                };
+                let rows = entries.iter().map(|r| r.iter().map(read).collect());
+                if let Some(rows) = rows.collect::<Option<Vec<_>>>() {
+                    scope.grids.insert(id.clone(), rows);
+                }
+            }
+        }
+        self.tables.get_mut().read(&d.tables, scope)
     }
 
     fn bind(&self, id: &str) -> Result<()> {
@@ -559,8 +629,17 @@ impl Compiler {
                 );
             }
             self.cells.insert(id.clone(), cells);
+            if let Domain::Random(law) = dom {
+                if sampling.is_some() {
+                    return Err("sampling needs a finite domain".into());
+                }
+                let names = names.iter().map(|n| (n.clone(), law.clone()));
+                self.laws.extend(names);
+                continue;
+            }
             let vars = names.join(",");
             let domain = match dom {
+                Domain::Random(_) => unreachable!(),
                 Domain::Values(xs) => values(xs)?,
                 Domain::Named(s) if TYPES.contains(&s.as_str()) => s.clone(),
                 Domain::Named(s) => self.domain(s)?,
@@ -606,6 +685,15 @@ impl Compiler {
             } else {
                 rows.push(format!("{domain} {vars}"))
             }
+        }
+        if !self.laws.is_empty()
+            && !(rows.is_empty()
+                && d.constraints.is_empty()
+                && matches!(d.goal, Goal::Evaluate(_) | Goal::Expectation(_)))
+        {
+            return Err("random unknowns take no constraints and no other unknowns, \
+                        and the goal is expectation or evaluate"
+                .into());
         }
         self.matrix_definitions(d)?;
         Ok((rows, finite.unwrap_or(false)))
@@ -889,6 +977,9 @@ impl Compiler {
         if matches!(id, "integral" | "coefficient") && !self.names.contains(id) {
             return self.functional(id, &args, depth);
         }
+        if id == "expectation" && !self.laws.is_empty() && !self.names.contains(id) {
+            return self.average(body, depth);
+        }
         if !self.names.contains(id)
             && (!self.vectors.is_empty() || args.iter().any(|a| a.trim_start().starts_with('(')))
         {
@@ -970,6 +1061,14 @@ impl Compiler {
     }
 
     fn cell(&mut self, id: &str, key: &[i64]) -> Result<String> {
+        if let Some(v) = self.entry(id, key)? {
+            let v = v.to_string();
+            return Ok(if v.contains(['-', '/']) {
+                format!("({v})")
+            } else {
+                v
+            });
+        }
         if let Some(table) = self.expressions.get(id) {
             let v = table
                 .get(key)
@@ -1328,7 +1427,23 @@ impl Compiler {
     }
 }
 
+/// The text of a declaration, with the steps and bytes that its rules used.
 pub(super) fn declaration(
+    d: &Declaration,
+    coordinates: Option<&mut Vec<Coordinate>>,
+    limits: goal::Resources,
+) -> Result<(String, (usize, usize))> {
+    let mut c = Compiler {
+        tables: tables::Tables::new(limits.work, limits.table_bytes).into(),
+        ..Compiler::default()
+    };
+    let text = lower(&mut c, d, coordinates)?;
+    let used = c.tables.borrow().used();
+    Ok((text, used))
+}
+
+fn lower(
+    c: &mut Compiler,
     d: &Declaration,
     coordinates: Option<&mut Vec<Coordinate>>,
 ) -> Result<String> {
@@ -1350,6 +1465,7 @@ pub(super) fn declaration(
         if !(d.unknowns.is_empty()
             && d.constraints.is_empty()
             && d.definitions.is_empty()
+            && d.tables.is_empty()
             && d.given.is_empty())
         {
             return Err("a closed measure cannot discard outer declarations".into());
@@ -1361,7 +1477,6 @@ pub(super) fn declaration(
             _ => unreachable!(),
         };
     }
-    let mut c = Compiler::default();
     c.givens(d)?;
     if let Some(s) = c.sphere(d) {
         return s.compile();
@@ -1414,7 +1529,7 @@ pub(super) fn declaration(
             .strip_prefix("compose(")
             .and_then(|s| s.strip_suffix(")=identity"))
         {
-            return permutations::compile(&c, d, word);
+            return permutations::compile(c, d, word);
         }
     }
     c.finite = finite;
@@ -1530,7 +1645,7 @@ pub(super) fn declaration(
         return Ok(model);
     }
     if !finite {
-        if let Some(box_rows) = bounds::project(&mut c, d, &facts) {
+        if let Some(box_rows) = bounds::project(c, d, &facts) {
             rows = box_rows;
             finite = true;
         }
@@ -1606,7 +1721,7 @@ pub(super) fn declaration(
         }
         Some(format!(
             "{operation} {} over 0..{upper}",
-            equations(&c).ok()?
+            equations(c).ok()?
         ))
     })();
     if let Some(request) = box_goal {
@@ -1617,28 +1732,42 @@ pub(super) fn declaration(
     }
     let maps = c.mapped(String::new());
     let request = match &d.goal {
-        Goal::Evaluate(s) if rows.is_empty() && facts.is_empty() => match c.definite(s)? {
-            Some(request) => request,
-            None => c.evaluation(s)?,
-        },
+        Goal::Expectation(s) if !c.laws.is_empty() => {
+            let v = c.average(s, 0)?;
+            format!("Evaluate {}", v.trim_matches(['(', ')']))
+        }
+        Goal::Evaluate(s) if rows.is_empty() && facts.is_empty() => {
+            // Numbers from rules need not fit in an expression.
+            let value = match d.tables.is_empty() {
+                true => None,
+                false => c.tables.get_mut().closed(s).transpose()?,
+            };
+            match value {
+                Some(v) => format!("Evaluate {v}"),
+                None => match c.definite(s)? {
+                    Some(request) => request,
+                    None => c.evaluation(s)?,
+                },
+            }
+        }
         Goal::Count(x)
             if !finite
                 && named(x)
                 && (all("positive_integer") || all("natural"))
-                && (!integral || equations(&c).is_ok()) =>
+                && (!integral || equations(c).is_ok()) =>
         {
             let domain = if all("positive_integer") {
                 "positive"
             } else {
                 "nonnegative"
             };
-            format!("Count {} over {domain} integers", equations(&c)?)
+            format!("Count {} over {domain} integers", equations(c)?)
         }
         Goal::Image(s) if all("real") || all("rational") || c.matrix_image => {
-            format!("Image {} given {}", c.expr(s, 0)?, equations(&c)?)
+            format!("Image {} given {}", c.expr(s, 0)?, equations(c)?)
         }
         Goal::Solve(x) if named(x) && all("natural") => {
-            format!("Solve {} over nonnegative integers", equations(&c)?)
+            format!("Solve {} over nonnegative integers", equations(c)?)
         }
         Goal::Solve(x)
             if named(x)
@@ -1647,10 +1776,10 @@ pub(super) fn declaration(
                 && d.unknowns.len() == 1
                 && matches!(d.unknowns.values().next(), Some(Unknown::Scalar(_))) =>
         {
-            format!("Solve {} over the integers", equations(&c)?)
+            format!("Solve {} over the integers", equations(c)?)
         }
         Goal::Solve(x) if named(x) && all("real") => {
-            format!("Solve {} over the reals", equations(&c)?)
+            format!("Solve {} over the reals", equations(c)?)
         }
         goal if !rows.is_empty() => {
             let target = match goal {
@@ -1676,7 +1805,7 @@ pub(super) fn declaration(
                 _ => return Err("unsupported goal for these domains".into()),
             };
             let kind = if finite {
-                rows.extend(c.definitions);
+                rows.append(&mut c.definitions);
                 if !facts.is_empty() {
                     rows.push(format!("where {}", facts.join(" & ")))
                 }
@@ -1693,9 +1822,9 @@ pub(super) fn declaration(
                         .collect::<Vec<_>>()
                         .join(",");
                     rows.push(format!("positive {labels}"));
-                    facts.extend(c.auxiliary.into_iter().map(|(u, x)| format!("{x}*{u}^2=1")));
+                    facts.extend(c.auxiliary.iter().map(|(u, x)| format!("{x}*{u}^2=1")));
                 }
-                rows.extend(c.definitions);
+                rows.append(&mut c.definitions);
                 rows.extend(facts);
                 "Model"
             };
@@ -1708,6 +1837,7 @@ pub(super) fn declaration(
         return Err("defined maps require solve or evaluate".into());
     }
     let request = maps + &request;
+    c.settled(&request)?;
     if request.len() > MAX_BYTES {
         return Err(LIMIT.into());
     }

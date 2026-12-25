@@ -710,6 +710,9 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     } else {
         text
     };
+    if let Some(p) = text.strip_prefix("Evaluate ").and_then(written) {
+        return Ok(p);
+    }
     let result = ordinary(text, deferred);
     // Shared finite expressions (for example max) can be outside the
     // ordinary grammar even when the entire request is short.
@@ -733,6 +736,22 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
         }
     }
     result
+}
+
+// One written number has no expression to bound, so it can be long.
+fn written(s: &str) -> Option<Problem> {
+    let (p, q) = s.split_once('/').unwrap_or((s, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !(49..=1 << 20).contains(&s.len()) || !digits(p.strip_prefix('-').unwrap_or(p)) || !digits(q)
+    {
+        return None;
+    }
+    let (p, q) = (p.parse().ok()?, q.parse::<crate::Int>().ok()?);
+    let v = (!q.is_zero()).then(|| Q::new(p, q))?;
+    Some(Problem {
+        rows: vec![(vec![(vec![], v.numer().clone())], v.denom().clone())],
+        ..Problem::observation(Goal::Value, vec![])
+    })
 }
 
 fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {

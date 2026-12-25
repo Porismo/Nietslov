@@ -1102,7 +1102,8 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                     .get("manifest")
                     .map(crate::manifest::Manifest::from_value)
                     .transpose()?;
-                let bound = outer.bound(expected.as_ref())?;
+                let limits = optional(args, "budget", goal_resources)?;
+                let bound = outer.bound(expected.as_ref(), limits)?;
                 if !bound && op == "lean_source" {
                     return Err("manifest proof mismatch".into());
                 }
