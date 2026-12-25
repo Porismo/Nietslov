@@ -6,7 +6,7 @@ use super::{
     number::Field,
     point::Finder,
     polynomial::{float, simplest, Monomial, Poly},
-    round::Certificate,
+    round::{Certificate, Piece},
     search::Relaxation,
     steps::Stage,
     symmetry::{orbit, Permutation},
@@ -252,7 +252,7 @@ impl View {
 
     pub fn relax(&self, reach: Reach, ideal: &mut Ideal, left: &mut usize) -> Result<Option<Relaxation>> {
         let Reach { degree, level, power } = reach;
-        Relaxation::new(&self.s, &self.groups, ideal, degree, level, power, left)
+        Relaxation::new(&self.s, &self.groups, vec![], ideal, degree, level, power, left)
     }
 
     /// Relaxations of growing size.
@@ -298,7 +298,8 @@ impl View {
         let names = &self.stage.s.names;
         let mut rest = s.objective.minus(value).times(&s.weight(power));
         let mut squares = vec![];
-        for (own, basis, gram) in blocks {
+        for Piece { rows: own, basis, gram, .. } in blocks {
+            let basis: Vec<Poly> = basis.into_iter().map(|mut b| b.remove(&0).unwrap_or_default()).collect();
             let mut sum = super::weave(&basis, &gram, left)?;
             for r in &own {
                 sum = sum.product(&s.least[*r], left)?;
@@ -330,6 +331,7 @@ impl View {
             equations.push((i, self.outward(&p, left)?.write(names)));
         }
         Ok(Some(Squares {
+            hidden: vec![],
             steps: self.stage.steps.clone(),
             power,
             squares,

@@ -3,13 +3,13 @@
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
     goal::{
-        squares::{self, Monomial, Poly, Statement},
+        squares::{self, Ring, Statement},
         Answer, ResourceUsage, Trial,
     },
     Result,
 };
 use indexmap::IndexSet;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::ToPrimitive;
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -168,7 +168,7 @@ impl Graph {
     /// powers.
     fn trace_power(&mut self, a: &[Id], k: u32) -> Result<Id> {
         let n = a.len().isqrt();
-        let mut entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
+        let entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
             let terms: Vec<Id> = (0..n)
                 .map(|r| g.nodes.insert_full(Node::Binary('*', a[i * n + r], b[r * n + j])).0)
                 .collect();
@@ -736,24 +736,27 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
-    /// The question as polynomials over the reals, if it is one.
-    pub(in crate::goal) fn statement(
+    /// The question as polynomials over the reals, if it is one. An unknown
+    /// stands for the inverse of a divisor, and one for a largest value that
+    /// has to be small.
+    pub(in crate::goal) fn statement<P: Ring>(
         &self,
         p: &Problem,
         left: &mut usize,
-    ) -> Result<Option<Statement>> {
+    ) -> Result<Option<Statement<P>>> {
         use crate::Rational as Q;
         use num_traits::One;
         let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
-        if !known || !self.distinct.is_empty() || self.domains.len() > squares::WIDTH {
+        if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
             return Ok(None);
         }
-        let mut s = Statement {
+        let constant = |n: i128| P::constant(Q::from_integer(n.into()));
+        let mut s = Statement::<P> {
             names: p.vars.clone(),
             ..Statement::default()
         };
         for (i, d) in self.domains.iter().enumerate() {
-            let x = Poly::unknown(i);
+            let x = P::unknown(i);
             match d {
                 Domain::Real => {}
                 Domain::Nonnegative | Domain::Positive => {
@@ -761,25 +764,36 @@ impl Graph {
                     s.strict.push(*d == Domain::Positive);
                 }
                 Domain::Finite(v) if v.len() <= 8 => {
-                    let mut p = Poly::constant(Q::one());
+                    let mut p = P::constant(Q::one());
                     for v in v {
                         let mut f = x.clone();
-                        f.add(Monomial::ONE, Q::from_integer((-*v).into()));
-                        p = p.times(&f);
+                        f.combine(&constant((*v).into()), &-Q::one());
+                        p = p.product(&f, left)?;
                     }
                     s.equal.push(p);
                 }
                 _ => return Ok(None),
             }
         }
-        let mut done: Vec<Option<Poly>> = vec![];
-        let mut value = |id: Id, left: &mut usize| -> Result<Option<Poly>> {
+        // A largest value is only read at the top of the objective.
+        let end = if p.task == Goal::Maximum { '<' } else { '>' };
+        let mut ends = vec![self.target];
+        while let Some(at) = ends.iter().position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end)) {
+            let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
+                unreachable!()
+            };
+            ends.extend([a, b]);
+        }
+        ends.sort_unstable();
+        ends.dedup();
+        let mut done: Vec<Option<P>> = vec![];
+        let mut value = |s: &mut Statement<P>, id: Id, left: &mut usize| -> Result<Option<P>> {
             while done.len() <= id {
                 let get = |i: Id| done[i].as_ref();
                 let next = match &self.nodes[done.len()] {
-                    Node::Var(i) => Some(Poly::unknown(*i)),
-                    Node::Num(n) => Some(Poly::constant(Q::from_integer((*n).into()))),
-                    Node::Binary(op, a, b) => match (get(*a), op, get(*b)) {
+                    Node::Var(i) => Some(P::unknown(*i)),
+                    Node::Num(n) => Some(constant(*n)),
+                    Node::Binary(op, a, b_id) => match (get(*a), op, get(*b_id)) {
                         (Some(a), '+' | '-', Some(b)) => {
                             let mut p = a.clone();
                             let one = Q::one();
@@ -787,18 +801,32 @@ impl Graph {
                             Some(p)
                         }
                         (Some(a), '*', Some(b)) => a.product(b, left).ok(),
-                        (Some(a), '/', Some(b)) => squares::rational(b)
-                            .filter(|q| !q.is_zero())
-                            .map(|q| a.scaled(&q.recip())),
+                        (Some(a), '/', Some(_)) => {
+                            let mut open = vec![(*b_id, 1)];
+                            let mut out = Some(a.clone());
+                            while let (Some((i, k)), Some(p)) = (open.pop(), &out) {
+                                match &self.nodes[i] {
+                                    Node::Binary('*', x, y) => open.extend([(*x, k), (*y, k)]),
+                                    Node::Power(x, j) => open.push((*x, k * j)),
+                                    _ => {
+                                        let by = get(i).and_then(|b| s.inverse(b, left).ok());
+                                        out = by.and_then(|by| {
+                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left).ok())
+                                        });
+                                    }
+                                }
+                            }
+                            out
+                        }
                         _ => None,
                     },
                     Node::Power(a, k) => get(*a).and_then(|a| {
-                        let one = Poly::constant(Q::one());
+                        let one = P::constant(Q::one());
                         (0..*k).try_fold(one, |p, _| p.product(a, left).ok())
                     }),
                     Node::Det(ids) => {
-                        let one = Poly::constant(Q::one());
-                        minors(ids, one, |sum: &mut Poly, i, minor, plus| {
+                        let one = P::constant(Q::one());
+                        minors(ids, one, |sum: &mut P, i, minor, plus| {
                             let part = get(i)?.product(minor, left).ok()?;
                             sum.combine(&part, &if plus { Q::one() } else { -Q::one() });
                             Some(())
@@ -809,20 +837,40 @@ impl Graph {
             }
             Ok(done[id].clone())
         };
-        let Some(target) = value(self.target, left)? else {
-            return Ok(None);
-        };
-        s.objective = target.scaled(&squares::sign(p.task));
-        for &(a, op, b) in &self.rows {
-            let (Some(a), Some(b)) = (value(a, left)?, value(b, left)?) else {
+        let sign = squares::sign(p.task);
+        let mut all = vec![];
+        for id in ends {
+            let Some(v) = value(&mut s, id, left)? else {
                 return Ok(None);
             };
+            let mut p = P::default();
+            p.combine(&v, &sign);
+            all.push(p);
+        }
+        if all.len() == 1 {
+            s.objective = all.remove(0);
+        } else {
+            s.objective = s.fresh()?;
+            for v in all {
+                let mut row = s.objective.clone();
+                row.combine(&v, &-Q::one());
+                s.least.push(row);
+                s.strict.push(false);
+            }
+        }
+        for &(a, op, b) in &self.rows {
+            let (Some(a), Some(b)) = (value(&mut s, a, left)?, value(&mut s, b, left)?) else {
+                return Ok(None);
+            };
+            let mut row = a;
+            row.combine(&b, &-Q::one());
             match op {
-                "=" => s.equal.push(a.minus(&b)),
-                "!=" => s.apart.push(a.minus(&b)),
+                "=" => s.equal.push(row),
+                "!=" => s.apart.push(row),
                 ">=" | ">" | "<=" | "<" => {
-                    let up = op.starts_with('>');
-                    s.least.push(if up { a.minus(&b) } else { b.minus(&a) });
+                    let mut p = P::default();
+                    p.combine(&row, &if op.starts_with('>') { Q::one() } else { -Q::one() });
+                    s.least.push(p);
                     s.strict.push(op.len() == 1);
                 }
                 _ => return Ok(None),

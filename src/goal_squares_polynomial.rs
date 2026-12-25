@@ -248,6 +248,38 @@ impl Poly {
     }
 }
 
+/// What a question can be read into.
+pub(in crate::goal) trait Ring: Clone + Default {
+    /// The number of unknowns that fit.
+    const WIDTH: usize;
+    fn unknown(i: usize) -> Self;
+    fn constant(q: Q) -> Self;
+    /// Add a multiple of another polynomial.
+    fn combine(&mut self, o: &Self, c: &Q);
+    fn product(&self, o: &Self, left: &mut usize) -> Result<Self>;
+    /// The value of a polynomial without unknowns.
+    fn rational(&self) -> Option<Q>;
+}
+
+impl Ring for Poly {
+    const WIDTH: usize = WIDTH;
+    fn unknown(i: usize) -> Self {
+        Self::unknown(i)
+    }
+    fn constant(q: Q) -> Self {
+        Self::constant(q)
+    }
+    fn combine(&mut self, o: &Self, c: &Q) {
+        self.combine(o, c);
+    }
+    fn product(&self, o: &Self, left: &mut usize) -> Result<Self> {
+        self.product(o, left)
+    }
+    fn rational(&self) -> Option<Q> {
+        super::rational(self)
+    }
+}
+
 /// The simplest fraction between two numbers.
 pub(in crate::goal) fn simplest(lower: f64, upper: f64) -> Option<Q> {
     if !(lower <= upper && lower.abs() < 1e15 && upper.abs() < 1e15) {

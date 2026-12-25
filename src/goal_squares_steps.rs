@@ -83,11 +83,7 @@ impl Stage {
     }
 
     fn fresh(&mut self) -> Result<usize> {
-        if self.s.names.len() == WIDTH {
-            return Err("unknown limit".into());
-        }
-        // Declared names start with a letter.
-        self.s.names.push(format!("~{}", self.s.names.len()));
+        self.s.fresh()?;
         Ok(self.s.names.len() - 1)
     }
 

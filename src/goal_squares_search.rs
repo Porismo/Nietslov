@@ -24,6 +24,26 @@ pub(super) struct Block {
     pub basis: Vec<Monomial>,
     // Normal forms of factor * basis[i] * basis[j] for i <= j.
     pub products: Vec<Poly>,
+    pub table: Option<Table>,
+}
+
+/// Sums over many elements in place of products: a table that is positive
+/// semidefinite, or a row that holds, only over all of them.
+pub(super) struct Table {
+    pub zone: u32,
+    pub mean: Option<usize>,
+    /// The kind of element that each basis polynomial speaks of.
+    pub kinds: Vec<usize>,
+    /// Typical size of each sum.
+    pub heavy: Vec<f64>,
+}
+
+impl Block {
+    /// Typical sizes of the basis.
+    pub fn scale(&self, size: &[f64]) -> Vec<f64> {
+        let one = |(i, m): (usize, &Monomial)| m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i]);
+        self.basis.iter().enumerate().map(one).collect()
+    }
 }
 
 pub(super) struct Relaxation {
@@ -43,7 +63,7 @@ pub(super) struct Numeric {
 
 /// Vectors over the integers modulo two that leave every row unchanged when
 /// the marked unknowns change sign. An equation may change sign as a whole.
-fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
+pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
     let mut rows: Vec<u128> = vec![];
     for p in s.least.iter().chain([&s.objective]) {
         rows.extend(p.0.keys().map(|m| m.signs()));
@@ -122,10 +142,13 @@ pub(super) fn index(i: usize, j: usize) -> usize {
 
 impl Relaxation {
     /// Squares up to `degree`, times products of up to `level` inequality
-    /// rows. None if a program would be too large or cannot say anything.
+    /// rows, and the given tables. None if a program would be too large or
+    /// cannot say anything.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         s: &Statement,
         cliques: &[Vec<usize>],
+        tables: Vec<Block>,
         ideal: &mut Ideal,
         degree: u32,
         level: usize,
@@ -138,7 +161,7 @@ impl Relaxation {
             return Ok(None);
         }
         let group = sign_changes(s, &live);
-        let free = s.equal.iter().chain(&s.least).all(Poly::is_zero);
+        let free = tables.is_empty() && s.equal.iter().chain(&s.least).all(Poly::is_zero);
         let mut blocks: Vec<Block> = vec![];
         for clique in cliques {
             let inside = |p: &Poly| (0..s.names.len()).all(|i| !p.uses(i) || clique.contains(&i));
@@ -190,6 +213,7 @@ impl Relaxation {
                             factor: factor.clone(),
                             basis,
                             products: vec![],
+                            table: None,
                         });
                     }
                 }
@@ -210,6 +234,16 @@ impl Relaxation {
             if seen.len() > ROWS {
                 return Ok(None);
             }
+        }
+        for mut b in tables {
+            for p in &mut b.products {
+                *p = ideal.reduce(p, left)?;
+                seen.extend(p.0.keys().copied());
+            }
+            blocks.push(b);
+        }
+        if seen.len() > ROWS {
+            return Ok(None);
         }
         let claim = ideal.reduce(&s.objective.times(&weight), left)?;
         let unit = ideal.reduce(&weight, left)?;
@@ -265,6 +299,10 @@ impl Relaxation {
                 }
                 b.products = products;
                 b.basis = keep.iter().map(|&i| b.basis[i]).collect();
+                if let Some(t) = &mut b.table {
+                    t.kinds = keep.iter().map(|&i| t.kinds[i]).collect();
+                    t.heavy = keep.iter().map(|&i| t.heavy[i]).collect();
+                }
             }
         }
         self.blocks.retain(|b| !b.basis.is_empty());
@@ -277,9 +315,7 @@ impl Relaxation {
 
     /// Solve for the best bound. `size` is a typical size of each unknown.
     pub fn numeric(&self, size: &[f64], left: &mut usize) -> Result<Option<Numeric>> {
-        let scale: Vec<Vec<f64>> = (self.blocks.iter())
-            .map(|b| b.basis.iter().map(|m| m.at(size)).collect())
-            .collect();
+        let scale: Vec<Vec<f64>> = self.blocks.iter().map(|b| b.scale(size)).collect();
         let mut rows: BTreeMap<Monomial, BTreeMap<Cell, f64>> = BTreeMap::new();
         for m in self.claim.0.keys().chain(self.unit.0.keys()) {
             rows.entry(*m).or_default();

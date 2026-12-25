@@ -104,28 +104,53 @@ impl Ideal {
             }
         }
         for i in (0..rows.len()).filter(|&i| !free(i)) {
-            let mut p = s.reduce(&rows[i], left)?;
-            let mut by = BTreeMap::from([(i, Q::one())]);
-            for (m, (q, own)) in &s.linear {
-                let c = p.get(*m);
-                p.combine(q, &-&c);
-                merge(&mut by, own, &-c);
-            }
-            let Some((&lead, c)) = p.0.last_key_value() else {
-                continue;
-            };
-            let scale = c.recip();
-            p = p.scaled(&scale);
-            by.values_mut().for_each(|v| *v *= &scale);
-            for (q, own) in s.linear.values_mut() {
-                let c = -q.get(lead);
-                q.combine(&p, &c);
-                merge(own, &by, &c);
-            }
-            s.linear.insert(lead, (p, by));
+            s.constant(i, left)?;
         }
         s.forms.clear();
         Ok(s)
+    }
+
+    /// More rows that only count with constant multipliers.
+    pub fn link(&mut self, rows: Vec<Poly>, left: &mut usize) -> Result<()> {
+        for p in rows {
+            self.rows.push(p);
+            self.constant(self.rows.len() - 1, left)?;
+        }
+        self.forms.clear();
+        Ok(())
+    }
+
+    fn constant(&mut self, i: usize, left: &mut usize) -> Result<()> {
+        // These normal forms do not use the rows for constants.
+        let known = std::mem::take(&mut self.linear);
+        let p = self.reduce(&self.rows[i].clone(), left);
+        self.linear = known;
+        let mut p = p?;
+        let mut by = BTreeMap::from([(i, Q::one())]);
+        let hits: Vec<Monomial> = p.0.keys().filter(|m| self.linear.contains_key(m)).copied().collect();
+        for m in hits {
+            let (q, own) = &self.linear[&m];
+            let c = -p.get(m);
+            spend(left, q.0.len() + own.len())?;
+            p.combine(q, &c);
+            merge(&mut by, own, &c);
+        }
+        let Some((&lead, c)) = p.0.last_key_value() else {
+            return Ok(());
+        };
+        let scale = c.recip();
+        p = p.scaled(&scale);
+        by.values_mut().for_each(|v| *v *= &scale);
+        spend(left, self.linear.len())?;
+        for (q, own) in self.linear.values_mut() {
+            let c = -q.get(lead);
+            if !c.is_zero() {
+                q.combine(&p, &c);
+                merge(own, &by, &c);
+            }
+        }
+        self.linear.insert(lead, (p, by));
+        Ok(())
     }
 
     fn rule(&self, m: Monomial) -> Option<usize> {

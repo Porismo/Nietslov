@@ -11,12 +11,16 @@ use std::{cmp::Ordering, collections::BTreeMap};
 macro_rules! trace {
     ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
 }
+#[path = "goal_squares_crowd.rs"]
+mod crowd;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
 #[path = "goal_squares_number.rs"]
 mod number;
 #[path = "goal_squares_numeric.rs"]
 mod numeric;
+#[path = "goal_squares_place.rs"]
+mod place;
 #[path = "goal_squares_point.rs"]
 mod point;
 #[path = "goal_squares_polynomial.rs"]
@@ -35,10 +39,12 @@ mod steps;
 mod symmetry;
 #[path = "goal_squares_view.rs"]
 mod view;
+#[path = "goal_squares_wide.rs"]
+mod wide;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use number::{rational, Field};
-pub(in crate::goal) use polynomial::{Monomial, Poly, DEGREE, WIDTH};
+pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
 
 const BAD: &str = "invalid sum of squares";
 /// One unit of work stands for this many operations on coefficients.
@@ -63,13 +69,38 @@ pub(in crate::goal) fn metered<T>(left: &mut usize, run: impl FnOnce(&mut usize)
 /// Minimise `objective` where each `equal` is zero, each `least` is
 /// nonnegative, or positive if `strict`, and no `apart` is zero.
 #[derive(Clone, Debug, Default)]
-pub(in crate::goal) struct Statement {
+pub(in crate::goal) struct Statement<P = Poly> {
+    /// The declared unknowns, then hidden ones that the reading added.
     pub names: Vec<String>,
-    pub equal: Vec<Poly>,
-    pub least: Vec<Poly>,
+    pub equal: Vec<P>,
+    pub least: Vec<P>,
     pub strict: Vec<bool>,
-    pub apart: Vec<Poly>,
-    pub objective: Poly,
+    pub apart: Vec<P>,
+    pub objective: P,
+}
+
+impl<P: Ring> Statement<P> {
+    /// An unknown that the question does not name.
+    pub fn fresh(&mut self) -> Result<P> {
+        if self.names.len() == P::WIDTH {
+            return Err("unknown limit".into());
+        }
+        // Declared names start with a letter.
+        self.names.push(format!("~{}", self.names.len()));
+        Ok(P::unknown(self.names.len() - 1))
+    }
+
+    /// The inverse of a divisor. Its row also says that it is not zero.
+    pub fn inverse(&mut self, p: &P, left: &mut usize) -> Result<P> {
+        if let Some(q) = p.rational() {
+            return if q.is_zero() { Err(BAD.into()) } else { Ok(P::constant(q.recip())) };
+        }
+        let x = self.fresh()?;
+        let mut row = x.product(p, left)?;
+        row.combine(&P::constant(Q::one()), &-Q::one());
+        self.equal.push(row);
+        Ok(x)
+    }
 }
 
 /// Read a model. Search and replay share this reading.
@@ -112,7 +143,8 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
         let Some(x) = f.point else { return Ok(None) };
         let value = f.field.write(&f.value.scaled(&sign(p.task)));
         let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), f.field.write(x))).collect();
-        let proof = Box::new(f.proof);
+        let mut proof = Box::new(f.proof);
+        proof.hidden = x[p.vars.len()..].iter().map(|x| f.field.write(x)).collect();
         let (answer, projection) = if fixed {
             let proof = Projection {
                 identity: Some(proof),
@@ -155,10 +187,14 @@ pub(super) fn check(
         for n in &p.vars {
             x.push(field.read(example.get(n).ok_or(BAD)?)?);
         }
+        for v in &proof.hidden {
+            x.push(field.read(v)?);
+        }
         let value = field.read(value)?.scaled(&sign(p.task));
         // An identity without squares bounds the expression on both sides.
         let one_value = p.task != Goal::Determine || proof.squares.is_empty();
         let valid = example.len() == p.vars.len()
+            && x.len() == s.names.len()
             && one_value
             && s.attained(&field, &x, left)?
             && field.value(&s.objective, &x, left)? == value
@@ -183,6 +219,9 @@ pub struct SquareBlock {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Squares {
+    /// Values of the unknowns that stand for inverses and largest values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
     /// The identity is multiplied by this power of one plus all squares.

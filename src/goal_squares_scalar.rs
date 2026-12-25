@@ -125,25 +125,7 @@ impl Scalars for Extension {
         a.combine(&self.field.times(b, c), &Q::one());
     }
     fn inverse(&self, a: &Poly) -> Option<Poly> {
-        // Solve a * x = 1 for the coordinates of x.
-        let n = self.basis.len();
-        let mut rows: Vec<(Poly, Poly)> = (self.basis.iter())
-            .map(|b| (self.field.times(a, b), b.clone()))
-            .collect();
-        for k in 0..n {
-            let m = *rows[k].0 .0.keys().next()?;
-            let by = rows[k].0.get(m).recip();
-            rows[k] = (rows[k].0.scaled(&by), rows[k].1.scaled(&by));
-            let (p, x) = rows[k].clone();
-            for (i, row) in rows.iter_mut().enumerate() {
-                let c = -row.0.get(m);
-                if i != k && !c.is_zero() {
-                    row.0.combine(&p, &c);
-                    row.1.combine(&x, &c);
-                }
-            }
-        }
-        rows.into_iter().find(|r| r.0.degree() == 0).map(|r| r.1)
+        self.field.inverse(a)
     }
     fn float(&self, a: &Poly) -> f64 {
         self.field.float(a)

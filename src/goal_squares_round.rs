@@ -15,8 +15,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Combination of the monomials of one block.
 type Row<N> = Vec<(usize, N)>;
 
-/// Squares by block: the rows, the polynomials and their matrix.
-pub(super) type Certificate = Vec<(Vec<usize>, Vec<Poly>, Vec<Vec<Poly>>)>;
+/// Squares of one block: the rows, the polynomials and their matrix. A table
+/// has a polynomial for each kind of element, its zone and the row behind it.
+pub(super) struct Piece {
+    pub rows: Vec<usize>,
+    pub table: Option<(u32, Option<usize>)>,
+    pub basis: Vec<BTreeMap<usize, Poly>>,
+    pub gram: Vec<Vec<Poly>>,
+}
+
+pub(super) type Certificate = Vec<Piece>;
 
 /// Vectors in reduced echelon form, by the place of their leading one.
 pub(super) struct Face<N> {
@@ -69,7 +77,7 @@ impl Relaxation {
         let mut values: HashMap<Monomial, BTreeMap<Monomial, S::N>> = HashMap::new();
         let mut new = false;
         for (b, face) in self.blocks.iter().zip(faces) {
-            if face.rows.len() == b.basis.len() || field.value(&b.factor, x, left)?.is_zero() {
+            if b.table.is_some() || face.rows.len() == b.basis.len() || field.value(&b.factor, x, left)?.is_zero() {
                 continue;
             }
             let mut parts: BTreeMap<Monomial, Vec<S::N>> = BTreeMap::new();
@@ -89,6 +97,41 @@ impl Relaxation {
             for row in parts.into_values() {
                 spend(left, face.rows.len() * row.len())?;
                 new |= face.insert(scalars, row);
+            }
+        }
+        Ok(new)
+    }
+
+    /// The same for the tables, which only vanish over all elements together.
+    /// `average` gives the average of a monomial.
+    pub fn touch_tables<S: Scalars>(
+        &self,
+        scalars: &S,
+        faces: &mut [Face<S::N>],
+        field: &Field,
+        average: &mut dyn FnMut(Monomial, &mut usize) -> Result<Poly>,
+        left: &mut usize,
+    ) -> Result<bool> {
+        let mut new = false;
+        for (b, face) in self.blocks.iter().zip(faces).filter(|x| x.0.table.is_some()) {
+            for j in 0..b.basis.len() {
+                let mut parts: BTreeMap<Monomial, Vec<S::N>> = BTreeMap::new();
+                for i in 0..b.basis.len() {
+                    let mut sum = Poly::default();
+                    for (m, c) in &b.products[index(i, j)].0 {
+                        sum.combine(&average(*m, left)?, c);
+                    }
+                    let Some(v) = scalars.split(field, &sum) else {
+                        return Ok(false);
+                    };
+                    for (k, c) in v {
+                        let zero = || vec![scalars.number(&Q::zero()); b.basis.len()];
+                        parts.entry(k).or_insert_with(zero)[i] = c;
+                    }
+                }
+                for row in parts.into_values() {
+                    new |= face.insert(scalars, row);
+                }
             }
         }
         Ok(new)
@@ -227,8 +270,9 @@ impl Relaxation {
         };
         let scale: Vec<Vec<f64>> = (self.blocks.iter().zip(&bases))
             .map(|(b, basis)| {
+                let own = b.scale(size);
                 let one = |row: &Row<S::N>| {
-                    let part = |(i, c): &(usize, S::N)| (scalars.float(c) * b.basis[*i].at(size)).powi(2);
+                    let part = |(i, c): &(usize, S::N)| (scalars.float(c) * own[*i]).powi(2);
                     row.iter().map(part).sum::<f64>().sqrt().max(1e-9)
                 };
                 basis.iter().map(one).collect()
@@ -301,16 +345,21 @@ impl Relaxation {
                 spend(left, program.sizes.iter().map(|n| n * n * n).sum())?;
                 if gram.iter().all(|g| scalars.positive(g)) {
                     let polynomial = |b: &Block, row: &Row<S::N>| {
-                        let mut p = Poly::default();
+                        let mut out: BTreeMap<usize, Poly> = BTreeMap::new();
                         for (i, c) in row {
-                            p.shifted(&scalars.level(c), b.basis[*i], &Q::one());
+                            let kind = b.table.as_ref().map_or(0, |t| t.kinds[*i]);
+                            out.entry(kind).or_default().shifted(&scalars.level(c), b.basis[*i], &Q::one());
                         }
-                        p
+                        out
                     };
                     let write = |((b, basis), g): ((&Block, &Vec<Row<S::N>>), Vec<Vec<S::N>>)| {
                         let line = |r: Vec<S::N>| r.iter().map(|c| scalars.level(c)).collect();
-                        let polys = basis.iter().map(|r| polynomial(b, r)).collect();
-                        (b.rows.clone(), polys, g.into_iter().map(line).collect())
+                        Piece {
+                            rows: b.rows.clone(),
+                            table: b.table.as_ref().map(|t| (t.zone, t.mean)),
+                            basis: basis.iter().map(|r| polynomial(b, r)).collect(),
+                            gram: g.into_iter().map(line).collect(),
+                        }
                     };
                     let parts = self.blocks.iter().zip(&bases).zip(gram);
                     return Ok(Some(parts.filter(|x| !x.1.is_empty()).map(write).collect()));
