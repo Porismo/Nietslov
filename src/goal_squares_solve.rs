@@ -299,7 +299,7 @@ impl Hunt<'_> {
 
 impl Numeric {
     /// Sizes of the unknowns under the moments.
-    fn typical(&self, size: &[f64]) -> Vec<f64> {
+    pub fn typical(&self, size: &[f64]) -> Vec<f64> {
         let one = |(i, old): (usize, &f64)| {
             let second = self.moments.get(&Monomial::power(i, 2)).copied();
             let first = self.moments.get(&Monomial::power(i, 1)).copied();

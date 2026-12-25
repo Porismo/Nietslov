@@ -1496,17 +1496,17 @@ impl Certificate {
                     proof: BoundProof::Squares(proof),
                 },
                 None,
-            ) if points.is_empty() => Some((value, example, &**proof)),
+            ) => Some((value, example, &points[..], &**proof)),
             (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
-                Some((value, example, proof.sole().ok_or("invalid identity")?))
+                Some((value, example, &[][..], proof.sole().ok_or("invalid identity")?))
             }
             _ => None,
         };
-        if let Some((value, example, proof)) = squares {
+        if let Some((value, example, points, proof)) = squares {
             if self.depth != 0 || self.composition.is_some() {
                 return Err("invalid sum of squares".into());
             }
-            return squares::check(&self.problem, value, example, proof, limits);
+            return squares::check(&self.problem, value, example, points, proof, limits);
         }
         let mut p = if matches!(
             self.answer,

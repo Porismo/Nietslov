@@ -59,7 +59,7 @@ pub(super) struct Crowd {
     /// Dot product and numbers of the first two elements of two kinds.
     pub dots: BTreeMap<(usize, usize), (Option<usize>, Vec<usize>)>,
     pub means: Vec<Mean>,
-    pub whole: Option<Whole>,
+    pub whole: Whole,
 }
 
 /// Where an unknown belongs: to no element, to one or to a pair.
@@ -422,7 +422,7 @@ impl Whole {
             }
         }
         // A sum over all elements by the elements in each term.
-        let mut split = |p: &Wide, left: &mut usize| -> Result<Option<Mean>> {
+        let split = |p: &Wide, left: &mut usize| -> Result<Option<Mean>> {
             let mut parts: HashMap<Vec<usize>, Wide> = HashMap::new();
             for (m, c) in &p.0 {
                 let own: Vec<usize> = elements(&mut [m].into_iter()).into_iter().collect();
@@ -517,7 +517,7 @@ impl Whole {
             globals: (0..globals.len()).collect(),
             dots,
             means,
-            whole: Some(self),
+            whole: self,
         };
         out.s.objective = out.total(&objective);
         // Rows with unknowns that no typical pair holds together say nothing.
@@ -621,8 +621,17 @@ impl Crowd {
     }
 
     /// Fixed lengths are numbers. Two vectors never beat the product of their
-    /// lengths.
+    /// lengths, and the inverse of a squared length is positive.
     pub fn facts(&mut self, left: &mut usize) -> Result<()> {
+        for p in self.s.equal.clone() {
+            if let Some(x) = self.inverse_of_square(&p) {
+                let x = Poly::unknown(x);
+                if !self.s.least.contains(&x) {
+                    self.s.least.push(x);
+                    self.s.strict.push(true);
+                }
+            }
+        }
         for k in 0..self.kinds.len() {
             for half in 0..2 {
                 let Some(i) = self.kinds[k].norm[half].as_ref().and_then(|p| p.0.keys().next().copied()) else {
@@ -664,10 +673,46 @@ impl Crowd {
         for (&(a, b), (dot, _)) in &self.dots {
             let Some(t) = dot else { continue };
             let (r, s) = self.lengths(a, b);
-            self.s.least.push(r.times(&s).minus(&Poly::term(Monomial::power(*t, 2), Q::one())));
-            self.s.strict.push(false);
+            let t = Poly::unknown(*t);
+            let rows = if r == s && r.degree() == 0 {
+                let mut sum = r.clone();
+                sum.combine(&t, &Q::one());
+                vec![r.minus(&t), sum]
+            } else {
+                vec![r.times(&s).minus(&t.times(&t))]
+            };
+            for p in rows {
+                self.s.least.push(p);
+                self.s.strict.push(false);
+            }
         }
         Ok(())
+    }
+
+    /// The unknown x if the row says that x times the squared length of a
+    /// combination of two points is a positive number.
+    fn inverse_of_square(&self, p: &Poly) -> Option<usize> {
+        let one = p.get(Monomial::ONE);
+        if one.is_zero() {
+            return None;
+        }
+        let mut rest = p.scaled(&-one.recip());
+        rest.add(Monomial::ONE, Q::one());
+        let mut all = rest.0.keys().map(|m| m.powers().collect::<Vec<_>>());
+        let shared: Vec<usize> = all.next()?.into_iter().filter(|x| x.1 == 1).map(|x| x.0).collect();
+        let x = shared.into_iter().find(|x| rest.0.keys().all(|m| m.get(*x) == 1))?;
+        for (&(a, b), (t, _)) in &self.dots {
+            let (Some(r), Some(s), Some(t)) = (self.length(&self.kinds[a], 0), self.length(&self.kinds[b], usize::from(a == b)), *t) else {
+                continue;
+            };
+            let at = |i: usize| rest.get(Monomial::power(x, 1).times(Monomial::power(i, 1)));
+            let known = [r, s, t].iter().filter(|i| !at(**i).is_zero()).count();
+            let square = at(r) >= Q::zero() && at(s) >= Q::zero() && Q::from_integer(4.into()) * at(r) * at(s) >= at(t) * at(t);
+            if known == rest.0.len() && square {
+                return Some(x);
+            }
+        }
+        None
     }
 
     fn lengths(&self, a: usize, b: usize) -> (Poly, Poly) {
@@ -696,7 +741,7 @@ impl Crowd {
     }
 
     /// The unknowns of the first element of a kind.
-    fn alone(&self, a: usize) -> Vec<usize> {
+    pub fn alone(&self, a: usize) -> Vec<usize> {
         let k = &self.kinds[a];
         let own = self.globals.iter().chain(&k.own[0]).copied();
         own.chain(self.length(k, 0)).collect()
@@ -758,13 +803,25 @@ impl Crowd {
 
     /// The sum over all elements i of kind a and j of kind b of
     ///   m(i) * w(j) * zonal polynomial k of the two points.
-    /// In zone zero the monomial one stands for the number one.
+    /// In zone zero a number stands for itself, not for a sum.
     pub fn entry(&self, zone: u32, (a, m): (usize, &Poly), (b, w): (usize, &Poly)) -> Poly {
-        let one = |p: &Poly| zone == 0 && p.degree() == 0;
-        if one(m) || one(w) {
-            let count = |k: usize, p: &Poly| if one(p) { 1 } else { self.kinds[k].size };
-            return m.times(w).scaled(&Self::number(count(a, m) * count(b, w)));
+        if zone > 0 {
+            return self.sum(zone, (a, m), (b, w));
         }
+        let split = |p: &Poly| {
+            let one = Poly::constant(p.get(Monomial::ONE));
+            (p.minus(&one), one)
+        };
+        let ((m, c), (w, d)) = (split(m), split(w));
+        let count = |k: usize| Self::number(self.kinds[k].size);
+        let mut sum = c.times(&d);
+        sum.combine(&m.times(&d), &count(a));
+        sum.combine(&c.times(&w), &count(b));
+        sum.combine(&self.sum(0, (a, &m), (b, &w)), &Q::one());
+        sum
+    }
+
+    fn sum(&self, zone: u32, (a, m): (usize, &Poly), (b, w): (usize, &Poly)) -> Poly {
         let mut sum = Poly::default();
         if a == b {
             let r = self.lengths(a, b).0;
@@ -772,7 +829,7 @@ impl Crowd {
             sum.combine(&power, &Self::number(self.kinds[a].size));
         }
         let count = self.pairs(a, b);
-        if count > 0 {
+        if count > 0 && !m.is_zero() && !w.is_zero() {
             let w = if a == b { self.other(a, w) } else { w.clone() };
             let (r, s) = self.lengths(a, b);
             let t = self.dots.get(&(a, b)).or_else(|| self.dots.get(&(b, a))).and_then(|d| d.0);
@@ -808,44 +865,41 @@ impl Crowd {
         parts.map(Poly::degree).max().unwrap_or(0)
     }
 
-    /// Rows that hold on average: each names a mean, a kind and a monomial.
-    fn averages(&self, ideal: &Ideal, degree: u32) -> Option<Vec<(usize, usize, Monomial)>> {
-        let mut out = vec![];
+    /// Unknowns that `s` has in addition. They stand for numbers.
+    fn named(&self, s: &Statement) -> std::ops::Range<usize> {
+        self.s.names.len()..s.names.len()
+    }
+
+    /// The equations of a typical pair, then rows that hold on average: each
+    /// names a mean, a kind and a monomial. The last ones change the places
+    /// of two alike elements.
+    #[allow(clippy::type_complexity)]
+    pub fn rules(&self, s: &Statement, degree: u32, left: &mut usize) -> Result<Option<(Ideal, Vec<(usize, usize, Monomial)>)>> {
+        let mut ideal = Ideal::new(&s.equal, |_| true, degree, left)?;
+        let mut averages = vec![];
+        let mut rows = vec![];
         for (k, m) in self.means.iter().enumerate().filter(|m| m.1.equal) {
             let Some(room) = degree.checked_sub(self.reach(m)) else { continue };
             for a in 0..self.kinds.len() {
-                let own = if m.double.is_empty() { self.alone(a) } else { self.globals.clone() };
+                let mut own = if m.double.is_empty() { self.alone(a) } else { self.globals.clone() };
                 if a > 0 && !m.double.is_empty() {
                     break;
                 }
-                out.extend(ideal.standard(&own, room, 400)?.into_iter().map(|q| (k, a, q)));
+                own.extend(self.named(s));
+                let Some(all) = ideal.standard(&own, room, 400) else {
+                    return Ok(None);
+                };
+                for q in all {
+                    rows.push(self.mean(m, a, &Poly::term(q, Q::one())).unwrap_or_default());
+                    averages.push((k, a, q));
+                }
             }
         }
-        Some(out)
-    }
-
-    /// The rows for averages behind each multiplier, and a relaxation.
-    #[allow(clippy::type_complexity)]
-    pub fn relax(
-        &self,
-        s: &Statement,
-        degree: u32,
-        level: usize,
-        left: &mut usize,
-    ) -> Result<Option<(Ideal, Vec<(usize, usize, Monomial)>, Relaxation)>> {
-        let mut ideal = Ideal::new(&s.equal, |_| true, degree, left)?;
-        let Some(averages) = self.averages(&ideal, degree) else {
-            return Ok(None);
-        };
-        let mut rows = vec![];
-        for &(k, a, q) in &averages {
-            rows.push(self.mean(&self.means[k], a, &Poly::term(q, Q::one())).unwrap());
-        }
-        for (a, k) in self.kinds.iter().enumerate().filter(|k| k.1.size > 1) {
-            if k.own[0].is_empty() && self.length(k, 0).is_none() {
+        for a in 0..self.kinds.len() {
+            if !self.dots.contains_key(&(a, a)) || self.kinds[a].own[0].is_empty() && self.length(&self.kinds[a], 0).is_none() {
                 continue;
             }
-            let clique = if self.dots.contains_key(&(a, a)) { self.clique(a, a) } else { continue };
+            let clique: Vec<usize> = self.clique(a, a).into_iter().chain(self.named(s)).collect();
             let Some(all) = ideal.standard(&clique, degree, 1500) else {
                 return Ok(None);
             };
@@ -857,13 +911,17 @@ impl Crowd {
             }
         }
         ideal.link(rows, left)?;
-        let mut cliques = self.cliques();
-        let named: Vec<usize> = (self.s.names.len()..s.names.len()).collect();
-        cliques.iter_mut().for_each(|c| c.extend(&named));
-        let tables = self.tables(s, &ideal, degree, left)?;
-        let Some(tables) = tables else { return Ok(None) };
-        let r = Relaxation::new(s, &cliques, tables, &mut ideal, degree, level, 0, left)?;
-        Ok(r.map(|r| (ideal, averages, r)))
+        Ok(Some((ideal, averages)))
+    }
+
+    pub fn relax(&self, degree: u32, level: usize, left: &mut usize) -> Result<Option<Relaxation>> {
+        let Some((mut ideal, _)) = self.rules(&self.s, degree, left)? else {
+            return Ok(None);
+        };
+        let Some(tables) = self.tables(&self.s, &ideal, degree, left)? else {
+            return Ok(None);
+        };
+        Relaxation::new(&self.s, &self.cliques(), tables, &mut ideal, degree, level, 0, left)
     }
 
     fn tables(&self, s: &Statement, ideal: &Ideal, degree: u32, left: &mut usize) -> Result<Option<Vec<Block>>> {
@@ -936,30 +994,5 @@ impl Crowd {
             }
         }
         Ok(Some(out))
-    }
-
-    /// The average of a monomial over all pairs that it speaks of. Every pair
-    /// has a typical point, given with its number of ordered pairs.
-    pub fn average(
-        &self,
-        field: &super::Field,
-        m: Monomial,
-        points: &BTreeMap<(usize, usize), Vec<(Vec<Poly>, usize)>>,
-        left: &mut usize,
-    ) -> Result<Poly> {
-        let fits = |(a, b): &(usize, usize)| {
-            let own = self.clique(*a, *b);
-            m.powers().all(|x| own.contains(&x.0) || x.0 >= self.s.names.len())
-        };
-        let Some((_, list)) = points.iter().find(|x| fits(x.0)) else {
-            return Err("a monomial without a pair".into());
-        };
-        let count: usize = list.iter().map(|x| x.1).sum();
-        let mut sum = Poly::default();
-        for (x, n) in list {
-            let v = field.value(&Poly::term(m, Q::one()), x, left)?;
-            sum.combine(&v, &Q::new((*n).into(), count.into()));
-        }
-        Ok(sum)
     }
 }

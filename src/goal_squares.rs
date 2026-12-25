@@ -37,12 +37,15 @@ mod solve;
 mod steps;
 #[path = "goal_squares_symmetry.rs"]
 mod symmetry;
+#[path = "goal_squares_typical.rs"]
+mod typical;
 #[path = "goal_squares_view.rs"]
 mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
 use steps::Stage;
 pub use steps::{Move, Step};
+pub use typical::{AverageTable, Averages};
 pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
 
@@ -118,7 +121,9 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
 
 /// Whether a question has such a reading, before any search.
 pub(in crate::goal) fn reads(text: &str) -> bool {
-    text.trim_start().starts_with("Model ") && matches!(read(text, &mut REPLAY.clone()), Ok(Some(_)))
+    let left = &mut REPLAY.clone();
+    text.trim_start().starts_with("Model ")
+        && (matches!(read(text, left), Ok(Some(_))) || matches!(many(text, left), Ok(Some(_))))
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -134,6 +139,13 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 /// the expression has one value.
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
+        let mut own = *left / 2;
+        let all = own;
+        let crowd = typical_answer(text, &mut own);
+        *left -= all - own;
+        if let Ok(Some(c)) = crowd {
+            return Ok(Some(c));
+        }
         let Some((p, s)) = read(text, left)? else {
             return Ok(None);
         };
@@ -171,16 +183,68 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
     })
 }
 
+/// A question about many alike elements, with the task and names.
+fn many(text: &str, left: &mut usize) -> Result<Option<(Problem, crowd::Crowd)>> {
+    let Ok(p) = input::algebra(text.trim()) else {
+        return Ok(None);
+    };
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return Ok(None);
+    };
+    let Some(s) = g.statement::<wide::Wide>(&p, left)? else {
+        return Ok(None);
+    };
+    Ok(crowd::Crowd::read(s, left)?.map(|c| (p, c)))
+}
+
+fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, c)) = many(text, left)? else {
+        return Ok(None);
+    };
+    if p.task == Goal::Determine {
+        return Ok(None);
+    }
+    let Some(k) = c.best(left)? else { return Ok(None) };
+    let (example, hidden, points) = c.example(&k.placed);
+    let proof = Squares { hidden, ..k.proof };
+    Ok(Some(Certificate {
+        schema: SCHEMA.into(),
+        problem: text.into(),
+        depth: 0,
+        answer: Answer::Bound {
+            value: k.placed.field.write(&k.value.scaled(&sign(p.task))),
+            example,
+            points,
+            proof: BoundProof::Squares(Box::new(proof)),
+        },
+        projection: None,
+        composition: None,
+    }))
+}
+
 /// Expand a recorded proof and evaluate its example.
 pub(super) fn check(
     text: &str,
     value: &str,
     example: &BTreeMap<String, String>,
+    points: &[super::PointTable],
     proof: &Squares,
     limits: Option<Resources>,
 ) -> Result<Problem> {
     let mut left = limits.map_or(REPLAY, |l| l.work);
     metered(&mut left, |left| {
+        if proof.averages.is_some() {
+            let (p, c) = many(text, left)?.ok_or(BAD)?;
+            let mut field = Field::default();
+            let value = field.read(value)?.scaled(&sign(p.task));
+            let valid = p.task != Goal::Determine
+                && c.attains(&mut field, example, &proof.hidden, points, left)? == Some(value.clone())
+                && c.proves(field, &value, proof, left)?;
+            return valid.then_some(p).ok_or_else(|| BAD.into());
+        }
+        if !points.is_empty() {
+            return Err(BAD.into());
+        }
         let (p, s) = read(text, left)?.ok_or(BAD)?;
         let mut field = Field::default();
         let mut x = vec![];
@@ -230,6 +294,10 @@ pub struct Squares {
     pub squares: Vec<SquareBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equations: Vec<(usize, String)>,
+    /// If present, the identity speaks of typical pairs of alike elements and
+    /// holds on average over all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub averages: Option<Averages>,
 }
 
 impl Statement {
@@ -306,36 +374,37 @@ impl Statement {
         }
         let mut rest = s.objective.minus(&level).times(&s.weight(proof.power));
         for block in &proof.squares {
-            let n = block.basis.len();
-            let mut factor = Poly::constant(Q::one());
-            for r in &block.rows {
-                factor = factor.product(s.least.get(*r).ok_or(BAD)?, left)?;
-            }
-            let basis = (block.basis.iter())
-                .map(|b| Poly::read(b, &s.names))
-                .collect::<Result<Vec<_>>>()?;
-            if block.gram.len() != n || block.gram.iter().enumerate().any(|(i, r)| r.len() != i + 1) {
+            let Some(sum) = stage.block(block, left)? else {
                 return Ok(false);
-            }
-            let mut gram = vec![vec![Poly::default(); n]; n];
-            for (i, row) in block.gram.iter().enumerate() {
-                for (j, c) in row.iter().enumerate() {
-                    gram[i][j] = Poly::read(c, &s.names)?;
-                    gram[j][i] = gram[i][j].clone();
-                }
-            }
-            spend(left, n * n * n)?;
-            if !stage.positive(&gram) {
-                return Ok(false);
-            }
-            let sum = weave(&basis, &gram, left)?;
-            rest = rest.minus(&sum.product(&factor, left)?);
+            };
+            rest = rest.minus(&sum);
         }
         for (i, w) in &proof.equations {
             let w = Poly::read(w, &s.names)?;
             rest = rest.minus(&w.product(s.equal.get(*i).ok_or(BAD)?, left)?);
         }
         Ok(rest.is_zero())
+    }
+}
+
+impl Stage {
+    /// Expand squares times rows. None if their matrix is not positive.
+    fn block(&self, block: &SquareBlock, left: &mut usize) -> Result<Option<Poly>> {
+        let s = &self.s;
+        let n = block.basis.len();
+        let mut factor = Poly::constant(Q::one());
+        for r in &block.rows {
+            factor = factor.product(s.least.get(*r).ok_or(BAD)?, left)?;
+        }
+        let basis = (block.basis.iter())
+            .map(|b| Poly::read(b, &s.names))
+            .collect::<Result<Vec<_>>>()?;
+        let gram = typical::symmetric(&block.gram, n, &s.names)?;
+        spend(left, n * n * n)?;
+        if !self.positive(&gram) {
+            return Ok(None);
+        }
+        weave(&basis, &gram, left)?.product(&factor, left).map(Some)
     }
 }
 

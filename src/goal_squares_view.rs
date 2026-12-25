@@ -336,6 +336,7 @@ impl View {
             power,
             squares,
             equations,
+            averages: None,
         }))
     }
 

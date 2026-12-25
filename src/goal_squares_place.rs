@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
+use std::collections::{BTreeMap, HashMap};
 
 /// Exact points, given by their dot products.
 pub(super) struct Placed {
@@ -257,13 +258,12 @@ pub(super) fn spans(
     left: &mut usize,
 ) -> Result<bool> {
     let table: Vec<Vec<Poly>> = (0..n).map(|i| (0..n).map(|j| entry(i, j)).collect()).collect();
-    let mut floats: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let mut floats: HashMap<String, f64> = HashMap::new();
     let mut near: Vec<Vec<f64>> = vec![];
     for row in &table {
         near.push(row.iter().map(|p| *floats.entry(format!("{p:?}")).or_insert_with(|| field.float(p))).collect());
     }
     spend(left, 4 * n * n)?;
-    let whole = near.clone();
     let top = (0..n).fold(0.0f64, |a, i| a.max(near[i][i]));
     // Choose the rows by elimination in floating point.
     let mut chosen: Vec<usize> = vec![];
@@ -310,7 +310,6 @@ pub(super) fn spans(
         }
     }
     let inverse: Vec<Vec<Poly>> = rows.into_iter().map(|r2| r2[r..].to_vec()).collect();
-    drop(whole);
     let exact: Option<Vec<Vec<Q>>> = table.iter().map(|r| r.iter().map(rational).collect()).collect();
     let small: Option<Vec<Vec<Q>>> = inverse.iter().map(|r| r.iter().map(rational).collect()).collect();
     spend(left, 2 * n * n * r)?;
@@ -357,6 +356,131 @@ pub(super) fn spans(
         }
     }
     Ok(true)
+}
+
+/// Search for points on one sphere. What was found stays for later bounds.
+pub(super) struct Seeker<'a> {
+    crowd: &'a Crowd,
+    dot: usize,
+    radius: f64,
+    /// Values of the shared numbers.
+    globals: Vec<f64>,
+    soft: Vec<Pull>,
+    hard: Option<Pull>,
+    dice: Dice,
+    tries: usize,
+    /// Totals with all dot products.
+    found: Vec<(f64, Vec<f64>)>,
+}
+
+const TRIES: usize = 48;
+
+impl<'a> Seeker<'a> {
+    pub fn new(crowd: &'a Crowd, globals: Vec<f64>) -> Option<Self> {
+        let (dot, radius) = crowd.sphere()?;
+        let mut out = Self {
+            crowd,
+            dot,
+            radius,
+            globals,
+            soft: vec![],
+            hard: None,
+            dice: Dice::new(1),
+            tries: 0,
+            found: vec![],
+        };
+        let s = &crowd.s;
+        let count = out.count();
+        if !out.shared() {
+            // The objective pulls.
+            let energy = |v: f64| Some(s.objective.at(&out.whole(v)?) / count);
+            out.soft.extend(Pull::new(radius, energy));
+            return (!out.soft.is_empty()).then_some(out);
+        }
+        // Rows with shared numbers push softly, and then none may be broken.
+        let rows = s.least.iter().filter(|p| crowd.globals.iter().any(|g| p.uses(*g)));
+        let active: Vec<&Poly> = rows.collect();
+        for sharp in [5.0, 20.0, 2.0] {
+            let own = |x: &[f64]| active.iter().map(|p| (-sharp * p.at(x) / radius).min(40.0).exp()).sum();
+            out.soft.extend(Pull::new(radius, |v| out.whole(v).map(|x| own(&x))));
+        }
+        let miss = |x: &[f64]| active.iter().map(|p| (p.at(x) / radius).min(0.0).powi(2)).sum();
+        out.hard = Pull::new(radius, |v| out.whole(v).map(|x| miss(&x)));
+        (!out.soft.is_empty() && out.hard.is_some()).then_some(out)
+    }
+
+    /// Whether only shared numbers occur in the objective.
+    fn shared(&self) -> bool {
+        let own = |m: &Monomial| m.powers().all(|x| self.crowd.globals.contains(&x.0));
+        self.crowd.s.objective.0.keys().all(own)
+    }
+
+    fn count(&self) -> f64 {
+        let n = self.crowd.kinds[0].size as f64;
+        n * (n - 1.0) / 2.0
+    }
+
+    /// All numbers of a pair with this dot product.
+    fn whole(&self, v: f64) -> Option<Vec<f64>> {
+        let mut x = vec![0.0; self.crowd.s.names.len()];
+        x[..self.globals.len()].copy_from_slice(&self.globals);
+        x[self.dot] = v;
+        self.crowd.solve(&mut x, &self.crowd.dots[&(0, 0)].1)?;
+        Some(x)
+    }
+
+    /// Exact points whose value is the bound.
+    pub fn reach(&mut self, bound: f64, left: &mut usize) -> Result<Option<Placed>> {
+        let near = |total: f64| (total - bound).abs() < 1e-6 * bound.abs().max(1.0);
+        let mut at = 0;
+        loop {
+            while at < self.found.len() {
+                let (total, dots) = &self.found[at];
+                at += 1;
+                if near(*total) {
+                    let out = self.crowd.exact_place(dots, &self.globals, bound, self.dot, left)?;
+                    if out.is_some() {
+                        return Ok(out);
+                    }
+                }
+            }
+            // The same lowest value again and again will not change.
+            let low = self.found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min);
+            let same = self.found.iter().filter(|x| (x.0 - low).abs() < 1e-7 * low.abs().max(1.0)).count();
+            if self.tries >= TRIES || self.tries >= 12 && same >= 8 && !near(low) {
+                return Ok(None);
+            }
+            self.search(left)?;
+        }
+    }
+
+    fn search(&mut self, left: &mut usize) -> Result<()> {
+        let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
+        let x = start(n, d, self.tries, &mut self.dice);
+        let mut p = Points { x, d, radius: self.radius };
+        p.settle(&self.soft[self.tries % self.soft.len()], 1500, left)?;
+        if let Some(hard) = &self.hard {
+            p.settle(hard, 300, left)?;
+        }
+        self.tries += 1;
+        let mut dots: Vec<f64> = vec![];
+        for (j, b) in p.x.chunks(d).enumerate() {
+            dots.extend(p.x.chunks(d).take(j).map(|a| dot(a, b)));
+        }
+        let count = self.count();
+        let mut total = 0.0;
+        for v in &dots {
+            let Some(x) = self.whole(*v) else { return Ok(()) };
+            let slack = 1e-6 * self.radius.max(1.0);
+            if self.crowd.s.least.iter().any(|p| p.at(&x) < -slack) {
+                return Ok(());
+            }
+            total += self.crowd.s.objective.at(&x) / count;
+        }
+        trace!("    try {}: total {total:.9}", self.tries);
+        self.found.push((total, dots));
+        Ok(())
+    }
 }
 
 impl Crowd {
@@ -414,105 +538,15 @@ impl Crowd {
         Some(())
     }
 
-    /// Exact points on a sphere whose value is the bound. `globals` holds the
-    /// shared numbers where the bound is met, `active` the inequality rows
-    /// that its proof uses.
-    pub fn place(
-        &self,
-        bound: f64,
-        globals: &[f64],
-        active: &[usize],
-        dice: &mut Dice,
-        left: &mut usize,
-    ) -> Result<Option<Placed>> {
-        let Some((t, radius)) = self.sphere() else { return Ok(None) };
-        let (n, d) = (self.kinds[0].size, self.dimension);
-        let open = &self.dots[&(0, 0)].1;
-        let base = {
-            let mut x = vec![0.0; self.s.names.len()];
-            x[..globals.len()].copy_from_slice(globals);
-            x
-        };
-        let whole = |v: f64| {
-            let mut x = base.clone();
-            x[t] = v;
-            self.solve(&mut x, open).map(|_| x)
-        };
-        let shared = self.s.objective.0.keys().all(|m| m.powers().all(|x| self.globals.contains(&x.0)));
-        let count = (n * (n - 1) / 2) as f64;
-        let mut row = |x: &[f64], sharp: f64| -> f64 {
-            let own = |i: &usize| (-sharp * self.s.least[*i].at(x) / radius).min(40.0).exp();
-            active.iter().map(own).sum()
-        };
-        // Rows that matter push softly. The objective pulls if it can.
-        let mut pulls = vec![];
-        for sharp in [5.0, 20.0, 2.0] {
-            let energy = |v: f64| {
-                let x = whole(v)?;
-                let own = if shared { 0.0 } else { self.s.objective.at(&x) / count };
-                Some(own + if shared { row(&x, sharp) } else { 0.0 })
-            };
-            pulls.extend(Pull::new(radius, energy));
-            if !shared {
-                break;
-            }
-        }
-        // Then no row may be broken.
-        let hard = Pull::new(radius, |v| {
-            let x = whole(v)?;
-            let miss = |i: &usize| (self.s.least[*i].at(&x) / radius).min(0.0).powi(2);
-            Some(active.iter().map(miss).sum::<f64>())
-        });
-        if pulls.is_empty() {
-            return Ok(None);
-        }
-        let _ = &mut row;
-        let mut seen: Vec<f64> = vec![];
-        for tries in 0..48 {
-            let mut p = Points { x: start(n, d, tries, dice), d, radius };
-            p.settle(&pulls[tries % pulls.len()], 1500, left)?;
-            if let Some(hard) = hard.as_ref().filter(|_| shared) {
-                p.settle(hard, 300, left)?;
-            }
-            let mut dots: Vec<f64> = vec![];
-            for (j, b) in p.x.chunks(d).enumerate() {
-                dots.extend(p.x.chunks(d).take(j).map(|a| dot(a, b)));
-            }
-            let mut total = 0.0;
-            for v in &dots {
-                match whole(*v) {
-                    Some(x) => total += self.s.objective.at(&x) / count,
-                    None => total = f64::NAN,
-                }
-            }
-            let ok = |x: Vec<f64>| self.s.least.iter().all(|p| p.at(&x) > -1e-6 * radius.max(1.0));
-            let fits = dots.iter().all(|v| whole(*v).is_some_and(ok));
-            trace!("    place {tries}: total {total:.9} of {bound:.9} fits {fits}");
-            if !fits || (total - bound).abs() > 1e-6 * bound.abs().max(1.0) {
-                // The same result again and again will not change.
-                seen.push(total);
-                let same = seen.iter().filter(|v| (**v - total).abs() < 1e-7 * total.abs().max(1.0)).count();
-                if same >= 12 && fits && tries >= 12 {
-                    break;
-                }
-                continue;
-            }
-            if let Some(out) = self.exact_place(&dots, globals, bound, t, open, left)? {
-                return Ok(Some(out));
-            }
-        }
-        Ok(None)
-    }
-
     fn exact_place(
         &self,
         dots: &[f64],
         globals: &[f64],
         bound: f64,
         t: usize,
-        open: &[usize],
         left: &mut usize,
     ) -> Result<Option<Placed>> {
+        let open = &self.dots[&(0, 0)].1;
         let mut order: Vec<usize> = (0..dots.len()).collect();
         order.sort_by(|a, b| dots[*a].total_cmp(&dots[*b]));
         let mut pairs = vec![0; dots.len()];
@@ -666,4 +700,3 @@ impl Crowd {
         Ok(true)
     }
 }
-use std::collections::BTreeMap;
