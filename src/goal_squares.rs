@@ -33,6 +33,8 @@ mod solve;
 mod steps;
 #[path = "goal_squares_symmetry.rs"]
 mod symmetry;
+#[path = "goal_squares_view.rs"]
+mod view;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use number::{rational, Field};
