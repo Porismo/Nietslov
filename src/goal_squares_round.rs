@@ -1,0 +1,676 @@
+//! Turn a numerical solution into an exact one: find the directions in which
+//! every solution vanishes, round inside what remains and solve the rows.
+use super::{
+    number::Field,
+    numeric::{spectrum, Aim, Entry, Outcome, Program},
+    polynomial::{Monomial, Poly},
+    scalar::{invert, multiply, Scalars},
+    search::{index, Block, Cell, Numeric, Relaxation},
+    spend,
+};
+use crate::{Int, Rational as Q, Result};
+use num_traits::{One, Zero};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Combination of the monomials of one block.
+type Row<N> = Vec<(usize, N)>;
+
+/// Squares by block: the rows, the polynomials and their matrix.
+pub(super) type Certificate = Vec<(Vec<usize>, Vec<Poly>, Vec<Vec<Poly>>)>;
+
+/// Vectors in reduced echelon form, by the place of their leading one.
+pub(super) struct Face<N> {
+    rows: BTreeMap<usize, Vec<N>>,
+}
+
+/// Directions of one block in which every solution is zero: the pivot
+/// coordinates, and every other coordinate in terms of them.
+#[derive(Debug)]
+struct Kernel<N> {
+    pivots: Vec<usize>,
+    others: Vec<(usize, Vec<N>)>,
+}
+
+/// Sparse linear equations.
+struct System<'a, S: Scalars> {
+    scalars: &'a S,
+    rows: Vec<Vec<(usize, S::N)>>,
+    right: Vec<S::N>,
+}
+
+/// One unknown for every independent row. The rest may take any value.
+struct Order {
+    /// Rows whose unknown occurs in no row that is listed later or in `core`.
+    peeled: Vec<(usize, usize)>,
+    core: Vec<usize>,
+    inner: BTreeSet<usize>,
+    pivots: BTreeSet<usize>,
+    /// All independent rows.
+    rows: Vec<usize>,
+}
+
+impl Relaxation {
+    /// Room for the vectors that every certificate has to kill.
+    pub fn faces<N>(&self) -> Vec<Face<N>> {
+        let one = |_| Face { rows: BTreeMap::new() };
+        self.blocks.iter().map(one).collect()
+    }
+
+    /// Where the objective meets the bound, every square vanishes unless one
+    /// of its rows does. Returns whether this point says anything new.
+    pub fn touch<S: Scalars>(
+        &self,
+        scalars: &S,
+        faces: &mut [Face<S::N>],
+        field: &Field,
+        x: &[Poly],
+        left: &mut usize,
+    ) -> Result<bool> {
+        let mut values: HashMap<Monomial, BTreeMap<Monomial, S::N>> = HashMap::new();
+        let mut new = false;
+        for (b, face) in self.blocks.iter().zip(faces) {
+            if face.rows.len() == b.basis.len() || field.value(&b.factor, x, left)?.is_zero() {
+                continue;
+            }
+            let mut parts: BTreeMap<Monomial, Vec<S::N>> = BTreeMap::new();
+            for (i, m) in b.basis.iter().enumerate() {
+                if !values.contains_key(m) {
+                    let v = field.value(&Poly::term(*m, Q::one()), x, left)?;
+                    let Some(v) = scalars.split(field, &v) else {
+                        return Ok(false);
+                    };
+                    values.insert(*m, v);
+                }
+                for (k, c) in &values[m] {
+                    let zero = || vec![scalars.number(&Q::zero()); b.basis.len()];
+                    parts.entry(*k).or_insert_with(zero)[i] = c.clone();
+                }
+            }
+            for row in parts.into_values() {
+                spend(left, face.rows.len() * row.len())?;
+                new |= face.insert(scalars, row);
+            }
+        }
+        Ok(new)
+    }
+
+    /// An exact certificate that vanishes on these faces.
+    pub fn within<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        faces: &[Face<S::N>],
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        trace!("    faces {:?}", faces.iter().map(|f| f.rows.len()).collect::<Vec<_>>());
+        let whole = self.whole(scalars);
+        let bases = whole.iter().zip(faces).map(|(b, f)| f.kernel(b.len()).apply(scalars, b));
+        self.round(scalars, value, bases.collect(), size, 0, left)
+    }
+
+    /// An exact certificate that lacks the directions that the numerical
+    /// solution lacks.
+    pub fn exact<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        n: &Numeric,
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let spread = n.outcome.ratios(&self.sizes());
+        let mut tried = BTreeSet::new();
+        for cut in cuts(&spread, true) {
+            let Some(kernels) = kernels(scalars, &spread, &n.scale, cut) else {
+                trace!("    cut {cut:.1e}: no kernel");
+                continue;
+            };
+            trace!("    cut {cut:.1e}: kernel {:?}", kernels.iter().map(|k| k.pivots.len()).collect::<Vec<_>>());
+            if tried.insert(format!("{kernels:?}")) {
+                let whole = self.whole(scalars);
+                let bases = whole.iter().zip(&kernels).map(|(b, k)| k.apply(scalars, b));
+                if let Some(c) = self.round(scalars, value, bases.collect(), size, 0, left)? {
+                    return Ok(Some(c));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn whole<S: Scalars>(&self, scalars: &S) -> Vec<Vec<Row<S::N>>> {
+        let one = |i| vec![(i, scalars.number(&Q::one()))];
+        let all = |b: &Block| (0..b.basis.len()).map(one).collect();
+        self.blocks.iter().map(all).collect()
+    }
+
+    // Normal forms of all products of two basis polynomials, by monomial.
+    fn table<S: Scalars>(
+        &self,
+        scalars: &S,
+        bases: &[Vec<Row<S::N>>],
+        left: &mut usize,
+    ) -> Result<BTreeMap<Monomial, Vec<(Cell, S::N)>>> {
+        let mut out: BTreeMap<Monomial, Vec<(Cell, S::N)>> = BTreeMap::new();
+        let zero = || scalars.number(&Q::zero());
+        for (k, (b, basis)) in self.blocks.iter().zip(bases).enumerate() {
+            for (j, second) in basis.iter().enumerate() {
+                let mut half: HashMap<usize, BTreeMap<Monomial, S::N>> = HashMap::new();
+                for (i, first) in basis[..=j].iter().enumerate() {
+                    let mut p: BTreeMap<Monomial, S::N> = BTreeMap::new();
+                    for (s, c) in first {
+                        if !half.contains_key(s) {
+                            let mut h = BTreeMap::new();
+                            for (t, d) in second {
+                                let q = &b.products[index(*s, *t)];
+                                spend(left, q.0.len())?;
+                                for (m, v) in &q.0 {
+                                    let to = h.entry(*m).or_insert_with(zero);
+                                    scalars.gather(to, &scalars.number(v), d);
+                                }
+                            }
+                            half.insert(*s, h);
+                        }
+                        spend(left, half[s].len())?;
+                        for (m, v) in &half[s] {
+                            scalars.gather(p.entry(*m).or_insert_with(zero), v, c);
+                        }
+                    }
+                    for (m, c) in p.into_iter().filter(|x| !scalars.vanishes(&x.1)) {
+                        out.entry(m).or_default().push(((k, i, j), c));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn round<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        bases: Vec<Vec<Row<S::N>>>,
+        size: &[f64],
+        depth: usize,
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let number = |q: &Q| scalars.number(q);
+        let target = |m: Monomial| {
+            let mut c = number(&self.claim.get(m));
+            scalars.gather(&mut c, &number(&-self.unit.get(m)), value);
+            c
+        };
+        let table = self.table(scalars, &bases, left)?;
+        let mut needed = self.claim.0.keys().chain(self.unit.0.keys());
+        if needed.any(|m| !table.contains_key(m) && !scalars.vanishes(&target(*m))) {
+            trace!("      depth {depth}: a monomial is out of reach");
+            return Ok(None);
+        }
+        let mut cells: BTreeMap<Cell, usize> = BTreeMap::new();
+        for row in table.values() {
+            for (c, _) in row {
+                let next = cells.len();
+                cells.entry(*c).or_insert(next);
+            }
+        }
+        // Off the diagonal an entry counts twice.
+        let twice = |c: &Cell| number(&Q::from_integer(if c.1 == c.2 { 1 } else { 2 }.into()));
+        let weigh = |(c, v): &(Cell, S::N)| (cells[c], scalars.times(v, &twice(c)));
+        let system = System {
+            scalars,
+            rows: table.values().map(|row| row.iter().map(weigh).collect()).collect(),
+            right: table.keys().map(|m| target(*m)).collect(),
+        };
+        let Some(order) = system.order(left)? else {
+            trace!("      depth {depth}: rows contradict");
+            return Ok(None);
+        };
+        let scale: Vec<Vec<f64>> = (self.blocks.iter().zip(&bases))
+            .map(|(b, basis)| {
+                let one = |row: &Row<S::N>| {
+                    let part = |(i, c): &(usize, S::N)| (scalars.float(c) * b.basis[*i].at(size)).powi(2);
+                    row.iter().map(part).sum::<f64>().sqrt().max(1e-9)
+                };
+                basis.iter().map(one).collect()
+            })
+            .collect();
+        let mut program = Program {
+            sizes: bases.iter().map(Vec::len).collect(),
+            rows: vec![],
+            right: vec![],
+            cost: vec![],
+        };
+        if program.sizes.iter().all(|n| *n == 0) {
+            let done = system.right.iter().all(|r| scalars.vanishes(r));
+            return Ok(done.then(Vec::new));
+        }
+        let lists: Vec<_> = table.values().collect();
+        for &r in &order.rows {
+            let mut row: Vec<(usize, Vec<Entry>)> = vec![];
+            for ((k, i, j), v) in lists[r] {
+                let v = scalars.float(v) / scale[*k][*i] / scale[*k][*j];
+                match row.iter_mut().find(|b| b.0 == *k) {
+                    Some((_, list)) => list.push((*i, *j, v)),
+                    None => row.push((*k, vec![(*i, *j, v)])),
+                }
+            }
+            let top = (row.iter().flat_map(|r| &r.1)).fold(0.0f64, |a, e| a.max(e.2.abs()));
+            row.iter_mut().flat_map(|r| &mut r.1).for_each(|e| e.2 /= top);
+            program.rows.push(row);
+            program.right.push(scalars.float(&system.right[r]) / top);
+        }
+        let mut o = program.solve(Aim::Centre, 1e-10, 80, left)?;
+        if o.miss > 1e-6 {
+            // Without a cost the certificates may run off to infinity.
+            let trace = |(k, n): (usize, &usize)| (k, (0..*n).map(|i| (i, i, 1.0)).collect());
+            program.cost = program.sizes.iter().enumerate().map(trace).collect();
+            let other = program.solve(Aim::Centre, 1e-10, 80, left)?;
+            if other.miss < o.miss {
+                o = other;
+            }
+        }
+        trace!("      depth {depth}: sizes {:?} rows {} miss {:.1e}", program.sizes, program.rows.len(), o.miss);
+        if o.miss > 1e-4 {
+            return Ok(None);
+        }
+        let spread = o.sizes(&program.sizes);
+        let lowest = spread.iter().flatten().map(|x| x.0).fold(f64::INFINITY, f64::min);
+        trace!("      lowest {lowest:.1e}");
+        if o.miss < 1e-6 && lowest > 1e-9 {
+            for bits in [6, 12, 20, 30, 44] {
+                let unit: Int = Int::one() << bits;
+                let mut x: BTreeMap<usize, S::N> = BTreeMap::new();
+                for (&(k, i, j), c) in cells.iter().filter(|x| !order.pivots.contains(x.1)) {
+                    let v = o.x[k][i * program.sizes[k] + j] / scale[k][i] / scale[k][j];
+                    let v = (v * f64::from(bits).exp2()).round();
+                    let Some(v) = num_traits::FromPrimitive::from_f64(v) else {
+                        return Ok(None);
+                    };
+                    x.insert(*c, number(&Q::new(v, unit.clone())));
+                }
+                system.fill(&order, &mut x, left)?;
+                let zero = number(&Q::zero());
+                let gram = |(k, &n): (usize, &usize)| -> Vec<Vec<S::N>> {
+                    let at = |i: usize, j: usize| {
+                        let c = cells.get(&(k, i.min(j), i.max(j)));
+                        c.and_then(|c| x.get(c)).unwrap_or(&zero).clone()
+                    };
+                    (0..n).map(|i| (0..n).map(|j| at(i, j)).collect()).collect()
+                };
+                let gram: Vec<_> = program.sizes.iter().enumerate().map(gram).collect();
+                spend(left, program.sizes.iter().map(|n| n * n * n).sum())?;
+                if gram.iter().all(|g| scalars.positive(g)) {
+                    let polynomial = |b: &Block, row: &Row<S::N>| {
+                        let mut p = Poly::default();
+                        for (i, c) in row {
+                            p.shifted(&scalars.level(c), b.basis[*i], &Q::one());
+                        }
+                        p
+                    };
+                    let write = |((b, basis), g): ((&Block, &Vec<Row<S::N>>), Vec<Vec<S::N>>)| {
+                        let line = |r: Vec<S::N>| r.iter().map(|c| scalars.level(c)).collect();
+                        let polys = basis.iter().map(|r| polynomial(b, r)).collect();
+                        (b.rows.clone(), polys, g.into_iter().map(line).collect())
+                    };
+                    let parts = self.blocks.iter().zip(&bases).zip(gram);
+                    return Ok(Some(parts.filter(|x| !x.1.is_empty()).map(write).collect()));
+                }
+            }
+        }
+        if depth >= 4 || lowest > 1e-3 {
+            return Ok(None);
+        }
+        // What is left has no interior either. Reduce once more.
+        let ratios = o.ratios(&program.sizes);
+        let list = (cuts(&ratios, true).into_iter().map(|c| (&ratios, c)))
+            .chain(cuts(&spread, false).into_iter().map(|c| (&spread, c)));
+        let mut tried = BTreeSet::new();
+        for (spread, cut) in list {
+            let Some(kernels) = kernels(scalars, spread, &scale, cut) else {
+                trace!("      depth {depth}: cut {cut:.1e} no kernel of {:?}", spread.iter().map(|s| s.iter().filter(|x| x.0 < cut).count()).collect::<Vec<_>>());
+                continue;
+            };
+            if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}")) {
+                continue;
+            }
+            let next = bases.iter().zip(&kernels).map(|(b, k)| k.apply(scalars, b)).collect();
+            if let Some(c) = self.round(scalars, value, next, size, depth + 1, left)? {
+                return Ok(Some(c));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<N: Clone + PartialEq> Face<N> {
+    fn insert<S: Scalars<N = N>>(&mut self, scalars: &S, mut v: Vec<N>) -> bool {
+        let minus = |c: &N| scalars.times(c, &scalars.number(&-Q::one()));
+        let gather = |v: &mut [N], c: &N, row: &[N]| {
+            for (x, y) in v.iter_mut().zip(row).filter(|x| !scalars.vanishes(x.1)) {
+                scalars.gather(x, c, y);
+            }
+        };
+        for (p, row) in &self.rows {
+            if !scalars.vanishes(&v[*p]) {
+                let c = minus(&v[*p]);
+                gather(&mut v, &c, row);
+            }
+        }
+        let Some(p) = v.iter().position(|x| !scalars.vanishes(x)) else {
+            return false;
+        };
+        let Some(by) = scalars.inverse(&v[p]) else {
+            return false;
+        };
+        v.iter_mut().for_each(|x| *x = scalars.times(x, &by));
+        for row in self.rows.values_mut().filter(|r| !scalars.vanishes(&r[p])) {
+            let c = minus(&row[p]);
+            gather(row, &c, &v);
+        }
+        self.rows.insert(p, v);
+        true
+    }
+
+    fn kernel(&self, n: usize) -> Kernel<N> {
+        let rest = (0..n).filter(|i| !self.rows.contains_key(i));
+        Kernel {
+            pivots: self.rows.keys().copied().collect(),
+            others: rest
+                .map(|i| (i, self.rows.values().map(|r| r[i].clone()).collect()))
+                .collect(),
+        }
+    }
+}
+
+impl<N: Clone> Kernel<N> {
+    /// The combinations of a basis that vanish on the kernel.
+    fn apply<S: Scalars<N = N>>(&self, scalars: &S, basis: &[Row<N>]) -> Vec<Row<N>> {
+        if self.pivots.is_empty() {
+            return basis.to_vec();
+        }
+        let minus = scalars.number(&-Q::one());
+        let mut out = vec![];
+        for (i, by) in &self.others {
+            let mut row: BTreeMap<usize, N> = basis[*i].iter().cloned().collect();
+            for (p, c) in self.pivots.iter().zip(by).filter(|x| !scalars.vanishes(x.1)) {
+                let c = scalars.times(c, &minus);
+                for (k, v) in &basis[*p] {
+                    let to = row.entry(*k).or_insert_with(|| scalars.number(&Q::zero()));
+                    scalars.gather(to, &c, v);
+                }
+            }
+            out.push(row.into_iter().filter(|x| !scalars.vanishes(&x.1)).collect());
+        }
+        out
+    }
+}
+
+type Spread = Vec<Vec<(f64, Vec<f64>)>>;
+
+impl Outcome {
+    /// Size of X against Z in every eigendirection of X. The two trade
+    /// places at the boundary, so their ratio separates best.
+    fn ratios(&self, sizes: &[usize]) -> Spread {
+        let one = |((x, z), &n): ((&Vec<f64>, &Vec<f64>), &usize)| {
+            let ratio = |(w, v): (f64, Vec<f64>)| {
+                let q: f64 = (0..n)
+                    .map(|i| v[i] * z[i * n..i * n + n].iter().zip(&v).map(|(a, b)| a * b).sum::<f64>())
+                    .sum();
+                (w.max(1e-30) / q.max(1e-30), v)
+            };
+            spectrum(x, n).into_iter().map(ratio).collect()
+        };
+        self.x.iter().zip(&self.z).zip(sizes).map(one).collect()
+    }
+
+    fn sizes(&self, sizes: &[usize]) -> Spread {
+        let mut all: Spread = self.x.iter().zip(sizes).map(|(x, n)| spectrum(x, *n)).collect();
+        let top = all.iter().flatten().map(|x| x.0).fold(1e-300, f64::max);
+        for x in all.iter_mut().flatten() {
+            x.0 = (x.0 / top).max(1e-30);
+        }
+        all
+    }
+}
+
+/// Where to cut between small and large, widest gaps first.
+fn cuts(spread: &Spread, ratio: bool) -> Vec<f64> {
+    let mut all: Vec<f64> = spread.iter().flatten().map(|x| x.0).collect();
+    all.sort_by(f64::total_cmp);
+    let mut gaps: Vec<(f64, f64)> = vec![];
+    for w in all.windows(2) {
+        let near = if ratio {
+            w[1] > 1e-7 && w[0] < 1e9
+        } else {
+            w[1] > 1e-9 && w[0] < 1e-1
+        };
+        if near {
+            gaps.push(((w[1] / w[0]).log10(), (w[0] * w[1]).sqrt()));
+        }
+    }
+    gaps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut cut: Vec<f64> = gaps.iter().take(4).filter(|g| g.0 > 0.8).map(|g| g.1).collect();
+    if !ratio || cut.is_empty() {
+        cut.extend([1e-4, 1e-5, 1e-3, 1e-6, 1e-2]);
+    }
+    cut
+}
+
+fn kernels<S: Scalars>(scalars: &S, spread: &Spread, scale: &[Vec<f64>], cut: f64) -> Option<Vec<Kernel<S::N>>> {
+    let one = |(block, scale): (&Vec<(f64, Vec<f64>)>, &Vec<f64>)| {
+        let own = block.iter().filter(|x| x.0 < cut);
+        let own = own.map(|(_, v)| v.iter().zip(scale).map(|(a, b)| a * b).collect());
+        kernel(scalars, own.collect(), scale.len())
+    };
+    spread.iter().zip(scale).map(one).collect()
+}
+
+// Bring the vectors to echelon form and read every entry as a short number.
+fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Kernel<S::N>> {
+    let mut pivots = vec![];
+    for i in 0..n {
+        let k = pivots.len();
+        if k == v.len() {
+            break;
+        }
+        let top = v[k..].iter().flat_map(|r| &r[i..]).fold(0.0f64, |a, x| a.max(x.abs()));
+        let t = (k..v.len()).max_by(|a, b| v[*a][i].abs().total_cmp(&v[*b][i].abs()))?;
+        if v[t][i] == 0.0 || v[t][i].abs() < 0.02 * top {
+            continue;
+        }
+        v.swap(k, t);
+        let by = v[k][i];
+        v[k].iter_mut().for_each(|x| *x /= by);
+        let row = v[k].clone();
+        for (t, other) in v.iter_mut().enumerate() {
+            let c = other[i];
+            if t != k && c != 0.0 {
+                other.iter_mut().zip(&row).for_each(|(x, y)| *x -= c * y);
+            }
+        }
+        pivots.push(i);
+    }
+    if pivots.len() < v.len() {
+        return None;
+    }
+    let rest: Vec<usize> = (0..n).filter(|i| !pivots.contains(i)).collect();
+    // The finest reading in which no number looks like chance.
+    [1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 4e-3].into_iter().find_map(|tolerance| {
+        let read = |r: &Vec<f64>, i: usize| scalars.near(r[i], tolerance);
+        let row = |&i: &usize| Some((i, v.iter().map(|r| read(r, i)).collect::<Option<_>>()?));
+        let others = rest.iter().map(row).collect::<Option<_>>()?;
+        Some(Kernel {
+            pivots: pivots.clone(),
+            others,
+        })
+    })
+}
+
+impl<S: Scalars> System<'_, S> {
+    /// None if the rows contradict each other.
+    fn order(&self, left: &mut usize) -> Result<Option<Order>> {
+        let width = 1 + self.rows.iter().flatten().map(|x| x.0).max().unwrap_or(0);
+        let mut users = vec![vec![]; width];
+        for (r, row) in self.rows.iter().enumerate() {
+            row.iter().for_each(|x| users[x.0].push(r));
+        }
+        let mut count: Vec<_> = users.iter().map(Vec::len).collect();
+        let mut open = vec![true; self.rows.len()];
+        let mut queue: Vec<usize> = (0..width).filter(|&c| count[c] == 1).collect();
+        let mut peeled = vec![];
+        while let Some(c) = queue.pop() {
+            let Some(&r) = users[c].iter().find(|r| open[**r]) else {
+                continue;
+            };
+            open[r] = false;
+            peeled.push((r, c));
+            for (d, _) in &self.rows[r] {
+                count[*d] -= 1;
+                if count[*d] == 1 {
+                    queue.push(*d);
+                }
+            }
+        }
+        // The rest needs elimination. Modulo a large prime it stays small.
+        let side = usize::MAX;
+        let p = self.scalars.prime();
+        let mut found: BTreeMap<usize, BTreeMap<usize, u64>> = BTreeMap::new();
+        let mut core = vec![];
+        for r in (0..self.rows.len()).filter(|r| open[*r]) {
+            let mut row: BTreeMap<usize, u64> = BTreeMap::new();
+            let right = (side, self.right[r].clone());
+            for (c, v) in self.rows[r].iter().chain([&right]) {
+                let Some(v) = self.scalars.image(v) else {
+                    return Ok(None);
+                };
+                if v != 0 {
+                    row.insert(*c, v);
+                }
+            }
+            let subtract = |row: &mut BTreeMap<usize, u64>, by: u64, other: &BTreeMap<usize, u64>| {
+                for (c, v) in other {
+                    let x = row.entry(*c).or_default();
+                    *x = (*x + p - multiply(by, *v, p)) % p;
+                    if *x == 0 {
+                        row.remove(c);
+                    }
+                }
+            };
+            let hits: Vec<_> = row.keys().filter(|c| found.contains_key(c)).copied().collect();
+            for c in hits {
+                if let Some(v) = row.get(&c).copied() {
+                    spend(left, found[&c].len())?;
+                    subtract(&mut row, v, &found[&c]);
+                }
+            }
+            let Some(c) = row.keys().copied().filter(|c| *c != side).min_by_key(|c| users[*c].len()) else {
+                if row.is_empty() {
+                    continue;
+                }
+                return Ok(None);
+            };
+            let by = invert(row[&c], p);
+            row.values_mut().for_each(|v| *v = multiply(*v, by, p));
+            for other in found.values_mut() {
+                if let Some(v) = other.get(&c).copied() {
+                    spend(left, row.len())?;
+                    subtract(other, v, &row);
+                }
+            }
+            found.insert(c, row);
+            core.push(r);
+        }
+        let inner: BTreeSet<usize> = found.into_keys().collect();
+        let mut rows: Vec<usize> = peeled.iter().map(|x| x.0).chain(core.iter().copied()).collect();
+        rows.sort_unstable();
+        Ok(Some(Order {
+            pivots: peeled.iter().map(|x| x.1).chain(inner.iter().copied()).collect(),
+            peeled,
+            core,
+            inner,
+            rows,
+        }))
+    }
+
+    fn open(&self, r: usize, x: &BTreeMap<usize, S::N>, left: &mut usize) -> Result<S::N> {
+        spend(left, self.rows[r].len())?;
+        let mut sum = self.scalars.number(&Q::zero());
+        for (c, v) in &self.rows[r] {
+            if let Some(x) = x.get(c) {
+                self.scalars.gather(&mut sum, v, x);
+            }
+        }
+        Ok(self.minus(&self.right[r], &sum))
+    }
+
+    fn minus(&self, a: &S::N, b: &S::N) -> S::N {
+        let mut a = a.clone();
+        self.scalars.gather(&mut a, b, &self.scalars.number(&-Q::one()));
+        a
+    }
+
+    /// Give every chosen unknown the value that its row asks for.
+    fn fill(&self, order: &Order, x: &mut BTreeMap<usize, S::N>, left: &mut usize) -> Result<()> {
+        let mut rows = vec![];
+        for &r in &order.core {
+            let own = self.rows[r].iter().filter(|y| order.inner.contains(&y.0));
+            rows.push((own.cloned().collect(), self.open(r, x, left)?));
+        }
+        for (c, v) in self.solve(rows, left)? {
+            x.insert(c, v);
+        }
+        for &(r, c) in order.peeled.iter().rev() {
+            let v = self.rows[r].iter().find(|y| y.0 == c).unwrap();
+            let by = self.scalars.inverse(&v.1).ok_or("singular system")?;
+            let value = self.scalars.times(&self.open(r, x, left)?, &by);
+            x.insert(c, value);
+        }
+        Ok(())
+    }
+
+    // Sparse elimination that starts with the shortest rows.
+    fn solve(&self, mut rows: Vec<(BTreeMap<usize, S::N>, S::N)>, left: &mut usize) -> Result<BTreeMap<usize, S::N>> {
+        let scalars = self.scalars;
+        let zero = || scalars.number(&Q::zero());
+        let mut open: BTreeSet<usize> = (0..rows.len()).collect();
+        let mut steps: Vec<(usize, usize, S::N)> = vec![];
+        while let Some(&r) = open.iter().min_by_key(|r| rows[**r].0.len()) {
+            open.remove(&r);
+            let mut count: BTreeMap<usize, usize> = rows[r].0.keys().map(|c| (*c, 0)).collect();
+            for k in &open {
+                for c in rows[*k].0.keys() {
+                    if let Some(n) = count.get_mut(c) {
+                        *n += 1;
+                    }
+                }
+            }
+            let c = count.into_iter().min_by_key(|x| x.1).ok_or("singular system")?.0;
+            let (row, right) = rows[r].clone();
+            let by = scalars.inverse(&row[&c]).ok_or("singular system")?;
+            for &k in &open {
+                let Some(v) = rows[k].0.get(&c) else { continue };
+                let by = self.minus(&zero(), &scalars.times(v, &by));
+                spend(left, row.len())?;
+                for (d, w) in &row {
+                    let x = rows[k].0.entry(*d).or_insert_with(zero);
+                    scalars.gather(x, &by, w);
+                    if scalars.vanishes(x) {
+                        rows[k].0.remove(d);
+                    }
+                }
+                scalars.gather(&mut rows[k].1, &by, &right);
+            }
+            steps.push((r, c, by));
+        }
+        let mut out: BTreeMap<usize, S::N> = BTreeMap::new();
+        for (r, c, by) in steps.into_iter().rev() {
+            let (row, right) = &rows[r];
+            let mut sum = zero();
+            for (d, w) in row.iter().filter(|x| *x.0 != c) {
+                scalars.gather(&mut sum, w, &out[d]);
+            }
+            out.insert(c, scalars.times(&self.minus(right, &sum), &by));
+        }
+        Ok(out)
+    }
+}

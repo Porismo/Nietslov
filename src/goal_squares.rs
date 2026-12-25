@@ -21,6 +21,10 @@ mod numeric;
 mod point;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
+#[path = "goal_squares_round.rs"]
+mod round;
+#[path = "goal_squares_scalar.rs"]
+mod scalar;
 #[path = "goal_squares_search.rs"]
 mod search;
 #[path = "goal_squares_solve.rs"]
@@ -127,7 +131,8 @@ pub(super) fn check(
 
 /// Squares times the product of some inequality rows. The basis polynomials
 /// b and the rows of the lower half of a positive semidefinite matrix G give
-/// the sum of G[i][j] * b[i] * b[j].
+/// the sum of G[i][j] * b[i] * b[j]. Unknowns that stand for roots may occur
+/// in G.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SquareBlock {
@@ -235,15 +240,15 @@ impl Statement {
             if block.gram.len() != n || block.gram.iter().enumerate().any(|(i, r)| r.len() != i + 1) {
                 return Ok(false);
             }
-            let mut gram = vec![vec![Q::zero(); n]; n];
+            let mut gram = vec![vec![Poly::default(); n]; n];
             for (i, row) in block.gram.iter().enumerate() {
                 for (j, c) in row.iter().enumerate() {
-                    gram[i][j] = crate::goal::projection::number(c)?;
+                    gram[i][j] = Poly::read(c, &s.names)?;
                     gram[j][i] = gram[i][j].clone();
                 }
             }
             spend(left, n * n * n)?;
-            if !semidefinite(&gram) {
+            if !stage.positive(&gram) {
                 return Ok(false);
             }
             let sum = weave(&basis, &gram, left)?;
@@ -258,13 +263,13 @@ impl Statement {
 }
 
 /// The sum of gram[i][j] * basis[i] * basis[j].
-fn weave(basis: &[Poly], gram: &[Vec<Q>], left: &mut usize) -> Result<Poly> {
+fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
     let mut sum = Poly::default();
     for (b, row) in basis.iter().zip(gram) {
         let mut r = Poly::default();
         for (c, q) in basis.iter().zip(row) {
-            spend(left, c.0.len())?;
-            r.combine(c, q);
+            spend(left, c.0.len() * q.0.len())?;
+            q.0.iter().for_each(|(m, q)| r.shifted(c, *m, q));
         }
         sum.combine(&b.product(&r, left)?, &Q::one());
     }

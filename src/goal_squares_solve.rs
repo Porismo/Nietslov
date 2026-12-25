@@ -4,7 +4,9 @@ use super::{
     number::{rational, Field},
     point::{Dice, Finder},
     polynomial::{simplest, Monomial, Poly},
-    search::{cliques, Certificate, Numeric, Relaxation},
+    round::Certificate,
+    scalar::{Extension, Rationals, Scalars},
+    search::{cliques, Numeric, Relaxation},
     steps::{Stage, Step},
     symmetry::{orbit, Permutation},
     SquareBlock, Squares, Statement,
@@ -98,7 +100,9 @@ impl View {
 
     /// Rows inside one group get polynomial multipliers.
     fn local(&self, i: usize) -> bool {
-        let own = |g: &Vec<usize>| (0..self.s.names.len()).all(|k| !self.s.equal[i].uses(k) || g.contains(&k));
+        let root = |k| self.stage.named.values().any(|r| *r == k);
+        let all = 0..self.s.names.len();
+        let own = |g: &Vec<usize>| all.clone().all(|k| !self.s.equal[i].uses(k) || g.contains(&k) || root(k));
         self.groups.len() == 1 || self.groups.iter().any(own)
     }
 
@@ -130,7 +134,7 @@ impl View {
                 rows,
                 basis: lines,
                 gram: (gram.iter().enumerate())
-                    .map(|(i, r)| r[..=i].iter().map(Q::to_string).collect())
+                    .map(|(i, r)| r[..=i].iter().map(|p| p.write(&s.names)).collect())
                     .collect(),
             });
         }
@@ -164,8 +168,9 @@ impl Statement {
                 return Ok(Some(f));
             }
         }
-        stage.settle(false, left)?;
+        // Solved rows hide motions, so look for motions first.
         stage.turn(left)?;
+        stage.settle(false, left)?;
         stage.scale(left)?;
         stage.settle(false, left)?;
         stage.show();
@@ -283,42 +288,129 @@ impl Statement {
             return Ok(None);
         }
         // A point whose value meets the bound shows that the bound is tight.
-        // All of them together give the face that holds every certificate.
-        let finder = Finder::new(s);
-        let around = s.starts(&n.moments);
-        let mut faces = r.faces();
-        let mut best: Option<(Field, Vec<Poly>, Poly)> = None;
-        let mut all: Vec<(Field, Vec<Poly>)> = vec![];
+        let mut hunt = Hunt {
+            question: self,
+            v,
+            r: &r,
+            finder: Finder::new(s),
+            bound: n.bound,
+            around: s.starts(&n.moments),
+            tries: 0,
+        };
+        let Some((field, x, point)) = hunt.first(dice, left)? else {
+            trace!("  point None {:?}", start.elapsed());
+            return Ok(None);
+        };
+        let value = field.value(&s.objective, &x, left)?;
+        trace!("  point {:?} value {} {:?}", point.iter().map(|x| field.write(x)).collect::<Vec<_>>(), field.write(&value), start.elapsed());
+        let first = (&field, x.as_slice());
+        let proof = if let Some(q) = rational(&value) {
+            let c = hunt.certificate(&Rationals, &q, first, &n, &size, group, dice, left)?;
+            let level = Poly::constant(q);
+            c.map(|c| v.write(&level, c, power, ideal, left)).transpose()?.flatten()
+        } else {
+            // The certificate needs the roots in the value. They get names.
+            let mut stage = v.stage.clone();
+            stage.field = Field::default();
+            for number in field.roots_of(&value) {
+                stage.apply(Step::Root { number }, left)?;
+            }
+            let named = stage.named.values().copied().collect();
+            let numbers = Extension::new(stage.field.clone(), named);
+            let own = numbers.as_ref().and_then(|k| k.split(&field, &value));
+            let own = own.filter(|v| v.len() == 1).and_then(|mut v| v.remove(&Monomial::ONE));
+            match (numbers, own) {
+                (Some(k), Some(q)) => {
+                    let c = hunt.certificate(&k, &q, first, &n, &size, group, dice, left)?;
+                    let mut centre = v.centre.clone();
+                    centre.resize(stage.s.names.len(), Q::zero());
+                    let next = View::new(&stage, &v.groups, centre, size.clone(), left)?;
+                    let write = |c| {
+                        let ideal = next.ideal(degree, left)?;
+                        next.write(&k.level(&q), c, power, &ideal, left)
+                    };
+                    c.map(write).transpose()?.flatten()
+                }
+                _ => None,
+            }
+        };
+        trace!("  certificate {} {:?}", proof.is_some(), start.elapsed());
+        let Some(proof) = proof else { return Ok(None) };
+        let ok = self.proves(field.clone(), &value, &proof, left)?;
+        trace!("  proved {ok} {:?}", start.elapsed());
+        Ok(ok.then_some(Found { value, field, point: Some(point), proof }))
+    }
+}
+
+/// Exact points whose value is the numerical bound.
+struct Hunt<'a> {
+    question: &'a Statement,
+    v: &'a View,
+    r: &'a Relaxation,
+    finder: Finder<'a>,
+    bound: f64,
+    around: Vec<(f64, f64)>,
+    tries: u32,
+}
+
+impl Hunt<'_> {
+    /// Start near the moments, later farther away.
+    fn next(&mut self, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+        let spread = (0.05 * f64::from(self.tries)).min(1.0);
+        self.tries += 1;
+        let start = self.around.iter().map(|(m, d)| m + spread * (d + 0.02) * dice.normal());
+        let Some(x) = self.finder.approach(start.collect(), self.bound) else {
+            return Ok(None);
+        };
+        self.finder.exact(&x, self.bound, left)
+    }
+
+    /// The first point, and all of its declared unknowns.
+    fn first(&mut self, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>, Vec<Poly>)>> {
+        for _ in 0..60 {
+            if let Some((field, x)) = self.next(dice, left)? {
+                let full = self.v.unfold(&field, &x, self.question.names.len(), left)?;
+                if self.question.attained(&field, &full, left)? {
+                    return Ok(Some((field, x, full)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Every square vanishes at every optimal point. Together they give the
+    /// face that holds the certificates.
+    #[allow(clippy::too_many_arguments)]
+    fn certificate<S: Scalars>(
+        &mut self,
+        scalars: &S,
+        value: &S::N,
+        first: (&Field, &[Poly]),
+        n: &Numeric,
+        size: &[f64],
+        group: &[Permutation],
+        dice: &mut Dice,
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let mut faces = self.r.faces();
+        let mut near = Some((first.0.clone(), first.1.to_vec()));
         let mut idle = 0;
-        for k in 0..200 {
-            let spread = (0.05 * f64::from(k)).min(1.0);
-            let start = around.iter().map(|(m, d)| m + spread * (d + 0.02) * dice.normal());
-            let near = finder.approach(start.collect(), n.bound);
-            let near = near.map(|x| finder.exact(&x, n.bound, left)).transpose()?.flatten();
+        while idle < 8 && self.tries < 200 {
             idle += 1;
             if let Some((field, x)) = near {
-                let value = field.value(&s.objective, &x, left)?;
-                let same = best.as_ref().is_none_or(|b| match (rational(&value), rational(&b.2)) {
-                    (Some(a), Some(b)) => a == b,
-                    (None, None) => field.write(&value) == b.0.write(&b.2),
-                    _ => false,
-                });
+                let own = field.value(&self.v.s.objective, &x, left)?;
+                let mut own = scalars.split(&field, &own).unwrap_or_default();
+                let at = own.remove(&Monomial::ONE);
                 // Every symmetry of the question moves optimal points to
                 // optimal points.
-                let mut open = if same { vec![v.unfold(&field, &x, self.names.len(), left)?] } else { vec![] };
+                let mut open = vec![];
+                if own.is_empty() && at.unwrap_or_else(|| scalars.number(&Q::zero())) == *value {
+                    open.push(self.v.unfold(&field, &x, self.question.names.len(), left)?);
+                }
                 while let Some(full) = open.pop() {
-                    let x = v.fold(&full);
-                    let fits = best.is_none() || v.meets(&field, &x, left)?;
-                    if !fits || best.is_none() && !self.attained(&field, &full, left)? {
-                        continue;
-                    }
-                    let new = r.touch(&mut faces, &field, &x, left)?;
-                    if best.is_none() {
-                        best = Some((field.clone(), full.clone(), value.clone()));
-                    }
-                    if new {
+                    let x = self.v.fold(&full);
+                    if self.v.meets(&field, &x, left)? && self.r.touch(scalars, &mut faces, &field, &x, left)? {
                         idle = 0;
-                        all.push((field.clone(), x));
                         for g in group {
                             let mut next = full.clone();
                             full.iter().zip(g).for_each(|(x, i)| next[*i] = x.clone());
@@ -327,94 +419,12 @@ impl Statement {
                     }
                 }
             }
-            if idle > if best.is_some() { 8 } else { 60 } {
-                break;
-            }
+            near = self.next(dice, left)?;
         }
-        trace!("  point {:?} {:?}", best.as_ref().map(|(f, x, _)| x.iter().map(|x| f.write(x)).collect::<Vec<_>>()), start.elapsed());
-        let Some((field, point, value)) = best else {
-            return Ok(None);
-        };
-        let proof = if let Some(q) = rational(&value) {
-            let mut c = r.within(&q, &faces, &size, left)?;
-            trace!("  certificate {} {:?}", c.is_some(), start.elapsed());
-            if c.is_none() {
-                c = r.exact(&n, &[q], &size, left)?.map(|x| x.1);
-                trace!("  certificate {} {:?}", c.is_some(), start.elapsed());
-            }
-            let Some(c) = c else { return Ok(None) };
-            v.write(&value, c, power, ideal, left)?
-        } else {
-            trace!("  value {}", field.write(&value));
-            let mut proof = None;
-            for degree in [degree, degree + 2] {
-                if proof.is_none() && degree <= super::DEGREE {
-                    let reach = Reach { degree, ..reach };
-                    proof = self.irrational(v, &field, &value, &all, reach, left)?;
-                }
-            }
-            proof
-        };
-        let Some(proof) = proof else { return Ok(None) };
-        let ok = self.proves(field.clone(), &value, &proof, left)?;
-        trace!("  proved {ok} {:?}", start.elapsed());
-        Ok(ok.then_some(Found { value, field, point: Some(point), proof }))
-    }
-
-    /// Name the roots in the value. Then the identity is rational again.
-    fn irrational(
-        &self,
-        v: &View,
-        field: &Field,
-        value: &Poly,
-        points: &[(Field, Vec<Poly>)],
-        reach: Reach,
-        left: &mut usize,
-    ) -> Result<Option<Squares>> {
-        let mut stage = v.stage.clone();
-        stage.field = field.clone();
-        let reach = Reach { level: reach.level.max(1), ..reach };
-        for number in field.roots_of(value) {
-            stage.apply(Step::Root { number }, left)?;
+        if let Some(c) = self.r.within(scalars, value, &faces, size, left)? {
+            return Ok(Some(c));
         }
-        let Some(level) = stage.level(value) else {
-            return Ok(None);
-        };
-        let new: Vec<usize> = (v.stage.s.names.len()..stage.s.names.len()).collect();
-        let (mut centre, mut size, mut groups) = (v.centre.clone(), v.size.clone(), v.groups.clone());
-        for i in &new {
-            centre.push(Q::zero());
-            size.push(1.0);
-            groups.iter_mut().for_each(|g| g.push(*i));
-        }
-        let mut next = View::new(&stage, &groups, centre, size, left)?;
-        next.s.objective = next.s.objective.minus(&level);
-        let mut ideal = next.ideal(reach.degree, left)?;
-        let Some(r) = next.relax(reach, &mut ideal, left)? else {
-            return Ok(None);
-        };
-        trace!("  with roots: blocks {:?} rows {}", r.sizes(), r.rows());
-        let mut faces = r.faces();
-        for (own, x) in points {
-            let mut x = x.clone();
-            for (r, _) in &stage.named {
-                // The same root, as this point spells it.
-                let Some(i) = own.find(field, *r) else { return Ok(None) };
-                x.push(Poly::unknown(i));
-            }
-            r.touch(&mut faces, own, &x, left)?;
-        }
-        let zero = Q::zero();
-        let mut c = r.within(&zero, &faces, &next.size, left)?;
-        if c.is_none() {
-            if let Some(n) = r.numeric(&next.size, left)? {
-                trace!("  with roots: bound {} other {}", n.bound, n.other);
-                c = r.exact(&n, &[zero], &next.size, left)?.map(|x| x.1);
-            }
-        }
-        trace!("  certificate {}", c.is_some());
-        let Some(c) = c else { return Ok(None) };
-        next.write(&Poly::default(), c, reach.power, &ideal, left)
+        self.r.exact(scalars, value, n, size, left)
     }
 }
 

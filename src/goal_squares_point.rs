@@ -57,12 +57,16 @@ impl System {
     }
 
     /// The point is stationary: the slope of the objective is a combination
-    /// of the slopes of the rows that are zero there.
-    fn stationary(s: &Statement, active: &[&Poly]) -> Self {
+    /// of the slopes of the rows that are zero there. `value` is a typical
+    /// value of the objective.
+    fn stationary(s: &Statement, active: &[&Poly], value: f64) -> Self {
         let width = s.names.len();
         let mut rows = vec![];
+        let large = value.abs().max(1.0).log2().min(500.0) as u32;
+        let by = Q::new(Int::one(), Int::one() << large);
         for i in 0..width {
-            let mut row = vec![Self::part(width, None, s.objective.derivative(i))];
+            let d = s.objective.derivative(i).scaled(&by);
+            let mut row = vec![Self::part(width, None, d)];
             for (k, p) in active.iter().enumerate() {
                 let d = p.derivative(i);
                 if !d.is_zero() {
@@ -354,30 +358,30 @@ impl<'a> Finder<'a> {
             let active: Vec<&Poly> = (self.equal.iter())
                 .chain(s.least.iter().filter(|p| p.at(x).abs() < tolerance))
                 .collect();
-            let mut system = System::stationary(s, &active);
+            let mut system = System::stationary(s, &active, bound);
             let mut z = x.to_vec();
             z.extend(multipliers(&system, x));
-            let t0 = std::time::Instant::now();
             let Some(mut z) = self.polish(&system, z, bound) else {
                 continue;
             };
-            let t1 = t0.elapsed();
             self.pin(&mut system, &mut z, bound);
-            let t2 = t0.elapsed();
             let Some(z) = refine(&system, &z) else {
                 continue;
             };
-            let t3 = t0.elapsed();
+            let z = &z[..s.names.len()];
+            // The coordinates may need more roots than the value.
             let mut field = Field::default();
+            spend(left, 1 << 14)?;
+            recognise(&mut field, &precise(&s.objective, z));
             let mut out = vec![];
-            for v in &z[..s.names.len()] {
+            for v in z {
                 spend(left, 1 << 14)?;
                 match recognise(&mut field, v) {
                     Some(p) => out.push(p),
                     None => break,
                 }
             }
-            trace!("      polish {t1:.1?} pin {t2:.1?} refine {t3:.1?} read {:.1?}", t0.elapsed());
+            trace!("      read {} of {}: {:?}", out.len(), s.names.len(), out.iter().map(|x| field.write(x)).collect::<Vec<_>>());
             if out.len() == s.names.len() && self.good(&field, &out, bound, left)? {
                 return Ok(Some((field, out)));
             }
@@ -607,7 +611,7 @@ fn relation(list: &[Int]) -> Option<Vec<Int>> {
 }
 
 /// Reduce the rows of a lattice basis with exact integers.
-fn reduce(b: &mut [Vec<Int>]) {
+pub(super) fn reduce(b: &mut [Vec<Int>]) {
     let n = b.len();
     let dot = |a: &[Int], b: &[Int]| a.iter().zip(b).map(|(x, y)| x * y).sum::<Int>();
     // d holds the leading minors, l the scaled projections.

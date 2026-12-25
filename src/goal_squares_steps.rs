@@ -128,21 +128,13 @@ impl Stage {
                 let x = self.field.read(number)?;
                 let r = self.field.index(&x).ok_or(BAD)?;
                 let i = self.fresh()?;
-                let (polynomial, lower, upper) = self.field.equation(r);
                 let mut p = Poly::default();
-                for (k, c) in polynomial.iter().enumerate() {
+                for (k, c) in self.field.equation(r).iter().enumerate() {
                     let c = renamed(c, &self.named).ok_or(BAD)?;
                     let power = Poly::term(Monomial::power(i, k as u32), Q::one());
                     p.combine(&c.product(&power, left)?, &Q::one());
                 }
-                // Only this root lies between the ends.
-                let mut low = Poly::unknown(i);
-                low.add(Monomial::ONE, -lower);
-                let mut high = Poly::constant(upper.clone());
-                high.add(Monomial::power(i, 1), -Q::one());
                 self.s.equal.push(p);
-                self.s.least.extend([low, high]);
-                self.s.strict.extend([false, false]);
                 self.named.insert(r, i);
             }
             Step::Turn { weights, moves } => {
@@ -286,9 +278,18 @@ impl Stage {
         Ok(())
     }
 
-    /// The value in terms of the unknowns that stand for its roots.
+    /// A number in terms of the unknowns that stand for its roots.
     pub fn level(&self, value: &Poly) -> Option<Poly> {
         renamed(value, &self.named)
+    }
+
+    /// Whether a symmetric matrix of such numbers is positive semidefinite.
+    pub fn positive(&self, a: &[Vec<Poly>]) -> bool {
+        let back = self.named.iter().map(|(r, i)| (*i, *r)).collect();
+        let number = |p: &Poly| renamed(p, &back);
+        let line = |r: &Vec<Poly>| r.iter().map(number).collect::<Option<Vec<_>>>();
+        let a: Option<Vec<_>> = a.iter().map(line).collect();
+        a.is_some_and(|a| self.field.positive(&a))
     }
 
     /// Remove continuous symmetries of the unknowns.

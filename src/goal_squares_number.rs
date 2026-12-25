@@ -336,10 +336,36 @@ impl Field {
         self.roots.iter().position(|r| r.text == o.roots[i].text)
     }
 
-    /// The coefficients of the equation of a root and the ends around it.
-    pub fn equation(&self, i: usize) -> (&[Poly], &Q, &Q) {
-        let r = &self.roots[i];
-        (&r.polynomial, &r.lower, &r.upper)
+    /// The coefficients of the equation of a root.
+    pub fn equation(&self, i: usize) -> &[Poly] {
+        &self.roots[i].polynomial
+    }
+
+    pub fn len(&self) -> usize {
+        self.roots.len()
+    }
+
+    /// Whether a symmetric matrix of numbers is positive. Rational bounds
+    /// decide, so a matrix at the edge can be refused.
+    pub fn positive(&self, a: &[Vec<Poly>]) -> bool {
+        let n = a.len();
+        let bits = 192;
+        let x = self.enclosures(bits);
+        let unit = Q::new(Int::one(), Int::one() << (bits + 1));
+        let mut near = vec![vec![Q::zero(); n]; n];
+        for i in 0..n {
+            for j in 0..n {
+                if let Some(q) = rational(&a[i][j]) {
+                    near[i][j] += q;
+                    continue;
+                }
+                // The diagonal pays for half of the width.
+                let Interval(low, high) = evaluate(&a[i][j], &x, bits);
+                near[i][i] -= Q::from_integer(&high - &low) * &unit;
+                near[i][j] += Q::from_integer(low + high) * &unit;
+            }
+        }
+        super::semidefinite(&near)
     }
 
     pub fn read(&mut self, text: &str) -> Result<Poly> {
