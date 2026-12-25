@@ -166,6 +166,23 @@ pub struct AlgebraicNumber {
     pub lower: String,
     pub upper: String,
 }
+/// Coordinate k of point i is the unknown `coordinates[k][i]`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointTable {
+    pub coordinates: Vec<Vec<String>>,
+    pub products: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoundProof {
+    /// Subtract these multiples of the rows. The rest falls apart into pieces
+    /// that share no unknown, and each piece is nonnegative.
+    Split { weights: Vec<(usize, String)> },
+    /// A sum of powers is least where its logarithmic slopes balance.
+    Powers,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -208,6 +225,15 @@ pub enum Answer {
         weights: Vec<(usize, String)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<BoundIdentity>,
+    },
+    /// A proved bound and an exact point that attains it. Points that only
+    /// matter through dot products are given by the table of those products.
+    Bound {
+        value: String,
+        example: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        points: Vec<PointTable>,
+        proof: BoundProof,
     },
     /// A bound attained at a point with an irrational coordinate or value.
     AlgebraicExtremum {
@@ -1534,6 +1560,7 @@ impl Certificate {
         } else if matches!(
             self.answer,
             Answer::Quadrature { .. }
+                | Answer::Bound { .. }
                 | Answer::GramExtremum { .. }
                 | Answer::Extremum {
                     identity: Some(
@@ -1672,6 +1699,13 @@ impl Certificate {
                 if self.depth != 0 || expected.as_ref() != Some(&self.answer) {
                     return Err("invalid distance bound".into());
                 }
+                return Ok(p);
+            }
+            if matches!(self.answer, Answer::Bound { .. }) {
+                if self.depth != 0 {
+                    return Err("invalid bound depth".into());
+                }
+                g.check_multipliers(&p, &self.answer, &mut limit)?;
                 return Ok(p);
             }
             if let Answer::Extremum {
@@ -1846,6 +1880,7 @@ impl Certificate {
                 center, squares, ..
             } => return roots::square_proof(&p, center, squares),
             Answer::Extremum { .. }
+            | Answer::Bound { .. }
             | Answer::GramExtremum { .. }
             | Answer::Quadrature { .. }
             | Answer::AlgebraicExtremum { .. }

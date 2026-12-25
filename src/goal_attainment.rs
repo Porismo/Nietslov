@@ -15,6 +15,8 @@ pub(in crate::goal) use affine_program::cone;
 mod cubic;
 #[path = "goal_hankel.rs"]
 mod hankel;
+#[path = "goal_multipliers.rs"]
+mod multipliers;
 #[path = "goal_packing.rs"]
 mod packing;
 #[path = "goal_quadrature.rs"]
@@ -277,6 +279,16 @@ impl Graph {
         p: &Problem,
         left: &mut usize,
     ) -> Result<Option<Answer>> {
+        // Leave most of the work for the other methods if this one fails.
+        let share = *left / 4;
+        let mut own = share;
+        let found = self.multipliers(p, &mut own);
+        spend(left, share - own)?;
+        match found {
+            Ok(Some(a)) => return Ok(Some(a)),
+            Err(e) if e != EXHAUSTED => return Err(e),
+            _ => (),
+        }
         if p.task == Goal::Minimum
             && self
                 .domains
