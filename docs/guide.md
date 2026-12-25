@@ -185,8 +185,8 @@ nietslov run certified-reductions --output reductions
 ## Which value follows from the relationships?
 
 ```sh
-nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}'
-nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}'
+nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}' --include relations
+nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}' --include relations
 nietslov run relational-models --output models
 nietslov verify --verifier lean - < models/certificate24.json
 ```
@@ -198,7 +198,9 @@ excludes −5. The certificate accounts for both factors and shows that
 the remaining value is attainable.
 
 A [model](reference.md#relational-models) can combine named relations,
-domains, unknown polynomials and finite recurrences. The caller supplies
+domains, unknown polynomials and finite recurrences. The solver knows no
+relation by name. Here `rate` and `distance` come from a
+[definition file](reference.md#shared-definitions) that the question includes. The caller supplies
 the mathematical statement. The solver searches for a representation
 that determines the requested value. The [experiment](../experiments/README.md#which-relationships-determine-an-observation)
 varies which quantities are given and which one is requested.
@@ -225,8 +227,8 @@ space by count, probability, expectation, sum, minimum or maximum.
 ## Can one definition work in every direction?
 
 ```sh
-nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}'
-nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}'
+nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}' --include shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
 nietslov run definition-closure --output definitions
 ```
 
@@ -240,8 +242,8 @@ checks both directions against explicit simultaneous equations.
 ## Which quantity did the question ask for?
 
 ```sh
-nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}'
-nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}'
+nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}' --include shapes --include units
+nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}' --include quantities --include units
 nietslov run measured-objects --output measurements
 ```
 

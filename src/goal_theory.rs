@@ -1,55 +1,14 @@
-//! Interpret a typed object as the simultaneous laws of its fields.
-//! Public and local types use the same elaborator. No inverse rules.
+//! Interpret a typed object as the simultaneous laws of its fields. The
+//! question declares every type that it uses. No inverse rules.
 use super::{model, Problem, LIMIT};
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
 const INVALID: &str = "invalid theory";
-/// Mathematical record declarations accepted by the Theory reader.
-pub const THEORY_TYPES: &[&str] = &[
-    "Rate(amount:real,time:positive,rate:real)=amount=time*rate",
-    "Motion(distance:nonnegative,time:positive,speed:nonnegative)=distance=time*speed",
-    "Work(amount:nonnegative,time:positive,rate:nonnegative)=amount=time*rate",
-    "Purchase(quantity:nonnegative,price:nonnegative,cost:nonnegative)=cost=quantity*price",
-    "Mixture(total:positive,part:nonnegative,fraction:nonnegative)=fraction<=1&part=total*fraction",
-    "Change(before:positive,after:real,difference:real,percentChange:real)=difference=after-before&100*difference=before*percentChange",
-    "Balance(initial:real,in:nonnegative,out:nonnegative,final:real)=final=initial+in-out",
-    "Scale(original:positive,image:positive,factor:positive)=image=original*factor",
-    "Point(x:real,y:real)",
-    "Segment(start:Point,end:Point,length:nonnegative)=length^2=(start.x-end.x)^2+(start.y-end.y)^2",
-    "Rectangle(width:positive,height:positive,area:positive,perimeter:positive)=area=width*height&perimeter=2*(width+height)",
-    "Square(side:positive,area:positive,perimeter:positive)=area=side^2&perimeter=4*side",
-    "RightTriangle(a:positive,b:positive,hypotenuse:positive,area:positive)=hypotenuse^2=a^2+b^2&area=a*b/2",
-    "Triangle(base:positive,height:positive,area:positive)=area=base*height/2",
-    "Box(width:positive,height:positive,depth:positive,volume:positive,surface:positive)=volume=width*height*depth&surface=2*(width*height+width*depth+depth*height)",
-];
 
-/// Automatically imported only when the name has no local declaration.
-/// Adding mathematical vocabulary must not invalidate earlier local types.
-pub const OBJECT_TYPES: &[&str] = &[
-    "Parallelogram(base:positive,height:positive,area:positive)=area=base*height",
-    "Trapezoid(base:positive,top:positive,height:positive,area:positive)=area=(base+top)*height/2",
-    "Rhombus(diagonal:positive,other:positive,side:positive,area:positive,perimeter:positive)=4*side^2=diagonal^2+other^2&area=diagonal*other/2&perimeter=4*side",
-    "Cube(side:positive,volume:positive,surface:positive)=volume=side^3&surface=6*side^2",
-    "Prism(baseArea:positive,height:positive,volume:positive)=volume=baseArea*height",
-    "Pyramid(baseArea:positive,height:positive,volume:positive)=volume=baseArea*height/3",
-    "Circle(radius:positive,diameter:positive,areaOverPi:positive,circumferenceOverPi:positive)=diameter=2*radius&areaOverPi=radius^2&circumferenceOverPi=diameter",
-    "Cylinder(radius:positive,height:positive,volumeOverPi:positive,surfaceOverPi:positive)=volumeOverPi=radius^2*height&surfaceOverPi=2*radius*(radius+height)",
-    "Sphere(radius:positive,diameter:positive,volumeOverPi:positive,surfaceOverPi:positive)=diameter=2*radius&volumeOverPi=4*radius^3/3&surfaceOverPi=4*radius^2",
-    "Cone(radius:positive,height:positive,volumeOverPi:positive)=volumeOverPi=radius^2*height/3",
-    "Density(mass:positive,volume:positive,density:positive)=mass=volume*density",
-    "Flow(volume:nonnegative,time:positive,rate:nonnegative)=volume=time*rate",
-    "UniformChange(initial:real,final:real,duration:positive,rate:real)=final=initial+duration*rate",
-    "WeightedMean(a:real,b:real,weightA:nonnegative,weightB:nonnegative,total:positive,mean:real)=total=weightA+weightB&total*mean=weightA*a+weightB*b",
-    "Gap(first:real,second:real,gap:nonnegative)=gap^2=(first-second)^2",
-    "Transfer(source:nonnegative,target:nonnegative,amount:nonnegative,remaining:nonnegative,result:nonnegative)=remaining=source-amount&result=target+amount",
-    "PartWhole(part:nonnegative,remainder:nonnegative,whole:positive,fraction:nonnegative)=whole=part+remainder&part=whole*fraction",
-    "Division(dividend:natural,divisor:natural,quotient:natural,remainder:natural)=divisor>remainder&dividend=divisor*quotient+remainder",
-    "ArithmeticProgression(first:real,last:real,step:real,count:natural,total:real)=count>0&last=first+(count-1)*step&total=count*(first+last)/2",
-    "Proportion(a:real,b:real,c:real,d:real)=b!=0&d!=0&a*d=b*c",
-    "InverseVariation(x:positive,y:positive,constant:positive)=constant=x*y",
-    "Affine(input:real,output:real,slope:real,intercept:real)=output=slope*input+intercept",
-];
+fn unknown(kind: &str) -> String {
+    format!("unknown type {kind}, declare it or include a file that does")
+}
 
 fn scalar(kind: &str) -> bool {
     matches!(
@@ -69,15 +28,38 @@ fn ident(s: &str) -> Result<&str> {
     Ok(s)
 }
 
-#[derive(Clone)]
 struct Kind<'a> {
     fields: &'a str,
     laws: Option<&'a str>,
     required: bool,
 }
 
+/// A field `name:kind`. A unit can follow the kind, and `named` after it says
+/// that an observation without a role never means this field.
+pub(super) struct Field<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub unit: &'a str,
+    pub named: bool,
+}
+
+fn field(s: &str) -> Result<Field<'_>> {
+    let (name, rest) = s.split_once(':').ok_or(INVALID)?;
+    let (kind, unit) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+    let (unit, named) = match unit.trim().strip_suffix("named") {
+        Some(unit) => (unit.trim(), true),
+        None => (unit.trim(), false),
+    };
+    Ok(Field {
+        name: ident(name)?,
+        kind: ident(kind)?,
+        unit,
+        named,
+    })
+}
+
 #[derive(Default)]
-struct Theory<'a> {
+pub(super) struct Theory<'a> {
     kinds: BTreeMap<&'a str, Kind<'a>>,
     fields: BTreeMap<String, &'a str>,
     facts: Vec<String>,
@@ -85,7 +67,7 @@ struct Theory<'a> {
 }
 
 impl<'a> Theory<'a> {
-    fn define(&mut self, s: &'a str, required: bool) -> Result<()> {
+    pub(super) fn define(&mut self, s: &'a str) -> Result<()> {
         let (name, rest) = s.split_once('(').ok_or(INVALID)?;
         let name = ident(name)?;
         let (fields, rest) = rest.split_once(')').ok_or(INVALID)?;
@@ -101,7 +83,7 @@ impl<'a> Theory<'a> {
                     Kind {
                         fields,
                         laws,
-                        required,
+                        required: true,
                     },
                 )
                 .is_some()
@@ -111,7 +93,35 @@ impl<'a> Theory<'a> {
         Ok(())
     }
 
-    fn instantiate(&mut self, path: String, kind: &'a str, depth: usize) -> Result<()> {
+    /// Every scalar in an object of this type, under its full role.
+    pub(super) fn leaves(
+        &self,
+        kind: &str,
+        role: &str,
+        depth: usize,
+        visit: &mut impl FnMut(String, &Field<'a>) -> Result<()>,
+    ) -> Result<()> {
+        if depth > 8 {
+            return Err(LIMIT.into());
+        }
+        let record = self.kinds.get(kind).ok_or_else(|| unknown(kind))?;
+        for f in record.fields.split(',') {
+            let f = field(f)?;
+            let role = format!("{role}{}", f.name);
+            if scalar(f.kind) {
+                visit(role, &f)?;
+            } else {
+                self.leaves(f.kind, &format!("{role}."), depth + 1, visit)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn declares(&self, kind: &str) -> bool {
+        self.kinds.contains_key(kind)
+    }
+
+    pub(super) fn instantiate(&mut self, path: String, kind: &'a str, depth: usize) -> Result<()> {
         self.instances += 1;
         if depth > 8 || self.instances > 128 || path.len() > 24 {
             return Err(LIMIT.into());
@@ -120,28 +130,16 @@ impl<'a> Theory<'a> {
             self.fields.insert(path, kind);
             return Ok(());
         }
-        if !self.kinds.contains_key(kind) {
-            static EXTRA: std::sync::LazyLock<Theory<'static>> = std::sync::LazyLock::new(|| {
-                let mut t = Theory::default();
-                for def in OBJECT_TYPES {
-                    t.define(def, false).expect("invalid object type");
-                }
-                t
-            });
-            let (&key, definition) = EXTRA.kinds.get_key_value(kind).ok_or("unknown type")?;
-            self.kinds.insert(key, definition.clone());
-        }
-        let record = self.kinds.get_mut(kind).unwrap();
+        let record = self.kinds.get_mut(kind).ok_or_else(|| unknown(kind))?;
         record.required = false;
         let (fields, laws) = (record.fields, record.laws);
         let mut keys = BTreeSet::new();
-        for field in fields.split(',') {
-            let (key, child) = field.split_once(':').ok_or(INVALID)?;
-            let key = ident(key)?;
-            if !keys.insert(key) {
+        for f in fields.split(',') {
+            let f = field(f)?;
+            if !keys.insert(f.name) {
                 return Err(INVALID.into());
             }
-            self.instantiate(format!("{path}_{key}"), ident(child)?, depth + 1)?;
+            self.instantiate(format!("{path}_{}", f.name), f.kind, depth + 1)?;
         }
         if let Some(laws) = laws {
             for fact in laws.split('&') {
@@ -191,7 +189,7 @@ impl<'a> Theory<'a> {
         Ok(out)
     }
 
-    fn fact(&mut self, s: &str, prefix: &str) -> Result<()> {
+    pub(super) fn fact(&mut self, s: &str, prefix: &str) -> Result<()> {
         if self.facts.len() >= 128 {
             return Err(LIMIT.into());
         }
@@ -203,7 +201,7 @@ impl<'a> Theory<'a> {
         Ok(())
     }
 
-    fn compile(&self, query: &str, axes: &[&str]) -> Result<String> {
+    pub(super) fn compile(&self, query: &str, axes: &[&str]) -> Result<String> {
         if self.fields.is_empty() || self.kinds.values().any(|k| k.required) {
             return Err(INVALID.into());
         }
@@ -300,17 +298,7 @@ impl<'a> Theory<'a> {
 pub(super) fn expand(body: &str, axes: &[&str]) -> Result<String> {
     let (facts, goal) = body.rsplit_once(';').ok_or(INVALID)?;
     let query = goal.trim().strip_prefix("find ").ok_or(INVALID)?;
-    static PRELUDE: std::sync::LazyLock<Theory<'static>> = std::sync::LazyLock::new(|| {
-        let mut t = Theory::default();
-        for kind in THEORY_TYPES {
-            t.define(kind, false).expect("invalid built-in type");
-        }
-        t
-    });
-    let mut t = Theory {
-        kinds: PRELUDE.kinds.clone(),
-        ..Theory::default()
-    };
+    let mut t = Theory::default();
     let mut keys = BTreeSet::new();
     for fact in facts.split(';').map(str::trim) {
         if let Some(rest) = fact.strip_prefix("let ").filter(|_| !axes.is_empty()) {
@@ -323,7 +311,7 @@ pub(super) fn expand(body: &str, axes: &[&str]) -> Result<String> {
             t.instantiate(id.into(), "real", 0)?;
             t.facts.push(format!("{id}={expr}"));
         } else if let Some(def) = fact.strip_prefix("type ") {
-            t.define(def, true)?;
+            t.define(def)?;
         } else if let Some((ids, kind)) = fact.split_once(':') {
             for id in ids.split(',') {
                 let id = ident(id)?;

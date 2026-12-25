@@ -2,7 +2,9 @@
 use super::sample;
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
-    lean, Result,
+    lean,
+    library::complete,
+    Result,
 };
 use serde_json::{json, Value};
 
@@ -51,6 +53,7 @@ pub fn study() -> Result<Value> {
     let mut cases = Vec::new();
     let mut answered = 0;
     for &(problem, expected) in CASES {
+        let problem = &complete(problem)?;
         let d = discover(problem, DEFAULT_BUDGET);
         let got = d
             .certificate
@@ -61,7 +64,7 @@ pub fn study() -> Result<Value> {
             return Err(format!("unexpected result for {problem}: {d:?}"));
         }
         if let Some(c) = &d.certificate {
-            if c.problem != problem || !c.verify() || !lean::verify_goal(c)? {
+            if c.problem != *problem || !c.verify() || !lean::verify_goal(c)? {
                 return Err(format!("failed verification for {problem}"));
             }
             answered += 1;
@@ -92,10 +95,14 @@ pub fn study() -> Result<Value> {
             }
         }
     }
+    let texts = CASES
+        .iter()
+        .map(|(q, _)| complete(q))
+        .collect::<Result<Vec<_>>>()?;
     let timing = sample(5, || {
-        Ok(CASES
+        Ok(texts
             .iter()
-            .map(|(q, _)| discover(q, DEFAULT_BUDGET).work)
+            .map(|q| discover(q, DEFAULT_BUDGET).work)
             .sum::<usize>())
     })?;
     Ok(json!({"cases":cases,"answered":answered,"generated":generated,"search":timing}))

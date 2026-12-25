@@ -1,6 +1,9 @@
 //! Lossless JSON boundary. Keep JSON containers out of the solvers.
 use crate::{
-    finite, grid, linear,
+    finite, grid,
+    library::{self, Library},
+    linear,
+    manifest::Manifest,
     polynomial::{rational, PolynomialTest},
     relation,
     relation::{Conflict, Decoder, Key, Row, Tables},
@@ -835,6 +838,24 @@ fn goal_resources(value: &V) -> Result<crate::goal::Resources> {
     }
 }
 
+// A name is a file that comes with the package and an object is one of the
+// caller's own. A request never names a path to read.
+fn libraries(args: &V) -> Result<Vec<Library>> {
+    let included = optional(args, "include", |v| {
+        list(v, |item| match item {
+            V::String(name) => Library::shipped(name),
+            _ => Library::from_value(item),
+        })
+    })?;
+    Ok(included.unwrap_or_default())
+}
+
+fn declared(args: &V) -> Result<Manifest> {
+    let mut m = Manifest::from_value(&args["manifest"])?;
+    m.include(&libraries(args)?)?;
+    Ok(m)
+}
+
 pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
     if matches!(op, "verify" | "lean_source")
         && args.get("manifest").is_some()
@@ -935,12 +956,16 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
             out
         }
         "compile_manifest" => {
-            let manifest = crate::manifest::Manifest::from_value(&args["manifest"])?;
-            let report = manifest.inspect()?;
+            let manifest = declared(args)?;
+            let limits = optional(args, "budget", goal_resources)?;
+            let report = limits.map_or_else(
+                || manifest.inspect(),
+                |limits| manifest.inspect_with_resources(limits),
+            )?;
             json!({"compiled":report.compiled,"coordinates":report.coordinates,"manifest":manifest})
         }
         "manifest" => {
-            let m = crate::manifest::Manifest::from_value(&args["manifest"])?;
+            let m = declared(args)?;
             let limits = optional(args, "budget", goal_resources)?.unwrap_or_default();
             let d = if args["budget"].is_object() {
                 m.discover_with_resources(limits)?
@@ -967,7 +992,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
         }
         "construct" if args["problem"].is_string() => {
             let limits = optional(args, "budget", goal_resources)?.unwrap_or_default();
-            let problem = args["problem"].as_str().unwrap();
+            let problem = &library::include(args["problem"].as_str().unwrap(), &libraries(args)?)?;
             let d = match (args.get("strategy"), args["budget"].is_object()) {
                 (None, false) => crate::goal::discover(problem, limits.work),
                 (None, true) => crate::goal::discover_with_resources(problem, limits),
@@ -1081,7 +1106,9 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                             }
                         }
                         V::String(s)
-                            if s.len() > 1024 && !(problem && crate::goal::image_input(s)) =>
+                            if s.len() > 1024
+                                && !(problem
+                                    && (crate::goal::image_input(s) || crate::goal::fits(s))) =>
                         {
                             return Err("projection string limit".into())
                         }
@@ -1098,10 +1125,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 let outer: crate::manifest::Certificate =
                     serde::Deserialize::deserialize(&args["certificate"])
                         .map_err(|e: serde_json::Error| e.to_string())?;
-                let expected = args
-                    .get("manifest")
-                    .map(crate::manifest::Manifest::from_value)
-                    .transpose()?;
+                let expected = args.get("manifest").map(|_| declared(args)).transpose()?;
                 let limits = optional(args, "budget", goal_resources)?;
                 let bound = outer.bound(expected.as_ref(), limits)?;
                 if !bound && op == "lean_source" {

@@ -218,10 +218,14 @@ class InterfaceTests(TestCase):
 
     def test_measured_quantity(self):
         question = "Measure A:Motion; A=3 km; A=20 min; find A in m/s"
-        result = ns.construct(question)
+        result = ns.construct(question, include=["quantities", "units"])
         self.assertEqual(result["unit"], "m/s")
         self.assertEqual(result["answer"]["value"], "5/2")
-        self.assertEqual(ns.verify(result["certificate"])["problem"], question)
+        # The certificate holds the definitions that the question uses.
+        checked = ns.verify(result["certificate"])["problem"]
+        self.assertTrue(checked.endswith("; A:Motion; A=3 km; A=20 min; find A in m/s"))
+        self.assertIn("type Motion(", checked)
+        self.assertEqual(ns.construct(question)["status"], "unknown")
 
     def test_symbolic_sequence(self):
         question = "Model real x; seq real s 3=x,x+2,x+4; find pvar(s)"
@@ -236,7 +240,9 @@ class InterfaceTests(TestCase):
         self.assertTrue(ns.verify(result["certificate"]))
 
     def test_theory(self):
-        result = ns.construct("Theory R:Rectangle; R.area=21; R.height=3; find R.width")
+        question = "Theory R:Rectangle; R.area=21; R.height=3; find R.width"
+        self.assertEqual(ns.construct(question)["status"], "unknown")
+        result = ns.construct(question, include=[ns.library("shapes")])
         self.assertEqual(result["answer"]["value"], "7")
         self.assertEqual(ns.construct(result["interpretation"])["answer"], result["answer"])
         self.assertTrue(ns.verify(result["certificate"]))
@@ -257,7 +263,7 @@ class InterfaceTests(TestCase):
 
     def test_relational_model(self):
         question = "Model positive u; rate(35,u,7); find u"
-        result = ns.construct(question)
+        result = ns.construct(question, include=["relations"])
         self.assertEqual(result["answer"]["value"], "5")
         self.assertTrue(ns.verify(result["certificate"])["valid"])
 

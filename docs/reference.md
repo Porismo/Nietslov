@@ -1110,7 +1110,7 @@ the count over the full interval by induction on repeated blocks.
 
 ```sh
 nietslov construct '{"problem":"Space x,y in 1..6; where x+y>=6; probability x=y"}'
-echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area"}' | nietslov agent
+echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area","include":["shapes"]}' | nietslov agent
 ```
 
 Conditioning on a sum of at least six leaves 26 ordered pairs, four with
@@ -1612,11 +1612,50 @@ can use substantial memory. The ordinary 5 × 5 full count exceeded 16 GiB.
 For large problems, export the source and check it with a resource limit.
 The existing answer verifier retains its nine-position limit.
 
+### Shared definitions
+
+```sh
+nietslov library
+nietslov library shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
+echo '{"operation":"construct","problem":"Theory T:Tank; T.depth=4; find T.litres","include":[{"title":"Tanks","statements":["type Tank(litres:nonnegative,depth:positive)=litres=3*depth"]}]}' | nietslov agent
+```
+
+The solver knows no shape, quantity, relation or unit by name. A caller
+declares them in the question, or includes files that do. The package
+comes with four such files. `library` lists them with the words they define.
+
+| File | Defines |
+|---|---|
+| `shapes` | Lengths, areas and volumes of common figures and bodies |
+| `quantities` | Motion, work, mixtures, purchases and other pairs of amounts and rates |
+| `relations` | Relations between numbers and between points of the plane |
+| `units` | Units of length, area, volume, time, mass and speed |
+
+`construct`, `manifest`, `compile_manifest`, `verify` and `lean_source`
+accept `include`, a list. An item is the name of a file that comes with
+the package or an object with the same fields as such a file.
+On the command line `--include` takes a name or the path of a JSON file.
+A request never makes Nietslov read a file. In Rust use `library::include`
+for a text and `Manifest::include` for a manifest.
+
+| Field | Content |
+|---|---|
+| `title` | One line that says what the file defines. Required. |
+| `statements` | `type`, `rel` and `unit` statements for a text question |
+| `given`, `definitions`, `tables` | The fields of a [manifest](#problem-manifests) with the same names |
+
+Only the definitions that a question uses, and those that they need, become
+part of it. The certificate holds the complete question, so it replays
+without the files. A word that the question declares itself keeps its own
+meaning. Two included files that define one word differently are refused.
+The definitions do not count toward the 1,024 characters of a text question.
+They may use another 15,360.
+
 ### Mathematical objects
 
 ```sh
-nietslov describe construct
-nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}'
+nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}' --include quantities
 echo '{"operation":"construct","problem":"Theory type Gauge(x:real,y:real)=y=3*x+1; A,B:Gauge; A.x=2; B.x=A.y; find B.y"}' | nietslov agent
 ```
 
@@ -1626,15 +1665,12 @@ input and output. Connecting the first output to the second input gives
 a final reading of **22**.
 
 Use `goal::discover` or `construct`. Both accept
-`Theory DECL; FACT; ...; find EXPR`. The built-in definitions appear in
-`goal::THEORY_TYPES` and the `types` field of `describe construct`.
-Additional definitions in `goal::OBJECT_TYPES` appear under `objects`.
-An object name there is imported on first use unless already defined
-locally. Each entry uses the same syntax as a local definition without the
-leading `type `. These definitions specify the model's assumptions.
-For example, Motion has a strictly positive duration and nonnegative
-distance and speed. Use a scalar rate for signed change. Work in a
-single consistent system of units.
+`Theory DECL; FACT; ...; find EXPR`. Declare each type in the question
+or [include](#shared-definitions) a file that does. The files `shapes` and
+`quantities` define the common ones. These definitions specify the model's
+assumptions. For example, Motion has a strictly positive duration and
+nonnegative distance and speed. Use a scalar rate for signed change. Work in
+a single consistent system of units.
 
 - Bind names before use with `A,B:Rectangle` or `k:integer`. Scalar
   domains are `real`, `positive`, `nonnegative`, `integer` and
@@ -1643,8 +1679,8 @@ single consistent system of units.
 - Define a type with `type Name(field:Type,other:Type)=FACT&FACT`.
   Omit the equals sign and facts for a record with independent fields.
   Inside its definition only its own fields are visible. Types may nest.
-  A type must be used. Recursive instantiation and shadowing a built-in
-  type are rejected. Names are case sensitive and begin with a letter
+  A type must be used. Recursive instantiation and a second definition of
+  a type are rejected. Names are case sensitive and begin with a letter
   followed by letters or digits. Underscores separate field paths in
   the compiled model.
 - State simultaneous comparisons and equations. Use the scalar expression
@@ -1664,8 +1700,8 @@ including a satisfying instance for a determined result. Applicability
 of a type to the situation and the meaning of its defining equations
 remain assumptions.
 
-Limits include 1,024 bytes each for input and compiled model, 24 bytes
-per flattened field name, eight levels below each root, 128 objects
+Limits include 1,024 bytes each for the input without its definitions and
+for the compiled model, 24 bytes per flattened field name, eight levels below each root, 128 objects
 including scalar fields and 128 expanded facts. Model limits apply to
 the remaining unknowns and constraints. A determination can fail even
 when a value is unique, including when a polynomial factor remains
@@ -1674,8 +1710,8 @@ unresolved.
 ### Measured objects
 
 ```sh
-nietslov describe construct
-echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h"}' | nietslov agent
+echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h","include":["quantities","units"]}' | nietslov agent
+nietslov construct '{"problem":"Measure unit m; unit s; unit min=60 s; type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)=time=way*pace; P:Pace; P=200 m; P=5 min; find P.pace"}'
 ```
 
 The two journeys share a speed. The second takes **4/3 h**. Give each
@@ -1685,21 +1721,26 @@ a signed integer, decimal or fraction. Supply units on every literal or
 omit them throughout. An equality between fields requires matching
 dimensions. Omit a field name only when its dimension singles it out.
 A length alone cannot distinguish the side of a square from its perimeter.
-Fields ending in `OverPi` must always be named. They denote a quantity
-divided by π.
 
-The public catalog exposes `goal::MEASURE_TYPES` as `dimensions` and
-`goal::MEASURE_UNITS` as `units`. Each unit entry gives its spellings,
-axis (0 for length, 1 for time, 2 for mass), exponent, numerator and
-denominator of the scale before exponentiation in metres, seconds or
-kilograms. Thus one litre is (1/10 m)³. Use `cm^2`, `cm²` or
-`square centimetres` for area, and `/` or ` per ` for rates. An explicit
-`in UNIT` selects the output basis. Other axes use metres, seconds or
-kilograms. Without a requested unit, all observations must agree on one
-scale per axis.
+Units and dimensions come from the question or from an
+[included](#shared-definitions) file, here `units` and `shapes`.
 
-Use `Measure X:Cube; X.volume=8 L; find X.side in cm` to obtain
-**20 cm**. The clauses correspond to the formal fields. Lean checks
+- `unit m metre metres` declares a base unit and its other spellings.
+  `unit min minute=60 s` and `unit L litre=dm^3` declare multiples.
+  Up to eight base units give the axes.
+- A field takes its unit after its domain, as in
+  `type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)`.
+  A field without one is a pure number. Add `named` to a field that must
+  always be named, as in `areaOverPi:positive m^2 named`.
+- Use `cm^2`, `cm²` or `square centimetres` for area, `*` between units, and
+  `/` or ` per ` for rates.
+
+An explicit `in UNIT` selects the output basis. Other axes use their base
+unit. Without a requested unit, all observations must agree on one scale
+per axis.
+
+With `shapes` and `units`, `Measure X:Cube; X.volume=8 L; find X.side in cm`
+gives **20 cm**. The clauses correspond to the formal fields. Lean checks
 the normalized equations and witnesses. Units and conversions are
 assumptions of that mathematical proof.
 
@@ -1718,7 +1759,7 @@ works through the agent transport.
 
 ```sh
 echo '{"operation":"construct","problem":"Model poly u 2; u[1]=3; u(0)=7; find u(4)-u(-4)"}' | nietslov agent
-nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}'
+nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}' --include relations
 nietslov construct '{"problem":"Model rel shear(A,k,B)=B.x=A.x+k*A.y&B.y=A.y; point U=3,7; point V=17,7; real k; shear(U,k,V); find k"}'
 ```
 
@@ -1736,11 +1777,16 @@ to the original wording, including units, object identity and domain.
 | `point A`, `point B=u,v` | Unknown or given point with coordinates `A.x`, `A.y`. |
 | `seq integer a 4=4,3,7,9` | Four entries in order. `a(1)` is first. `total(a)` and `avg(a)` require a complete sequence. |
 | `seq real b 6=1\|b(i-1)/2` | Initial terms before the bar, then the update for each remaining one-based index `i`. Terms may depend on earlier terms and scalar unknowns. Indices must be closed. |
+| `rel link(a,b,t)=a+2*b=t&a>0` | Relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
+
+The file `relations` defines these. [Include](#shared-definitions) it to use them.
+
+| Relation | Meaning |
+|---|---|
 | `rate(a,t,r)`, `ratio(a,b,c,d)` | Uniform amount over positive duration, or equal ratios with both divisors nonzero. |
 | `distance(A,B,d)`, `midpoint(A,B,M)`, `collinear(A,B,C)` | Nonnegative Euclidean distance, midpoint or collinearity. |
 | `parallel(A,B,C,D)`, `perpendicular(A,B,C,D)` | Directions of AB and CD, each with distinct endpoints. Parallel includes coincident lines. |
 | `turn(A,C,B)`, `translate(A,u,v,B)`, `reflectX(A,k,B)`, `reflectY(A,k,B)` | B is A after a counterclockwise quarter turn around C, a translation, a reflection across x = k or one across y = k. |
-| `rel link(a,b,t)=a+2*b=t&a>0` | Local relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
 
 Use `=`, `!=`, `<`, `<=`, `>` or `>=` for one comparison. Write
 multiplication explicitly. Division requires a nonzero constant divisor,

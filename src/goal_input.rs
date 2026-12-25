@@ -24,9 +24,7 @@ pub(crate) mod series;
 pub(super) use periodic::Periodic;
 #[path = "goal_theory.rs"]
 mod theory;
-pub use measure::{MEASURE_TYPES, MEASURE_UNITS};
 pub(super) use model::Guard;
-pub use theory::{OBJECT_TYPES, THEORY_TYPES};
 #[path = "goal_matrix.rs"]
 mod matrix;
 pub(super) use matrix::Matrix;
@@ -840,8 +838,29 @@ fn written(s: &str) -> Option<Problem> {
     })
 }
 
+/// Whether a text is short enough to read. The definitions in it have a limit
+/// of their own, so including one leaves the room for the question unchanged.
+pub(crate) fn fits(text: &str) -> bool {
+    if text.len() <= 1024 {
+        return true;
+    }
+    let Some((_, body)) = text
+        .trim()
+        .split_once(' ')
+        .filter(|(head, _)| matches!(*head, "Model" | "Theory" | "Measure" | "Space"))
+    else {
+        return false;
+    };
+    let own = |s: &&str| {
+        let s = s.trim_start();
+        !["type ", "rel ", "unit "].iter().any(|d| s.starts_with(d))
+    };
+    let asked: usize = body.split(';').filter(own).map(|s| s.len() + 1).sum();
+    text.len() <= 16384 && asked <= 1024
+}
+
 fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
-    if text.len() > 1024 {
+    if !fits(text) {
         if text.len() <= 2_097_152 {
             if let Some(body) = text.trim().strip_prefix("Space ") {
                 if text.len() > 16384 {
@@ -1274,7 +1293,7 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
 // Reuse the ordinary grammar for the givens and postpone only the target's
 // scalar operations and polynomial expansion. Never drop a domain qualifier.
 pub(super) fn observation(text: &str) -> Result<(Problem, Goal, Expr)> {
-    if text.len() > 1024 {
+    if !fits(text) {
         return Err(LIMIT.into());
     }
     if let Some(body) = text.trim().strip_prefix("Model ") {

@@ -25,6 +25,7 @@ pub mod api;
 #[path = "../experiments/native.rs"]
 pub mod experiments;
 pub mod lean;
+pub mod library;
 pub mod polynomial;
 pub mod questions;
 pub mod reduction;

@@ -14,10 +14,6 @@ static OPERATIONS: LazyLock<Value> = LazyLock::new(|| {
             .expect("invalid operation catalog");
     catalog["manifest"]["schema"] = crate::manifest::schema();
     catalog["compile_manifest"]["schema"] = catalog["manifest"]["schema"].clone();
-    catalog["construct"]["types"] = json!(crate::goal::THEORY_TYPES);
-    catalog["construct"]["objects"] = json!(crate::goal::OBJECT_TYPES);
-    catalog["construct"]["dimensions"] = json!(crate::goal::MEASURE_TYPES);
-    catalog["construct"]["units"] = json!(crate::goal::MEASURE_UNITS);
     catalog
 });
 
@@ -100,6 +96,11 @@ impl Session {
                     _ => return Err("expected a nonempty output path".into()),
                 };
                 crate::research::run(name, output)
+            }
+            "library" if args["name"].is_null() => Ok(crate::library::catalog()),
+            "library" => {
+                let name = args["name"].as_str().ok_or("expected a library name")?;
+                Ok(json!(crate::library::Library::shipped(name)?))
             }
             _ => wire::solve(self, name, args),
         }

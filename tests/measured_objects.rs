@@ -1,27 +1,36 @@
 use nietslov::{
-    api, execute,
-    goal::{discover, DEFAULT_BUDGET, MEASURE_TYPES, MEASURE_UNITS, OBJECT_TYPES},
+    execute,
+    goal::{self, DEFAULT_BUDGET},
     lean,
+    library::complete,
 };
 use serde_json::json;
 
+// The questions use words from the shared files. The rest stay as they are.
+fn discover(q: &str, work: usize) -> goal::Discovery {
+    goal::discover(&complete(q).unwrap(), work)
+}
+
 #[test]
 fn the_public_contract_preserves_the_quantity_and_the_request() {
-    let spec = api::specification("construct").unwrap();
-    assert_eq!(spec["objects"], json!(OBJECT_TYPES));
-    assert_eq!(spec["dimensions"], json!(MEASURE_TYPES));
-    assert_eq!(spec["units"], json!(MEASURE_UNITS));
-    let q = "Measure X:Square; X.area=900 cm²; find X.side in m";
+    let asked = "Measure X:Square; X.area=900 cm²; find X.side in m";
+    let q = &complete(asked).unwrap();
     let d = discover(q, DEFAULT_BUDGET);
-    let r = execute(&json!({"operation":"construct","problem":q})).unwrap();
+    let include = ["shapes", "units"];
+    let r = execute(&json!({"operation":"construct","problem":asked,"include":include})).unwrap();
     assert_eq!(r["unit"], "m");
     assert_eq!(r["answer"]["value"], "3/10");
     let spans: Vec<_> = d.clauses.iter().map(|c| &q[c.start..c.end]).collect();
-    assert_eq!(spans, ["X:Square", "X.area=900 cm²", "find X.side in m"]);
+    // The definitions that the question uses come first, then its own words.
+    let (given, own) = spans.split_at(spans.len() - 3);
+    assert!(given
+        .iter()
+        .all(|s| s.starts_with("unit ") || s.starts_with("type Square(")));
+    assert_eq!(own, ["X:Square", "X.area=900 cm²", "find X.side in m"]);
     let mut c = d.certificate.unwrap();
     assert!(c.verify());
     assert_eq!(json!(c), r["certificate"]);
-    assert_eq!(c.problem, q);
+    assert_eq!(&c.problem, q);
     assert_eq!(
         discover(d.interpretation.as_ref().unwrap(), DEFAULT_BUDGET)
             .certificate
@@ -29,7 +38,11 @@ fn the_public_contract_preserves_the_quantity_and_the_request() {
             .answer,
         c.answer
     );
-    c.problem = c.problem.replace("in m", "in mm");
+    let mut other = c.clone();
+    other.problem = c.problem.replace("side in m", "side in cm");
+    assert!(!other.verify());
+    // A certificate binds the definitions as much as the question.
+    c.problem = c.problem.replace("1/100 m", "1/10 m");
     assert!(!c.verify());
 }
 

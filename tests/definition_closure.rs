@@ -1,9 +1,15 @@
 use nietslov::{
-    api, execute,
-    goal::{discover, Certificate, DEFAULT_BUDGET, THEORY_TYPES},
+    execute,
+    goal::{self, Certificate, DEFAULT_BUDGET},
     lean,
+    library::{self, complete},
 };
 use serde_json::json;
+
+// The questions use words from the shared files. The rest stay as they are.
+fn discover(q: &str, work: usize) -> goal::Discovery {
+    goal::discover(&complete(q).unwrap(), work)
+}
 
 fn solved(q: &str, v: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
@@ -14,7 +20,7 @@ fn solved(q: &str, v: &str) -> Certificate {
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q} {:?}", d.reason));
-    assert_eq!(c.problem, q);
+    assert_eq!(c.problem, complete(q).unwrap());
     assert_eq!(json!(c.answer)["value"], v);
     assert!(c.verify());
     assert_eq!(
@@ -27,18 +33,32 @@ fn solved(q: &str, v: &str) -> Certificate {
 
 #[test]
 fn concepts_are_public_and_checkable() {
-    let spec = api::specification("construct").unwrap();
-    assert_eq!(spec["types"], json!(THEORY_TYPES));
     let q = "Theory R:Rectangle; R.area=21; R.height=3; find R.width";
     let c = solved(q, "7");
-    let result = execute(&json!({"operation":"construct","problem":q})).unwrap();
+    let result =
+        execute(&json!({"operation":"construct","problem":q,"include":["shapes"]})).unwrap();
     assert_eq!(result["certificate"], json!(c));
-    for def in THEORY_TYPES {
-        let (kind, _) = def.split_once('(').unwrap();
-        let same = format!("Theory A:{kind}; find 0");
-        let d = discover(&same, 0);
-        assert!(d.interpretation.is_some(), "{kind} {:?}", d.reason);
+    let mut kinds = 0;
+    for (name, file) in library::shipped() {
+        for def in file
+            .statements
+            .iter()
+            .filter_map(|s| s.strip_prefix("type "))
+        {
+            let (kind, _) = def.split_once('(').unwrap();
+            let same = format!("Theory A:{kind}; find 0");
+            let d = discover(&same, 0);
+            assert!(d.interpretation.is_some(), "{name} {kind} {:?}", d.reason);
+            // The solver itself knows no type.
+            let d = goal::discover(&same, 0);
+            assert_eq!(
+                d.reason.unwrap(),
+                format!("unknown type {kind}, declare it or include a file that does")
+            );
+            kinds += 1;
+        }
     }
+    assert_eq!(kinds, 37);
 }
 
 #[test]
@@ -55,6 +75,11 @@ fn definitions_are_shared_but_objects_are_distinct() {
     solved(
         "Theory x:nonnegative; y:nonnegative; x=-y; y=-x; find x+y",
         "0",
+    );
+    // A type of the question wins over one in a file.
+    solved(
+        "Theory type Square(width:real); A:Square; A.width=1; find A.width",
+        "1",
     );
     let a = "Theory x,y:real; x=1; x=y; find y";
     let b = "Theory x,y:real; x=1; y=x; find y";
@@ -97,7 +122,6 @@ fn scoped_types_reject_capture_and_excess_expansion() {
         "Theory type Port(x:real,x:positive); A:Port; find A.x",
         "Theory type Port(x:real); A:Point; A.x=1; find A.x",
         "Theory type Port(x:Port); A:Port; find 0",
-        "Theory type Square(width:real); A:Square; A.width=1; find A.width",
         "Theory A:Square; A:Point; find A.side",
         "Theory type Rec(t:Rec,s:Rec); A:Rec; find 1",
         "Theory R:Rectangle; R.width=2; find R.base",

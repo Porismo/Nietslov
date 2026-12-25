@@ -2,7 +2,9 @@
 use super::sample;
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
-    lean, Result,
+    lean,
+    library::complete,
+    Result,
 };
 use serde_json::{json, Value};
 
@@ -50,10 +52,11 @@ const CASES:&[(&str,Option<&str>)]=&[
 ];
 
 fn test(q: &str, expected: Option<&str>, prove: bool) -> Result<Value> {
+    let q = &complete(q)?;
     let d = discover(q, DEFAULT_BUDGET);
     let mut value = None;
     if let Some(c) = &d.certificate {
-        if c.problem != q || !c.verify() || (prove && !lean::verify_goal(c)?) {
+        if c.problem != *q || !c.verify() || (prove && !lean::verify_goal(c)?) {
             return Err(format!("invalid model proof for {q}"));
         }
         value = match &c.answer {
@@ -99,10 +102,14 @@ pub fn study() -> Result<Value> {
             }
         }
     }
+    let texts = CASES
+        .iter()
+        .map(|(q, _)| complete(q))
+        .collect::<Result<Vec<_>>>()?;
     let batch = || {
-        Ok(CASES
+        Ok(texts
             .iter()
-            .map(|(q, _)| discover(q, DEFAULT_BUDGET).work)
+            .map(|q| discover(q, DEFAULT_BUDGET).work)
             .sum::<usize>())
     };
     Ok(json!({"cases":cases,"generated":generated,"search":sample(5,batch)?}))

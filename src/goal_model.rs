@@ -567,23 +567,6 @@ impl Problem {
     }
 }
 
-// One definition per relation, regardless of which inputs are observed.
-// Capitals are points. Bodies are conjunctions in the same scalar language
-// as user definitions. No lookup is keyed by a question or answer.
-const LIBRARY:&[&str]=&[
-    "rate(a,t,r)=t>0&a=t*r",
-    "ratio(a,b,c,d)=b!=0&d!=0&a*d=b*c",
-    "midpoint(A,B,M)=2*M.x=A.x+B.x&2*M.y=A.y+B.y",
-    "distance(A,B,d)=d>=0&d^2=(A.x-B.x)^2+(A.y-B.y)^2",
-    "collinear(A,B,C)=(B.x-A.x)*(C.y-A.y)=(B.y-A.y)*(C.x-A.x)",
-    "translate(A,u,v,B)=B.x=A.x+u&B.y=A.y+v",
-    "turn(A,C,B)=B.x-C.x=C.y-A.y&B.y-C.y=A.x-C.x",
-    "reflectX(A,k,B)=A.x+B.x=2*k&B.y=A.y",
-    "reflectY(A,k,B)=A.y+B.y=2*k&B.x=A.x",
-    "parallel(A,B,C,D)=(B.x-A.x)*(D.y-C.y)=(B.y-A.y)*(D.x-C.x)&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0",
-    "perpendicular(A,B,C,D)=(B.x-A.x)*(D.x-C.x)+(B.y-A.y)*(D.y-C.y)=0&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0",
-];
-
 fn call(s: &str) -> Result<(&str, &str)> {
     let (f, tail) = s.trim().split_once('(').ok_or(INVALID)?;
     Ok((name(f)?, tail.strip_suffix(')').ok_or(INVALID)?))
@@ -596,6 +579,7 @@ struct Model<'a> {
     rational: u64,
     names: Vec<String>,
     symbols: Symbols,
+    // Parameters, conditions and whether the relation is still unused.
     definitions: BTreeMap<&'a str, (&'a str, &'a str, bool)>,
     constraints: Vec<Expr>,
     guards: Vec<Guard>,
@@ -679,14 +663,11 @@ impl<'a> Model<'a> {
         Err("expected model comparison".into())
     }
 
-    fn define(&mut self, s: &'a str, required: bool) -> Result<()> {
+    fn define(&mut self, s: &'a str) -> Result<()> {
         let (head, body) = s.split_once('=').ok_or(INVALID)?;
         let (id, params) = call(head)?;
         if self.symbols.contains_key(id)
-            || self
-                .definitions
-                .insert(id, (params, body, required))
-                .is_some()
+            || self.definitions.insert(id, (params, body, true)).is_some()
         {
             return Err(INVALID.into());
         }
@@ -695,7 +676,9 @@ impl<'a> Model<'a> {
 
     fn apply(&mut self, s: &str) -> Result<()> {
         let (f, actual) = call(s)?;
-        let entry = self.definitions.get_mut(f).ok_or("undefined relation")?;
+        let entry = self.definitions.get_mut(f).ok_or_else(|| {
+            format!("undefined relation {f}, declare it or include a file that does")
+        })?;
         entry.2 = false;
         let (params, body, _) = *entry;
         let mut args = list::fragments(actual);
@@ -798,7 +781,7 @@ impl<'a> Model<'a> {
             None => s.split_once(' ').unwrap_or((s, "")),
         };
         match head {
-            "rel" => self.define(rest, true),
+            "rel" => self.define(rest),
             "poly" => self.polynomial(rest),
             "seq" => self.sequence(rest),
             "let" => {
@@ -994,9 +977,6 @@ fn statements(body: &str) -> Result<(Model<'_>, &str)> {
         return Err(SYNTAX.into());
     }
     let mut m = Model::default();
-    for def in LIBRARY {
-        m.define(def, false)?;
-    }
     let (facts, goal) = body.rsplit_once(';').ok_or(INVALID)?;
     m.wide_projection = goal.trim().starts_with("find ");
     for s in facts.split(';') {
