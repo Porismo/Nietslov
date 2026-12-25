@@ -74,7 +74,7 @@ other errors separately. An unsupported `construct` reading can also return
 | `reduce` | `branches`, `through`, `depth`, optional `extra`, `budget`, or `certificate` and `starts` | [Discover or apply reductions](#reducing-whole-progressions) to smaller starts. |
 | `partition_proof` | `problem`, optional `scope`, `budget`, `check` | [Partition search proof](#checking-the-partition-search) for an algorithm, one subtotal or the entire draw. |
 | `draw_reduction` | `problem`, optional `check` | [Reduction of a balanced draw](#certifying-a-draw-reduction) to a count of representatives, with self-contained Lean source. |
-| `compile_manifest` | `manifest` | Inspect [compiled mathematics and coordinate bindings](#problem-manifests) without search |
+| `compile_manifest` | `manifest`, optional `budget` | Inspect [compiled mathematics and coordinate bindings](#problem-manifests) without search |
 | `manifest` | `manifest`, optional `budget` | Search the same formal declaration and return the proof when found |
 | `construct` | `problem`, optional `budget`, `strategy` | [Exact result](#asking-for-a-mathematical-result) for text, [unknown polynomial](#unknown-polynomial-functions) for operators or [infinite family](#discovering-infinite-families) for power sums. Includes evidence or an inconclusive outcome. |
 | `certify` | `seeds`, `updates`, `target`, optional `budget` | A [portable limit certificate](#portable-certificates). |
@@ -800,10 +800,11 @@ recursion, and the caller answers for its source. Files that several
 questions share can hold such rules, see [Shared definitions](#shared-definitions).
 
 Working out entries is part of `work`, and the kept entries are part of
-`table_bytes`. The search gets the rest. `compile_manifest` has fixed limits
-of its own. The compiled problem shows the numbers. Replay starts from the
-declaration and works out every used entry again. Lean would only see the
-numbers, so there is no Lean export.
+`table_bytes`. The search gets the rest. `compile_manifest` takes the
+same `budget` and allows 67,108,864 steps and 256 MiB without one. The
+compiled problem shows the numbers. Replay starts from the declaration
+and works out every used entry again. Lean would only see the numbers,
+so there is no Lean export.
 
 ### Averages over random unknowns
 

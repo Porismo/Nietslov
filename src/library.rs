@@ -95,6 +95,10 @@ impl<'a> Statement<'a> {
         })
     }
 
+    fn names_like(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.names.iter().any(|name| other.names.contains(name))
+    }
+
     // Each kind of name has its own place in a text.
     fn used(&self, text: &str) -> bool {
         words(text).any(|(before, word, after)| {
@@ -167,43 +171,39 @@ pub fn include(problem: &str, libraries: &[Library]) -> Result<String> {
         _ => return Ok(problem.into()),
     };
     let own: Vec<_> = body.split(';').filter_map(Statement::read).collect();
-    let (mut known, mut hidden) = (Vec::<Statement>::new(), vec![]);
+    let mut known = Vec::<Statement>::new();
     for s in libraries.iter().flat_map(|l| &l.statements) {
         let s = Statement::read(s).ok_or("library: expected a statement")?;
-        let same =
-            |o: &&Statement| o.kind == s.kind && o.names.iter().any(|name| s.names.contains(name));
         if !kinds.contains(&s.kind) {
             continue;
         }
-        if let Some(o) = own.iter().find(same) {
-            if o.text != s.text {
-                hidden.push(s);
-            }
-            continue;
-        }
-        match known.iter().find(same) {
+        match known.iter().find(|o| o.names_like(&s)) {
             Some(o) if o.text != s.text => return Err(twice(s.names[0])),
             Some(_) => {}
             None => known.push(s),
         }
     }
     let mut chosen = BTreeSet::new();
-    let mut pending = vec![body];
-    while let Some(text) = pending.pop() {
+    let mut pending = vec![(body, false)];
+    while let Some((text, shared)) = pending.pop() {
         for (i, s) in known.iter().enumerate() {
-            if !chosen.contains(&i) && s.used(text) {
-                if let Some(h) = hidden.iter().find(|h| h.used(s.text)) {
-                    return Err(taken(h.names[0]));
-                }
-                chosen.insert(i);
-                pending.push(s.text);
+            let own = own.iter().find(|o| o.names_like(s));
+            if chosen.contains(&i) || !s.used(text) || own.is_some() && !shared {
+                continue;
             }
+            if own.is_some_and(|o| o.text != s.text) {
+                return Err(taken(s.names[0]));
+            }
+            chosen.insert(i);
+            pending.push((s.text, true));
         }
     }
     let mut out = format!("{head} ");
-    for i in chosen {
-        out += known[i].text;
-        out += "; ";
+    for s in chosen.into_iter().map(|i| &known[i]) {
+        if !own.iter().any(|o| o.names_like(s)) {
+            out += s.text;
+            out += "; ";
+        }
     }
     Ok(out + body)
 }
@@ -225,15 +225,18 @@ impl Manifest {
                     continue;
                 }
                 match (lookup(libraries, &name)?, own) {
-                    (Some(said), None) => {
+                    (Some(said), Some(own)) if said != own => return Err(taken(&name)),
+                    // The words of an equal definition need their shared
+                    // meaning, too.
+                    (Some(said), _) => {
                         pending.push((said, true));
                         chosen.insert(name);
                     }
-                    (Some(said), Some(own)) if said != own => return Err(taken(&name)),
                     _ => {}
                 }
             }
         }
+        chosen.retain(|name| self.declared(name).is_none());
         // A definition can use the ones before it in its file.
         fn merge<'a, T: Clone + 'a>(
             own: &mut IndexMap<String, T>,
