@@ -409,6 +409,7 @@ impl Graph {
                         .collect::<Result<Vec<_>>>()?;
                     s.balanced(&x, left)?
                 }
+                BoundProof::Squares(_) => false,
             };
         ok.then_some(()).ok_or_else(|| BAD.into())
     }

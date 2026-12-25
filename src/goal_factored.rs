@@ -2,11 +2,14 @@
 //! polynomial coordinates would exceed the dense reader's limits.
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
-    goal::{Answer, ResourceUsage, Trial},
+    goal::{
+        squares::{self, Monomial, Poly, Statement},
+        Answer, ResourceUsage, Trial,
+    },
     Result,
 };
 use indexmap::IndexSet;
-use num_traits::ToPrimitive;
+use num_traits::{ToPrimitive, Zero};
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -697,6 +700,103 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
         Some(())
     })
     .ok_or_else(|| OVERFLOW.into())
+}
+
+impl Graph {
+    /// The question as polynomials over the reals, if it is one.
+    pub(in crate::goal) fn statement(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+    ) -> Result<Option<Statement>> {
+        use crate::Rational as Q;
+        use num_traits::One;
+        let extremum = matches!(p.task, Goal::Minimum | Goal::Maximum);
+        if !extremum || !self.distinct.is_empty() || self.domains.len() > squares::WIDTH {
+            return Ok(None);
+        }
+        let mut s = Statement {
+            names: p.vars.clone(),
+            ..Statement::default()
+        };
+        for (i, d) in self.domains.iter().enumerate() {
+            let x = Poly::unknown(i);
+            match d {
+                Domain::Real => {}
+                Domain::Nonnegative | Domain::Positive => {
+                    s.least.push(x);
+                    s.strict.push(*d == Domain::Positive);
+                }
+                Domain::Finite(v) if v.len() <= 8 => {
+                    let mut p = Poly::constant(Q::one());
+                    for v in v {
+                        let mut f = x.clone();
+                        f.add(Monomial::ONE, Q::from_integer((-*v).into()));
+                        p = p.times(&f);
+                    }
+                    s.equal.push(p);
+                }
+                _ => return Ok(None),
+            }
+        }
+        let mut done: Vec<Option<Poly>> = vec![];
+        let mut value = |id: Id, left: &mut usize| -> Result<Option<Poly>> {
+            while done.len() <= id {
+                let get = |i: Id| done[i].as_ref();
+                let next = match &self.nodes[done.len()] {
+                    Node::Var(i) => Some(Poly::unknown(*i)),
+                    Node::Num(n) => Some(Poly::constant(Q::from_integer((*n).into()))),
+                    Node::Binary(op, a, b) => match (get(*a), op, get(*b)) {
+                        (Some(a), '+' | '-', Some(b)) => {
+                            let mut p = a.clone();
+                            let one = Q::one();
+                            p.combine(b, &if *op == '+' { one } else { -one });
+                            Some(p)
+                        }
+                        (Some(a), '*', Some(b)) => a.product(b, left).ok(),
+                        (Some(a), '/', Some(b)) => squares::rational(b)
+                            .filter(|q| !q.is_zero())
+                            .map(|q| a.scaled(&q.recip())),
+                        _ => None,
+                    },
+                    Node::Power(a, k) => get(*a).and_then(|a| {
+                        let one = Poly::constant(Q::one());
+                        (0..*k).try_fold(one, |p, _| p.product(a, left).ok())
+                    }),
+                    Node::Det(ids) => {
+                        let one = Poly::constant(Q::one());
+                        minors(ids, one, |sum: &mut Poly, i, minor, plus| {
+                            let part = get(i)?.product(minor, left).ok()?;
+                            sum.combine(&part, &if plus { Q::one() } else { -Q::one() });
+                            Some(())
+                        })
+                    }
+                };
+                done.push(next);
+            }
+            Ok(done[id].clone())
+        };
+        let Some(target) = value(self.target, left)? else {
+            return Ok(None);
+        };
+        s.objective = target.scaled(&if p.task == Goal::Minimum { Q::one() } else { -Q::one() });
+        for &(a, op, b) in &self.rows {
+            let (Some(a), Some(b)) = (value(a, left)?, value(b, left)?) else {
+                return Ok(None);
+            };
+            match op {
+                "=" => s.equal.push(a.minus(&b)),
+                "!=" => s.apart.push(a.minus(&b)),
+                ">=" | ">" | "<=" | "<" => {
+                    let up = op.starts_with('>');
+                    s.least.push(if up { a.minus(&b) } else { b.minus(&a) });
+                    s.strict.push(op.len() == 1);
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(s))
+    }
 }
 
 // The same signed cofactor recurrence applies to scalars and polynomials.

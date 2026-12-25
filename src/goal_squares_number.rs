@@ -1,0 +1,450 @@
+//! Real numbers made from rational ones by square roots and by roots of
+//! polynomials. A number is a polynomial in the roots it needs, reduced by
+//! their equations, so equality is exact. Signs come from outward rounding.
+use super::polynomial::{Monomial, Poly};
+use crate::{Int, Rational as Q, Result};
+use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::cmp::Ordering;
+
+const BAD: &str = "invalid number";
+const ROOTS: usize = 16;
+const TALLEST: usize = 8;
+
+/// The only root of a monic polynomial between two rational numbers. The
+/// coefficients ascend and use earlier roots only.
+#[derive(Clone, Debug)]
+struct Root {
+    text: String,
+    polynomial: Vec<Poly>,
+    lower: Q,
+    upper: Q,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(in crate::goal) struct Field {
+    roots: Vec<Root>,
+}
+
+// Both ends are multiples of 2^-bits.
+#[derive(Clone)]
+struct Interval(Int, Int);
+
+impl Interval {
+    fn of(q: &Q, bits: u64) -> Self {
+        let scaled = q * Q::from_integer(Int::one() << bits);
+        Self(scaled.floor().to_integer(), scaled.ceil().to_integer())
+    }
+    fn plus(&self, o: &Self) -> Self {
+        Self(&self.0 + &o.0, &self.1 + &o.1)
+    }
+    fn times(&self, o: &Self, bits: u64) -> Self {
+        let ends = [&self.0 * &o.0, &self.0 * &o.1, &self.1 * &o.0, &self.1 * &o.1];
+        let (low, high) = (ends.iter().min().unwrap(), ends.iter().max().unwrap());
+        // Shifting rounds down.
+        Self(low >> bits, (high >> bits) + 1)
+    }
+    fn sign(&self) -> Option<Ordering> {
+        if self.0.is_positive() {
+            Some(Ordering::Greater)
+        } else if self.1.is_negative() {
+            Some(Ordering::Less)
+        } else if self.0.is_zero() && self.1.is_zero() {
+            Some(Ordering::Equal)
+        } else {
+            None
+        }
+    }
+}
+
+fn evaluate(p: &Poly, x: &[Interval], bits: u64) -> Interval {
+    let mut sum = Interval(Int::zero(), Int::zero());
+    for (m, c) in &p.0 {
+        let mut term = Interval::of(c, bits);
+        for (i, k) in m.powers() {
+            for _ in 0..k {
+                term = term.times(&x[i], bits);
+            }
+        }
+        sum = sum.plus(&term);
+    }
+    sum
+}
+
+fn horner(p: &[Poly], x: &Interval, earlier: &[Interval], bits: u64) -> Interval {
+    let mut sum = Interval(Int::zero(), Int::zero());
+    for c in p.iter().rev() {
+        sum = sum.times(x, bits).plus(&evaluate(c, earlier, bits));
+    }
+    sum
+}
+
+/// n = s * s * d. Only squares of small primes and of the rest are found, so
+/// d can keep a square of two large primes.
+fn square_free(n: &Int) -> Option<(Int, Int)> {
+    let mut n = n.to_u128().filter(|n| *n > 0)?;
+    let (mut s, mut d, mut p) = (1u128, 1u128, 2);
+    while p < 1 << 14 && p * p <= n {
+        while n % (p * p) == 0 {
+            n /= p * p;
+            s *= p;
+        }
+        if n % p == 0 {
+            n /= p;
+            d *= p;
+        }
+        p += 1;
+    }
+    let r = n.isqrt();
+    if r * r == n {
+        (s, n) = (s * r, 1);
+    }
+    Some((s.into(), Int::from(d) * n))
+}
+
+impl Field {
+    /// Enclosures of all roots.
+    fn enclosures(&self, bits: u64) -> Option<Vec<Interval>> {
+        let mut out: Vec<Interval> = vec![];
+        for r in &self.roots {
+            let p = &r.polynomial;
+            let (mut low, mut high) = (
+                Interval::of(&r.lower, bits).0,
+                Interval::of(&r.upper, bits).1,
+            );
+            let at = |x: &Int| horner(p, &Interval(x.clone(), x.clone()), &out, bits).sign();
+            let up = at(&high)?;
+            while &high - &low > Int::one() {
+                let middle: Int = (&low + &high) >> 1;
+                match at(&middle) {
+                    Some(s) if s == up => high = middle,
+                    Some(Ordering::Equal) => (low, high) = (middle.clone(), middle),
+                    Some(_) => low = middle,
+                    // Too close to tell: keep the enclosure as it is.
+                    None => break,
+                }
+            }
+            out.push(Interval(low, high));
+        }
+        Some(out)
+    }
+
+    /// The sign, unless the number is too close to zero to decide.
+    pub fn sign(&self, p: &Poly) -> Option<Ordering> {
+        let p = self.reduce(p.clone());
+        if let Some(q) = rational(&p) {
+            return Some(q.cmp(&Q::zero()));
+        }
+        [64, 192, 640].into_iter().find_map(|bits| {
+            let x = self.enclosures(bits)?;
+            evaluate(&p, &x, bits).sign()
+        })
+    }
+
+    pub fn reduce(&self, mut p: Poly) -> Poly {
+        for (i, r) in self.roots.iter().enumerate().rev() {
+            let d = r.polynomial.len() as u32 - 1;
+            while let Some(k) = p.0.keys().map(|m| m.get(i)).max().filter(|k| *k >= d) {
+                let mut next = Poly::default();
+                for (m, c) in std::mem::take(&mut p.0) {
+                    if m.get(i) < k {
+                        next.add(m, c);
+                        continue;
+                    }
+                    for (j, q) in r.polynomial[..d as usize].iter().enumerate() {
+                        let m = m.over(Monomial::power(i, d - j as u32));
+                        next.shifted(q, m, &-&c);
+                    }
+                }
+                p = next;
+            }
+        }
+        p
+    }
+
+    pub fn times(&self, a: &Poly, b: &Poly) -> Poly {
+        self.reduce(a.times(b))
+    }
+
+    pub fn power(&self, a: &Poly, k: u32) -> Poly {
+        (0..k).fold(Poly::constant(Q::one()), |p, _| self.times(&p, a))
+    }
+
+    /// Products of roots that span all numbers of the field.
+    pub fn basis(&self) -> Vec<Poly> {
+        let mut out = vec![Monomial::ONE];
+        for (i, r) in self.roots.iter().enumerate() {
+            let d = r.polynomial.len() as u32 - 1;
+            out = (0..d)
+                .flat_map(|k| out.iter().map(move |m| m.times(Monomial::power(i, k))))
+                .collect();
+        }
+        out.into_iter().map(|m| Poly::term(m, Q::one())).collect()
+    }
+
+    /// The number times 2^bits, up to a few units.
+    pub fn digits(&self, p: &Poly, bits: u64) -> Option<Int> {
+        let x = self.enclosures(bits + 64)?;
+        let Interval(low, high) = evaluate(p, &x, bits + 64);
+        ((&high - &low).bits() < 64).then(|| (low + high) >> 65)
+    }
+
+    pub fn float(&self, p: &Poly) -> f64 {
+        let Some(x) = self.enclosures(96) else {
+            return f64::NAN;
+        };
+        let Interval(low, high) = evaluate(p, &x, 96);
+        super::polynomial::float(&Q::new(low + high, Int::one() << 97))
+    }
+
+    /// The nonnegative square root.
+    pub fn sqrt(&mut self, p: &Poly) -> Option<Poly> {
+        let p = self.reduce(p.clone());
+        let mut outside = Q::one();
+        let mut inside = p.clone();
+        if let Some(q) = rational(&p) {
+            if q.is_zero() {
+                return Some(Poly::default());
+            }
+            let (s, d) = square_free(&(q.numer() * q.denom()))?;
+            let done = d.is_one();
+            outside = Q::new(s, q.denom().clone());
+            inside = Poly::constant(Q::from_integer(d));
+            if done {
+                return Some(Poly::constant(outside));
+            }
+        }
+        if self.sign(&inside)? != Ordering::Greater {
+            return None;
+        }
+        let text = format!("sqrt({})", self.write(&inside));
+        let bits = 16;
+        let top = evaluate(&inside, &self.enclosures(bits)?, bits).1;
+        let upper = Q::new(top, Int::one() << bits) + Q::from_integer(2.into());
+        let i = self.adjoin(Root {
+            text,
+            polynomial: vec![inside.scaled(&-Q::one()), Poly::default(), one()],
+            lower: Q::zero(),
+            upper,
+        })?;
+        Some(Poly::term(Monomial::power(i, 1), outside))
+    }
+
+    /// The only root of a monic polynomial between two bounds.
+    pub fn root(&mut self, polynomial: Vec<Poly>, lower: Q, upper: Q) -> Option<Poly> {
+        let d = polynomial.len().checked_sub(1)?;
+        if !(2..=TALLEST).contains(&d) || polynomial[d] != one() || lower >= upper {
+            return None;
+        }
+        let polynomial: Vec<_> = polynomial.into_iter().map(|p| self.reduce(p)).collect();
+        // The ends have opposite signs and the slope keeps one sign between.
+        let bits = 256;
+        let x = self.enclosures(bits)?;
+        let at = |q: &Q| horner(&polynomial, &Interval::of(q, bits), &x, bits).sign();
+        let slope: Vec<_> = (1..=d)
+            .map(|k| polynomial[k].scaled(&Q::from_integer(k.into())))
+            .collect();
+        let all = Interval(Interval::of(&lower, bits).0, Interval::of(&upper, bits).1);
+        let steep = horner(&slope, &all, &x, bits).sign()?;
+        let ends = (at(&lower)?, at(&upper)?);
+        if steep == Ordering::Equal
+            || !matches!(
+                ends,
+                (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+            )
+        {
+            return None;
+        }
+        let list: Vec<_> = polynomial.iter().map(|p| self.write(p)).collect();
+        let text = format!("root([{}], {lower}, {upper})", list.join(", "));
+        let i = self.adjoin(Root {
+            text,
+            polynomial,
+            lower,
+            upper,
+        })?;
+        Some(Poly::unknown(i))
+    }
+
+    fn adjoin(&mut self, r: Root) -> Option<usize> {
+        if let Some(i) = self.roots.iter().position(|o| o.text == r.text) {
+            return Some(i);
+        }
+        if self.roots.len() == ROOTS {
+            return None;
+        }
+        self.roots.push(r);
+        Some(self.roots.len() - 1)
+    }
+
+    /// A rational number, or a rational number plus multiples of roots.
+    pub fn write(&self, p: &Poly) -> String {
+        let mut out = p.get(Monomial::ONE).to_string();
+        for (m, c) in p.0.iter().filter(|x| x.0.degree() > 0) {
+            out += &format!(" + {c}");
+            for (i, k) in m.powers() {
+                out += "*";
+                out += &self.roots[i].text;
+                if k > 1 {
+                    out += &format!("^{k}");
+                }
+            }
+        }
+        out
+    }
+
+    /// Which root this number is, if it is one of them.
+    pub fn index(&self, p: &Poly) -> Option<usize> {
+        (0..self.roots.len()).find(|&i| *p == Poly::unknown(i))
+    }
+
+    /// The coefficients of the equation of a root and the ends around it.
+    pub fn equation(&self, i: usize) -> (&[Poly], [&Q; 2]) {
+        let r = &self.roots[i];
+        (&r.polynomial, [&r.lower, &r.upper])
+    }
+
+    pub fn read(&mut self, text: &str) -> Result<Poly> {
+        if text.len() > 65536 {
+            return Err(BAD.into());
+        }
+        let mut rest = text;
+        let p = self.sum(&mut rest, 0)?;
+        if rest.is_empty() {
+            Ok(p)
+        } else {
+            Err(BAD.into())
+        }
+    }
+
+    fn sum(&mut self, rest: &mut &str, depth: usize) -> Result<Poly> {
+        let mut p = self.term(rest, depth)?;
+        while let Some(tail) = rest.strip_prefix(" + ") {
+            *rest = tail;
+            p.combine(&self.term(rest, depth)?, &Q::one());
+        }
+        Ok(self.reduce(p))
+    }
+
+    fn term(&mut self, rest: &mut &str, depth: usize) -> Result<Poly> {
+        let mut p = self.factor(rest, depth)?;
+        while let Some(tail) = rest.strip_prefix('*') {
+            *rest = tail;
+            let q = self.factor(rest, depth)?;
+            p = self.times(&p, &q);
+        }
+        Ok(p)
+    }
+
+    fn factor(&mut self, rest: &mut &str, depth: usize) -> Result<Poly> {
+        if depth > 6 {
+            return Err(BAD.into());
+        }
+        let bad = || BAD.to_string();
+        if let Some(tail) = rest.strip_prefix("sqrt(") {
+            *rest = tail;
+            let inside = self.sum(rest, depth + 1)?;
+            *rest = rest.strip_prefix(')').ok_or_else(bad)?;
+            let p = self.sqrt(&inside).ok_or_else(bad)?;
+            return self.raised(p, rest);
+        }
+        if let Some(tail) = rest.strip_prefix("root([") {
+            *rest = tail;
+            let mut list = vec![self.sum(rest, depth + 1)?];
+            while let Some(tail) = rest.strip_prefix(", ") {
+                *rest = tail;
+                list.push(self.sum(rest, depth + 1)?);
+                if list.len() > TALLEST + 1 {
+                    return Err(bad());
+                }
+            }
+            *rest = rest.strip_prefix("], ").ok_or_else(bad)?;
+            let lower = fraction(rest)?;
+            *rest = rest.strip_prefix(", ").ok_or_else(bad)?;
+            let upper = fraction(rest)?;
+            *rest = rest.strip_prefix(')').ok_or_else(bad)?;
+            let p = self.root(list, lower, upper).ok_or_else(bad)?;
+            return self.raised(p, rest);
+        }
+        fraction(rest).map(Poly::constant)
+    }
+
+    fn raised(&self, p: Poly, rest: &mut &str) -> Result<Poly> {
+        let Some(tail) = rest.strip_prefix('^') else {
+            return Ok(p);
+        };
+        let n = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let k: u32 = tail[..n].parse().map_err(|_| BAD)?;
+        *rest = &tail[n..];
+        if k > 15 {
+            return Err(BAD.into());
+        }
+        Ok(self.power(&p, k))
+    }
+}
+
+fn one() -> Poly {
+    Poly::constant(Q::one())
+}
+
+pub(in crate::goal) fn rational(p: &Poly) -> Option<Q> {
+    (p.degree() == 0).then(|| p.get(Monomial::ONE))
+}
+
+fn fraction(rest: &mut &str) -> Result<Q> {
+    let part = |c: u8| c.is_ascii_digit() || c == b'/' || c == b'-';
+    let n = rest.bytes().take_while(|&c| part(c)).count();
+    let q = crate::goal::projection::number(&rest[..n])?;
+    *rest = &rest[n..];
+    Ok(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn q(a: i64, b: i64) -> Q {
+        Q::new(a.into(), b.into())
+    }
+    #[test]
+    fn nested_square_roots() {
+        let mut f = Field::default();
+        // The cosine of 36 degrees squared is (3 + sqrt(5)) / 8.
+        let r = f.sqrt(&Poly::constant(q(5, 1))).unwrap();
+        let mut p = r.scaled(&q(1, 8));
+        p.add(Monomial::ONE, q(3, 8));
+        let c = f.sqrt(&p).unwrap();
+        assert_eq!(f.write(&c), "0 + 1*sqrt(3/8 + 1/8*sqrt(5))");
+        assert_eq!(f.times(&c, &c), p);
+        let mut g = Field::default();
+        let again = g.read(&f.write(&c)).unwrap();
+        assert_eq!(g.write(&again), f.write(&c));
+        // Slightly below and above.
+        let mut low = c.clone();
+        low.add(Monomial::ONE, q(-80901, 100000));
+        assert_eq!(f.sign(&low), Some(Ordering::Greater));
+        low.add(Monomial::ONE, q(-1, 100000));
+        assert_eq!(f.sign(&low), Some(Ordering::Less));
+        assert_eq!(f.sqrt(&Poly::constant(q(12, 25))).map(|p| f.write(&p)), Some("0 + 2/5*sqrt(3)".into()));
+        assert!(f.sqrt(&Poly::constant(q(-1, 2))).is_none());
+    }
+    #[test]
+    fn cubic_root_and_refusals() {
+        let mut f = Field::default();
+        let x = f.read("root([-2, 0, 0, 1], 1, 2)").unwrap();
+        assert_eq!(rational(&f.power(&x, 3)), Some(q(2, 1)));
+        assert!((f.float(&x) - 2f64.cbrt()).abs() < 1e-15);
+        for bad in [
+            "root([-2, 0, 0, 1], 2, 3)",
+            // Two roots, or a slope that vanishes in between.
+            "root([-1, 0, 1], -2, 2)",
+            "root([-1, 0, 1], -1/2, 2)",
+            "sqrt(-1)",
+            "1 +2",
+            "sqrt(2",
+            "2/0",
+            "",
+        ] {
+            assert!(Field::default().read(bad).is_err(), "{bad}");
+        }
+        assert_eq!(Field::default().read("0 + 1*sqrt(4)").map(|p| rational(&p)), Ok(Some(q(2, 1))));
+    }
+}

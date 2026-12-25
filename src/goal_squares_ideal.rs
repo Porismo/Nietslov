@@ -1,0 +1,213 @@
+//! Rewrite polynomials with the equations, up to a fixed degree, and remember
+//! how every rewriting rule follows from the equations themselves.
+use super::{
+    polynomial::{Monomial, Poly},
+    spend,
+};
+use crate::{Rational as Q, Result};
+use num_traits::One;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap, HashMap},
+};
+
+const RULES: usize = 400;
+
+enum Source {
+    Row(usize),
+    Pair(usize, Monomial, usize, Monomial),
+}
+
+/// `lead - tail` is `scale` times the source without its used rules.
+struct Rule {
+    lead: Monomial,
+    tail: Poly,
+    source: Source,
+    used: BTreeMap<usize, Poly>,
+    scale: Q,
+}
+
+pub(super) struct Ideal {
+    rules: Vec<Rule>,
+    // Rules whose leading monomial is not a multiple of another one.
+    active: Vec<usize>,
+    forms: HashMap<Monomial, Poly>,
+}
+
+impl Ideal {
+    pub fn new(rows: &[Poly], degree: u32, left: &mut usize) -> Result<Self> {
+        let mut s = Self {
+            rules: vec![],
+            active: vec![],
+            forms: HashMap::new(),
+        };
+        let mut order: Vec<usize> = (0..rows.len()).filter(|&i| !rows[i].is_zero()).collect();
+        order.sort_by_key(|&i| (rows[i].degree(), i));
+        let mut order = order.into_iter();
+        let mut pairs = BinaryHeap::new();
+        loop {
+            let (p, source) = if let Some(i) = order.next() {
+                (rows[i].clone(), Source::Row(i))
+            } else if let Some(Reverse((_, i, j))) = pairs.pop() {
+                let (f, g): (&Rule, &Rule) = (&s.rules[i], &s.rules[j]);
+                let l = f.lead.join(g.lead);
+                let (a, b) = (l.over(f.lead), l.over(g.lead));
+                let mut p = Poly::default();
+                p.shifted(&g.tail, b, &Q::one());
+                p.shifted(&f.tail, a, &-Q::one());
+                (p, Source::Pair(i, a, j, b))
+            } else {
+                break;
+            };
+            let (rest, used) = s.divide(p, left)?;
+            let Some((&lead, c)) = rest.0.last_key_value() else {
+                continue;
+            };
+            let scale = c.recip();
+            let mut tail = rest.scaled(&-&scale);
+            tail.0.pop_last();
+            let new = s.rules.len();
+            for (i, r) in s.rules.iter().enumerate() {
+                let l = r.lead.join(lead);
+                // Coprime leading monomials give nothing new.
+                if l.degree() <= degree && l.degree() < r.lead.degree() + lead.degree() {
+                    pairs.push(Reverse((l.degree(), i, new)));
+                }
+            }
+            s.active.retain(|&i| !lead.divides(s.rules[i].lead));
+            s.active.push(new);
+            s.rules.push(Rule {
+                lead,
+                tail,
+                source,
+                used,
+                scale,
+            });
+            if s.rules.len() > RULES {
+                break;
+            }
+        }
+        Ok(s)
+    }
+
+    fn rule(&self, m: Monomial) -> Option<usize> {
+        let hit = |i: &&usize| self.rules[**i].lead.divides(m);
+        self.active.iter().find(hit).copied()
+    }
+
+    fn divide(&self, mut p: Poly, left: &mut usize) -> Result<(Poly, BTreeMap<usize, Poly>)> {
+        let (mut rest, mut used) = (Poly::default(), BTreeMap::<usize, Poly>::new());
+        while let Some((m, c)) = p.0.pop_last() {
+            let Some(i) = self.rule(m) else {
+                rest.0.insert(m, c);
+                continue;
+            };
+            let r = &self.rules[i];
+            spend(left, r.tail.0.len() + 1)?;
+            let t = m.over(r.lead);
+            p.shifted(&r.tail, t, &c);
+            used.entry(i).or_default().add(t, c);
+        }
+        Ok((rest, used))
+    }
+
+    /// Multipliers of the rows that add up to p, if p is in reach.
+    pub fn multipliers(&self, p: &Poly, left: &mut usize) -> Result<Option<BTreeMap<usize, Poly>>> {
+        let (rest, mut open) = self.divide(p.clone(), left)?;
+        if !rest.is_zero() {
+            return Ok(None);
+        }
+        let mut out = BTreeMap::<usize, Poly>::new();
+        while let Some((i, w)) = open.pop_last() {
+            let r = &self.rules[i];
+            let w = w.scaled(&r.scale);
+            for (j, u) in &r.used {
+                spend(left, w.0.len() * u.0.len())?;
+                let part = w.times(u);
+                open.entry(*j).or_default().combine(&part, &-Q::one());
+            }
+            match r.source {
+                Source::Row(k) => out.entry(k).or_default().combine(&w, &Q::one()),
+                Source::Pair(i, a, j, b) => {
+                    open.entry(i).or_default().shifted(&w, a, &Q::one());
+                    open.entry(j).or_default().shifted(&w, b, &-Q::one());
+                }
+            }
+        }
+        out.retain(|_, w| !w.is_zero());
+        Ok(Some(out))
+    }
+
+    /// The normal form of one monomial.
+    pub fn form(&mut self, m: Monomial, left: &mut usize) -> Result<&Poly> {
+        let mut todo = vec![m];
+        while let Some(&m) = todo.last() {
+            if self.forms.contains_key(&m) {
+                todo.pop();
+                continue;
+            }
+            let p = match self.rule(m) {
+                None => Poly::term(m, Q::one()),
+                Some(i) => {
+                    let r = &self.rules[i];
+                    let t = m.over(r.lead);
+                    let parts = || r.tail.0.iter().map(|(k, c)| (k.times(t), c));
+                    let missing: Vec<_> = parts()
+                        .map(|x| x.0)
+                        .filter(|k| !self.forms.contains_key(k))
+                        .collect();
+                    if !missing.is_empty() {
+                        todo.extend(missing);
+                        continue;
+                    }
+                    let mut p = Poly::default();
+                    for (k, c) in parts() {
+                        spend(left, self.forms[&k].0.len())?;
+                        p.combine(&self.forms[&k], c);
+                    }
+                    p
+                }
+            };
+            self.forms.insert(m, p);
+            todo.pop();
+        }
+        Ok(&self.forms[&m])
+    }
+
+    pub fn reduce(&mut self, p: &Poly, left: &mut usize) -> Result<Poly> {
+        let mut out = Poly::default();
+        for (m, c) in &p.0 {
+            let f = self.form(*m, left)?;
+            out.combine(f, c);
+        }
+        Ok(out)
+    }
+
+    /// All monomials up to a degree that no rule rewrites, in ascending order.
+    pub fn standard(&self, live: &[usize], degree: u32, cap: usize) -> Option<Vec<Monomial>> {
+        let mut all = vec![(Monomial::ONE, 0)];
+        if self.rule(Monomial::ONE).is_some() {
+            return Some(vec![]);
+        }
+        let mut at = 0;
+        while at < all.len() {
+            let (m, first) = all[at];
+            at += 1;
+            if m.degree() == degree {
+                continue;
+            }
+            for (k, i) in live.iter().enumerate().skip(first) {
+                let next = m.times(Monomial::power(*i, 1));
+                if self.rule(next).is_none() {
+                    all.push((next, k));
+                }
+            }
+            if all.len() > cap {
+                return None;
+            }
+        }
+        let mut out: Vec<_> = all.into_iter().map(|x| x.0).collect();
+        out.sort();
+        Some(out)
+    }
+}

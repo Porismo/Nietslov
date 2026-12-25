@@ -1,0 +1,647 @@
+//! Points where a bound is reached. They are found in floating point,
+//! refined to hundreds of binary digits and then read as exact numbers.
+//! The caller checks every point that comes out of here.
+use super::{
+    number::Field,
+    numeric::{cholesky, spectrum},
+    polynomial::{float, simplest, Monomial, Poly},
+    spend, Statement,
+};
+use crate::{Int, Rational as Q, Result};
+use num_traits::{FromPrimitive, One, Signed, Zero};
+
+const BITS: u64 = 640;
+
+/// The same polynomial with floating-point coefficients.
+struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
+
+impl Fast {
+    fn new(p: &Poly) -> Self {
+        let term = |(m, c): (&Monomial, &Q)| {
+            (float(c), m.powers().map(|(i, k)| (i, k as i32)).collect())
+        };
+        Self(p.0.iter().map(term).collect())
+    }
+    fn at(&self, x: &[f64]) -> f64 {
+        let term = |(c, m): &(f64, Vec<(usize, i32)>)| {
+            m.iter().fold(*c, |v, &(i, k)| v * x[i].powi(k))
+        };
+        self.0.iter().map(term).sum()
+    }
+}
+
+/// A polynomial, its derivatives and the multiplier in front of it.
+struct Part {
+    by: Option<usize>,
+    exact: Poly,
+    fast: Fast,
+    slopes: Vec<(usize, Fast)>,
+}
+
+/// Sums of multipliers times polynomials that all have to vanish.
+struct System {
+    width: usize,
+    height: usize,
+    rows: Vec<Vec<Part>>,
+}
+
+impl System {
+    fn part(width: usize, by: Option<usize>, p: Poly) -> Part {
+        let slopes = (0..width).filter(|&i| p.uses(i));
+        Part {
+            by,
+            fast: Fast::new(&p),
+            slopes: slopes.map(|i| (i, Fast::new(&p.derivative(i)))).collect(),
+            exact: p,
+        }
+    }
+
+    /// The point is stationary: the slope of the objective is a combination
+    /// of the slopes of the rows that are zero there.
+    fn stationary(s: &Statement, active: &[&Poly]) -> Self {
+        let width = s.names.len();
+        let mut rows = vec![];
+        for i in 0..width {
+            let mut row = vec![Self::part(width, None, s.objective.derivative(i))];
+            for (k, p) in active.iter().enumerate() {
+                let d = p.derivative(i);
+                if !d.is_zero() {
+                    row.push(Self::part(width, Some(k), d));
+                }
+            }
+            rows.push(row);
+        }
+        rows.extend(active.iter().map(|p| vec![Self::part(width, None, (*p).clone())]));
+        Self {
+            width,
+            height: active.len(),
+            rows,
+        }
+    }
+
+    fn at(&self, z: &[f64]) -> Vec<f64> {
+        let part = |p: &Part| p.fast.at(z) * p.by.map_or(1.0, |k| z[self.width + k]);
+        self.rows.iter().map(|r| r.iter().map(part).sum()).collect()
+    }
+
+    fn slope(&self, z: &[f64]) -> Vec<Vec<f64>> {
+        let row = |r: &Vec<Part>| {
+            let mut out = vec![0.0; self.width + self.height];
+            for p in r {
+                let by = p.by.map_or(1.0, |k| z[self.width + k]);
+                for (i, d) in &p.slopes {
+                    out[*i] += by * d.at(z);
+                }
+                if let Some(k) = p.by {
+                    out[self.width + k] += p.fast.at(z);
+                }
+            }
+            out
+        };
+        self.rows.iter().map(row).collect()
+    }
+
+    // The same sums with BITS binary digits after the point.
+    fn precise(&self, z: &[Int]) -> Vec<Int> {
+        let row = |r: &Vec<Part>| {
+            let part = |p: &Part| {
+                let v = precise(&p.exact, z);
+                p.by.map_or(v.clone(), |k| (v * &z[self.width + k]) >> BITS)
+            };
+            r.iter().map(part).sum()
+        };
+        self.rows.iter().map(row).collect()
+    }
+}
+
+fn precise(p: &Poly, x: &[Int]) -> Int {
+    let mut sum = Int::zero();
+    for (m, c) in &p.0 {
+        let mut v = (c.numer() << BITS) / c.denom();
+        for (i, k) in m.powers() {
+            for _ in 0..k {
+                v = (v * &x[i]) >> BITS;
+            }
+        }
+        sum += v;
+    }
+    sum
+}
+
+fn size(v: &[f64]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+/// Reduce the residuals by damped least squares steps.
+fn descend(
+    mut x: Vec<f64>,
+    rounds: usize,
+    goal: f64,
+    residual: impl Fn(&[f64]) -> Vec<f64>,
+    slope: impl Fn(&[f64]) -> Vec<Vec<f64>>,
+) -> (Vec<f64>, f64) {
+    let n = x.len();
+    let mut damp = 1e-2;
+    let mut r = residual(&x);
+    let mut best = size(&r);
+    for _ in 0..rounds {
+        if best.is_nan() || best < goal {
+            break;
+        }
+        let j = slope(&x);
+        let mut a = vec![0.0; n * n];
+        let mut b = vec![0.0; n];
+        for (row, v) in j.iter().zip(&r) {
+            for i in 0..n {
+                if row[i] != 0.0 {
+                    b[i] -= row[i] * v;
+                    for k in 0..n {
+                        a[i * n + k] += row[i] * row[k];
+                    }
+                }
+            }
+        }
+        let mut moved = false;
+        for _ in 0..12 {
+            let mut t = a.clone();
+            (0..n).for_each(|i| t[i * n + i] += damp);
+            let step = cholesky(&t, n).map(|l| triangular(&l, &b, n));
+            if let Some(d) = step {
+                let next: Vec<f64> = x.iter().zip(&d).map(|(a, b)| a + b).collect();
+                let s = residual(&next);
+                let now = size(&s);
+                if now < best {
+                    let slow = now > 0.999_999 * best && best < 1e-6;
+                    (x, r, best) = (next, s, now);
+                    damp = (damp * 0.1f64).max(1e-14 * best);
+                    moved = !slow;
+                    break;
+                }
+            }
+            damp = (damp * 8.0).max(1e-16);
+        }
+        if !moved {
+            break;
+        }
+    }
+    (x, best)
+}
+
+fn triangular(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+    let mut t = b.to_vec();
+    for i in 0..n {
+        for k in 0..i {
+            t[i] -= l[i * n + k] * t[k];
+        }
+        t[i] /= l[i * n + i];
+    }
+    for i in (0..n).rev() {
+        for k in i + 1..n {
+            t[i] -= l[k * n + i] * t[k];
+        }
+        t[i] /= l[i * n + i];
+    }
+    t
+}
+
+/// Eigenvalues and directions of J^T J.
+fn directions(j: &[Vec<f64>], n: usize) -> Vec<(f64, Vec<f64>)> {
+    let mut a = vec![0.0; n * n];
+    for row in j {
+        for i in 0..n {
+            for k in 0..n {
+                a[i * n + k] += row[i] * row[k];
+            }
+        }
+    }
+    spectrum(&a, n)
+}
+
+/// Repeatable pseudo-random numbers.
+pub(super) struct Dice(u64);
+
+impl Dice {
+    pub fn new(seed: u64) -> Self {
+        Self(seed ^ 0x9e37_79b9_7f4a_7c15)
+    }
+    pub fn unit(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    pub fn normal(&mut self) -> f64 {
+        let r = (-2.0 * self.unit().max(1e-300).ln()).sqrt();
+        r * (std::f64::consts::TAU * self.unit()).cos()
+    }
+}
+
+pub(super) struct Finder<'a> {
+    s: &'a Statement,
+    equal: Vec<Poly>,
+    rows: Vec<System>,
+}
+
+impl<'a> Finder<'a> {
+    pub fn new(s: &'a Statement) -> Self {
+        let n = s.names.len();
+        let one = |p: &Poly| System {
+            width: n,
+            height: 0,
+            rows: vec![vec![System::part(n, None, p.clone())]],
+        };
+        Self {
+            s,
+            equal: s.equal.iter().filter(|p| !p.is_zero()).cloned().collect(),
+            rows: (s.equal.iter().filter(|p| !p.is_zero()))
+                .chain(&s.least)
+                .chain([&s.objective])
+                .map(one)
+                .collect(),
+        }
+    }
+
+    /// Walk to a point that meets all rows and gives the objective a value
+    /// close to the bound.
+    pub fn approach(&self, start: Vec<f64>, bound: f64) -> Option<Vec<f64>> {
+        let (equal, count) = (self.equal.len(), self.rows.len());
+        let scale = bound.abs().max(1.0);
+        let shape = |k: usize, v: f64| {
+            if k + 1 == count {
+                (v - bound) / scale
+            } else if k < equal {
+                v
+            } else {
+                v.min(0.0)
+            }
+        };
+        let residual = |x: &[f64]| -> Vec<f64> {
+            let row = |(k, r): (usize, &System)| shape(k, r.at(x)[0]);
+            self.rows.iter().enumerate().map(row).collect()
+        };
+        let slope = |x: &[f64]| -> Vec<Vec<f64>> {
+            let row = |(k, r): (usize, &System)| {
+                let mut row = r.slope(x).remove(0);
+                if k + 1 == count {
+                    row.iter_mut().for_each(|v| *v /= scale);
+                } else if k >= equal && r.at(x)[0] > 0.0 {
+                    row.fill(0.0);
+                }
+                row
+            };
+            self.rows.iter().enumerate().map(row).collect()
+        };
+        let (x, miss) = descend(start, 200, 1e-11, residual, slope);
+        (miss < 1e-5).then_some(x)
+    }
+
+    fn feasible(&self, x: &[f64], slack: f64) -> bool {
+        self.s.least.iter().all(|p| p.at(x) > -slack)
+    }
+
+    /// Exact coordinates near a point that is almost optimal.
+    pub fn exact(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+        let s = self.s;
+        // Most points are short fractions already.
+        for t in [1e-7, 1e-5, 1e-3] {
+            let near = |v: &f64| simplest(v - t, v + t).filter(|q| q.denom() < &Int::from(5000));
+            if let Some(x) = x.iter().map(near).collect::<Option<Vec<_>>>() {
+                let x: Vec<Poly> = x.into_iter().map(Poly::constant).collect();
+                let field = Field::default();
+                if self.good(&field, &x, bound, left)? {
+                    return Ok(Some((field, x)));
+                }
+            }
+        }
+        for tolerance in [1e-5, 1e-3] {
+            let active: Vec<&Poly> = (self.equal.iter())
+                .chain(s.least.iter().filter(|p| p.at(x).abs() < tolerance))
+                .collect();
+            let mut system = System::stationary(s, &active);
+            let mut z = x.to_vec();
+            z.extend(multipliers(&system, x));
+            let Some(mut z) = self.polish(&system, z, bound) else {
+                continue;
+            };
+            self.pin(&mut system, &mut z, bound);
+            let Some(z) = refine(&system, &z) else {
+                continue;
+            };
+            let mut field = Field::default();
+            let mut out = vec![];
+            for v in &z[..s.names.len()] {
+                spend(left, 1 << 14)?;
+                match recognise(&mut field, v) {
+                    Some(p) => out.push(p),
+                    None => break,
+                }
+            }
+            if out.len() == s.names.len() && self.good(&field, &out, bound, left)? {
+                return Ok(Some((field, out)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn good(&self, field: &Field, x: &[Poly], bound: f64, left: &mut usize) -> Result<bool> {
+        let value = self.s.value(field, &self.s.objective, x, left)?;
+        let near = (field.float(&value) - bound).abs() < 1e-4 * bound.abs().max(1.0);
+        Ok(near && self.s.attained(field, x, left)?)
+    }
+
+    fn polish(&self, system: &System, z: Vec<f64>, bound: f64) -> Option<Vec<f64>> {
+        let n = self.s.names.len();
+        let (z, miss) = descend(z, 100, 1e-14, |z| system.at(z), |z| system.slope(z));
+        let value = self.s.objective.at(&z);
+        let near = (value - bound).abs() < 1e-4 * bound.abs().max(1.0);
+        (miss < 1e-9 && near && self.feasible(&z[..n], 1e-9)).then_some(z)
+    }
+
+    /// Give simple values to coordinates that can still move.
+    fn pin(&self, system: &mut System, z: &mut Vec<f64>, bound: f64) {
+        let n = self.s.names.len();
+        for i in 0..n {
+            let all = directions(&system.slope(z), z.len());
+            let top = all.last().map_or(1.0, |x| x.0).max(1e-300);
+            let free = all.iter().filter(|x| x.0 < 1e-13 * top);
+            if free.map(|x| x.1[i] * x.1[i]).sum::<f64>() < 1e-8 {
+                continue;
+            }
+            let v = z[i];
+            let choices = [
+                0.0,
+                v.round(),
+                (2.0 * v).round() / 2.0,
+                (8.0 * v).round() / 8.0,
+                (64.0 * v).round() / 64.0,
+                1.0,
+                -1.0,
+            ];
+            for c in choices {
+                let mut p = Poly::unknown(i);
+                p.add(Monomial::ONE, -Q::from_f64(c).unwrap());
+                system.rows.push(vec![System::part(n, None, p)]);
+                let mut start = z.clone();
+                // Go there in steps, so that the point stays on its branch.
+                let steps = 8;
+                for k in 1..=steps {
+                    start[i] = v + (c - v) * f64::from(k) / f64::from(steps);
+                }
+                if let Some(next) = self.polish(system, start, bound) {
+                    *z = next;
+                    break;
+                }
+                system.rows.pop();
+            }
+        }
+    }
+}
+
+/// The best multipliers for a given point, by least squares.
+fn multipliers(system: &System, x: &[f64]) -> Vec<f64> {
+    let mut z = x.to_vec();
+    z.resize(system.width + system.height, 0.0);
+    let (r, j) = (system.at(&z), system.slope(&z));
+    let m = system.height;
+    let own: Vec<Vec<f64>> = j[..system.width].iter().map(|r| r[system.width..].to_vec()).collect();
+    let mut out = vec![0.0; m];
+    let all = directions(&own, m);
+    let top = all.last().map_or(0.0, |x| x.0);
+    for (w, v) in all {
+        if w > 1e-9 * top && w > 0.0 {
+            let mut c = 0.0;
+            for (row, r) in own.iter().zip(&r) {
+                c -= r * row.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>();
+            }
+            out.iter_mut().zip(&v).for_each(|(o, v)| *o += c / w * v);
+        }
+    }
+    out
+}
+
+/// Repeat steps with one approximate inverse. Each adds several digits.
+fn refine(system: &System, z: &[f64]) -> Option<Vec<Int>> {
+    let n = z.len();
+    let j = system.slope(z);
+    let all = directions(&j, n);
+    let top = all.last()?.0;
+    // The generalised inverse times 2^60.
+    let mut inverse = vec![vec![0.0; j.len()]; n];
+    for (w, v) in all.iter().filter(|x| x.0 > 1e-13 * top) {
+        for (k, row) in j.iter().enumerate() {
+            let c = row.iter().zip(v).map(|(a, b)| a * b).sum::<f64>() / w;
+            for i in 0..n {
+                inverse[i][k] += c * v[i];
+            }
+        }
+    }
+    let unit = 60f64.exp2();
+    let inverse: Option<Vec<Vec<Int>>> = (inverse.iter())
+        .map(|r| r.iter().map(|v| Int::from_f64((v * unit).round())).collect())
+        .collect();
+    let inverse = inverse?;
+    let start = |v: &f64| Some(Int::from_f64((v * unit).round())? << (BITS - 60));
+    let mut z: Vec<Int> = z.iter().map(start).collect::<Option<_>>()?;
+    let mut before = u64::MAX;
+    for _ in 0..80 {
+        let r = system.precise(&z);
+        let miss = r.iter().map(Int::bits).max().unwrap_or(0);
+        if miss < 40 {
+            return Some(z);
+        }
+        if miss + 2 > before {
+            return None;
+        }
+        before = miss;
+        for (v, row) in z.iter_mut().zip(&inverse) {
+            *v -= row.iter().zip(&r).map(|(a, b)| a * b).sum::<Int>() >> 60;
+        }
+    }
+    None
+}
+
+/// Read a number with BITS binary digits as an exact one.
+fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
+    let one = Int::one() << BITS;
+    if v.bits() < BITS / 2 {
+        return Some(Poly::default());
+    }
+    let basis = field.basis();
+    let known: Vec<Int> = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<_>>()?;
+    let combine = |c: &[Int], by: &Int| {
+        let mut p = Poly::default();
+        for (m, c) in basis.iter().zip(c) {
+            p.combine(m, &Q::new(c.clone(), by.clone()));
+        }
+        p
+    };
+    // A combination of what is there.
+    let list: Vec<Int> = [v].into_iter().chain(&known).cloned().collect();
+    if let Some(c) = relation(&list) {
+        if !c[0].is_zero() {
+            return Some(combine(&c[1..], &-&c[0]));
+        }
+    }
+    // A root of a quadratic equation over the same numbers.
+    if known.len() <= 8 {
+        let mut list = vec![(v * v) >> BITS];
+        list.extend(known.iter().map(|k| (k * v) >> BITS));
+        list.extend(known.iter().cloned());
+        if let Some(c) = relation(&list).filter(|c| !c[0].is_zero()) {
+            let half = combine(&c[1..=known.len()], &(&c[0] * Int::from(-2)));
+            let rest = combine(&c[known.len() + 1..], &-&c[0]);
+            let mut inside = field.times(&half, &half);
+            inside.combine(&rest, &Q::one());
+            let root = field.sqrt(&inside)?;
+            for sign in [Q::one(), -Q::one()] {
+                let mut p = half.clone();
+                p.combine(&root, &sign);
+                if (field.digits(&p, BITS)? - v).bits() < BITS / 2 {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    // An equation over the rational numbers.
+    let mut powers = vec![one];
+    for _ in 0..8 {
+        powers.push((powers.last().unwrap() * v) >> BITS);
+        if powers.len() < 4 {
+            continue;
+        }
+        let Some(c) = relation(&powers) else { continue };
+        let top = c.iter().rposition(|c| !c.is_zero())?;
+        let list = c[..=top].iter().map(|k| Poly::constant(Q::new(k.clone(), c[top].clone())));
+        let list: Vec<Poly> = list.collect();
+        let x = Q::new(v.clone(), Int::one() << BITS);
+        for digits in [8, 16, 32, 64] {
+            let unit = Q::new(Int::one(), Int::one() << digits);
+            let low = (&x / &unit).floor() * &unit;
+            if let Some(p) = field.root(list.clone(), low.clone(), low + unit) {
+                return Some(p);
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// A short integer combination of the numbers that vanishes, by reduction of
+/// a lattice basis in integers.
+fn relation(list: &[Int]) -> Option<Vec<Int>> {
+    let n = list.len();
+    let mut b: Vec<Vec<Int>> = (0..n)
+        .map(|i| {
+            let mut row = vec![Int::zero(); n + 1];
+            row[i] = Int::one();
+            row[n] = list[i].clone() >> 40;
+            row
+        })
+        .collect();
+    let dot = |a: &[Int], b: &[Int]| a.iter().zip(b).map(|(x, y)| x * y).sum::<Int>();
+    // d holds the leading minors, l the scaled projections.
+    let mut d = vec![Int::one(); n + 1];
+    let mut l = vec![vec![Int::zero(); n]; n];
+    let project = |b: &[Vec<Int>], d: &mut [Int], l: &mut [Vec<Int>], k: usize| {
+        for j in 0..=k {
+            let mut u = dot(&b[k], &b[j]);
+            for i in 0..j {
+                u = (&d[i + 1] * u - &l[k][i] * &l[j][i]) / &d[i];
+            }
+            if j < k {
+                l[k][j] = u;
+            } else {
+                d[k + 1] = u;
+            }
+        }
+    };
+    project(&b, &mut d, &mut l, 0);
+    let (mut k, mut seen) = (1, 0);
+    while k < n {
+        if k > seen {
+            seen = k;
+            project(&b, &mut d, &mut l, k);
+        }
+        for j in (0..k).rev() {
+            let twice = &l[k][j] * Int::from(2);
+            if twice.abs() > d[j + 1] {
+                let q = num_integer::Integer::div_floor(&(twice + &d[j + 1]), &(&d[j + 1] * Int::from(2)));
+                let (head, tail) = b.split_at_mut(k);
+                tail[0].iter_mut().zip(&head[j]).for_each(|(x, y)| *x -= &q * y);
+                let v = &q * &d[j + 1];
+                l[k][j] -= v;
+                for i in 0..j {
+                    let v = &q * &l[j][i];
+                    l[k][i] -= v;
+                }
+            }
+        }
+        // Lovasz: compare the next minor with three quarters.
+        let u = &l[k][k - 1];
+        let new = (&d[k - 1] * &d[k + 1] + u * u) / &d[k];
+        if &new * Int::from(4) < &d[k] * Int::from(3) {
+            b.swap(k, k - 1);
+            let (head, tail) = l.split_at_mut(k);
+            head[k - 1][..k - 1].swap_with_slice(&mut tail[0][..k - 1]);
+            let u = l[k][k - 1].clone();
+            for row in l.iter_mut().take(seen + 1).skip(k + 1) {
+                let t = row[k].clone();
+                row[k] = (&d[k + 1] * &row[k - 1] - &u * &t) / &d[k];
+                row[k - 1] = (&new * &t + &u * &row[k]) / &d[k + 1];
+            }
+            d[k] = new;
+            k = (k - 1).max(1);
+        } else {
+            k += 1;
+        }
+    }
+    let row = &b[0];
+    let bits = row.iter().map(Int::bits).max()?;
+    // By chance the entries would share all digits between them.
+    (bits * (n as u64) < BITS / 3).then(|| row[..n].to_vec())
+}
+
+impl Statement {
+    /// Sizes and centre of the unknowns from the moments of a relaxation.
+    pub(super) fn starts(&self, moments: &std::collections::BTreeMap<Monomial, f64>) -> Vec<(f64, f64)> {
+        (0..self.names.len())
+            .map(|i| {
+                let mean = moments.get(&Monomial::power(i, 1)).copied().unwrap_or(0.0);
+                let second = moments.get(&Monomial::power(i, 2)).copied();
+                let spread = second.map_or(1.0, |s| (s - mean * mean).max(0.0).sqrt());
+                (mean, spread)
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn digits(field: &mut Field, text: &str) -> Int {
+        let p = field.read(text).unwrap();
+        field.digits(&p, BITS).unwrap()
+    }
+    #[test]
+    fn reads_numbers() {
+        for text in [
+            "-355/113",
+            "2/7 + -3/5*sqrt(11)",
+            "0 + 1*sqrt(2 + 1/3*sqrt(5))",
+            "0",
+        ] {
+            let v = digits(&mut Field::default(), text);
+            let mut field = Field::default();
+            let p = recognise(&mut field, &v).unwrap_or_else(|| panic!("{text}"));
+            assert!((field.digits(&p, BITS).unwrap() - v).bits() < 100, "{text}");
+        }
+        let mut field = Field::default();
+        let v = digits(&mut Field::default(), "0 + 1*root([-1, -1, 0, 1], 1, 2)");
+        let p = recognise(&mut field, &v).unwrap();
+        assert_eq!(field.power(&p, 3), {
+            let mut q = p.clone();
+            q.add(Monomial::ONE, Q::one());
+            q
+        });
+    }
+}

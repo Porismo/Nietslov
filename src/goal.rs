@@ -37,6 +37,9 @@ pub mod measure;
 mod projection;
 #[path = "goal_square_forms.rs"]
 mod square_forms;
+#[path = "goal_squares.rs"]
+mod squares;
+pub use squares::{SquareBlock, Squares, Step as SquareStep};
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
 #[path = "goal_resources.rs"]
@@ -182,6 +185,9 @@ pub enum BoundProof {
     Split { weights: Vec<(usize, String)> },
     /// A sum of powers is least where its logarithmic slopes balance.
     Powers,
+    /// Squares and multiples of the rows add up to the objective less its
+    /// value.
+    Squares(Box<squares::Squares>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1153,6 +1159,22 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
+    if problem.trim_start().starts_with("Model ")
+        && matches!(p.task, Goal::Minimum | Goal::Maximum)
+    {
+        if let Ok(Some(answer)) = squares::discover(problem, &mut left) {
+            result.work = initial - left;
+            result.certificate = Some(Certificate {
+                schema: SCHEMA.into(),
+                problem: problem.into(),
+                answer,
+                depth: 0,
+                projection: None,
+                composition: None,
+            });
+            return result;
+        }
+    }
     // Preserve the original pairing before dense elimination can
     // consume the budget on a distance system or a moment sequence.
     if p.space.is_none()
@@ -1548,6 +1570,18 @@ impl Certificate {
     fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
+        }
+        if let Answer::Bound {
+            value,
+            example,
+            points,
+            proof: BoundProof::Squares(proof),
+        } = &self.answer
+        {
+            if self.depth != 0 || !points.is_empty() {
+                return Err("invalid sum of squares".into());
+            }
+            return squares::check(&self.problem, value, example, proof, limits);
         }
         let mut p = if matches!(
             self.answer,

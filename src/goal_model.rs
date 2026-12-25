@@ -2,7 +2,14 @@
 //! simultaneous polynomial constraints. Domains restrict witnesses. A direct
 //! guard may also exclude a factor of a proved covering polynomial.
 use super::{binary, list, scalar, Check, Expr, Goal, Problem, Reader, LIMIT, Q, SYNTAX};
-use crate::{goal::Answer, polynomial::Terms, Int, Result};
+use crate::{
+    goal::{
+        squares::{self, Monomial, Poly, Statement},
+        Answer,
+    },
+    polynomial::Terms,
+    Int, Result,
+};
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
@@ -185,6 +192,58 @@ enum Test {
     Nonnegative,
     Nonzero,
     Integer,
+}
+
+impl Problem {
+    /// The question as polynomials over the reals, if it is one.
+    pub(in crate::goal) fn statement(&self) -> Option<Statement> {
+        let extremum = matches!(self.task, Goal::Minimum | Goal::Maximum);
+        if !extremum
+            || !self.real_coordinates
+            || self.space.is_some()
+            || self.finite.is_some()
+            || self.rational != 0
+            || self.vars.len() > squares::WIDTH
+        {
+            return None;
+        }
+        let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
+            let mut p = Poly::default();
+            for (m, c) in terms {
+                if m.iter().sum::<usize>() > squares::DEGREE as usize {
+                    return None;
+                }
+                let mut k = Monomial::ONE;
+                for (i, n) in m.iter().enumerate().filter(|x| *x.1 > 0) {
+                    k = k.times(Monomial::power(i, *n as u32));
+                }
+                p.add(k, Q::new(c.clone(), den.clone()));
+            }
+            Some(p)
+        };
+        let mut s = Statement {
+            names: self.vars.clone(),
+            ..Statement::default()
+        };
+        let (_, terms, den) = self.target.as_ref()?;
+        let sign = Q::from_integer(if self.task == Goal::Minimum { 1 } else { -1 }.into());
+        s.objective = poly(terms, den)?.scaled(&sign);
+        for (terms, den) in &self.rows {
+            s.equal.push(poly(terms, den)?);
+        }
+        for g in &self.guards {
+            let p = poly(&g.terms, &g.den)?;
+            match g.test {
+                Test::Integer => return None,
+                Test::Nonzero => s.apart.push(p),
+                _ => {
+                    s.least.push(p);
+                    s.strict.push(matches!(g.test, Test::Positive));
+                }
+            }
+        }
+        Some(s)
+    }
 }
 
 pub(in crate::goal) struct Guard {
