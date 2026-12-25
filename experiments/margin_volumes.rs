@@ -1,5 +1,6 @@
-//! Two-column transportation sections are capped simplices. Compare
-//! their lattice volumes with inclusion-exclusion in the first column.
+//! Two-column transportation sections are capped simplices. The last
+//! difference of the number of whole tables in their multiples is their
+//! lattice volume. Compare it with inclusion-exclusion in the first column.
 use crate::{
     goal::{Answer, Resources},
     manifest::Manifest,
@@ -15,11 +16,14 @@ pub fn study() -> Result<Value> {
             let j = mask.count_ones() as i64;
             v += (-1i64).pow(j as u32) * (n as i64 - 2 * j).max(0).pow(n as u32 - 1);
         }
-        let input = Manifest::from_value(&json!({"version":1,"given":{"I":format!("1..{n}")},
-            "unknowns":{"b":{"type":"matrix","rows":n,"columns":2,"domain":"nonnegative"}},
-            "constraints":[{"forall":{"i":"I"},"require":"b(i,1)+b(i,2)=2"},
-            {"forall":{"j":"1..2"},"require":format!("sum(i in I: b(i,j))={n}")}],
-            "goal":{"volume":"normalized_lattice"}}))?;
+        // A(j,i,s) counts i rows of sum 2j whose first column sums to s.
+        let d = n - 1;
+        let input = Manifest::from_value(
+            &json!({"version":1,"tables":{"A":{"indices":["j","i","s"],"rules":[
+            {"where":"i=0&s=0","value":1},{"where":"i=0","value":0},
+            {"value":"sum(x in 0..min(s,2*j): A(j,i-1,s-x))"}]}},
+            "goal":{"evaluate":format!("sum(j in 0..{d}: (-1)^({d}-j)*choose({d},j)*A(j,{n},{n}*j))")}}),
+        )?;
         let limits = Resources::with_work(20_000_000);
         let r = input.discover_with_resources(limits)?;
         let mut proof = r.certificate().ok_or("volume proof missing")?;

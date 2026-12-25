@@ -67,7 +67,7 @@ impl Compiler {
             .map(str::to_owned)
             .collect::<IndexSet<_>>();
         let names = names.into_iter().collect::<Vec<_>>();
-        let (terms, den) = goal::polynomial_terms(&expanded, &names)?;
+        let (terms, den) = self.tables.get_mut().terms(&expanded, &names)?;
         self.charge(terms.len() * (names.len() + 1))?;
         let mut moments = vec![];
         for (i, name) in names.iter().enumerate() {

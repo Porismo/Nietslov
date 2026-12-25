@@ -450,24 +450,52 @@ impl Discovery {
 
 impl Certificate {
     /// Compile the declaration again and compare. This also works out every
-    /// entry again that the problem takes from a rule.
+    /// entry again that the problem takes from a rule. The proof gets what
+    /// that leaves of the limits.
     pub(crate) fn bound(
         &self,
         expected: Option<&Manifest>,
         limits: Option<goal::Resources>,
-    ) -> Result<bool> {
-        let limits = limits.unwrap_or(COMPILING);
-        let same = |m: &Manifest| Ok(m.lower(None, limits)?.0 == self.proof.problem);
+    ) -> Result<(bool, Option<goal::Resources>)> {
+        let all = limits.unwrap_or(COMPILING);
         if self.schema != SCHEMA
             || self.proof.schema != goal::SCHEMA
             || expected.is_some_and(|m| m != &self.manifest)
-            || !same(&self.manifest)?
         {
-            return Ok(false);
+            return Ok((false, limits));
         }
+        let (compiled, (work, _)) = self.manifest.lower(None, all)?;
         // Map equality ignores order. Recheck the supplied declaration when
         // present, since variable order can affect the compiled coordinates.
-        expected.map_or(Ok(true), same)
+        let same = compiled == self.proof.problem
+            && match expected {
+                Some(m) => m.lower(None, all)?.0 == compiled,
+                None => true,
+            };
+        let left = |l: goal::Resources| goal::Resources {
+            work: l.work - work,
+            ..l
+        };
+        Ok((same, limits.map(left)))
+    }
+
+    /// Lean would see only the numbers that the rules of a table or the laws
+    /// of random unknowns give, so their replay stays native.
+    pub(crate) fn formal(&self) -> Result<()> {
+        let rules = self.manifest.tables.values().any(|t| !t.rules.is_empty());
+        let random = |u: &Unknown| {
+            let domain = match u {
+                Unknown::Scalar(d) => d,
+                Unknown::Object(Object::Function { to, .. }) => to,
+                Unknown::Object(Object::Matrix { domain, .. }) => domain,
+                Unknown::Object(_) => return false,
+            };
+            matches!(domain, Domain::Random(_))
+        };
+        if rules || self.manifest.unknowns.values().any(random) {
+            return Err("no Lean export for tables given by rules or random unknowns".into());
+        }
+        Ok(())
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.
@@ -476,6 +504,7 @@ impl Certificate {
         expected: &Manifest,
         limits: Option<goal::Resources>,
     ) -> Result<bool> {
-        Ok(self.bound(Some(expected), limits)? && self.proof.verify_native(limits)?)
+        let (bound, left) = self.bound(Some(expected), limits)?;
+        Ok(bound && self.proof.verify_native(left)?)
     }
 }

@@ -40,13 +40,9 @@ fn every_closed_measure_says_it_has_no_export() {
     let examples = api::specification("manifest").unwrap();
     let mut requests = [
         "spherical_example",
-        "volume_example",
         "cyclic_example",
         "order_example",
-        "enumeration_example",
-        "character_example",
         "cut_example",
-        "joint_integral_example",
         "cycle_index_example",
     ]
     .map(|name| examples[name].clone())
@@ -70,6 +66,28 @@ fn every_closed_measure_says_it_has_no_export() {
         let source = json!({"operation":"lean_source","certificate":c});
         assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
         assert_eq!(refusal(&c), expected, "{request}");
+    }
+}
+
+// Lean would see the numbers that rules and laws give, not how they arise.
+#[test]
+fn rules_and_laws_say_that_they_have_no_export() {
+    let examples = api::specification("manifest").unwrap();
+    for name in ["rules_example", "random_example", "shared_rules_example"] {
+        let request = &examples[name];
+        let c = solved(request);
+        let mut again = json!({"operation":"verify","certificate":c,"budget":1000000});
+        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
+        again["manifest"] = request["manifest"].clone();
+        again["include"] = request["include"].clone();
+        if again["include"].is_null() {
+            again.as_object_mut().unwrap().remove("include");
+        }
+        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
+        let expected = "no Lean export for tables given by rules or random unknowns";
+        let source = json!({"operation":"lean_source","certificate":c});
+        assert_eq!(execute(&source).unwrap_err(), expected, "{name}");
+        assert_eq!(refusal(&c), expected, "{name}");
     }
 }
 

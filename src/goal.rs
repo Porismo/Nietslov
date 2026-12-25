@@ -28,7 +28,7 @@ mod finite;
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) const MODEL_AXES: usize = 128;
-pub(crate) use input::{fits, parts, polynomial_terms, series, LIMIT};
+pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
 #[path = "goal_measures.rs"]

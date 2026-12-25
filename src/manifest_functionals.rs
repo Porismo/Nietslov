@@ -148,7 +148,8 @@ impl Compiler {
         let term = self.expr(term, 1);
         self.numbers.shift_remove(x);
         let term = term.ok()?;
-        let (terms, _) = goal::polynomial_terms(&term, &[index.into()]).ok()?;
+        let (terms, _) =
+            goal::polynomial_terms(&term, &[index.into()], &mut { goal::EXPANSION }).ok()?;
         let (a, b) = (a - shift, b.checked_sub(shift)?);
         let text = format!("Sum {term} for {index}={a}..{b}");
         let short = terms.iter().all(|(m, _)| m[0] <= 12);
@@ -235,7 +236,7 @@ impl Compiler {
         // Include the binder because it determines the first coordinate.
         let key = format!("{var}:{expanded}");
         if !self.expansions.contains_key(&key) {
-            let terms = goal::polynomial_terms(&expanded, &names)?;
+            let terms = self.tables.get_mut().terms(&expanded, &names)?;
             self.charge(terms.0.len() * (names.len() + 1))?;
             self.expansions.insert(key.clone(), terms);
         }

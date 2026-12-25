@@ -988,25 +988,28 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 let mut left = if composed { 262144 } else { 65536 };
                 admit(raw, &mut left, 0, false)?;
             }
-            let (c, bound) = if wrapped {
+            let limits = optional(args, "budget", goal_resources)?;
+            let (c, bound, limits) = if wrapped {
                 let outer: crate::manifest::Certificate =
                     serde::Deserialize::deserialize(&args["certificate"])
                         .map_err(|e: serde_json::Error| e.to_string())?;
                 let expected = args.get("manifest").map(|_| declared(args)).transpose()?;
-                let limits = optional(args, "budget", goal_resources)?;
-                let bound = outer.bound(expected.as_ref(), limits)?;
+                let (bound, left) = outer.bound(expected.as_ref(), limits)?;
                 if !bound && op == "lean_source" {
                     return Err("manifest proof mismatch".into());
                 }
-                (outer.proof, bound)
+                if op == "lean_source" || args["verifier"] == "lean" {
+                    outer.formal()?;
+                }
+                (outer.proof, bound, left)
             } else {
                 (
                     serde::Deserialize::deserialize(raw)
                         .map_err(|e: serde_json::Error| e.to_string())?,
                     true,
+                    limits,
                 )
             };
-            let limits = optional(args, "budget", goal_resources)?;
             if op == "lean_source" {
                 return Ok(V::String(match limits {
                     Some(limits) => c.lean_source_with_resources(limits)?,

@@ -5,7 +5,7 @@ use crate::{
     manifest::{Definition, Given, Manifest, Table},
     Result,
 };
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -28,6 +28,9 @@ pub struct Library {
 
 /// The files that come with the package. A caller names the ones to use.
 const SHIPPED: &[(&str, &str)] = &[
+    ("curves", include_str!("../library/curves.json")),
+    ("diagrams", include_str!("../library/diagrams.json")),
+    ("maps", include_str!("../library/maps.json")),
     ("quantities", include_str!("../library/quantities.json")),
     ("relations", include_str!("../library/relations.json")),
     ("shapes", include_str!("../library/shapes.json")),
@@ -130,8 +133,9 @@ impl Library {
         )
     }
 
-    /// Every word that the file defines.
-    pub fn defines(&self) -> Vec<&str> {
+    /// Every word that the file defines. A unit can serve both kinds of
+    /// question and counts once.
+    pub fn defines(&self) -> IndexSet<&str> {
         let first = |s| Statement::read(s).and_then(|s| s.names.first().copied());
         let statements = self.statements.iter().filter_map(|s| first(s));
         let names = self.given.keys().chain(self.definitions.keys());
@@ -144,9 +148,14 @@ impl Library {
 fn twice(name: &str) -> String {
     format!("the included files define {name} in two ways")
 }
+// An included definition must not take a word from the question instead.
+fn taken(name: &str) -> String {
+    format!("an included definition uses {name}, which the question defines differently")
+}
 
 /// Put the statements that a text question uses at its beginning. A name
-/// that the question declares itself keeps its own meaning.
+/// that the question declares itself keeps its own meaning. An included
+/// statement that needs another meaning of that name is refused.
 pub fn include(problem: &str, libraries: &[Library]) -> Result<String> {
     let Some((head, body)) = problem.trim().split_once(' ') else {
         return Ok(problem.into());
@@ -158,12 +167,18 @@ pub fn include(problem: &str, libraries: &[Library]) -> Result<String> {
         _ => return Ok(problem.into()),
     };
     let own: Vec<_> = body.split(';').filter_map(Statement::read).collect();
-    let mut known: Vec<Statement> = vec![];
+    let (mut known, mut hidden) = (Vec::<Statement>::new(), vec![]);
     for s in libraries.iter().flat_map(|l| &l.statements) {
         let s = Statement::read(s).ok_or("library: expected a statement")?;
         let same =
             |o: &&Statement| o.kind == s.kind && o.names.iter().any(|name| s.names.contains(name));
-        if !kinds.contains(&s.kind) || own.iter().any(|o| same(&o)) {
+        if !kinds.contains(&s.kind) {
+            continue;
+        }
+        if let Some(o) = own.iter().find(same) {
+            if o.text != s.text {
+                hidden.push(s);
+            }
             continue;
         }
         match known.iter().find(same) {
@@ -177,6 +192,9 @@ pub fn include(problem: &str, libraries: &[Library]) -> Result<String> {
     while let Some(text) = pending.pop() {
         for (i, s) in known.iter().enumerate() {
             if !chosen.contains(&i) && s.used(text) {
+                if let Some(h) = hidden.iter().find(|h| h.used(s.text)) {
+                    return Err(taken(h.names[0]));
+                }
                 chosen.insert(i);
                 pending.push(s.text);
             }
@@ -192,18 +210,27 @@ pub fn include(problem: &str, libraries: &[Library]) -> Result<String> {
 
 impl Manifest {
     /// Add the definitions that the declaration uses. A name that it declares
-    /// or binds itself keeps its own meaning.
+    /// or binds itself keeps its own meaning. An included definition that
+    /// needs another meaning of that name is refused.
     pub fn include(&mut self, libraries: &[Library]) -> Result<()> {
         let mut chosen = BTreeSet::new();
-        let mut pending = vec![json!(self)];
-        while let Some(said) = pending.pop() {
+        let mut pending = vec![(json!(self), false)];
+        while let Some((said, shared)) = pending.pop() {
             for name in free(&said) {
-                if self.declares(&name) || chosen.contains(&name) {
+                if chosen.contains(&name) {
                     continue;
                 }
-                if let Some(said) = lookup(libraries, &name)? {
-                    pending.push(said);
-                    chosen.insert(name);
+                let own = self.declared(&name);
+                if own.is_some() && !shared {
+                    continue;
+                }
+                match (lookup(libraries, &name)?, own) {
+                    (Some(said), None) => {
+                        pending.push((said, true));
+                        chosen.insert(name);
+                    }
+                    (Some(said), Some(own)) if said != own => return Err(taken(&name)),
+                    _ => {}
                 }
             }
         }
@@ -234,11 +261,14 @@ impl Manifest {
         Ok(())
     }
 
-    fn declares(&self, name: &str) -> bool {
-        self.given.contains_key(name)
-            || self.unknowns.contains_key(name)
-            || self.definitions.contains_key(name)
-            || self.tables.contains_key(name)
+    // What the declaration says about a name, in the form of `lookup`.
+    fn declared(&self, name: &str) -> Option<Value> {
+        let said = |kind: &str, v: Value| json!({ kind: v });
+        let given = self.given.get(name).map(|v| said("given", json!(v)));
+        given
+            .or_else(|| self.definitions.get(name).map(|v| said("value", json!(v))))
+            .or_else(|| self.tables.get(name).map(|v| said("table", json!(v))))
+            .or_else(|| self.unknowns.get(name).map(|v| said("unknown", json!(v))))
     }
 }
 

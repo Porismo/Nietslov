@@ -8,7 +8,7 @@ repository = "https://github.com/Porismo/Nietslov"
 license = "MIT"
 include = [
     "/build.rs", "/AGENTS.md", "docs/*.md", "/CHANGELOG.md", "/CONTRIBUTING.md", "experiments/*.md",
-    "src/*.rs", "src/operations.json", "/README.md", "/LICENSE", "/Cargo.lock", "tests/*.rs",
+    "src/*.rs", "src/operations.json", "/README.md", "/LICENSE", "/Cargo.lock", "tests/*.rs", "tests/*.json",
     "lean/*.lean", "lean/lean-toolchain", "library/*.json",
     "experiments/*.rs", "experiments/tools/*.rs", "experiments/declarations/*.jsonl", "experiments/impossible100.json", "continuation/networks.json", "continuation/controls.json",
 ]

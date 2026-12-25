@@ -6,6 +6,15 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-26
+
+- A manifest can bring [tables given by rules](docs/reference.md#tables-given-by-rules), such as `T(n)=T(n-1)+T(n-3)`, and use their entries wherever it takes a number. Unknowns can be [random](docs/reference.md#averages-over-random-unknowns) with a normal or uniform law or with given moments, and the average of a polynomial in them is exact. [Constant terms](docs/reference.md#constant-terms) read longer polynomials in several unknowns. The `given-rules` study compares all three with direct lists.
+- Questions can include files of [shared definitions](docs/reference.md#shared-definitions). Seven files come with the package. `nietslov library` lists them, `--include` and the field `include` use them, and a certificate holds the definitions that its question uses.
+- **Breaking.** The solver no longer knows shapes, quantities, relations and units by name. Include `shapes`, `quantities`, `relations` or `units`, or declare them in the question. The constants `THEORY_TYPES`, `OBJECT_TYPES`, `MEASURE_TYPES` and `MEASURE_UNITS` are gone.
+- **Breaking.** The manifest goals `integral` and `volume` are gone, and so are the `measure` domains for curves, maps, boxes of finite chains, flags, words of exchanges and subsequence bounds, and the measures `dimension`, `multiplicity` and `coefficients`. Plain declarations ask the same questions. The reference shows [how to state them](docs/reference.md#constant-terms).
+- **Breaking.** `reduce`, `successor_sweep` and `construct` with a sum or run problem serve studies only. Like `list` and `run` they need the default feature `research`. In Rust they are in `experiments::tools`.
+- Expanding a polynomial counts toward the `work` of a manifest.
+
 ### 2026-12-25
 
 - [CI](.github/workflows/check.yml) runs every published study that needs neither Python packages nor a C++ compiler, so a study whose expectations a change overtakes fails the check ([#169](https://github.com/Porismo/Nietslov/pull/169)).

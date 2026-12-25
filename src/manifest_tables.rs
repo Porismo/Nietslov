@@ -2,7 +2,7 @@
 //! it is first needed and then remembered, so a table needs no size.
 //! Rules become code for a small stack machine. A long chain of entries grows
 //! a list on the heap, never the stack of the program.
-use super::{Entry, Names, Result, Table};
+use super::{goal, Entry, Names, Result, Table};
 use crate::{Int, Rational as Q};
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -173,8 +173,6 @@ enum Op {
     Negate,
     Call(Function, usize),
     Compare(&'static str),
-    /// Keep a zero and skip the factor after it.
-    Zero(usize),
     /// Keep a false part, or drop a true one and go on.
     All(usize),
     /// Keep a true part, or drop a false one and go on.
@@ -322,9 +320,7 @@ impl<'a> Reader<'a> {
     fn land(&mut self, at: usize) {
         let end = self.ops.len();
         match &mut self.ops[at] {
-            Op::Zero(to) | Op::All(to) | Op::Any(to) | Op::Unless(to) | Op::Open(_, _, to) => {
-                *to = end
-            }
+            Op::All(to) | Op::Any(to) | Op::Unless(to) | Op::Open(_, _, to) => *to = end,
             _ => unreachable!(),
         }
     }
@@ -371,12 +367,9 @@ impl<'a> Reader<'a> {
             if kind != Kind::Number {
                 return Err(format!("expected numbers around {op}"));
             }
-            let skip = (op == "*").then(|| self.jump(Op::Zero(0)));
+            // Read every factor. Zero times nothing defined is not zero.
             self.expect_kind(Kind::Number, part)?;
             self.ops.push(Op::Apply(op.as_bytes()[0] as char));
-            if let Some(at) = skip {
-                self.land(at);
-            }
         }
         Ok(kind)
     }
@@ -649,6 +642,26 @@ impl Tables {
         (self.limits.0 - self.work, self.peak)
     }
 
+    /// Expand a polynomial. Its steps count against the same budget.
+    pub(super) fn terms(
+        &mut self,
+        s: &str,
+        names: &[String],
+    ) -> Result<(crate::polynomial::Terms, crate::Int)> {
+        let most = self.work.min(goal::EXPANSION);
+        let mut left = most;
+        let found = goal::polynomial_terms(s, names, &mut left);
+        let short = most < goal::EXPANSION;
+        let (terms, den) = found.map_err(|e| match short && e == goal::LIMIT {
+            true => WORK.into(),
+            false => e,
+        })?;
+        let cells = terms.len() * (names.len() + 1);
+        self.spend(most - left + cells)?;
+        self.reserve(cells * size_of::<usize>() + terms.len() * size_of::<Q>())?;
+        Ok((terms, den))
+    }
+
     pub(super) fn entry(&mut self, id: &str, key: &[i64]) -> Option<Result<Num>> {
         let (table, _, &takes) = self.scope.arity.get_full(id)?;
         if key.len() != takes {
@@ -763,11 +776,6 @@ impl Tables {
             match op {
                 Op::Number(n) => m.values.push(n.clone()),
                 Op::Index(slot) => m.values.push(Small(m.slots[base + slot])),
-                Op::Zero(to) => {
-                    if m.values.last().is_some_and(Num::is_zero) {
-                        f.at = *to;
-                    }
-                }
                 Op::All(to) | Op::Any(to) => {
                     let stop = m.values.last().is_some_and(Num::is_zero);
                     if stop == matches!(op, Op::All(_)) {

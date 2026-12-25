@@ -182,6 +182,24 @@ nietslov construct '{"problem":"Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z
 nietslov run certified-reductions --output reductions
 ```
 
+## What if the question is a recursion or an average?
+
+```sh
+echo '{"version":1,"tables":{"T":{"indices":["n"],"rules":[{"where":"n<0","value":0},{"where":"n=0","value":1},{"value":"T(n-1)+T(n-3)"}]}},"goal":{"evaluate":"T(30)"}}' | nietslov manifest -
+echo '{"version":1,"unknowns":{"x":{"uniform":[0,1]},"y":{"uniform":[0,1]}},"goal":{"expectation":"(x-y)^2"}}' | nietslov manifest -
+nietslov run given-rules --output rules
+```
+
+The first question fills a strip of 30 cells with pieces of one and three
+cells. Its [table](reference.md#tables-given-by-rules) says how an entry
+follows from earlier ones. Nietslov works out the entries that the answer
+needs and finds 58,425. The second question asks for the average squared
+distance of two [random](reference.md#averages-over-random-unknowns) points
+on a segment of length one, which is exactly 1/6. Certificates hold the rules
+and the laws, and replay works out everything again.
+The [experiment](../experiments/README.md#rules-and-laws-that-a-question-brings)
+compares 27 such questions with direct lists.
+
 ## Which value follows from the relationships?
 
 ```sh

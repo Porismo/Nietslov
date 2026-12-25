@@ -643,9 +643,13 @@ fn notation(s: &str) -> Result<String> {
         .replace('÷', "/"))
 }
 
+/// Products of two terms that one expansion may take.
+pub(crate) const EXPANSION: usize = 1 << 20;
+
 pub(crate) fn polynomial_terms(
     s: &str,
     names: &[String],
+    left: &mut usize,
 ) -> Result<(polynomial::Terms, crate::Int)> {
     let mut depth = 0usize;
     let deep = s.bytes().any(|c| {
@@ -669,7 +673,7 @@ pub(crate) fn polynomial_terms(
     if !checks.is_empty() {
         return Err(SYNTAX.into());
     }
-    let terms = expr.expand(names.len(), &mut (1 << 20))?;
+    let terms = expr.expand(names.len(), left)?;
     let den = terms
         .values()
         .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));

@@ -261,6 +261,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::ideal_layers),
     },
     Experiment {
+        name: "given-rules",
+        title: "Do the rules and laws that a question brings agree with direct lists?",
+        requires: &[],
+        native: Some(experiments::given_rules),
+    },
+    Experiment {
         name: "margin-volumes",
         title: "Can lattice counts recover the volume of bounded simplex sections?",
         requires: &[],
@@ -298,7 +304,7 @@ pub const CATALOG: &[Experiment] = &[
     },
     Experiment {
         name: "character-counts",
-        title: "Can a shape restriction count two simultaneous subsequence bounds?",
+        title: "Do diagrams inside two bounds count the orders without long rises or falls?",
         requires: &[],
         native: Some(experiments::character_counts),
     },
@@ -310,7 +316,7 @@ pub const CATALOG: &[Experiment] = &[
     },
     Experiment {
         name: "joint-integrals",
-        title: "Can a joint measure preserve exact normalization and contact events?",
+        title: "Do joint averages agree with lists of all walks and permutations?",
         requires: &[],
         native: Some(experiments::joint_integrals),
     },
