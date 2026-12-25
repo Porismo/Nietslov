@@ -10,7 +10,7 @@ use super::{
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
 
-const BITS: u64 = 640;
+const BITS: u64 = 480;
 
 /// The same polynomial with floating-point coefficients.
 struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
@@ -302,6 +302,32 @@ impl<'a> Finder<'a> {
         (miss < 1e-5).then_some(x)
     }
 
+    pub fn width(&self) -> usize {
+        self.s.names.len()
+    }
+
+    /// Walk to a point that meets all rows.
+    pub fn meet(&self, start: Vec<f64>) -> Option<Vec<f64>> {
+        let own = &self.rows[..self.rows.len() - 1];
+        let equal = self.equal.len();
+        let shape = |k: usize, v: f64| if k < equal { v } else { v.min(0.0) };
+        let residual = |x: &[f64]| -> Vec<f64> {
+            own.iter().enumerate().map(|(k, r)| shape(k, r.at(x)[0])).collect()
+        };
+        let slope = |x: &[f64]| -> Vec<Vec<f64>> {
+            let row = |(k, r): (usize, &System)| {
+                let mut row = r.slope(x).remove(0);
+                if k >= equal && r.at(x)[0] > 0.0 {
+                    row.fill(0.0);
+                }
+                row
+            };
+            own.iter().enumerate().map(row).collect()
+        };
+        let (x, miss) = descend(start, 100, 1e-9, residual, slope);
+        (miss < 1e-5).then_some(x)
+    }
+
     fn feasible(&self, x: &[f64], slack: f64) -> bool {
         self.s.least.iter().all(|p| p.at(x) > -slack)
     }
@@ -331,13 +357,17 @@ impl<'a> Finder<'a> {
             let mut system = System::stationary(s, &active);
             let mut z = x.to_vec();
             z.extend(multipliers(&system, x));
+            let t0 = std::time::Instant::now();
             let Some(mut z) = self.polish(&system, z, bound) else {
                 continue;
             };
+            let t1 = t0.elapsed();
             self.pin(&mut system, &mut z, bound);
+            let t2 = t0.elapsed();
             let Some(z) = refine(&system, &z) else {
                 continue;
             };
+            let t3 = t0.elapsed();
             let mut field = Field::default();
             let mut out = vec![];
             for v in &z[..s.names.len()] {
@@ -347,6 +377,7 @@ impl<'a> Finder<'a> {
                     None => break,
                 }
             }
+            trace!("      polish {t1:.1?} pin {t2:.1?} refine {t3:.1?} read {:.1?}", t0.elapsed());
             if out.len() == s.names.len() && self.good(&field, &out, bound, left)? {
                 return Ok(Some((field, out)));
             }
@@ -473,48 +504,24 @@ fn refine(system: &System, z: &[f64]) -> Option<Vec<Int>> {
 
 /// Read a number with BITS binary digits as an exact one.
 fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
-    let one = Int::one() << BITS;
     if v.bits() < BITS / 2 {
         return Some(Poly::default());
     }
-    let basis = field.basis();
-    let known: Vec<Int> = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<_>>()?;
-    let combine = |c: &[Int], by: &Int| {
-        let mut p = Poly::default();
-        for (m, c) in basis.iter().zip(c) {
-            p.combine(m, &Q::new(c.clone(), by.clone()));
-        }
-        p
-    };
-    // A combination of what is there.
-    let list: Vec<Int> = [v].into_iter().chain(&known).cloned().collect();
-    if let Some(c) = relation(&list) {
-        if !c[0].is_zero() {
-            return Some(combine(&c[1..], &-&c[0]));
-        }
+    let near = |field: &Field, p: &Poly| Some((field.digits(p, BITS)? - v).bits() < BITS / 2);
+    if let Some(p) = quadratic(field, v) {
+        return Some(p);
     }
-    // A root of a quadratic equation over the same numbers.
-    if known.len() <= 8 {
-        let mut list = vec![(v * v) >> BITS];
-        list.extend(known.iter().map(|k| (k * v) >> BITS));
-        list.extend(known.iter().cloned());
-        if let Some(c) = relation(&list).filter(|c| !c[0].is_zero()) {
-            let half = combine(&c[1..=known.len()], &(&c[0] * Int::from(-2)));
-            let rest = combine(&c[known.len() + 1..], &-&c[0]);
-            let mut inside = field.times(&half, &half);
-            inside.combine(&rest, &Q::one());
-            let root = field.sqrt(&inside)?;
-            for sign in [Q::one(), -Q::one()] {
-                let mut p = half.clone();
-                p.combine(&root, &sign);
-                if (field.digits(&p, BITS)? - v).bits() < BITS / 2 {
-                    return Some(p);
-                }
+    // A square root of such a number.
+    if let Some(y) = quadratic(field, &((v * v) >> BITS)) {
+        let root = field.sqrt(&y)?;
+        for p in [root.clone(), root.scaled(&-Q::one())] {
+            if near(field, &p)? {
+                return Some(p);
             }
         }
     }
     // An equation over the rational numbers.
-    let mut powers = vec![one];
+    let mut powers = vec![Int::one() << BITS];
     for _ in 0..8 {
         powers.push((powers.last().unwrap() * v) >> BITS);
         if powers.len() < 4 {
@@ -537,18 +544,71 @@ fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
     None
 }
 
-/// A short integer combination of the numbers that vanishes, by reduction of
-/// a lattice basis in integers.
+/// A number of the field, or the root of a quadratic equation over it.
+fn quadratic(field: &mut Field, v: &Int) -> Option<Poly> {
+    let basis = field.basis();
+    let known: Vec<Int> = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<_>>()?;
+    let combine = |c: &[Int], by: &Int| {
+        let mut p = Poly::default();
+        for (m, c) in basis.iter().zip(c) {
+            p.combine(m, &Q::new(c.clone(), by.clone()));
+        }
+        p
+    };
+    let list: Vec<Int> = [v].into_iter().chain(&known).cloned().collect();
+    if let Some(c) = relation(&list).filter(|c| !c[0].is_zero()) {
+        return Some(combine(&c[1..], &-&c[0]));
+    }
+    if known.len() > 8 {
+        return None;
+    }
+    let mut list = vec![(v * v) >> BITS];
+    list.extend(known.iter().map(|k| (k * v) >> BITS));
+    list.extend(known.iter().cloned());
+    let c = relation(&list).filter(|c| !c[0].is_zero())?;
+    let half = combine(&c[1..=known.len()], &(&c[0] * Int::from(-2)));
+    let rest = combine(&c[known.len() + 1..], &-&c[0]);
+    let mut inside = field.times(&half, &half);
+    inside.combine(&rest, &Q::one());
+    let root = field.sqrt(&inside)?;
+    [Q::one(), -Q::one()].into_iter().find_map(|sign| {
+        let mut p = half.clone();
+        p.combine(&root, &sign);
+        ((field.digits(&p, BITS)? - v).bits() < BITS / 2).then_some(p)
+    })
+}
+
+/// A short integer combination of the numbers that vanishes. The digits come
+/// in a few at a time, so the reduced rows stay small.
 fn relation(list: &[Int]) -> Option<Vec<Int>> {
     let n = list.len();
-    let mut b: Vec<Vec<Int>> = (0..n)
-        .map(|i| {
-            let mut row = vec![Int::zero(); n + 1];
-            row[i] = Int::one();
-            row[n] = list[i].clone() >> 40;
-            row
-        })
+    let mut rows: Vec<Vec<Int>> = (0..n)
+        .map(|i| (0..n).map(|j| Int::from(u8::from(i == j))).collect())
         .collect();
+    let mut digits = 0;
+    loop {
+        digits += 48;
+        for row in &mut rows {
+            let sum: Int = row.iter().zip(list).map(|(c, x)| c * x).sum();
+            row.push(sum >> (BITS - digits));
+        }
+        reduce(&mut rows);
+        rows.iter_mut().for_each(|r| r.truncate(n));
+        let bits = rows[0].iter().map(Int::bits).max()?;
+        // By chance the entries would share all digits between them.
+        if bits * n as u64 > BITS / 3 || digits + 48 > BITS {
+            return None;
+        }
+        let miss: Int = rows[0].iter().zip(list).map(|(c, x)| c * x).sum();
+        if miss.bits() < bits + 40 {
+            return Some(rows.swap_remove(0));
+        }
+    }
+}
+
+/// Reduce the rows of a lattice basis with exact integers.
+fn reduce(b: &mut [Vec<Int>]) {
+    let n = b.len();
     let dot = |a: &[Int], b: &[Int]| a.iter().zip(b).map(|(x, y)| x * y).sum::<Int>();
     // d holds the leading minors, l the scaled projections.
     let mut d = vec![Int::one(); n + 1];
@@ -566,12 +626,12 @@ fn relation(list: &[Int]) -> Option<Vec<Int>> {
             }
         }
     };
-    project(&b, &mut d, &mut l, 0);
+    project(b, &mut d, &mut l, 0);
     let (mut k, mut seen) = (1, 0);
     while k < n {
         if k > seen {
             seen = k;
-            project(&b, &mut d, &mut l, k);
+            project(b, &mut d, &mut l, k);
         }
         for j in (0..k).rev() {
             let twice = &l[k][j] * Int::from(2);
@@ -587,7 +647,7 @@ fn relation(list: &[Int]) -> Option<Vec<Int>> {
                 }
             }
         }
-        // Lovasz: compare the next minor with three quarters.
+        // Compare the next minor with three quarters of this one.
         let u = &l[k][k - 1];
         let new = (&d[k - 1] * &d[k + 1] + u * u) / &d[k];
         if &new * Int::from(4) < &d[k] * Int::from(3) {
@@ -606,10 +666,6 @@ fn relation(list: &[Int]) -> Option<Vec<Int>> {
             k += 1;
         }
     }
-    let row = &b[0];
-    let bits = row.iter().map(Int::bits).max()?;
-    // By chance the entries would share all digits between them.
-    (bits * (n as u64) < BITS / 3).then(|| row[..n].to_vec())
 }
 
 impl Statement {

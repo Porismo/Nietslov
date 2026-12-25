@@ -128,7 +128,7 @@ impl Stage {
                 let x = self.field.read(number)?;
                 let r = self.field.index(&x).ok_or(BAD)?;
                 let i = self.fresh()?;
-                let (polynomial, [lower, upper]) = self.field.equation(r);
+                let (polynomial, lower, upper) = self.field.equation(r);
                 let mut p = Poly::default();
                 for (k, c) in polynomial.iter().enumerate() {
                     let c = renamed(c, &self.named).ok_or(BAD)?;
@@ -136,12 +136,13 @@ impl Stage {
                     p.combine(&c.product(&power, left)?, &Q::one());
                 }
                 // Only this root lies between the ends.
-                let mut q = Poly::term(Monomial::power(i, 2), -Q::one());
-                q.add(Monomial::power(i, 1), lower + upper);
-                q.add(Monomial::ONE, -(lower * upper));
+                let mut low = Poly::unknown(i);
+                low.add(Monomial::ONE, -lower);
+                let mut high = Poly::constant(upper.clone());
+                high.add(Monomial::power(i, 1), -Q::one());
                 self.s.equal.push(p);
-                self.s.least.push(q);
-                self.s.strict.push(false);
+                self.s.least.extend([low, high]);
+                self.s.strict.extend([false, false]);
                 self.named.insert(r, i);
             }
             Step::Turn { weights, moves } => {

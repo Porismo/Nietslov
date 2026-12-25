@@ -18,6 +18,8 @@ struct Root {
     polynomial: Vec<Poly>,
     lower: Q,
     upper: Q,
+    // With FINE binary digits.
+    near: Interval,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -26,8 +28,9 @@ pub(in crate::goal) struct Field {
 }
 
 // Both ends are multiples of 2^-bits.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Interval(Int, Int);
+const FINE: u64 = 640;
 
 impl Interval {
     fn of(q: &Q, bits: u64) -> Self {
@@ -102,30 +105,34 @@ fn square_free(n: &Int) -> Option<(Int, Int)> {
 }
 
 impl Field {
-    /// Enclosures of all roots.
-    fn enclosures(&self, bits: u64) -> Option<Vec<Interval>> {
-        let mut out: Vec<Interval> = vec![];
-        for r in &self.roots {
-            let p = &r.polynomial;
-            let (mut low, mut high) = (
-                Interval::of(&r.lower, bits).0,
-                Interval::of(&r.upper, bits).1,
-            );
-            let at = |x: &Int| horner(p, &Interval(x.clone(), x.clone()), &out, bits).sign();
-            let up = at(&high)?;
-            while &high - &low > Int::one() {
-                let middle: Int = (&low + &high) >> 1;
-                match at(&middle) {
-                    Some(s) if s == up => high = middle,
-                    Some(Ordering::Equal) => (low, high) = (middle.clone(), middle),
-                    Some(_) => low = middle,
-                    // Too close to tell: keep the enclosure as it is.
-                    None => break,
-                }
-            }
-            out.push(Interval(low, high));
+    /// Enclosures of all roots, with at most FINE binary digits.
+    fn enclosures(&self, bits: u64) -> Vec<Interval> {
+        let one = |r: &Root| Interval(&r.near.0 >> (FINE - bits), (&r.near.1 >> (FINE - bits)) + 1);
+        self.roots.iter().map(one).collect()
+    }
+
+    /// Enclose the only root between two bounds.
+    fn enclose(&self, p: &[Poly], lower: &Q, upper: &Q) -> Option<Interval> {
+        let x: Vec<Interval> = self.roots.iter().map(|r| r.near.clone()).collect();
+        if p.len() == 3 && p[1].is_zero() && lower.is_zero() {
+            let Interval(low, high) = evaluate(&p[0].scaled(&-Q::one()), &x, FINE);
+            let root = |v: Int| (v.max(Int::zero()) << FINE).sqrt();
+            return Some(Interval(root(low), root(high) + 1));
         }
-        Some(out)
+        let (mut low, mut high) = (Interval::of(lower, FINE).0, Interval::of(upper, FINE).1);
+        let at = |v: &Int| horner(p, &Interval(v.clone(), v.clone()), &x, FINE).sign();
+        let up = at(&high)?;
+        while &high - &low > Int::one() {
+            let middle: Int = (&low + &high) >> 1;
+            match at(&middle) {
+                Some(s) if s == up => high = middle,
+                Some(Ordering::Equal) => (low, high) = (middle.clone(), middle),
+                Some(_) => low = middle,
+                // Too close to tell: keep the enclosure as it is.
+                None => break,
+            }
+        }
+        Some(Interval(low, high))
     }
 
     /// The sign, unless the number is too close to zero to decide.
@@ -134,10 +141,8 @@ impl Field {
         if let Some(q) = rational(&p) {
             return Some(q.cmp(&Q::zero()));
         }
-        [64, 192, 640].into_iter().find_map(|bits| {
-            let x = self.enclosures(bits)?;
-            evaluate(&p, &x, bits).sign()
-        })
+        let at = |bits| evaluate(&p, &self.enclosures(bits), bits).sign();
+        [64, 192, FINE].into_iter().find_map(at)
     }
 
     pub fn reduce(&self, mut p: Poly) -> Poly {
@@ -197,16 +202,12 @@ impl Field {
 
     /// The number times 2^bits, up to a few units.
     pub fn digits(&self, p: &Poly, bits: u64) -> Option<Int> {
-        let x = self.enclosures(bits + 64)?;
-        let Interval(low, high) = evaluate(p, &x, bits + 64);
+        let Interval(low, high) = evaluate(p, &self.enclosures(bits + 64), bits + 64);
         ((&high - &low).bits() < 64).then(|| (low + high) >> 65)
     }
 
     pub fn float(&self, p: &Poly) -> f64 {
-        let Some(x) = self.enclosures(96) else {
-            return f64::NAN;
-        };
-        let Interval(low, high) = evaluate(p, &x, 96);
+        let Interval(low, high) = evaluate(p, &self.enclosures(96), 96);
         super::polynomial::float(&Q::new(low + high, Int::one() << 97))
     }
 
@@ -232,11 +233,13 @@ impl Field {
         }
         let text = format!("sqrt({})", self.write(&inside));
         let bits = 16;
-        let top = evaluate(&inside, &self.enclosures(bits)?, bits).1;
+        let top = evaluate(&inside, &self.enclosures(bits), bits).1;
         let upper = Q::new(top, Int::one() << bits) + Q::from_integer(2.into());
+        let polynomial = vec![inside.scaled(&-Q::one()), Poly::default(), one()];
         let i = self.adjoin(Root {
+            near: self.enclose(&polynomial, &Q::zero(), &upper)?,
             text,
-            polynomial: vec![inside.scaled(&-Q::one()), Poly::default(), one()],
+            polynomial,
             lower: Q::zero(),
             upper,
         })?;
@@ -252,7 +255,7 @@ impl Field {
         let polynomial: Vec<_> = polynomial.into_iter().map(|p| self.reduce(p)).collect();
         // The ends have opposite signs and the slope keeps one sign between.
         let bits = 256;
-        let x = self.enclosures(bits)?;
+        let x = self.enclosures(bits);
         let at = |q: &Q| horner(&polynomial, &Interval::of(q, bits), &x, bits).sign();
         let slope: Vec<_> = (1..=d)
             .map(|k| polynomial[k].scaled(&Q::from_integer(k.into())))
@@ -271,6 +274,7 @@ impl Field {
         let list: Vec<_> = polynomial.iter().map(|p| self.write(p)).collect();
         let text = format!("root([{}], {lower}, {upper})", list.join(", "));
         let i = self.adjoin(Root {
+            near: self.enclose(&polynomial, &lower, &upper)?,
             text,
             polynomial,
             lower,
@@ -311,10 +315,31 @@ impl Field {
         (0..self.roots.len()).find(|&i| *p == Poly::unknown(i))
     }
 
+    /// All roots that a number needs, earlier ones first.
+    pub fn roots_of(&self, p: &Poly) -> Vec<String> {
+        let mut need = vec![false; self.roots.len()];
+        let mark = |p: &Poly, need: &mut Vec<bool>| {
+            p.0.keys().flat_map(|m| m.powers()).for_each(|(i, _)| need[i] = true);
+        };
+        mark(p, &mut need);
+        for i in (0..need.len()).rev() {
+            if need[i] {
+                self.roots[i].polynomial.iter().for_each(|p| mark(p, &mut need));
+            }
+        }
+        let name = |i: usize| format!("0 + 1*{}", self.roots[i].text);
+        (0..need.len()).filter(|&i| need[i]).map(name).collect()
+    }
+
+    /// The place of a root of another field.
+    pub fn find(&self, o: &Self, i: usize) -> Option<usize> {
+        self.roots.iter().position(|r| r.text == o.roots[i].text)
+    }
+
     /// The coefficients of the equation of a root and the ends around it.
-    pub fn equation(&self, i: usize) -> (&[Poly], [&Q; 2]) {
+    pub fn equation(&self, i: usize) -> (&[Poly], &Q, &Q) {
         let r = &self.roots[i];
-        (&r.polynomial, [&r.lower, &r.upper])
+        (&r.polynomial, &r.lower, &r.upper)
     }
 
     pub fn read(&mut self, text: &str) -> Result<Poly> {

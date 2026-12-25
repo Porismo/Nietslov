@@ -27,6 +27,8 @@ mod search;
 mod solve;
 #[path = "goal_squares_steps.rs"]
 mod steps;
+#[path = "goal_squares_symmetry.rs"]
+mod symmetry;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use number::{rational, Field};
