@@ -604,7 +604,6 @@ impl Problem {
             | BoundIdentity::KissingBound { .. }
             | BoundIdentity::CubicSupport
             | BoundIdentity::Linear
-            | BoundIdentity::Determinant
             | BoundIdentity::Sublevel
             | BoundIdentity::RatioSum { .. }
             | BoundIdentity::Capacity { .. }

@@ -37,10 +37,6 @@ pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
 pub(crate) use space::parts;
 pub(super) use space::Plan as Space;
-pub use space::{
-    draw_reduction, partition_proof, partition_proof_with_resources, DrawReduction, PartitionProof,
-    PartitionScope,
-};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Expr {
@@ -865,17 +861,8 @@ pub(crate) fn fits(text: &str) -> bool {
 
 fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     if !fits(text) {
-        if text.len() <= 2_097_152 {
-            if let Some(body) = text.trim().strip_prefix("Space ") {
-                return factored::read(text.trim()).or_else(|e| {
-                    let old = if text.len() > 16384 {
-                        space::large_count(body)
-                    } else {
-                        space::extended(body)
-                    };
-                    old.map_err(|_| e)
-                });
-            }
+        if text.len() <= 2_097_152 && text.trim().starts_with("Space ") {
+            return factored::read(text.trim());
         }
         return Err(LIMIT.into());
     }
@@ -914,13 +901,11 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
         }) {
             return factored::read(text.trim());
         }
-        return space::read(body)
-            .or_else(|e| {
-                // The second reader knows more, so it can say more.
-                let plain = |f: String| if f == SYNTAX || f == LIMIT { e } else { f };
-                factored::read(text.trim()).map_err(plain)
-            })
-            .or_else(|e| space::extended(body).map_err(|_| e));
+        return space::read(body).or_else(|e| {
+            // The second reader knows more, so it can say more.
+            let plain = |f: String| if f == SYNTAX || f == LIMIT { e } else { f };
+            factored::read(text.trim()).map_err(plain)
+        });
     }
     if let Some(body) = text.trim().strip_prefix("Theory ") {
         return theory::read(body, &mut deferred.text);

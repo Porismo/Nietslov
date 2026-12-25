@@ -12,8 +12,6 @@ mod functionals;
 mod identity;
 #[path = "manifest_matrix.rs"]
 mod matrix;
-#[path = "manifest_permutations.rs"]
-pub(super) mod permutations;
 #[path = "manifest_power_series.rs"]
 mod power_series;
 #[path = "manifest_random.rs"]
@@ -25,7 +23,7 @@ mod tables;
 #[path = "manifest_vectors.rs"]
 mod vectors;
 use indexmap::IndexSet;
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const LIMIT: &str = "manifest expansion limit";
 const INDEX: &str = "expected an exact bounded integer index";
@@ -79,6 +77,8 @@ struct Compiler {
     set_functions: IndexSet<String>,
     expressions: Names<BTreeMap<Vec<i64>, String>>,
     cells: Names<BTreeMap<Vec<i64>, String>>,
+    /// The values that a coordinate can take, where these are few.
+    reach: BTreeMap<String, Rc<[i64]>>,
     laws: Names<Law>,
     used: IndexSet<String>,
     complete_sequence: Option<String>,
@@ -672,6 +672,17 @@ impl Compiler {
             }
             self.charge(domain.len() + vars.len())?;
             if bounded {
+                let list = match dom {
+                    Domain::Values(xs) => Ok(xs.clone()),
+                    _ => self.axis(&domain),
+                };
+                if let Ok(mut list) = list {
+                    list.sort_unstable();
+                    list.dedup();
+                    let list: Rc<[i64]> = list.into();
+                    let reach = names.iter().map(|n| (n.clone(), list.clone()));
+                    self.reach.extend(reach);
+                }
                 // Keep multiplicities in the domain. Only membership in {0,1}
                 // is required to use cardinality bounds on a predicate.
                 if domain == "0..1"
@@ -1063,6 +1074,11 @@ impl Compiler {
                 .collect::<Result<Vec<_>>>()?;
             return Ok(format!("{id}({})", args.join(",")));
         }
+        if self.finite && self.cells.contains_key(id) {
+            if let Some(value) = self.lookup(id, &args, depth)? {
+                return Ok(value);
+            }
+        }
         let key = args
             .into_iter()
             .map(|s| self.integer(s, 0))
@@ -1080,6 +1096,62 @@ impl Compiler {
             }
         }
         self.cell(id, &key)
+    }
+
+    /// `p(q(i))`, where an index is a coordinate itself. Exactly one of the
+    /// entries counts, the one at the value of that coordinate.
+    fn lookup(&mut self, id: &str, args: &[&str], depth: usize) -> Result<Option<String>> {
+        let mut index = vec![];
+        for arg in args {
+            index.push(match self.integer(arg, 0) {
+                Ok(n) => (None, Rc::from([n])),
+                Err(e) => {
+                    let text = self.expr(arg, depth)?;
+                    let list = self.reach.get(&text).ok_or(e)?.clone();
+                    (Some(text), list)
+                }
+            });
+        }
+        if index.iter().all(|(text, _)| text.is_none()) {
+            return Ok(None);
+        }
+        let size = index
+            .iter()
+            .try_fold(1usize, |n, (_, l)| n.checked_mul(l.len()));
+        self.charge(size.filter(|&n| n <= AXES).ok_or(LIMIT)?)?;
+        let mut keys: Vec<(String, Vec<i64>)> = vec![Default::default()];
+        for (text, list) in &index {
+            let next = keys.iter().flat_map(|(test, key)| {
+                list.iter().map(move |&v| {
+                    let mut key = key.clone();
+                    key.push(v);
+                    let test = match text {
+                        Some(t) => format!("{test}max(0,1-({t}-({v}))^2)*"),
+                        None => test.clone(),
+                    };
+                    (test, key)
+                })
+            });
+            keys = next.collect();
+        }
+        let mut terms = vec![];
+        let mut values = vec![];
+        for (test, key) in keys {
+            if !self.cells[id].contains_key(&key) {
+                return Err(format!("an index of {id} can leave its domain at {key:?}"));
+            }
+            let cell = self.cell(id, &key)?;
+            values.extend_from_slice(self.reach.get(&cell).ok_or(LIMIT)?);
+            terms.push(test + &cell);
+        }
+        self.charge(terms.iter().map(String::len).sum())?;
+        let total = self.block_sum(&terms)?;
+        let name = self.fresh_name()?;
+        self.definitions.push(format!("let {name}={total}"));
+        values.sort_unstable();
+        values.dedup();
+        self.reach.insert(name.clone(), values.into());
+        Ok(Some(name))
     }
 
     fn cell(&mut self, id: &str, key: &[i64]) -> Result<String> {
@@ -1535,21 +1607,6 @@ fn lower(
             return Err("impossible requires true, scalar unknowns and constraints".into());
         }
     }
-    if matches!(d.goal, Goal::Measure(_) | Goal::Observable(_)) {
-        if !(d.unknowns.is_empty()
-            && d.constraints.is_empty()
-            && d.definitions.is_empty()
-            && d.tables.is_empty()
-            && d.given.is_empty())
-        {
-            return Err("a closed measure cannot discard outer declarations".into());
-        }
-        return match &d.goal {
-            Goal::Measure(m) => m.compile(),
-            Goal::Observable(c) => c.compile(),
-            _ => unreachable!(),
-        };
-    }
     c.givens(d)?;
     if let Some(s) = c.sphere(d) {
         return s.compile();
@@ -1596,14 +1653,6 @@ fn lower(
     });
     if matches!(d.goal, Goal::Impossible(_)) && !finite && !integral {
         return Err("impossible requires integer domains".into());
-    }
-    if let [Constraint::Formula(f)] = d.constraints.as_slice() {
-        if let Some(word) = f
-            .strip_prefix("compose(")
-            .and_then(|s| s.strip_suffix(")=identity"))
-        {
-            return permutations::compile(c, d, word);
-        }
     }
     c.finite = finite;
     c.define(&d.definitions)?;

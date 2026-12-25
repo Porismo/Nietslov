@@ -22,30 +22,14 @@ mod consequence;
 pub use consequence::{
     Bound as PartialBound, Direction as BoundDirection, Step as BoundStep, SCHEMA as BOUND_SCHEMA,
 };
-#[path = "goal_cube.rs"]
-mod cube;
-#[path = "goal_frontier.rs"]
-mod frontier;
 #[path = "goal_images.rs"]
 mod images;
-#[path = "goal_implications.rs"]
-mod implications;
-#[path = "goal_orbit_intervals.rs"]
-mod intervals;
-#[path = "goal_orders.rs"]
-mod orders;
 #[path = "goal_paths.rs"]
 mod paths;
-#[path = "goal_posets.rs"]
-mod posets;
-#[path = "goal_rectangles.rs"]
-mod rectangles;
 #[path = "goal_sublevel.rs"]
 mod sublevel;
 #[path = "goal_table_lean.rs"]
 mod table;
-#[path = "goal_volume.rs"]
-mod volume;
 
 #[derive(Debug, Serialize)]
 pub struct Factorization {
@@ -79,11 +63,13 @@ enum Domain {
     Finite(Vec<i32>),
 }
 
-enum Counting {
-    Choices(implications::Choices),
-    Cycle(cube::Cycle),
-    Rectangle(rectangles::Rectangle),
-    Relations(posets::Relations),
+/// What a question over finite lists adds up, if it is not a best value.
+#[derive(Clone, Copy)]
+enum Measure {
+    Sum,
+    Expectation,
+    /// The first row of the event, after the conditions.
+    Probability(usize),
 }
 
 /// Unknowns that take different places of one list, in order or not.
@@ -103,20 +89,12 @@ pub(in crate::goal) struct Graph {
     alike: alike::Alike,
     target: Id,
     witness: bool,
-    measure: Option<frontier::Measure>,
+    measure: Option<Measure>,
     search: Option<sublevel::Search>,
     images: Option<images::Images>,
-    count: Option<Counting>,
-    cover: Option<frontier::Board>,
 }
 
 impl Graph {
-    fn binary_axes(&self) -> bool {
-        self.domains
-            .iter()
-            .all(|d| matches!(d,Domain::Finite(v) if matches!(v.as_slice(),[0,1]|[1,0])))
-    }
-
     pub(in crate::goal) fn retry_extremum(&self, task: Goal) -> bool {
         self.geometric_candidate(task)
             || self.support_candidate()
@@ -215,7 +193,7 @@ impl Graph {
     }
 
     fn comparisons(&mut self, row: &str, symbols: &model::Symbols) -> Result<()> {
-        let event = matches!(self.measure, Some(frontier::Measure::Probability(_)));
+        let event = matches!(self.measure, Some(Measure::Probability(_)));
         let special = |s: &str| s.contains("joined(") || s.contains("loop_free(");
         if self.finite_axes() && special(row) {
             if space::parts(row, '|')?.len() > 1 {
@@ -359,21 +337,9 @@ impl Graph {
         }
         let goal = match fold {
             Fold::Find => return None,
-            Fold::Count => {
-                // Local constraints can close before the last axis even
-                // on a small product. Prefer merging their prefixes when
-                // they outnumber tests that require the complete tuple.
-                let local = tests
-                    .iter()
-                    .filter(|e| (e.variables().count_ones() as usize) < domains.len())
-                    .count();
-                if local > tests.len() - local {
-                    g.measure = Some(frontier::Measure::Count);
-                }
-                Goal::Count
-            }
+            Fold::Count => Goal::Count,
             Fold::Probability(event) => {
-                g.measure = Some(frontier::Measure::Probability(g.rows.len()));
+                g.measure = Some(Measure::Probability(g.rows.len()));
                 g.conjunction(event, &atoms).ok()?;
                 Goal::Measure
             }
@@ -383,11 +349,11 @@ impl Graph {
                     Fold::Minimum => Goal::Minimum,
                     Fold::Maximum => Goal::Maximum,
                     Fold::Sum => {
-                        g.measure = Some(frontier::Measure::Sum);
+                        g.measure = Some(Measure::Sum);
                         Goal::Measure
                     }
                     Fold::Expectation => {
-                        g.measure = Some(frontier::Measure::Expectation);
+                        g.measure = Some(Measure::Expectation);
                         Goal::Measure
                     }
                     _ => unreachable!(),
@@ -493,16 +459,10 @@ impl Graph {
             self.check_example(p, &answer)?;
             return Ok(answer);
         }
-        if matches!(self.domains[0], Domain::Finite(_)) {
-            if self.witness {
-                let answer = self.finite(p, left, usage)?;
-                self.check_example(p, &answer)?;
-                return Ok(answer);
-            }
-            if let Some(answer) = self.determinant_extremum(p, left, usage)? {
-                return Ok(answer);
-            }
-            return self.finite(p, left, usage);
+        if self.finite_axes() {
+            let answer = self.choices(p, left, usage)?;
+            self.check_example(p, &answer)?;
+            return Ok(answer);
         }
         if let Some(a) = self.search_sharp(p, left)? {
             return Ok(a);
@@ -656,7 +616,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
     } else {
         let (op, target) = query.trim().split_once(' ').ok_or(SYNTAX)?;
         if finite && op == "probability" {
-            g.measure = Some(frontier::Measure::Probability(g.rows.len()));
+            g.measure = Some(Measure::Probability(g.rows.len()));
             g.comparisons(target, &symbols)?;
             Goal::Measure
         } else {
@@ -695,9 +655,9 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
                 "find" if !finite && g.linear_candidate() => Goal::Determine,
                 "sum" | "expectation" if finite => {
                     g.measure = Some(if op == "sum" {
-                        frontier::Measure::Sum
+                        Measure::Sum
                     } else {
-                        frontier::Measure::Expectation
+                        Measure::Expectation
                     });
                     Goal::Measure
                 }
@@ -714,25 +674,8 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
         }
         g.alike = alike::Alike::read(changes, &names, &g.domains)?;
     }
-    if task == Goal::Minimum && finite && !g.witness {
-        g.cover = frontier::Board::compile(&g);
-    }
-    if task == Goal::Count && finite {
-        g.count = cube::Cycle::compile(&g)
-            .map(Counting::Cycle)
-            .or_else(|| rectangles::Rectangle::compile(&g).map(Counting::Rectangle))
-            .or_else(|| posets::Relations::compile(&g).map(Counting::Relations));
-    }
-    if (s.len() > 16384 || g.rows.len() > 512) && !finite {
-        match task {
-            Goal::Measure => return Err(LIMIT.into()),
-            Goal::Count if g.count.is_none() => {
-                g.count = Some(Counting::Choices(
-                    implications::Choices::compile(&g).ok_or(LIMIT)?,
-                ))
-            }
-            _ => {}
-        }
+    if (s.len() > 16384 || g.rows.len() > 512) && !finite && task == Goal::Measure {
+        return Err(LIMIT.into());
     }
     if g.measure.is_none() {
         g.compress();
@@ -926,131 +869,5 @@ impl Graph {
                 _ => unreachable!(),
             }
         }) && self.distinct.iter().all(|&i| seen.insert(out[i]))
-    }
-
-    fn finite(&self, p: &Problem, left: &mut usize, usage: &mut ResourceUsage) -> Result<Answer> {
-        if let Some(result) = self.choices(p, left, usage) {
-            return result;
-        }
-        if !self.drawn.is_empty() || !self.paths.is_empty() || !self.alike.is_empty() {
-            return Err(LIMIT.into());
-        }
-        if let Some(board) = &self.cover {
-            return board.minimum(self, left, usage);
-        }
-        if p.task == Goal::Count {
-            match &self.count {
-                Some(Counting::Choices(plan)) => return plan.count(left, usage),
-                Some(Counting::Cycle(plan)) => return plan.count(left, usage),
-                Some(Counting::Rectangle(plan)) => return plan.count(left, usage),
-                Some(Counting::Relations(plan)) => return plan.count(left, usage),
-                None => {}
-            }
-            if let Some(plan) = intervals::Plan::discover(self, *left) {
-                return plan.count(left, usage);
-            }
-        }
-        if let Some(order) = orders::Order::discover(self, p.task, left, usage)? {
-            return order.optimize(p, left, usage);
-        }
-        if let Some(result) = frontier::solve(self, p, left, usage) {
-            // Small frontiers can be far cheaper than enumerating
-            // choices. Reuse the remaining work only when the table
-            // did not fit. Its storage is already released.
-            if p.task == Goal::Count
-                && self.distinct.is_empty()
-                && result
-                    .as_ref()
-                    .is_err_and(|e| e == "table budget exhausted")
-            {
-                if let Some(plan) = implications::Choices::compile(self) {
-                    usage.required_table_bytes = None;
-                    return plan.count(left, usage);
-                }
-            }
-            return result;
-        }
-        if self.measure.is_some() {
-            return Err(LIMIT.into());
-        }
-        self.enumerate(p, left, usage)
-    }
-
-    fn enumerate(
-        &self,
-        p: &Problem,
-        left: &mut usize,
-        usage: &mut ResourceUsage,
-    ) -> Result<Answer> {
-        let mut size = 1usize;
-        for d in &self.domains {
-            let Domain::Finite(values) = d else {
-                return Err(SYNTAX.into());
-            };
-            size = size
-                .checked_mul(values.len())
-                .filter(|&n| n <= *left)
-                .ok_or_else(|| {
-                    // Compute the exact admission cost only on rejection.
-                    let mut product = crate::Nat::from(1u8);
-                    for domain in &self.domains {
-                        if let Domain::Finite(values) = domain {
-                            product *= values.len();
-                        }
-                    }
-                    usage.required_work = Some(product.to_string());
-                    "finite product exceeds budget"
-                })?;
-        }
-        let mut out = vec![0; self.nodes.len()];
-        let mut x = vec![0; p.vars.len()];
-        let mut count = 0usize;
-        let mut best = None;
-        let mut point = vec![];
-        let mut seen = HashSet::new();
-        for mut k in 0..size {
-            *left -= 1;
-            for (j, d) in self.domains.iter().enumerate() {
-                let Domain::Finite(values) = d else {
-                    unreachable!()
-                };
-                x[j] = values[k % values.len()].into();
-                k /= values.len();
-            }
-            evaluate(&self.nodes, &x, &mut out)?;
-            if self.holds_using(&out, &mut seen) {
-                count += 1;
-                let v = out[self.target];
-                if p.task != Goal::Count
-                    && best.as_ref().is_none_or(|b| {
-                        if p.task == Goal::Minimum {
-                            v < *b
-                        } else {
-                            v > *b
-                        }
-                    })
-                {
-                    best = Some(v);
-                    if self.witness {
-                        point.clone_from(&x);
-                    }
-                }
-            }
-        }
-        if p.task == Goal::Count {
-            return Ok(Answer::Count {
-                count: count.to_string(),
-            });
-        }
-        if self.witness && count == 0 {
-            return Ok(Answer::Empty);
-        }
-        let value = best.ok_or("empty conditioning space")?;
-        if self.witness {
-            return Ok(assignment(p, value, &point, None));
-        }
-        Ok(Answer::Value {
-            value: value.to_string(),
-        })
     }
 }

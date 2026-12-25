@@ -35,8 +35,6 @@ pub enum Step {
     NonnegativePowers,
     Border,
     Hadamard,
-    MaximumFace { row: usize },
-    PermutationOrbits,
 }
 
 impl Bound {
@@ -109,19 +107,6 @@ impl Graph {
                 offer(vec![Hadamard]);
                 offer(vec![Border, Hadamard]);
             }
-            Goal::Count => {
-                for (row, &(a, op, b)) in self.rows.iter().enumerate() {
-                    if op == "="
-                        && [a, b]
-                            .iter()
-                            .any(|&i| matches!(self.nodes[i], Node::Binary('>', _, _)))
-                        && (!offer(vec![MaximumFace { row }])
-                            || !offer(vec![MaximumFace { row }, PermutationOrbits]))
-                    {
-                        break;
-                    }
-                }
-            }
             _ => {}
         }
         best.map(|(direction, v, steps)| Bound {
@@ -152,9 +137,6 @@ impl Graph {
             (Goal::Minimum, [Parity, NonnegativePowers]) => self.parity().map(|v| (Lower, v)),
             (Goal::Maximum, [Hadamard] | [Border, Hadamard]) => {
                 self.volume(steps.len() == 2).map(|v| (Upper, v))
-            }
-            (Goal::Count, [MaximumFace { row }] | [MaximumFace { row }, PermutationOrbits]) => {
-                self.face(*row, steps.len() == 2, left)?.map(|v| (Upper, v))
             }
             _ => None,
         };
@@ -271,116 +253,5 @@ impl Graph {
             product *= n + 1;
         }
         Some(product.sqrt() >> if border { n } else { 0 })
-    }
-
-    pub(super) fn maximum(&self, row: usize) -> Option<(&[i32], i128)> {
-        let &(a, op, b) = self.rows.get(row)?;
-        let (root, bound, equality) = match (&self.nodes[a], op, &self.nodes[b]) {
-            (Node::Num(t), "=", _) => (b, *t, true),
-            (_, "=", Node::Num(t)) => (a, *t, true),
-            (Node::Num(t), "<=", _) => (b, *t, false),
-            (_, ">=", Node::Num(t)) => (a, *t, false),
-            (Node::Num(t), "<", _) => (b, t.checked_add(1)?, false),
-            (_, ">", Node::Num(t)) => (a, t.checked_add(1)?, false),
-            _ => return None,
-        };
-        let n = self.domains.len();
-        let Domain::Finite(d) = &self.domains[0] else {
-            return None;
-        };
-        if !self.domains.iter().all(|v| v == &self.domains[0]) {
-            return None;
-        }
-        // A lower bound pins the maximum only at the top of the domain.
-        if !equality && i128::from(*d.iter().max()?) != bound {
-            return None;
-        }
-        let mut todo = vec![root];
-        let mut seen = BTreeSet::new();
-        let mut axes = BTreeSet::new();
-        while let Some(i) = todo.pop() {
-            if !seen.insert(i) {
-                continue;
-            }
-            match self.nodes[i] {
-                Node::Binary('>', a, b) => todo.extend([a, b]),
-                Node::Var(j) => {
-                    axes.insert(j);
-                }
-                _ => return None,
-            }
-        }
-        if axes.len() != n {
-            return None;
-        }
-        Some((d, bound))
-    }
-
-    fn face(&self, row: usize, orbits: bool, left: &mut usize) -> Result<Option<Nat>> {
-        let Some((d, bound)) = self.maximum(row) else {
-            return Ok(None);
-        };
-        let n = self.domains.len();
-        let hi = Nat::from(d.iter().filter(|&&x| x as i128 <= bound).count());
-        let lo = Nat::from(d.iter().filter(|&&x| (x as i128) < bound).count());
-        let fixed = |cycles: usize| hi.pow(cycles as u32) - lo.pow(cycles as u32);
-        if !orbits {
-            return Ok(Some(fixed(n)));
-        }
-        // Repeated axis values are distinct choices. A numeric comparison
-        // does not pick one representative among equal-valued positions.
-        if d.iter().collect::<BTreeSet<_>>().len() != d.len() {
-            return Ok(None);
-        }
-        let radix = *d.iter().max().unwrap() as i128 - *d.iter().min().unwrap() as i128 + 1;
-        let mut group = BTreeSet::from([(0..n).collect::<Vec<_>>()]);
-        let mut source = None;
-        for &(i, op, j) in &self.rows {
-            let (i, j) = match op {
-                "<=" => (i, j),
-                ">=" => (j, i),
-                _ => continue,
-            };
-            spend(left, n)?;
-            let Some((a, b)) = self.orders(i, j, radix) else {
-                continue;
-            };
-            if source.get_or_insert_with(|| a.clone()) != &a {
-                continue;
-            }
-            let mut p = vec![0; n];
-            for (x, y) in a.into_iter().zip(b) {
-                p[x] = y;
-            }
-            group.insert(p);
-        }
-        if group.len() == 1 {
-            return Ok(None);
-        }
-        // If the supplied comparisons include a whole group, at most
-        // one element survives per orbit of the maximum face.
-        let mut sum = Nat::from(0u8);
-        for p in &group {
-            for q in &group {
-                spend(left, n)?;
-                if !group.contains(&q.iter().map(|&i| p[i]).collect::<Vec<_>>()) {
-                    return Ok(None);
-                }
-            }
-            let mut seen = vec![false; n];
-            let mut cycles = 0;
-            for mut i in 0..n {
-                if seen[i] {
-                    continue;
-                }
-                cycles += 1;
-                while !seen[i] {
-                    seen[i] = true;
-                    i = p[i];
-                }
-            }
-            sum += fixed(cycles);
-        }
-        Ok(Some(sum / group.len()))
     }
 }

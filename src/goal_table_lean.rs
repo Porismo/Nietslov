@@ -3,12 +3,11 @@
 //! never changes a count, a sum or an optimum. An export states the question
 //! in full and writes the table as one small function per choice. The kernel
 //! checks that these functions are the table of that question, then runs them.
-use super::{frontier, Domain, Graph, Id, Node};
+use super::{Domain, Graph, Id, Measure, Node};
 use crate::{
     goal::{input::Problem, Answer, Goal},
     Int, Rational, Result,
 };
-use frontier::Measure;
 use indexmap::IndexMap;
 use std::{fmt::Write, rc::Rc};
 
@@ -21,6 +20,9 @@ const MISSING: &str = "factored search has no Lean export";
 const WORK: usize = 1 << 20;
 // Shared expressions are written out wherever they are used.
 const SIZE: usize = 1 << 14;
+// Steps for finding an order in which to choose the values.
+const PLAN: usize = 262_144;
+type Comparison = (Id, &'static str, Id);
 
 #[derive(Clone)]
 enum Term {
@@ -692,7 +694,7 @@ impl Graph {
     }
 
     pub(in crate::goal) fn table_proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
-        let all = self.question(p, &self.pairs(), p.task != Goal::Count)?;
+        let all = self.question(p, &self.pairs(self.rows.len())?, p.task != Goal::Count)?;
         let (question, program, total) = &all;
         let total = total.as_ref();
         let count = total.map_or(Int::ZERO, |t| t.count.clone());
@@ -711,7 +713,7 @@ impl Graph {
                 },
             ),
             (_, Some(Measure::Probability(first))) => {
-                let (given, plan, whole) = self.question(p, &self.rows[..first], false)?;
+                let (given, plan, whole) = self.question(p, &self.pairs(first)?, false)?;
                 let whole = whole.ok_or_else(wrong)?.count;
                 writeln!(source, "namespace Given\n{}end Given", given.emit(&plan)).unwrap();
                 let q = Rational::new(count.clone(), whole.clone());
@@ -811,19 +813,46 @@ impl Graph {
         )
     }
 
-    // Every comparison, including those between all of the distinct terms.
-    fn pairs(&self) -> Vec<frontier::Row> {
-        let mut rows = self.rows.clone();
+    // Every comparison up to some row, including those between all of the
+    // distinct terms and those that a draw means.
+    fn pairs(&self, rows: usize) -> Result<Vec<Comparison>> {
+        if !self.paths.is_empty() || !self.alike.is_empty() {
+            return Err(MISSING.into());
+        }
+        let mut rows = self.rows[..rows].to_vec();
         for (i, &a) in self.distinct.iter().enumerate() {
             rows.extend(self.distinct[i + 1..].iter().map(|&b| (a, "!=", b)));
         }
-        rows
+        for d in &self.drawn {
+            let Domain::Finite(list) = &self.domains[d.axes[0]] else {
+                return Err(MISSING.into());
+            };
+            // Different places hold different values, or no export.
+            let op = if list.windows(2).all(|w| w[0] < w[1]) {
+                "<"
+            } else if list.windows(2).all(|w| w[0] > w[1]) {
+                ">"
+            } else {
+                return Err(MISSING.into());
+            };
+            let at = |&j: &usize| self.nodes.get_index_of(&Node::Var(j));
+            let ids = d.axes.iter().map(at).collect::<Option<Vec<_>>>();
+            let ids = ids.ok_or(MISSING)?;
+            if d.ordered {
+                rows.extend(ids.windows(2).map(|w| (w[0], op, w[1])));
+                continue;
+            }
+            for (i, &a) in ids.iter().enumerate() {
+                rows.extend(ids[i + 1..].iter().map(|&b| (a, "!=", b)));
+            }
+        }
+        Ok(rows)
     }
 
     fn question<'a>(
         &'a self,
         p: &'a Problem,
-        rows: &[frontier::Row],
+        rows: &[Comparison],
         valued: bool,
     ) -> Result<(Question<'a>, Program, Option<Total>)> {
         let mut room = SIZE;
@@ -858,7 +887,7 @@ impl Graph {
                 Term::Num(1)
             },
         };
-        let (program, total) = question.plan(&frontier::orders(self, rows, valued))?;
+        let (program, total) = question.plan(&orders(self, rows, valued))?;
         Ok((question, program, total))
     }
 }
@@ -873,4 +902,114 @@ fn finish(source: String, claim: &str, proof: &str, follows: Result<()>) -> Resu
     Ok(format!(
         "{source}theorem certified : {claim} :=\n  {proof}\n#print axioms certified\n"
     ))
+}
+
+fn inputs(node: &Node) -> impl DoubleEndedIterator<Item = Id> {
+    let ids = match *node {
+        Node::Power(a, _) => [Some(a), None],
+        Node::Binary(_, a, b) => [Some(a), Some(b)],
+        _ => [None, None],
+    };
+    ids.into_iter().flatten()
+}
+
+// Keep nearby comparisons together. Prefer an axis that releases the
+// most existing neighbors, then one that opens the fewest new ones.
+fn adjacent(g: &Graph, rows: &[Comparison]) -> Vec<usize> {
+    let n = g.domains.len();
+    let mut edges = vec![vec![false; n]; n];
+    let mut seen = vec![0; g.nodes.len()];
+    let mut left = PLAN;
+    for (i, &(a, _, b)) in rows.iter().enumerate() {
+        let mut todo = vec![a, b];
+        let mut ids = vec![];
+        while let Some(id) = todo.pop() {
+            if seen[id] == i + 1 {
+                continue;
+            }
+            seen[id] = i + 1;
+            if left == 0 {
+                return (0..n).collect();
+            }
+            left -= 1;
+            if let Node::Var(j) = g.nodes[id] {
+                ids.push(j);
+            }
+            todo.extend(inputs(&g.nodes[id]));
+        }
+        if ids.len() * ids.len() > left {
+            return (0..n).collect();
+        }
+        left -= ids.len() * ids.len();
+        for &j in &ids {
+            for &k in &ids {
+                edges[j][k] = j != k;
+            }
+        }
+    }
+    let mut used = vec![false; n];
+    let mut unseen = edges
+        .iter()
+        .map(|row| row.iter().filter(|&&b| b).count())
+        .collect::<Vec<_>>();
+    let mut touched = vec![0; n];
+    let mut order = vec![];
+    while order.len() < n {
+        let j = (0..n)
+            .filter(|&j| !used[j])
+            .min_by_key(|&j| {
+                let mut closed = 0i32;
+                let mut opened = 0;
+                for (k, &edge) in edges[j].iter().enumerate() {
+                    if edge && used[k] && unseen[k] == 1 {
+                        closed += 1
+                    }
+                    if edge && !used[k] && touched[k] == 0 {
+                        opened += 1
+                    }
+                }
+                (touched[j] == 0, -closed, -touched[j], opened, j)
+            })
+            .unwrap();
+        used[j] = true;
+        for (k, &edge) in edges[j].iter().enumerate() {
+            if edge {
+                unseen[k] -= 1;
+                touched[k] += 1;
+            }
+        }
+        order.push(j);
+    }
+    order
+}
+
+// Orders in which to choose the values. Try the declared one first.
+fn orders(g: &Graph, rows: &[Comparison], valued: bool) -> [Vec<usize>; 3] {
+    // An expression may accumulate a sum in a different order than
+    // either the declarations or the comparisons suggest.
+    let mut walk = Vec::new();
+    let mut seen = vec![false; g.nodes.len()];
+    let mut stack = rows
+        .iter()
+        .flat_map(|&(a, _, b)| [a, b])
+        .collect::<Vec<_>>();
+    if valued {
+        stack.push(g.target);
+    }
+    while let Some(id) = stack.pop() {
+        if std::mem::replace(&mut seen[id], true) {
+            continue;
+        }
+        if let Node::Var(j) = g.nodes[id] {
+            walk.push(j);
+        }
+        stack.extend(inputs(&g.nodes[id]).rev());
+    }
+    let declared = (0..g.domains.len()).collect::<Vec<_>>();
+    for &j in &declared {
+        if !walk.contains(&j) {
+            walk.push(j)
+        }
+    }
+    [declared, walk, adjacent(g, rows)]
 }

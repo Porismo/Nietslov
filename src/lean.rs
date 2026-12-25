@@ -96,10 +96,6 @@ pub fn verify_operator(c: &crate::operator::Certificate) -> Result<bool> {
     verify_source(&c.lean_source()?, "polynomial operator")
 }
 
-pub(crate) fn verify_draw_reduction(source: &str) -> Result<bool> {
-    verify_source(source, "draw reduction")
-}
-
 /// Build the proof before looking for Lean. A certificate without an export
 /// then gives the same error whether or not Lean is installed.
 pub fn verify_goal(c: &crate::goal::Certificate) -> Result<bool> {

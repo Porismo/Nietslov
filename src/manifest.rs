@@ -248,7 +248,6 @@ pub enum Constraint {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Goal {
-    Measure(Box<goal::measure::Measure>),
     Evaluate(String),
     Find(String),
     /// All attained values, or a cofinite image with sorted exclusions
@@ -271,8 +270,6 @@ pub enum Goal {
     Sum(String),
     Expectation(String),
     Probability(String),
-    #[serde(untagged)]
-    Observable(Box<goal::measure::Observable>),
 }
 
 /// One original coordinate and the symbol used for it by the compiler.

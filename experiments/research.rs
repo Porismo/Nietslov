@@ -213,18 +213,6 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::balanced_draws),
     },
     Experiment {
-        name: "draw-reductions",
-        title: "Can a reduction be certified before its residual count is known?",
-        requires: LEAN,
-        native: Some(experiments::draw_reductions),
-    },
-    Experiment {
-        name: "partition-proofs",
-        title: "Can the kernel count balanced draws by disjoint partitions and labelings?",
-        requires: LEAN,
-        native: Some(experiments::partition_proofs),
-    },
-    Experiment {
         name: "factored-search",
         title: "Can shared expressions and local constraints recover an exact minimum or count?",
         requires: &[],

@@ -49,10 +49,7 @@ mod roots;
 #[path = "goal_sum.rs"]
 mod sum;
 pub use finite::IndexTrial;
-pub use input::{
-    draw_reduction, partition_proof, partition_proof_with_resources, BoundDirection, BoundStep,
-    DrawReduction, Factorization, PartialBound, PartitionProof, PartitionScope, BOUND_SCHEMA,
-};
+pub use input::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
 pub use roots::{LinearFactor, RootSearch};
 
 // The original problem travels with a projection. Admission and the
@@ -138,7 +135,6 @@ pub enum BoundIdentity {
         second: Option<u64>,
     },
     Sublevel,
-    Determinant,
     OrderedGaps,
     PrincipalMinors,
     Critical,
@@ -1647,24 +1643,6 @@ impl Certificate {
             if matches!(
                 self.answer,
                 Answer::Extremum {
-                    identity: Some(BoundIdentity::Determinant),
-                    ..
-                }
-            ) {
-                if self.depth != 0 {
-                    return Err("invalid determinant depth".into());
-                }
-                g.verify_determinant(
-                    &p,
-                    &self.answer,
-                    &mut limit,
-                    &mut ResourceUsage::new(limits),
-                )?;
-                return Ok(p);
-            }
-            if matches!(
-                self.answer,
-                Answer::Extremum {
                     identity: Some(BoundIdentity::Linear),
                     ..
                 }
@@ -1737,17 +1715,8 @@ impl Certificate {
             return Err("no Lean export for the reciprocal partition".into());
         }
         // Avoid replaying an expensive enumeration that cannot be exported.
-        if export {
-            match &p.space {
-                Some(input::Space::Draw(draw)) => draw.check_export()?,
-                Some(
-                    s
-                    @ (input::Space::Descent(_) | input::Space::Edges(_) | input::Space::Cover(_)),
-                ) => {
-                    s.proof(&self.problem, &p, &self.answer, 0)?;
-                }
-                _ => {}
-            }
+        if let Some(s @ input::Space::Descent(_)) = p.space.as_ref().filter(|_| export) {
+            s.proof(&self.problem, &p, &self.answer, 0)?;
         }
         let mut usage = ResourceUsage::new(limits);
         let mut answer = p.at(self.depth, &mut limit, &mut vec![], &mut usage);
@@ -1758,11 +1727,6 @@ impl Certificate {
             answer = p.at(0, &mut limit, &mut vec![], &mut usage);
         }
         let answer = answer?;
-        // Earlier finite enumerations recorded just the optimal value.
-        if matches!((&self.answer,&answer),(Answer::Value{value},Some(Answer::Extremum{identity:Some(BoundIdentity::Determinant),value:v,..})) if value==v)
-        {
-            return Ok(p);
-        }
         if answer.as_ref() != Some(&self.answer) {
             return Err("answer does not follow".into());
         }

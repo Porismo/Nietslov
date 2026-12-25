@@ -1,6 +1,6 @@
 //! Read a graph of expressions over finite lists as one question about
 //! positions. Every way to ask about finitely many choices ends here.
-use super::{assignment, frontier::Measure, Domain, Goal, Graph, Id, Node, Problem};
+use super::{assignment, Domain, Goal, Graph, Id, Measure, Node, Problem, OVERFLOW};
 use crate::{
     goal::{
         parts::{Form, Link, Links, List, Op, Question, Step, BOUND},
@@ -509,8 +509,19 @@ fn expand(ids: &[Id], nodes: &mut Vec<Node>) -> Id {
 }
 
 impl Graph {
-    /// Answer with the general search. None: some number is too large.
+    /// Answer a question about finite lists.
     pub(super) fn choices(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Result<Answer> {
+        self.chosen(p, left, usage)
+            .unwrap_or_else(|| Err(OVERFLOW.into()))
+    }
+
+    /// None: some number is too large.
+    fn chosen(
         &self,
         p: &Problem,
         left: &mut usize,
