@@ -190,6 +190,9 @@ pub fn reuse() -> Result<Value> {
     )
 }
 
+#[path = "tools/mod.rs"]
+pub mod tools;
+
 #[path = "affine_duality.rs"]
 mod affine_duality;
 #[path = "sweeps.rs"]

@@ -1,6 +1,9 @@
 use nietslov::{
-    construction::{discover, discover_with, Outcome, Problem, Strategy, DEFAULT_BUDGET},
-    execute, wire,
+    execute,
+    experiments::tools::{
+        self,
+        construction::{discover, discover_with, Outcome, Problem, Strategy, DEFAULT_BUDGET},
+    },
 };
 use serde_json::json;
 
@@ -33,7 +36,7 @@ fn lean_checks_growth_and_the_quantified_problem() {
             .certificate
             .unwrap();
         let result = execute(&json!({"operation":"verify", "verifier":"lean",
-            "certificate":wire::family_certificate(&c)}))
+            "certificate":tools::family_certificate(&c)}))
         .unwrap();
         assert_eq!(
             result,
@@ -172,8 +175,8 @@ fn discovery_needs_only_the_question() {
     assert!(c.verify());
     assert_eq!(c.problem, six);
     assert_ne!(c.step, [0, 0]);
-    let v = wire::family_certificate(&c);
-    assert_eq!(c, wire::parse_family(&v).unwrap());
+    let v = tools::family_certificate(&c);
+    assert_eq!(c, tools::parse_family(&v).unwrap());
     assert_eq!(
         execute(&json!({"operation":"construct","problem":six})).unwrap()["certificate"],
         v
@@ -249,9 +252,9 @@ fn replay_rejects_bad_dynamics_growth_and_minimality() {
     broken = c.clone();
     broken.rows.remove(0);
     assert!(!broken.verify());
-    let mut v = wire::family_certificate(&c);
+    let mut v = tools::family_certificate(&c);
     v["witness"]["untrusted"] = json!("extra");
-    assert!(wire::parse_family(&v).is_err());
+    assert!(tools::parse_family(&v).is_err());
 }
 
 #[test]

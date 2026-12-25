@@ -1,6 +1,9 @@
 //! Do meetings learned from short prefixes generalize to larger Collatz starts?
-use super::sample;
-use crate::{lean, reduction, wire, Result};
+use super::{
+    sample,
+    tools::{self, reduction},
+};
+use crate::Result;
 use serde_json::{json, Value};
 
 const BRANCHES: [[u64; 2]; 2] = [[1, 0], [3, 2]];
@@ -70,7 +73,7 @@ pub fn study() -> Result<Value> {
     let misses = direct()?;
     let full = search(END)?;
     let cert = full.certificate.ok_or("no reductions discovered")?;
-    if cert.branches != BRANCHES || !cert.verify() || !lean::verify_reduction(&cert)? {
+    if cert.branches != BRANCHES || !cert.verify() || !tools::verify_reduction(&cert)? {
         return Err("reduction verification failed".into());
     }
     let mut rounds = Vec::new();
@@ -111,7 +114,7 @@ pub fn study() -> Result<Value> {
     }
     Ok(
         json!({"through":END,"depth":DEPTH,"extra":DEPTH,"direct_misses":misses.len(),
-        "control":obstruction()?,"rounds":rounds,"unresolved":full.unresolved,"work":full.work,"certificate":wire::reduction_certificate(&cert),
+        "control":obstruction()?,"rounds":rounds,"unresolved":full.unresolved,"work":full.work,"certificate":tools::reduction_certificate(&cert),
         "direct":sample(1,direct)?,"discovery":sample(1,||search(END))?}),
     )
 }

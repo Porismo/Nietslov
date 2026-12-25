@@ -1,7 +1,6 @@
 //! Exact linear, relational and finite representations.
 pub mod affine;
 pub mod closure;
-pub mod construction;
 pub mod exclusion;
 pub mod finite;
 pub mod goal;
@@ -28,8 +27,8 @@ pub mod lean;
 pub mod library;
 pub mod polynomial;
 pub mod questions;
-pub mod reduction;
 #[cfg(feature = "research")]
+#[path = "../experiments/research.rs"]
 pub mod research;
 pub mod wire;
 pub use api::{execute, Session};

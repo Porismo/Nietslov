@@ -111,14 +111,17 @@ impl Session {
 #[cfg(not(feature = "research"))]
 fn standalone_keeps_the_schema_and_excludes_all_studies() {
     assert!(specification("manifest").unwrap()["schema"].is_object());
-    for name in ["list", "run"] {
-        assert!(execute(&json!({"operation":name})).is_err());
+    for name in ["list", "run", "reduce", "successor_sweep"] {
+        let refused = execute(&json!({"operation":name})).unwrap_err();
+        assert_eq!(refused, format!("unknown operation {name}, use describe"));
     }
+    let family = json!({"operation":"construct","problem":{"sum":{"power":3,"terms":3,"value":2}}});
+    assert!(execute(&family).is_err());
     for spec in OPERATIONS.as_object().unwrap().values() {
         assert!(spec
             .as_object()
             .unwrap()
             .keys()
-            .all(|k| !k.ends_with("example")));
+            .all(|k| !k.ends_with("example") && !k.starts_with("research")));
     }
 }

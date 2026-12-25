@@ -1,5 +1,6 @@
 use nietslov::{
-    sweep::{successor_sweep, Objective, Sweep},
+    experiments::tools::successors::successor_sweep,
+    sweep::{Objective, Sweep},
     Nat, Session,
 };
 use serde_json::json;

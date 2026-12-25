@@ -234,6 +234,9 @@ Python exposes `nietslov.questions` with the same argument names as the CLI.
 
 ## Reducing whole progressions
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov reduce '{"branches":[[1,0],[3,2]],"through":100,"depth":24,"extra":24}'
 nietslov run reductions --output reductions
@@ -283,8 +286,8 @@ Compare the certificate's branch table with the intended system.
 checker and Lean both propagate the two progressions exactly. Lean proves
 the property for every t. Invalid evidence cannot be exported as a proof.
 
-Rust callers use `reduction::discover`, `Certificate::{apply,verify,lean_source}`,
-`wire::{reduction_certificate,parse_reduction}` and `lean::verify_reduction`.
+Rust callers use `reduction::{discover,Certificate}` and `verify_reduction`,
+`reduction_certificate` and `parse_reduction` in `experiments::tools`.
 The Python binding exposes `nietslov.reduce` with the same argument names.
 
 ## Unknown polynomial functions
@@ -2912,6 +2915,9 @@ external verifier's resources even when the counted index is small.
 
 ## Discovering infinite families
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov construct '{"problem":{"sum":{"power":3,"terms":3,"value":2}}}'
 echo '{"operation":"construct","problem":{"run":{"power":3,"counts":[2,3,4,4,3,2]}}}' | nietslov agent
@@ -2960,7 +2966,8 @@ For comparison, `direct` disables the extra search, `nearest` tries the
 first feasible unit extension, `extend` continues through unit extensions
 and `blind` enumerates arbitrary extra counts within the same distance
 limits. Only `auto` moves signed terms. Rust callers can select these
-controls with `construction::discover_with` and `construction::Strategy`.
+controls with `discover_with` and `Strategy` in
+`experiments::tools::construction`.
 
 `rounds` records the base radius, observations retained, up to 16 example
 starts, histories tested for polynomials and recurrences, and the number of
@@ -2986,9 +2993,8 @@ sign and one-based index of a coordinate that grows strictly. Growth follows
 from a positive constant increment with all other coefficients nonnegative
 on the nonnegative state space. The unused field is zero.
 
-Rust callers use `construction::discover`, the `verify` and `lean_source`
-methods on `construction::Certificate`, `wire::{family_certificate, parse_family}`
-and `lean::verify_family`.
+Rust callers use `construction::{discover,Certificate}` and `verify_family`,
+`family_certificate` and `parse_family` in `experiments::tools`.
 Native replay checks polynomial identities without repeating discovery.
 Lean export requires a valid witness. The generated theorem proves the
 quantified claim directly. Rejected input to the exporter or failure of
@@ -3516,7 +3522,9 @@ determine every union. Give `probes` to choose another set of candidate
 seeds. Ties use the lowest bit mask. At completion `resolved[i]` contains
 the sites reachable from i. Several wirings can still agree on every answer.
 
-Rust's `sweep::successor_sweep` takes bit masks with bit i for site i.
+It belongs to the studies, so a build without the `research` feature does
+not have it. Rust's `experiments::tools::successors::successor_sweep` takes
+bit masks with bit i for site i.
 The CLI, agent and Python's `nietslov.successor_sweep` use lists of sites.
 The search can take exponential time and space. The [five studies](../experiments/sweeps.md)
 measure how many observations the choices save over complete runs.
