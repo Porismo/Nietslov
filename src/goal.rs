@@ -834,9 +834,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result.reason = None;
             result.partial = None;
             result.certificate = Some(c);
-        } else if result.reason.as_deref() == Some("budget exhausted")
-            && budget - result.work > first
-        {
+        } else if budget - result.work > first {
             usage.limits.work = budget - result.work;
             let spent = result.work;
             result = other_methods(problem, usage);
