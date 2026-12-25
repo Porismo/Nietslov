@@ -19,6 +19,8 @@ mod name;
 mod order;
 #[path = "goal_parts_setup.rs"]
 mod setup;
+#[path = "goal_parts_thin.rs"]
+mod thin;
 pub(super) use form::{Form, Step};
 pub(super) use links::{Link, Links};
 pub(super) use setup::Question;
@@ -30,6 +32,8 @@ pub(super) type List = Arc<[i64]>;
 /// Every number met on the way stays below this, so sums cannot overflow.
 pub(super) const BOUND: i64 = 1 << 52;
 const EXHAUSTED: &str = "budget exhausted";
+/// Not an error: the next rule of choice takes over.
+const TURN: &str = "turn";
 
 fn bits(mut m: Mask) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
@@ -64,6 +68,8 @@ pub(super) trait Weight: Clone + Eq + Sized {
     fn is_none(&self) -> bool;
     fn add(&mut self, other: &Self);
     fn times(&self, other: &Self) -> Self;
+    /// So many separate choices that all weigh the same.
+    fn repeat(&self, n: u32) -> Self;
     /// The weight of a choice worth this much in the target.
     fn worth(x: i64) -> Self;
     /// Take out what all the weights of one unknown have in common.
@@ -94,6 +100,9 @@ impl Weight for Nat {
         } else {
             self * other
         }
+    }
+    fn repeat(&self, n: u32) -> Self {
+        self * n
     }
     fn worth(_: i64) -> Self {
         One::one()
@@ -138,6 +147,9 @@ impl Weight for Total {
     fn times(&self, other: &Self) -> Self {
         let (n, m) = (Int::from(self.0.clone()), Int::from(other.0.clone()));
         Self(&self.0 * &other.0, &self.1 * m + &other.1 * n)
+    }
+    fn repeat(&self, n: u32) -> Self {
+        Self(&self.0 * n, &self.1 * n)
     }
     fn worth(x: i64) -> Self {
         Self(One::one(), x.into())
@@ -192,6 +204,9 @@ impl Weight for Cost {
     fn times(&self, other: &Self) -> Self {
         Self(self.0.zip(other.0).map(|(a, b)| a + b))
     }
+    fn repeat(&self, _: u32) -> Self {
+        self.clone()
+    }
     fn worth(x: i64) -> Self {
         Self(Some(x))
     }
@@ -231,6 +246,8 @@ impl Op {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     op: Op,
+    /// The others say it already. It only helps to prune.
+    implied: bool,
     rhs: i64,
     terms: Vec<(u32, List)>,
 }
@@ -288,6 +305,9 @@ impl Con {
             see(v);
             false
         });
+    }
+    fn implied(&self) -> bool {
+        matches!(self, Con::Row(r) if r.implied)
     }
     fn size(&self) -> usize {
         match self {
@@ -428,6 +448,7 @@ impl Row {
                 } else {
                     Rc::new(Row {
                         op: self.op,
+                        implied: self.implied,
                         rhs,
                         terms: open.iter().map(|o| self.terms[o.0].clone()).collect(),
                     })
@@ -918,6 +939,9 @@ pub(super) struct Solver<'a, W> {
     live: usize,
     steps: usize,
     pub(super) hits: usize,
+    /// Which rule of choice is on, and until when.
+    way: u8,
+    stop: usize,
 }
 
 impl<'a, W: Weight> Solver<'a, W> {
@@ -931,12 +955,17 @@ impl<'a, W: Weight> Solver<'a, W> {
             live: 0,
             steps: 0,
             hits: 0,
+            way: 0,
+            stop: usize::MAX,
         }
     }
 
     fn spend(&mut self, n: usize) -> Result<()> {
         *self.left = self.left.checked_sub(n).ok_or(EXHAUSTED)?;
         self.steps += n;
+        if self.steps > self.stop {
+            return Err(TURN.into());
+        }
         Ok(())
     }
 
@@ -1226,8 +1255,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                             add(&mut terms, *v, xs.clone());
                         }
                     }
-                    let (op, rhs) = (r.op, r.rhs);
-                    Con::Row(Rc::new(Row { op, rhs, terms }))
+                    Con::Row(Rc::new(Row { terms, ..**r }))
                 }
                 Con::Group(g) => {
                     let mut terms = g.terms.clone();
@@ -1266,7 +1294,11 @@ impl<'a, W: Weight> Solver<'a, W> {
             };
             let pick = |q: &Option<usize>| q.and_then(|q| ok.get(q).copied()).unwrap_or(0);
             let ok = to.iter().map(pick).collect();
-            fresh.push(Pair { a: by, b: other, ok });
+            fresh.push(Pair {
+                a: by,
+                b: other,
+                ok,
+            });
             false
         });
         fresh.into_iter().for_each(|p| insert(pairs, p));
@@ -1359,7 +1391,27 @@ impl<'a, W: Weight> Solver<'a, W> {
                 new.for_each(|(r, n)| *r = (*r).min(n));
             }
         }
-        self.solve(st, cap)
+        self.turns(st, cap)
+    }
+
+    /// No rule of choice suits every question. They take turns, each longer
+    /// than the last. What one has found out about a part stays true.
+    fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
+        let mut slice = 1 << 12;
+        loop {
+            for way in 0..name::WAYS {
+                self.way = way;
+                self.stop = self.steps + slice;
+                match self.solve(st.clone(), cap) {
+                    Err(e) if e == TURN => {}
+                    result => {
+                        self.stop = usize::MAX;
+                        return result;
+                    }
+                }
+            }
+            slice *= 2;
+        }
     }
 
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
@@ -1401,7 +1453,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             i
         }
         let mut used = vec![false; n];
-        for c in &st.cons {
+        for c in st.cons.iter().filter(|c| !c.implied()) {
             let mut head = None;
             c.each(|v| {
                 let i = self.place[v as usize];
@@ -1469,8 +1521,15 @@ impl<'a, W: Weight> Solver<'a, W> {
                 v = u;
                 true
             });
-            let r = find(&mut root, self.place[v as usize]) as usize;
-            parts[which[r] as usize].cons.push(c);
+            let r = find(&mut root, self.place[v as usize]);
+            // What is implied anyway must not tie parts together.
+            let apart = |u: u32| {
+                let i = self.place[u as usize];
+                !used[i as usize] || find(&mut root, i) != r
+            };
+            if !c.implied() || !c.any(apart) {
+                parts[which[r as usize] as usize].cons.push(c);
+            }
         }
         for p in st.pairs {
             let r = find(&mut root, self.place[p.a as usize]) as usize;
@@ -1508,24 +1567,35 @@ impl<'a, W: Weight> Solver<'a, W> {
             .map(|(i, &v)| (self.rank.get(v as usize).copied().unwrap_or(GONE), i))
             .min()
             .filter(|r| r.0 != GONE);
-        let mut ways = match sweep {
-            Some((_, i)) => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
-            None => net.choose(&rank),
+        let ways = match sweep {
+            Some((_, i)) if self.way == 0 => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
+            _ => net.choose(&rank, self.way),
         };
-        let price = |&(i, m): &(u32, Mask)| {
+        // Unknowns that can change places need only one of them tried.
+        let mut kinds: Vec<(u32, Mask, u32)> = vec![];
+        for (i, m) in ways {
+            let twin = |k: &&mut (u32, Mask, u32)| {
+                k.1 == m && k.0 != i && net.twin(k.0, i) && self.alike(&st, k.0, i)
+            };
+            match kinds.iter_mut().find(twin) {
+                Some(k) => k.2 += 1,
+                None => kinds.push((i, m, 1)),
+            }
+        }
+        let price = |&(i, m, _): &(u32, Mask, u32)| {
             let g = st.gain[i as usize].as_ref();
             g.and_then(|g| g[first(m)].cost()).unwrap_or(0)
         };
         if W::LEAST {
-            ways.sort_by_key(price);
+            kinds.sort_by_key(price);
         }
         let mut total = W::none();
         let mut room = cap;
-        for &(i, m) in &ways {
+        for &(i, m, n) in &kinds {
             let mut next = st.clone();
             next.dom[i as usize] &= m;
             let w = self.solve(next, room)?;
-            total.add(&w);
+            total.add(&if n > 1 { w.repeat(n) } else { w });
             if W::LEAST {
                 if let Some(v) = total.cost() {
                     room = Some(room.map_or(v, |r| r.min(v)));
@@ -1545,6 +1615,47 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.store(key, value, exact, self.steps - before);
         }
         Ok(total)
+    }
+
+    /// Does every condition stay the same when the two change places?
+    fn alike(&self, st: &State<W>, i: u32, j: u32) -> bool {
+        let (i, j) = (i as usize, j as usize);
+        let (a, b, m) = (st.vars[i], st.vars[j], st.dom[i]);
+        fn same<T: PartialEq>(x: Option<&T>, y: Option<&T>, eq: impl Fn(&T, &T) -> bool) -> bool {
+            match (x, y) {
+                (None, None) => true,
+                (Some(x), Some(y)) => eq(x, y),
+                _ => false,
+            }
+        }
+        if m != st.dom[j] || st.gain[i] != st.gain[j] {
+            return false;
+        }
+        let mut near: Vec<(u32, Vec<Mask>)> = vec![];
+        let mut far = near.clone();
+        for p in &st.pairs {
+            for (v, near) in [(a, &mut near), (b, &mut far)] {
+                if p.a == v || p.b == v {
+                    let turn = if p.a == v { p.ok.clone() } else { p.back() };
+                    let at = |i: usize| turn.get(i).copied().unwrap_or(0);
+                    let to = if p.a == v { p.b } else { p.a };
+                    let d = st.dom[self.place[to as usize] as usize];
+                    near.push((to, bits(m).map(|i| at(i) & d).collect()));
+                }
+            }
+        }
+        near == far
+            && st.cons.iter().all(|c| match c {
+                Con::Row(r) => {
+                    let find = |v: u32| r.terms.iter().find(|t| t.0 == v).map(|t| &t.1);
+                    same(find(a), find(b), |x, y| bits(m).all(|p| x[p] == y[p]))
+                }
+                Con::Group(g) => {
+                    let find = |v: u32| g.terms.iter().find(|t| t.0 == v).map(|t| &t.1);
+                    same(find(a), find(b), |x, y| bits(m).all(|p| x[p] == y[p]))
+                }
+                c => !c.any(|v| v == a || v == b),
+            })
     }
 
     // The table is a memory aid. When it is full, forget what was cheapest
@@ -1584,7 +1695,13 @@ fn insert(pairs: &mut Vec<(Rc<Pair>, u32)>, p: Pair) {
     let p = p.turned();
     match pairs.binary_search_by_key(&(p.a, p.b), |q| (q.0.a, q.0.b)) {
         Ok(i) => {
-            let ok = pairs[i].0.ok.iter().zip(&p.ok).map(|(x, y)| x & y).collect();
+            let ok = pairs[i]
+                .0
+                .ok
+                .iter()
+                .zip(&p.ok)
+                .map(|(x, y)| x & y)
+                .collect();
             pairs[i] = (Rc::new(Pair { ok, ..p }), 0);
         }
         Err(i) => pairs.insert(i, (Rc::new(p), 0)),
@@ -1624,7 +1741,11 @@ impl Kinds {
         self.count = seen.len() as u32;
     }
     fn of(&self, kind: u32) -> Mask {
-        let same = self.class.iter().zip(bits(self.dom)).filter(|c| *c.0 == kind);
+        let same = self
+            .class
+            .iter()
+            .zip(bits(self.dom))
+            .filter(|c| *c.0 == kind);
         same.fold(0, |s, (_, p)| s | 1 << p)
     }
 }
@@ -1654,4 +1775,3 @@ fn add(terms: &mut Vec<(u32, List)>, v: u32, xs: List) {
         None => terms.push((v, xs)),
     }
 }
-

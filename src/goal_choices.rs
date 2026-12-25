@@ -30,6 +30,8 @@ struct Reader<'a> {
     nodes: Vec<Node>,
     place: Vec<Id>,
     lists: Vec<Vec<i64>>,
+    /// The place in its declared list of every value that is left.
+    seats: Vec<Vec<i64>>,
     values: Vec<Value>,
 }
 
@@ -50,7 +52,8 @@ fn compute(node: &Node, a: i64, b: i64) -> Option<i64> {
             '*' => a.checked_mul(b),
             '>' => Some(a.max(b)),
             '<' => Some(a.min(b)),
-            '%' => a.checked_rem(b),
+            // Only natural numbers have a remainder here.
+            '%' if a >= 0 && b > 0 => Some(a % b),
             _ => None,
         },
         _ => None,
@@ -85,8 +88,12 @@ impl<'a> Reader<'a> {
             nodes,
             place,
             lists: lists.collect::<Option<_>>()?,
+            seats: vec![],
             values: vec![],
         };
+        r.seats = (r.lists.iter())
+            .map(|xs| (0..xs.len() as i64).collect())
+            .collect();
         r.evaluate()?;
         Some(r)
     }
@@ -124,12 +131,8 @@ impl<'a> Reader<'a> {
         };
         match (a, b) {
             (Known(a), Known(b)) => compute(n, *a, *b).map(Known),
-            (One(v, xs), Known(b)) => {
-                one(*v, xs.iter().map(|&a| compute(n, a, *b)).collect())
-            }
-            (Known(a), One(v, ys)) => {
-                one(*v, ys.iter().map(|&b| compute(n, *a, b)).collect())
-            }
+            (One(v, xs), Known(b)) => one(*v, xs.iter().map(|&a| compute(n, a, *b)).collect()),
+            (Known(a), One(v, ys)) => one(*v, ys.iter().map(|&b| compute(n, *a, b)).collect()),
             (One(v, xs), One(u, ys)) if v == u => one(
                 *v,
                 xs.iter().zip(ys).map(|(&a, &b)| compute(n, a, b)).collect(),
@@ -147,7 +150,11 @@ impl<'a> Reader<'a> {
                 match *n {
                     Node::Power(_, k) => {
                         let (x, y) = (a.checked_pow(k)?, b.checked_pow(k)?);
-                        let lo = if k % 2 == 0 && a <= 0 && b >= 0 { 0 } else { x.min(y) };
+                        let lo = if k % 2 == 0 && a <= 0 && b >= 0 {
+                            0
+                        } else {
+                            x.min(y)
+                        };
                         wide(lo, x.max(y))
                     }
                     Node::Binary('+', ..) => wide(a + c, b + d),
@@ -161,10 +168,7 @@ impl<'a> Reader<'a> {
                     }
                     Node::Binary('>', ..) => wide(a.max(c), b.max(d)),
                     Node::Binary('<', ..) => wide(a.min(c), b.min(d)),
-                    // A divisor that can vanish has no remainder.
-                    Node::Binary('%', ..) if c > 0 => {
-                        wide(if a < 0 { 1 - d } else { 0 }, if b > 0 { (d - 1).min(b) } else { 0 })
-                    }
+                    Node::Binary('%', ..) if a >= 0 && c > 0 => wide(0, (d - 1).min(b)),
                     _ => None,
                 }
             }
@@ -209,10 +213,12 @@ impl<'a> Reader<'a> {
             }
         }
         let mut cut = false;
-        for (xs, keep) in self.lists.iter_mut().zip(keep) {
+        for ((xs, seats), keep) in self.lists.iter_mut().zip(&mut self.seats).zip(keep) {
             if let Some(keep) = keep.filter(|k| k.contains(&false)) {
-                let mut k = keep.iter();
-                xs.retain(|_| *k.next().unwrap());
+                for list in [&mut *xs, seats] {
+                    let mut k = keep.iter();
+                    list.retain(|_| *k.next().unwrap());
+                }
                 cut = true;
                 if xs.is_empty() {
                     return None;
@@ -370,20 +376,42 @@ impl<'a> Reader<'a> {
         if self.lists.iter().any(|xs| xs.len() > WIDE) {
             return None;
         }
+        let mut forms = rows
+            .iter()
+            .filter(|r| !self.settled(r))
+            .map(|&r| self.form(r))
+            .collect::<Option<Vec<_>>>()?;
+        let mut distinct = vec![];
+        if !self.graph.distinct.is_empty() {
+            let steps = |&i: &Id| self.steps(&[(1, self.place[i])]);
+            distinct.push(
+                self.graph
+                    .distinct
+                    .iter()
+                    .map(steps)
+                    .collect::<Option<_>>()?,
+            );
+        }
+        let seat = |v: usize, k: i64| {
+            let xs = self.seats[v].iter().map(|x| k * x);
+            Step::Read(v as u32, xs.collect())
+        };
+        for d in &self.graph.drawn {
+            if d.ordered {
+                for w in d.axes.windows(2) {
+                    let sum = Step::Sum(0, vec![(1, 0), (1, 1)]);
+                    let steps = vec![seat(w[0], 1), seat(w[1], -1), sum];
+                    forms.push(Form::new(Op::AtMost, -1, steps));
+                }
+            } else {
+                distinct.push(d.axes.iter().map(|&v| vec![seat(v, 1)]).collect());
+            }
+        }
         Some(Question {
             sizes: self.lists.iter().map(Vec::len).collect(),
-            forms: rows
-                .iter()
-                .filter(|r| !self.settled(r))
-                .map(|&r| self.form(r))
-                .collect::<Option<_>>()?,
+            forms,
             links: vec![],
-            distinct: if self.graph.distinct.is_empty() {
-                vec![]
-            } else {
-                let steps = |&i: &Id| self.steps(&[(1, self.place[i])]);
-                vec![self.graph.distinct.iter().map(steps).collect::<Option<_>>()?]
-            },
+            distinct,
             target: vec![],
         })
     }
@@ -465,9 +493,15 @@ impl Graph {
         let mut q = r.question(given)?;
         if p.task == Goal::Count {
             let count = q.count(left, usage)?;
-            return Some(count.map(|n| Answer::Count { count: n.to_string() }));
+            return Some(count.map(|n| Answer::Count {
+                count: n.to_string(),
+            }));
         }
-        let value = |v: Q| Ok(Answer::Value { value: v.to_string() });
+        let value = |v: Q| {
+            Ok(Answer::Value {
+                value: v.to_string(),
+            })
+        };
         if let Some(Measure::Probability(k)) = self.measure {
             let all = match q.count(left, usage)? {
                 Ok(n) if n == Default::default() => return Some(none(self)),
@@ -499,7 +533,9 @@ impl Graph {
                 Err(e) => Err(e),
                 Ok(None) => none(self),
                 Ok(Some((v, at))) => {
-                    let x: Vec<i128> = (r.lists.iter().zip(at)).map(|(xs, p)| xs[p].into()).collect();
+                    let x: Vec<i128> = (r.lists.iter().zip(at))
+                        .map(|(xs, p)| xs[p].into())
+                        .collect();
                     Ok(assignment(p, (sign * v).into(), &x, None))
                 }
             });

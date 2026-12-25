@@ -105,7 +105,10 @@ impl Form {
                 Step::Rest(a, b) => {
                     let top = r(b).0.abs().max(r(b).1.abs()) - 1;
                     let (lo, hi) = r(a);
-                    (if lo < 0 { -top } else { 0 }, if hi > 0 { top.min(hi) } else { 0 })
+                    (
+                        if lo < 0 { -top } else { 0 },
+                        if hi > 0 { top.min(hi) } else { 0 },
+                    )
                 }
             };
             at.push(v);
@@ -149,6 +152,7 @@ impl Form {
         let row = |rhs, terms| {
             Some(Row {
                 op: self.op,
+                implied: false,
                 rhs,
                 terms,
             })
@@ -230,7 +234,11 @@ impl Form {
 
     /// Visit every choice of positions with the value of the expression.
     fn combos(&self, f: &Field, mut see: impl FnMut(&[usize], i64)) {
-        let lists: Vec<Vec<usize>> = self.scope.iter().map(|&v| bits(f.get(v)).collect()).collect();
+        let lists: Vec<Vec<usize>> = self
+            .scope
+            .iter()
+            .map(|&v| bits(f.get(v)).collect())
+            .collect();
         let mut at = vec![0; lists.len()];
         let mut pick: Vec<usize> = lists.iter().map(|l| l[0]).collect();
         let slot = |v: u32| self.scope.iter().position(|&u| u == v).unwrap();
@@ -293,7 +301,10 @@ fn emit(v: Val, out: &mut Vec<Step>) -> u32 {
 
 fn binary(s: &Step, a: Val, b: Val, out: &mut Vec<Step>) -> Val {
     let zip = |xs: &List, ys: &List| -> List {
-        xs.iter().zip(ys.iter()).map(|(x, y)| apply(s, *x, *y)).collect()
+        xs.iter()
+            .zip(ys.iter())
+            .map(|(x, y)| apply(s, *x, *y))
+            .collect()
     };
     match (&a, &b) {
         (Val::Num(x), Val::Num(y)) => return Val::Num(apply(s, *x, *y)),
@@ -306,7 +317,9 @@ fn binary(s: &Step, a: Val, b: Val, out: &mut Vec<Step>) -> Val {
         (Val::One(v, xs), Val::One(w, ys)) if v == w && !matches!(s, Step::Rest(..)) => {
             return Val::One(*v, zip(xs, ys))
         }
-        (Val::Many(i), Val::Num(k)) | (Val::Num(k), Val::Many(i)) if matches!(s, Step::Times(..)) => {
+        (Val::Many(i), Val::Num(k)) | (Val::Num(k), Val::Many(i))
+            if matches!(s, Step::Times(..)) =>
+        {
             if *k == 0 {
                 return Val::Num(0);
             }

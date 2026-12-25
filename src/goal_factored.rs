@@ -82,12 +82,19 @@ enum Counting {
     Relations(posets::Relations),
 }
 
+/// Unknowns that take different places of one list, in order or not.
+struct Drawn {
+    axes: Vec<usize>,
+    ordered: bool,
+}
+
 #[derive(Default)]
 pub(in crate::goal) struct Graph {
     nodes: IndexSet<Node>,
     domains: Vec<Domain>,
     rows: Vec<(Id, &'static str, Id)>,
     distinct: Vec<Id>,
+    drawn: Vec<Drawn>,
     target: Id,
     witness: bool,
     measure: Option<frontier::Measure>,
@@ -153,6 +160,10 @@ impl Graph {
         Ok(self.nodes.insert_full(n).0)
     }
 
+    fn finite_axes(&self) -> bool {
+        matches!(self.domains.first(), Some(Domain::Finite(_)))
+    }
+
     fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
         let result = self.summand(s, symbols);
         // A long outer sum need not create a deeply nested syntax tree.
@@ -186,7 +197,7 @@ impl Graph {
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
         let e = self.read_expression(s, symbols)?;
-        self.intern(&e, false)
+        self.intern(&e, self.finite_axes())
     }
 
     fn read_expression(&self, s: &str, symbols: &model::Symbols) -> Result<Expr> {
@@ -221,29 +232,66 @@ impl Graph {
                 }
             }
             Any(children) => {
-                // For integer expressions this is the exact indicator of
-                // equality. A positive sum represents an inclusive union.
+                // A positive sum of indicators is an inclusive union.
                 let zero = self.nodes.insert_full(Node::Num(0)).0;
-                let one = self.nodes.insert_full(Node::Num(1)).0;
                 let mut sum = zero;
                 for child in children {
-                    let Atom(i, "=") = child else {
-                        return Err(SYNTAX.into());
-                    };
-                    if self.nodes.len() + 5 > 65536 {
-                        return Err(LIMIT.into());
-                    }
-                    let (a, b) = atoms[*i];
-                    let delta = self.nodes.insert_full(Node::Binary('-', a, b)).0;
-                    let square = self.nodes.insert_full(Node::Power(delta, 2)).0;
-                    let test = self.nodes.insert_full(Node::Binary('-', one, square)).0;
-                    let indicator = self.nodes.insert_full(Node::Binary('>', zero, test)).0;
-                    sum = self.nodes.insert_full(Node::Binary('+', sum, indicator)).0;
+                    let test = self.indicator(child, atoms)?;
+                    sum = self.nodes.insert_full(Node::Binary('+', sum, test)).0;
                 }
                 self.rows.push((sum, ">", zero));
             }
         }
         Ok(())
+    }
+
+    // One where the condition holds and zero elsewhere, exactly because all
+    // values are integers.
+    fn indicator(&mut self, pred: &space::Predicate, atoms: &[(Id, Id)]) -> Result<Id> {
+        use space::Predicate::*;
+        if self.nodes.len() + 8 > 65536 {
+            return Err(LIMIT.into());
+        }
+        let mut put = |n| self.nodes.insert_full(n).0;
+        let (zero, one) = (put(Node::Num(0)), put(Node::Num(1)));
+        Ok(match pred {
+            Atom(i, op) => {
+                let (mut a, mut b) = atoms[*i];
+                if matches!(*op, ">" | ">=") {
+                    (a, b) = (b, a);
+                }
+                match *op {
+                    "=" | "!=" => {
+                        let delta = put(Node::Binary('-', a, b));
+                        let square = put(Node::Power(delta, 2));
+                        if *op == "=" {
+                            let test = put(Node::Binary('-', one, square));
+                            put(Node::Binary('>', zero, test))
+                        } else {
+                            put(Node::Binary('<', one, square))
+                        }
+                    }
+                    _ => {
+                        let mut room = put(Node::Binary('-', b, a));
+                        if matches!(*op, "<=" | ">=") {
+                            room = put(Node::Binary('+', room, one));
+                        }
+                        let test = put(Node::Binary('<', one, room));
+                        put(Node::Binary('>', zero, test))
+                    }
+                }
+            }
+            All(children) | Any(children) => {
+                let all = matches!(pred, All(_));
+                let mut out = if all { one } else { zero };
+                for child in children {
+                    let test = self.indicator(child, atoms)?;
+                    let op = if all { '<' } else { '>' };
+                    out = self.nodes.insert_full(Node::Binary(op, out, test)).0;
+                }
+                out
+            }
+        })
     }
 
     // Reuse the validated expressions. No second grammar or conversion
@@ -491,7 +539,20 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             register(&mut symbols, key, id)?;
             continue;
         }
-        let declaration = if finite {
+        let drawn = finite
+            .then(|| {
+                let ordered = part.starts_with("pick ");
+                let rest = part.strip_prefix(if ordered { "pick " } else { "draw " })?;
+                Some((ordered, rest.split_once(" from ")?))
+            })
+            .flatten();
+        let first = names.len();
+        let declaration = if let Some((_, (ids, range))) = drawn {
+            Some((
+                ids,
+                Domain::Finite(space::values_with_limit(range.trim(), 4096)?),
+            ))
+        } else if finite {
             if let Some((ids, range)) = part.split_once(" in ") {
                 Some((
                     ids,
@@ -528,6 +589,10 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
                 register(&mut symbols, id, var)?;
                 names.push(id.trim().to_owned());
                 g.domains.push(domain.clone());
+            }
+            if let Some((ordered, _)) = drawn.filter(|_| names.len() > first + 1) {
+                let axes = (first..names.len()).collect();
+                g.drawn.push(Drawn { axes, ordered });
             }
             continue;
         }
@@ -609,7 +674,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             .or_else(|| rectangles::Rectangle::compile(&g).map(Counting::Rectangle))
             .or_else(|| posets::Relations::compile(&g).map(Counting::Relations));
     }
-    if s.len() > 16384 || g.rows.len() > 512 {
+    if (s.len() > 16384 || g.rows.len() > 512) && !finite {
         match task {
             Goal::Measure => return Err(LIMIT.into()),
             Goal::Count if g.count.is_none() => {
@@ -622,23 +687,6 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
     }
     if g.measure.is_none() {
         g.compress();
-    }
-    // A count needs no arithmetic objective. Plain comparisons alone can
-    // form a frontier, even when the small finite reader ran out of axes.
-    if finite
-        && !g.witness
-        && (task != Goal::Count || g.rows.is_empty())
-        && g.count.is_none()
-        && g.measure.is_none()
-        && g.distinct.is_empty()
-        && !g
-            .rows
-            .iter()
-            .flat_map(|&(a, _, b)| [a, b])
-            .chain((task != Goal::Count).then_some(g.target))
-            .any(|id| !matches!(g.nodes[id], Node::Var(_) | Node::Num(_)))
-    {
-        return Err(LIMIT.into());
     }
     if task == Goal::Minimum && g.domains.iter().all(|d| *d == Domain::Natural) {
         g.search = sublevel::Search::compile(&g);
@@ -679,7 +727,8 @@ impl Node {
                 '*' => out[a].checked_mul(out[b]),
                 '>' => Some(out[a].max(out[b])),
                 '<' => Some(out[a].min(out[b])),
-                '%' => out[a].checked_rem(out[b]),
+                // Only natural numbers have a remainder here.
+                '%' if out[a] >= 0 && out[b] > 0 => Some(out[a] % out[b]),
                 _ => return Err(OVERFLOW.into()),
             }
             .ok_or(OVERFLOW)?,
@@ -828,6 +877,9 @@ impl Graph {
     fn finite(&self, p: &Problem, left: &mut usize, usage: &mut ResourceUsage) -> Result<Answer> {
         if let Some(result) = self.choices(p, left, usage) {
             return result;
+        }
+        if !self.drawn.is_empty() {
+            return Err(LIMIT.into());
         }
         if let Some(board) = &self.cover {
             return board.minimum(self, left, usage);

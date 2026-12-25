@@ -38,7 +38,11 @@ impl Setup {
     }
 
     /// One more unknown for the value of `eval` over some others.
-    fn table(&mut self, args: Vec<u32>, eval: &mut dyn FnMut(&[usize]) -> i64) -> Option<(u32, List)> {
+    fn table(
+        &mut self,
+        args: Vec<u32>,
+        eval: &mut dyn FnMut(&[usize]) -> i64,
+    ) -> Option<(u32, List)> {
         let sizes: Vec<usize> = args.iter().map(|&v| self.sizes[v as usize]).collect();
         let size = sizes.iter().try_fold(1usize, |n, &s| n.checked_mul(s))?;
         if size > ENTRIES {
@@ -135,6 +139,7 @@ impl Setup {
                 terms.push((new.0, new.1.iter().map(|x| -x).collect()));
                 self.rows.push(Row {
                     op: Op::Equal,
+                    implied: false,
                     rhs: -c,
                     terms,
                 });
@@ -199,6 +204,7 @@ impl Setup {
         }
         self.rows.push(Row {
             op: form.op,
+            implied: false,
             rhs: form.rhs - c,
             terms,
         });
@@ -216,8 +222,13 @@ impl Setup {
         if let [(a, xs), (b, ys)] = &reads[..] {
             let down = |ys: &List| ys.iter().map(|y| -y).collect();
             let terms = vec![(*a, xs.clone()), (*b, down(ys))];
-            let (op, rhs) = (Op::Differ, 0);
-            self.rows.push(Row { op, rhs, terms });
+            let (op, implied, rhs) = (Op::Differ, false, 0);
+            self.rows.push(Row {
+                op,
+                implied,
+                rhs,
+                terms,
+            });
             return Some(None);
         }
         let mut names: Vec<i64> = reads.iter().flat_map(|r| r.1.iter().copied()).collect();
@@ -257,9 +268,7 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
         true
     };
     rows.retain(|r| match &r.terms[..] {
-        [(a, xs), (b, ys)] if a < b => {
-            !put(*a, *b, &mut |i, j| r.op.holds(xs[i] + ys[j], r.rhs))
-        }
+        [(a, xs), (b, ys)] if a < b => !put(*a, *b, &mut |i, j| r.op.holds(xs[i] + ys[j], r.rhs)),
         [(b, ys), (a, xs)] => !put(*a, *b, &mut |i, j| r.op.holds(xs[i] + ys[j], r.rhs)),
         _ => true,
     });
@@ -323,7 +332,9 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
                 }
             }
         }
-        let terms = group.into_iter().map(|(v, xs)| (v, xs.iter().map(|&x| x as u16).collect()));
+        let terms = group
+            .into_iter()
+            .map(|(v, xs)| (v, xs.iter().map(|&x| x as u16).collect()));
         cons.push(Con::Group(Rc::new(Group {
             terms: terms.collect(),
             labels: fresh,
@@ -407,7 +418,9 @@ impl Digit {
     }
     /// The positions of the joint unknown in which this one is at `p`.
     pub fn mask(&self, all: usize, p: usize) -> Mask {
-        (0..all).filter(|&q| self.at(q) == p).fold(0, |s, q| s | 1 << q)
+        (0..all)
+            .filter(|&q| self.at(q) == p)
+            .fold(0, |s, q| s | 1 << q)
     }
 }
 
@@ -417,8 +430,15 @@ impl Question {
     fn tied(&self) -> (Question, Vec<Digit>) {
         let n = self.sizes.len();
         let mut uses: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; n];
-        for (k, f) in self.forms.iter().enumerate().filter(|f| f.1.scope.len() > 1) {
-            f.scope.iter().for_each(|&v| uses[v as usize].push((0, k, 0)));
+        for (k, f) in self
+            .forms
+            .iter()
+            .enumerate()
+            .filter(|f| f.1.scope.len() > 1)
+        {
+            f.scope
+                .iter()
+                .for_each(|&v| uses[v as usize].push((0, k, 0)));
         }
         for (k, l) in self.links.iter().enumerate() {
             for p in &l.pairs {
@@ -443,7 +463,11 @@ impl Question {
             u.sort_unstable();
             u.dedup();
             // One shared condition alone is a sum that the search handles.
-            let old = if u.len() > 1 { same.get(&u).copied() } else { None };
+            let old = if u.len() > 1 {
+                same.get(&u).copied()
+            } else {
+                None
+            };
             let fits = old.filter(|&w| sizes[w as usize] * size <= VALUES);
             let of = fits.unwrap_or(sizes.len() as u32);
             if fits.is_none() {
@@ -542,6 +566,7 @@ impl Question {
         }
         let mut rows = std::mem::take(&mut s.rows);
         groups(&mut rows, &mut cons, &s.sizes);
+        super::thin::thin(&mut rows, &cons);
         cons.extend(rows.into_iter().map(|r| Con::Row(Rc::new(r))));
         cons.append(&mut s.funs);
         let count = s.sizes.len();
@@ -605,7 +630,7 @@ impl Question {
                     for p in 0..all {
                         let mut next = state.clone();
                         next.dom[of] &= d.mask(128, p);
-                        if p + 1 == all || s.solve(next.clone(), Some(v + 1))?.0.is_some() {
+                        if p + 1 == all || s.turns(next.clone(), Some(v + 1))?.0.is_some() {
                             state = next;
                             at[i] = p;
                             break;
@@ -620,10 +645,18 @@ impl Question {
     pub(crate) fn count(&self, left: &mut usize, usage: &mut ResourceUsage) -> Option<Result<Nat>> {
         self.run(None, left, usage)
     }
-    pub(crate) fn total(&self, left: &mut usize, usage: &mut ResourceUsage) -> Option<Result<Total>> {
+    pub(crate) fn total(
+        &self,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Total>> {
         self.run(None, left, usage)
     }
-    pub(crate) fn least(&self, left: &mut usize, usage: &mut ResourceUsage) -> Option<Result<Cost>> {
+    pub(crate) fn least(
+        &self,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Cost>> {
         self.run(None, left, usage)
     }
 }

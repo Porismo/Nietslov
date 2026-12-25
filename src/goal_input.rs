@@ -739,10 +739,14 @@ fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     if text.len() > 1024 {
         if text.len() <= 2_097_152 {
             if let Some(body) = text.trim().strip_prefix("Space ") {
-                if text.len() > 16384 {
-                    return space::large_count(body).map_err(|_| LIMIT.into());
-                }
-                return space::extended(body).map_err(|_| LIMIT.into());
+                return factored::read(text.trim()).or_else(|e| {
+                    let old = if text.len() > 16384 {
+                        space::large_count(body)
+                    } else {
+                        space::extended(body)
+                    };
+                    old.map_err(|_| e)
+                });
             }
         }
         return Err(LIMIT.into());
@@ -782,7 +786,9 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
         }) {
             return factored::read(text.trim());
         }
-        return space::read(body).or_else(|e| space::extended(body).map_err(|_| e));
+        return space::read(body)
+            .or_else(|e| factored::read(text.trim()).map_err(|_| e))
+            .or_else(|e| space::extended(body).map_err(|_| e));
     }
     if let Some(body) = text.trim().strip_prefix("Theory ") {
         return theory::read(body, &mut deferred.text);

@@ -2,7 +2,10 @@
 //! excludes or requires what. Two parts with the same drawing have the same
 //! answer. The name is the complete drawing, so equal names prove it.
 use super::{bits, Con, Mask, Op, Solver, State, Step, Weight, GONE};
+use std::cmp::Reverse;
 
+/// How many rules there are to pick the next set.
+pub(super) const WAYS: u8 = 2;
 const EVENT: u64 = 1;
 const ONE: u64 = 2;
 const FEW: u64 = 3;
@@ -44,6 +47,10 @@ pub(super) struct Net {
     event: Vec<(u32, u8)>,
     /// How tightly each unknown is held. Only guides the search.
     load: Vec<u64>,
+    /// What each event adds to the sums it is in, for the same purpose.
+    heft: Vec<i64>,
+    /// Unknowns that can change places look the same here.
+    look: Vec<u64>,
 }
 
 impl Net {
@@ -80,9 +87,14 @@ impl Net {
         }
     }
 
+    pub(super) fn twin(&self, i: u32, j: u32) -> bool {
+        self.look[i as usize] == self.look[j as usize]
+    }
+
     /// The events of the set to branch on, as unknown and positions.
-    pub(super) fn choose(&self, rank: &[u32]) -> Vec<(u32, Mask)> {
-        let score = |(node, events): &&(u32, Vec<u32>)| {
+    pub(super) fn choose(&self, rank: &[u32], way: u8) -> Vec<(u32, Mask)> {
+        let mut looks = vec![];
+        let mut score = |(node, events): &&(u32, Vec<u32>)| {
             let load: u64 = events
                 .iter()
                 .map(|&e| self.load[self.event[e as usize].0 as usize])
@@ -94,13 +106,29 @@ impl Net {
             } else {
                 rank[*node as usize]
             };
+            // Unknowns that can change places count once.
+            looks.clear();
+            looks.extend(events.iter().map(|&e| {
+                let (v, p) = self.event[e as usize];
+                (self.look[v as usize], p)
+            }));
+            looks.sort_unstable();
+            looks.dedup();
+            let n = events.len() as u64;
+            let heft = (events.iter()).fold(0i64, |h, &e| h.saturating_add(self.heft[e as usize]));
+            let heft = heft / n as i64;
+            // Way 0 takes the tightest set, way 1 the heaviest, so that all
+            // branches settle the same labels in the same order.
+            let lead = if way == 1 { heft } else { 0 };
             (
-                events.len(),
-                std::cmp::Reverse(load / events.len() as u64),
+                Reverse(lead),
+                looks.len(),
+                Reverse(load / n),
+                Reverse(heft),
                 seat,
             )
         };
-        let (_, events) = self.sets.iter().min_by_key(score).unwrap();
+        let (_, events) = self.sets.iter().min_by_key(|s| score(s)).unwrap();
         events
             .iter()
             .map(|&e| {
@@ -227,10 +255,13 @@ impl<W: Weight> Solver<'_, W> {
             }
         }
         net.load = vec![0; st.vars.len()];
+        net.heft = vec![0; net.event.len()];
+        // Differences a hash cannot see are settled by comparing in full.
+        net.look = (st.dom.iter().zip(&st.gain))
+            .map(|(&m, g)| mix(mix(m as u64, (m >> 64) as u64), g.is_some().into()))
+            .collect();
         let at = |v: u32| self.place[v as usize] as usize;
-        let spot = |i: usize, p: usize| {
-            base[i] + (st.dom[i] & ((1 << p) - 1)).count_ones()
-        };
+        let spot = |i: usize, p: usize| base[i] + (st.dom[i] & ((1 << p) - 1)).count_ones();
         for (i, &m) in st.dom.iter().enumerate() {
             net.only(bits(m).map(|p| spot(i, p)).collect(), true);
         }
@@ -252,8 +283,11 @@ impl<W: Weight> Solver<'_, W> {
             }
             net.load[a] += 1 << 30;
             net.load[b] += 1 << 30;
+            net.look[a] = net.look[a].wrapping_add(mix(b as u64, 77));
+            net.look[b] = net.look[b].wrapping_add(mix(a as u64, 77));
         }
-        for c in &st.cons {
+        for (k, c) in st.cons.iter().enumerate() {
+            let k = k as u64;
             match c {
                 Con::Pair(_) => unreachable!(),
                 Con::Row(r) => {
@@ -261,10 +295,13 @@ impl<W: Weight> Solver<'_, W> {
                         continue;
                     };
                     let unit = s.rhs == 1 && s.terms.iter().all(|t| t.1.iter().all(|x| x.1 < 2));
-                    if unit && r.op != Op::Differ {
+                    if r.implied {
+                        // The drawing is complete without it.
+                    } else if unit && r.op != Op::Differ {
                         let mut events = vec![];
                         for (v, xs) in &s.terms {
-                            events.extend(xs.iter().filter(|x| x.1 == 1).map(|x| spot(at(*v), x.0)));
+                            events
+                                .extend(xs.iter().filter(|x| x.1 == 1).map(|x| spot(at(*v), x.0)));
                         }
                         net.only(events, r.op == Op::Equal);
                     } else {
@@ -275,8 +312,16 @@ impl<W: Weight> Solver<'_, W> {
                             }
                         }
                     }
-                    for t in &r.terms {
-                        net.load[at(t.0)] += (1 << 32) >> r.terms.len().min(32);
+                    for (v, xs) in &r.terms {
+                        let i = at(*v);
+                        net.load[i] += (1 << 32) >> r.terms.len().min(32);
+                        let mut look = k;
+                        for p in bits(st.dom[i]) {
+                            look = mix(look, xs[p] as u64);
+                            let heft = &mut net.heft[spot(i, p) as usize];
+                            *heft = heft.saturating_add(xs[p]);
+                        }
+                        net.look[i] = net.look[i].wrapping_add(look);
                     }
                 }
                 Con::Group(g) => {
@@ -294,8 +339,11 @@ impl<W: Weight> Solver<'_, W> {
                             net.only(t, tight);
                         }
                     }
-                    for t in &g.terms {
-                        net.load[at(t.0)] += (g.terms.len() as u64) << 29;
+                    for (v, xs) in &g.terms {
+                        let i = at(*v);
+                        net.load[i] += (g.terms.len() as u64) << 29;
+                        let look = bits(st.dom[i]).fold(k, |l, p| mix(l, xs[p].into()));
+                        net.look[i] = net.look[i].wrapping_add(look);
                     }
                 }
                 Con::Table(t) => {
@@ -339,8 +387,10 @@ impl<W: Weight> Solver<'_, W> {
                             }
                         }
                     }
-                    for s in t.slots.iter().filter(|s| s.0 != GONE) {
-                        net.load[at(s.0)] += 1 << 29;
+                    for (j, s) in t.slots.iter().enumerate().filter(|s| s.1 .0 != GONE) {
+                        let i = at(s.0);
+                        net.load[i] += 1 << 29;
+                        net.look[i] = net.look[i].wrapping_add(mix(k, j as u64));
                     }
                 }
                 Con::Form(f) => {
@@ -380,8 +430,10 @@ impl<W: Weight> Solver<'_, W> {
                             }),
                         }
                     }
-                    for &v in &f.scope {
-                        net.load[at(v)] += (1 << 32) >> f.scope.len().min(32);
+                    for (j, &v) in f.scope.iter().enumerate() {
+                        let i = at(v);
+                        net.load[i] += (1 << 32) >> f.scope.len().min(32);
+                        net.look[i] = net.look[i].wrapping_add(mix(k, j as u64));
                     }
                 }
                 Con::Links(l) => {
@@ -400,6 +452,7 @@ impl<W: Weight> Solver<'_, W> {
                         net.line(c, points[q.a as usize], END);
                         net.line(c, points[q.b as usize], END);
                         let i = at(q.by);
+                        net.look[i] = net.look[i].wrapping_add(mix(k, c.into()));
                         for p in bits(q.yes & st.dom[i]) {
                             net.line(c, spot(i, p), IN);
                         }

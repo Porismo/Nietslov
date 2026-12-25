@@ -69,7 +69,10 @@ impl Near {
                 let stays = if open[v] > 0 { self.bits[v] } else { 0 };
                 stays as i64 - i64::from(gone)
             };
-            let best = edge.iter().map(|&v| v as usize).min_by_key(|&v| (gain(v), touched[v], v));
+            let best = edge
+                .iter()
+                .map(|&v| v as usize)
+                .min_by_key(|&v| (gain(v), touched[v], v));
             next = best.unwrap_or_else(|| {
                 let rest = (0..n).filter(|&v| !done[v]);
                 rest.min_by_key(|&v| (self.with[v].len(), v)).unwrap()
@@ -92,7 +95,10 @@ impl Near {
                 }
             }
             if next.is_empty() {
-                return layer.into_iter().min_by_key(|&v| (self.with[v].len(), v)).unwrap();
+                return layer
+                    .into_iter()
+                    .min_by_key(|&v| (self.with[v].len(), v))
+                    .unwrap();
             }
             layer = next;
         }

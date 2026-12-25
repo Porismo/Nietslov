@@ -146,7 +146,14 @@ impl Links {
                 add(&mut terms, l.by, xs);
             }
             let (op, rhs) = (Op::AtMost, sign);
-            return Rc::new(Row { op, rhs, terms }).revise(f, out);
+            let implied = false;
+            return Rc::new(Row {
+                op,
+                implied,
+                rhs,
+                terms,
+            })
+            .revise(f, out);
         }
         let at = |p: usize| points.iter().position(|&q| q == p).unwrap() as u32;
         let pairs = block.iter().map(|&e| Link {
