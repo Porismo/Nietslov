@@ -3,6 +3,7 @@
 //! vanishes, then round inside what remains and solve the rows exactly.
 use super::{
     ideal::Ideal,
+    number::Field,
     numeric::{spectrum, Aim, Entry, Outcome, Program},
     polynomial::{float, simplest, Monomial, Poly},
     semidefinite, spend, Statement,
@@ -11,8 +12,9 @@ use crate::{Int, Rational as Q, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Rows of the largest program that is still tried.
+/// Rows and products of the largest program that is still tried.
 const ROWS: usize = 1500;
+const BLOCKS: usize = 1500;
 /// The prime 2^61 - 1.
 const P: u64 = (1 << 61) - 1;
 
@@ -86,6 +88,39 @@ fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
         .collect()
 }
 
+/// Sets of unknowns that rows and terms couple directly, completed so that no
+/// cycle of them stays open. Equations only couple the unknowns of each term.
+pub(super) fn cliques(s: &Statement) -> Vec<Vec<usize>> {
+    let live = s.live();
+    let mut near: BTreeMap<usize, BTreeSet<usize>> = live.iter().map(|&i| (i, BTreeSet::new())).collect();
+    let mut couple = |group: Vec<usize>| {
+        for i in &group {
+            near.get_mut(i).unwrap().extend(group.iter().filter(|k| *k != i));
+        }
+    };
+    for p in &s.least {
+        couple(live.iter().filter(|i| p.uses(**i)).copied().collect());
+    }
+    for m in s.equal.iter().chain([&s.objective]).flat_map(|p| p.0.keys()) {
+        couple(m.powers().map(|x| x.0).collect());
+    }
+    let mut out: Vec<Vec<usize>> = vec![];
+    while let Some(i) = near.iter().min_by_key(|x| x.1.len()).map(|x| *x.0) {
+        let own = near.remove(&i).unwrap();
+        for k in &own {
+            let other = near.get_mut(k).unwrap();
+            other.extend(own.iter().filter(|j| *j != k));
+            other.remove(&i);
+        }
+        let mut own: Vec<usize> = own.into_iter().chain([i]).collect();
+        own.sort_unstable();
+        if !out.iter().any(|c| own.iter().all(|i| c.contains(i))) {
+            out.push(own);
+        }
+    }
+    out
+}
+
 fn index(i: usize, j: usize) -> usize {
     let (i, j) = (i.min(j), i.max(j));
     j * (j + 1) / 2 + i
@@ -96,6 +131,7 @@ impl Relaxation {
     /// rows. None if a program would be too large or cannot say anything.
     pub fn new(
         s: &Statement,
+        cliques: &[Vec<usize>],
         ideal: &mut Ideal,
         degree: u32,
         level: usize,
@@ -107,48 +143,63 @@ impl Relaxation {
         if weight.degree() + s.objective.degree() > degree {
             return Ok(None);
         }
-        let mut factors = vec![(vec![], Poly::constant(Q::one()))];
-        let mut from = 0;
-        for _ in 0..level {
-            let until = factors.len();
-            for k in from..until {
-                let (rows, p): (Vec<usize>, Poly) = factors[k].clone();
-                for i in rows.last().map_or(0, |i| i + 1)..s.least.len() {
-                    let g = &s.least[i];
-                    let new = g.degree() > 0 && !s.least[..i].contains(g);
-                    if new && p.degree() + g.degree() <= degree {
-                        let mut rows = rows.clone();
-                        rows.push(i);
-                        factors.push((rows, p.product(g, left)?));
-                    }
-                }
-            }
-            from = until;
-        }
         let group = sign_changes(s, &live);
         let free = s.equal.iter().chain(&s.least).all(Poly::is_zero);
         let mut blocks: Vec<Block> = vec![];
-        for (rows, factor) in factors {
-            let Some(mut all) = ideal.standard(&live, (degree - factor.degree()) / 2, ROWS) else {
-                return Ok(None);
-            };
-            if free {
-                all = inside(all, &s.objective.times(&weight));
+        for clique in cliques {
+            let inside = |p: &Poly| (0..s.names.len()).all(|i| !p.uses(i) || clique.contains(&i));
+            let own: Vec<usize> = (0..s.least.len())
+                .filter(|&i| {
+                    let g = &s.least[i];
+                    g.degree() > 0 && !s.least[..i].contains(g) && inside(g)
+                })
+                .collect();
+            let mut factors = vec![(vec![], Poly::constant(Q::one()))];
+            let mut from = 0;
+            for _ in 0..level {
+                let until = factors.len();
+                for k in from..until {
+                    let (rows, p): (Vec<usize>, Poly) = factors[k].clone();
+                    for &i in own.iter().filter(|i| rows.last().is_none_or(|l| l < i)) {
+                        if p.degree() + s.least[i].degree() <= degree {
+                            let mut rows = rows.clone();
+                            rows.push(i);
+                            factors.push((rows, p.product(&s.least[i], left)?));
+                        }
+                    }
+                    if factors.len() > BLOCKS {
+                        return Ok(None);
+                    }
+                }
+                from = until;
             }
-            let mut parts: BTreeMap<u32, Vec<Monomial>> = BTreeMap::new();
-            for m in all {
-                let sign = |(k, g): (usize, &u128)| ((m.signs() & g).count_ones() & 1) << k;
-                parts
-                    .entry(group.iter().enumerate().map(sign).sum())
-                    .or_default()
-                    .push(m);
+            for (rows, factor) in factors {
+                let half = (degree - factor.degree()) / 2;
+                let Some(mut all) = ideal.standard(clique, half, ROWS) else {
+                    return Ok(None);
+                };
+                if free {
+                    all = polytope(all, &s.objective.times(&weight));
+                }
+                let mut parts: BTreeMap<u32, Vec<Monomial>> = BTreeMap::new();
+                for m in all {
+                    let sign = |(k, g): (usize, &u128)| ((m.signs() & g).count_ones() & 1) << k;
+                    parts
+                        .entry(group.iter().enumerate().map(sign).sum())
+                        .or_default()
+                        .push(m);
+                }
+                for basis in parts.into_values() {
+                    if !blocks.iter().any(|b| b.rows == rows && b.basis == basis) {
+                        blocks.push(Block {
+                            rows: rows.clone(),
+                            factor: factor.clone(),
+                            basis,
+                            products: vec![],
+                        });
+                    }
+                }
             }
-            blocks.extend(parts.into_values().map(|basis| Block {
-                rows: rows.clone(),
-                factor: factor.clone(),
-                basis,
-                products: vec![],
-            }));
         }
         let mut seen = BTreeSet::new();
         for b in &mut blocks {
@@ -338,15 +389,18 @@ impl Relaxation {
         values
     }
 
-    /// An exact certificate for one of the values.
+    /// An exact certificate for one of the values, with the directions that
+    /// the numerical solution lacks.
     pub fn exact(&self, n: &Numeric, values: &[Q], size: &[f64], left: &mut usize) -> Result<Option<(Q, Certificate)>> {
         let spread = n.outcome.ratios(&self.blocks);
         let mut tried = BTreeSet::new();
         for value in values {
-            for (cut, tolerance) in cuts(&spread, true) {
-                let Some(kernels) = kernels(&spread, &n.scale, cut, tolerance) else {
+            for cut in cuts(&spread, true) {
+                let Some(kernels) = kernels(&spread, &n.scale, cut) else {
+                    trace!("    cut {cut:.1e}: no kernel");
                     continue;
                 };
+                trace!("    cut {cut:.1e}: kernel {:?}", kernels.iter().map(|k| k.pivots.len()).collect::<Vec<_>>());
                 if !tried.insert((value.clone(), format!("{kernels:?}"))) {
                     continue;
                 }
@@ -357,6 +411,45 @@ impl Relaxation {
             }
         }
         Ok(None)
+    }
+
+    /// Room for the vectors that every certificate has to kill.
+    pub fn faces(&self) -> Vec<Face> {
+        self.blocks.iter().map(|_| Face::default()).collect()
+    }
+
+    /// Where the objective meets the bound, every square vanishes unless one
+    /// of its rows does. Returns whether this point says anything new.
+    pub fn touch(&self, faces: &mut [Face], field: &Field, x: &[Poly], left: &mut usize) -> Result<bool> {
+        let mut values: HashMap<Monomial, Poly> = HashMap::new();
+        let mut new = false;
+        for (b, face) in self.blocks.iter().zip(faces) {
+            if face.rows.len() == b.basis.len() || field.value(&b.factor, x, left)?.is_zero() {
+                continue;
+            }
+            let mut parts: BTreeMap<Monomial, Vec<Q>> = BTreeMap::new();
+            for (i, m) in b.basis.iter().enumerate() {
+                if !values.contains_key(m) {
+                    values.insert(*m, field.value(&Poly::term(*m, Q::one()), x, left)?);
+                }
+                for (k, c) in &values[m].0 {
+                    let row = parts.entry(*k).or_insert_with(|| vec![Q::zero(); b.basis.len()]);
+                    row[i] = c.clone();
+                }
+            }
+            for row in parts.into_values() {
+                spend(left, face.rows.len() * row.len())?;
+                new |= face.insert(row);
+            }
+        }
+        Ok(new)
+    }
+
+    /// An exact certificate that vanishes on these faces.
+    pub fn within(&self, value: &Q, faces: &[Face], size: &[f64], left: &mut usize) -> Result<Option<Certificate>> {
+        trace!("    faces {:?}", faces.iter().map(|f| f.rows.len()).collect::<Vec<_>>());
+        let bases = self.whole().iter().zip(faces).map(|(b, f)| f.kernel(b.len()).apply(b)).collect();
+        self.round(value, bases, size, 0, left)
     }
 
     /// Prove a value slightly below the bound. No direction vanishes there.
@@ -406,6 +499,7 @@ impl Relaxation {
         target.combine(&self.unit, &-value);
         let table = self.table(&bases, left)?;
         if target.0.keys().any(|m| !table.contains_key(m)) {
+            trace!("      depth {depth}: a monomial is out of reach");
             return Ok(None);
         }
         let mut cells: BTreeMap<Cell, usize> = BTreeMap::new();
@@ -425,6 +519,7 @@ impl Relaxation {
             system.right.push(target.get(*m));
         }
         let Some(order) = system.order(left)? else {
+            trace!("      depth {depth}: rows contradict");
             return Ok(None);
         };
         let scale: Vec<Vec<f64>> = (self.blocks.iter().zip(&bases))
@@ -470,12 +565,14 @@ impl Relaxation {
                 o = other;
             }
         }
+        trace!("      depth {depth}: sizes {:?} rows {} miss {:.1e}", program.sizes, program.rows.len(), o.miss);
         if o.miss > 1e-4 {
             return Ok(None);
         }
         let spread = o.sizes(&program.sizes);
         let all = || spread.iter().flatten().map(|x| x.0);
         let lowest = all().fold(f64::INFINITY, f64::min);
+        trace!("      lowest {lowest:.1e}");
         if o.miss < 1e-6 && lowest > 1e-9 {
             for bits in [6, 12, 20, 30, 44] {
                 let unit: Int = Int::one() << bits;
@@ -525,8 +622,8 @@ impl Relaxation {
         }
         // What is left has no interior either. Reduce once more.
         let mut tried = BTreeSet::new();
-        for (cut, tolerance) in cuts(&spread, false) {
-            let Some(kernels) = kernels(&spread, &scale, cut, tolerance) else {
+        for cut in cuts(&spread, false) {
+            let Some(kernels) = kernels(&spread, &scale, cut) else {
                 continue;
             };
             if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}")) {
@@ -542,7 +639,7 @@ impl Relaxation {
 }
 
 /// Only monomials whose square can meet the Newton polytope.
-fn inside(mut all: Vec<Monomial>, p: &Poly) -> Vec<Monomial> {
+fn polytope(mut all: Vec<Monomial>, p: &Poly) -> Vec<Monomial> {
     let mut support: BTreeSet<Monomial> = p.0.keys().copied().collect();
     support.insert(Monomial::ONE);
     loop {
@@ -557,6 +654,51 @@ fn inside(mut all: Vec<Monomial>, p: &Poly) -> Vec<Monomial> {
         });
         if all.len() == before {
             return all;
+        }
+    }
+}
+
+/// Vectors in reduced echelon form, by the place of their leading one.
+#[derive(Default)]
+pub(super) struct Face {
+    rows: BTreeMap<usize, Vec<Q>>,
+}
+
+impl Face {
+    fn insert(&mut self, mut v: Vec<Q>) -> bool {
+        let subtract = |v: &mut [Q], c: &Q, row: &[Q]| {
+            for (x, y) in v.iter_mut().zip(row).filter(|x| !x.1.is_zero()) {
+                *x -= c * y;
+            }
+        };
+        for (p, row) in &self.rows {
+            if !v[*p].is_zero() {
+                let c = v[*p].clone();
+                subtract(&mut v, &c, row);
+            }
+        }
+        let Some(p) = v.iter().position(|x| !x.is_zero()) else {
+            return false;
+        };
+        let by = v[p].recip();
+        v.iter_mut().for_each(|x| *x *= &by);
+        for row in self.rows.values_mut() {
+            let c = row[p].clone();
+            if !c.is_zero() {
+                subtract(row, &c, &v);
+            }
+        }
+        self.rows.insert(p, v);
+        true
+    }
+
+    fn kernel(&self, n: usize) -> Kernel {
+        let rest = (0..n).filter(|i| !self.rows.contains_key(i));
+        Kernel {
+            pivots: self.rows.keys().copied().collect(),
+            others: rest
+                .map(|i| (i, self.rows.values().map(|r| r[i].clone()).collect()))
+                .collect(),
         }
     }
 }
@@ -618,8 +760,8 @@ impl Outcome {
     }
 }
 
-/// Where to cut, widest gaps first, each with a loose and a strict reading.
-fn cuts(spread: &Spread, ratio: bool) -> Vec<(f64, f64)> {
+/// Where to cut between small and large, widest gaps first.
+fn cuts(spread: &Spread, ratio: bool) -> Vec<f64> {
     let mut all: Vec<f64> = spread.iter().flatten().map(|x| x.0).collect();
     all.sort_by(f64::total_cmp);
     let mut gaps: Vec<(f64, f64)> = vec![];
@@ -638,21 +780,20 @@ fn cuts(spread: &Spread, ratio: bool) -> Vec<(f64, f64)> {
     if !ratio || cut.is_empty() {
         cut.extend([1e-4, 1e-5, 1e-3, 1e-6, 1e-2]);
     }
-    let read = |t: f64| cut.iter().map(move |c| (*c, t)).collect::<Vec<_>>();
-    [read(3e-4), read(5e-3)].concat()
+    cut
 }
 
-fn kernels(spread: &Spread, scale: &[Vec<f64>], cut: f64, tolerance: f64) -> Option<Vec<Kernel>> {
+fn kernels(spread: &Spread, scale: &[Vec<f64>], cut: f64) -> Option<Vec<Kernel>> {
     let one = |(block, scale): (&Vec<(f64, Vec<f64>)>, &Vec<f64>)| {
         let own = block.iter().filter(|x| x.0 < cut);
         let own = own.map(|(_, v)| v.iter().zip(scale).map(|(a, b)| a * b).collect());
-        kernel(own.collect(), scale.len(), tolerance)
+        kernel(own.collect(), scale.len())
     };
     spread.iter().zip(scale).map(one).collect()
 }
 
 // Bring the vectors to echelon form and read every entry as a short fraction.
-fn kernel(mut v: Vec<Vec<f64>>, n: usize, tolerance: f64) -> Option<Kernel> {
+fn kernel(mut v: Vec<Vec<f64>>, n: usize) -> Option<Kernel> {
     let mut pivots = vec![];
     for i in 0..n {
         let k = pivots.len();
@@ -679,20 +820,22 @@ fn kernel(mut v: Vec<Vec<f64>>, n: usize, tolerance: f64) -> Option<Kernel> {
     if pivots.len() < v.len() {
         return None;
     }
-    let mut others = vec![];
-    for i in (0..n).filter(|i| !pivots.contains(i)) {
-        let mut row = vec![];
-        for r in &v {
-            let t = tolerance * r[i].abs().max(1.0);
-            let q = simplest(r[i] - t, r[i] + t)?;
-            if q.denom() > &Int::from(400) {
-                return None;
-            }
-            row.push(q);
-        }
-        others.push((i, row));
-    }
-    Some(Kernel { pivots, others })
+    let rest: Vec<usize> = (0..n).filter(|i| !pivots.contains(i)).collect();
+    // The finest reading in which no fraction looks like chance.
+    [1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 4e-3].into_iter().find_map(|tolerance| {
+        let read = |r: f64| {
+            let t = tolerance * r.abs().max(1.0);
+            let q = simplest(r - t, r + t)?;
+            let d = float(&Q::from_integer(q.denom().clone()));
+            (d * d * tolerance < 0.05).then_some(q)
+        };
+        let row = |&i: &usize| Some((i, v.iter().map(|r| read(r[i])).collect::<Option<_>>()?));
+        let others = rest.iter().map(row).collect::<Option<_>>()?;
+        Some(Kernel {
+            pivots: pivots.clone(),
+            others,
+        })
+    })
 }
 
 /// Sparse linear equations over the rationals.

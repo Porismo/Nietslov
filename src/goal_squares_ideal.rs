@@ -5,13 +5,20 @@ use super::{
     spend,
 };
 use crate::{Rational as Q, Result};
-use num_traits::One;
+use num_traits::{One, Zero};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap, HashMap},
 };
 
 const RULES: usize = 400;
+
+fn merge(sum: &mut BTreeMap<usize, Q>, o: &BTreeMap<usize, Q>, by: &Q) {
+    for (i, c) in o {
+        *sum.entry(*i).or_insert_with(Q::zero) += c * by;
+    }
+    sum.retain(|_, c| !c.is_zero());
+}
 
 enum Source {
     Row(usize),
@@ -32,16 +39,25 @@ pub(super) struct Ideal {
     // Rules whose leading monomial is not a multiple of another one.
     active: Vec<usize>,
     forms: HashMap<Monomial, Poly>,
+    // Rows that only count with constant multipliers. Each polynomial is the
+    // sum of these multiples of rows, in normal form, and its leading
+    // monomial occurs in no other one.
+    linear: BTreeMap<Monomial, (Poly, BTreeMap<usize, Q>)>,
+    rows: Vec<Poly>,
 }
 
 impl Ideal {
-    pub fn new(rows: &[Poly], degree: u32, left: &mut usize) -> Result<Self> {
+    /// `free` rows get polynomial multipliers, all others only constants.
+    pub fn new(rows: &[Poly], free: impl Fn(usize) -> bool, degree: u32, left: &mut usize) -> Result<Self> {
         let mut s = Self {
             rules: vec![],
             active: vec![],
             forms: HashMap::new(),
+            linear: BTreeMap::new(),
+            rows: rows.to_vec(),
         };
-        let mut order: Vec<usize> = (0..rows.len()).filter(|&i| !rows[i].is_zero()).collect();
+        let used = |i: &usize| !rows[*i].is_zero() && free(*i);
+        let mut order: Vec<usize> = (0..rows.len()).filter(used).collect();
         order.sort_by_key(|&i| (rows[i].degree(), i));
         let mut order = order.into_iter();
         let mut pairs = BinaryHeap::new();
@@ -87,6 +103,28 @@ impl Ideal {
                 break;
             }
         }
+        for i in (0..rows.len()).filter(|&i| !free(i)) {
+            let mut p = s.reduce(&rows[i], left)?;
+            let mut by = BTreeMap::from([(i, Q::one())]);
+            for (m, (q, own)) in &s.linear {
+                let c = p.get(*m);
+                p.combine(q, &-&c);
+                merge(&mut by, own, &-c);
+            }
+            let Some((&lead, c)) = p.0.last_key_value() else {
+                continue;
+            };
+            let scale = c.recip();
+            p = p.scaled(&scale);
+            by.values_mut().for_each(|v| *v *= &scale);
+            for (q, own) in s.linear.values_mut() {
+                let c = -q.get(lead);
+                q.combine(&p, &c);
+                merge(own, &by, &c);
+            }
+            s.linear.insert(lead, (p, by));
+        }
+        s.forms.clear();
         Ok(s)
     }
 
@@ -113,11 +151,21 @@ impl Ideal {
 
     /// Multipliers of the rows that add up to p, if p is in reach.
     pub fn multipliers(&self, p: &Poly, left: &mut usize) -> Result<Option<BTreeMap<usize, Poly>>> {
-        let (rest, mut open) = self.divide(p.clone(), left)?;
+        let mut p = p.clone();
+        let (rest, _) = self.divide(p.clone(), left)?;
+        let mut constant = BTreeMap::new();
+        for (m, (_, own)) in &self.linear {
+            merge(&mut constant, own, &rest.get(*m));
+        }
+        let mut out = BTreeMap::<usize, Poly>::new();
+        for (i, c) in constant {
+            p.combine(&self.rows[i], &-&c);
+            out.insert(i, Poly::constant(c));
+        }
+        let (rest, mut open) = self.divide(p, left)?;
         if !rest.is_zero() {
             return Ok(None);
         }
-        let mut out = BTreeMap::<usize, Poly>::new();
         while let Some((i, w)) = open.pop_last() {
             let r = &self.rules[i];
             let w = w.scaled(&r.scale);
@@ -147,7 +195,13 @@ impl Ideal {
                 continue;
             }
             let p = match self.rule(m) {
-                None => Poly::term(m, Q::one()),
+                None => {
+                    let mut p = Poly::term(m, Q::one());
+                    if let Some((q, _)) = self.linear.get(&m) {
+                        p.combine(q, &-Q::one());
+                    }
+                    p
+                }
                 Some(i) => {
                     let r = &self.rules[i];
                     let t = m.over(r.lead);

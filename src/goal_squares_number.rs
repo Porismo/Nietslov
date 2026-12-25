@@ -169,6 +169,20 @@ impl Field {
         (0..k).fold(Poly::constant(Q::one()), |p, _| self.times(&p, a))
     }
 
+    /// The value of a polynomial at a point.
+    pub fn value(&self, p: &Poly, x: &[Poly], left: &mut usize) -> Result<Poly> {
+        let mut sum = Poly::default();
+        for (m, c) in &p.0 {
+            super::spend(left, 16)?;
+            let mut y = Poly::constant(c.clone());
+            for (i, k) in m.powers() {
+                y = self.times(&y, &self.power(&x[i], k));
+            }
+            sum.combine(&y, &Q::one());
+        }
+        Ok(sum)
+    }
+
     /// Products of roots that span all numbers of the field.
     pub fn basis(&self) -> Vec<Poly> {
         let mut out = vec![Monomial::ONE];

@@ -217,6 +217,13 @@ fn directions(j: &[Vec<f64>], n: usize) -> Vec<(f64, Vec<f64>)> {
     spectrum(&a, n)
 }
 
+/// A fraction this close by chance would have a larger denominator.
+pub(super) fn short(q: &Q, near: f64) -> bool {
+    let t = 1e-6 * near.abs().max(1.0);
+    let d = float(&Q::from_integer(q.denom().clone()));
+    (float(q) - near).abs() < 10.0 * t && d * d * t < 1.0
+}
+
 /// Repeatable pseudo-random numbers.
 pub(super) struct Dice(u64);
 
@@ -308,7 +315,11 @@ impl<'a> Finder<'a> {
             if let Some(x) = x.iter().map(near).collect::<Option<Vec<_>>>() {
                 let x: Vec<Poly> = x.into_iter().map(Poly::constant).collect();
                 let field = Field::default();
-                if self.good(&field, &x, bound, left)? {
+                // Any fraction near the optimum has almost the same value.
+                // Only the optimum itself makes it short.
+                let value = field.value(&s.objective, &x, left)?;
+                let short = super::number::rational(&value).is_some_and(|v| short(&v, bound));
+                if short && s.attained(&field, &x, left)? {
                     return Ok(Some((field, x)));
                 }
             }
@@ -344,7 +355,7 @@ impl<'a> Finder<'a> {
     }
 
     fn good(&self, field: &Field, x: &[Poly], bound: f64, left: &mut usize) -> Result<bool> {
-        let value = self.s.value(field, &self.s.objective, x, left)?;
+        let value = field.value(&self.s.objective, x, left)?;
         let near = (field.float(&value) - bound).abs() < 1e-4 * bound.abs().max(1.0);
         Ok(near && self.s.attained(field, x, left)?)
     }

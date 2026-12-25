@@ -4,11 +4,11 @@ use super::{
     number::Field,
     point::{Dice, Finder},
     polynomial::{Monomial, Poly},
-    search::{Numeric, Relaxation},
-    Settled, SquareBlock, Squares, Statement, Step,
+    search::{cliques, Numeric, Relaxation},
+    steps::Stage,
+    SquareBlock, Squares, Statement,
 };
 use crate::{Rational as Q, Result};
-use num_traits::One;
 
 /// A proved value. Without a point it is only a bound.
 pub(in crate::goal) struct Found {
@@ -18,37 +18,53 @@ pub(in crate::goal) struct Found {
     pub proof: Squares,
 }
 
-macro_rules! trace {
-    ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
-}
 
 impl Statement {
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
-        let settled = self.clone().settle(left)?;
-        let s = &settled.statement;
-        trace!("unknowns {:?} equal {} least {} apart {}", s.live().len(), s.equal.len(), s.least.len(), s.apart.len());
-        for p in &s.equal { trace!("  0 = {}", p.write(&s.names)); }
-        for p in &s.least { trace!("  0 <= {}", p.write(&s.names)); }
-        trace!("  least {}", s.objective.write(&s.names));
-        if s.objective.degree() == 0 {
-            return self.constant(&settled, left);
+        let mut stage = Stage::new(self.clone(), Field::default());
+        stage.settle(true, left)?;
+        let groups = cliques(&stage.s);
+        let largest = groups.iter().map(Vec::len).max().unwrap_or(0);
+        stage.show();
+        trace!("cliques {groups:?}");
+        if groups.len() > 1 && largest <= 4 {
+            if let Some(f) = self.climb(&stage, &groups, left)? {
+                return Ok(Some(f));
+            }
         }
+        stage.settle(false, left)?;
+        stage.turn(left)?;
+        stage.scale(left)?;
+        stage.settle(false, left)?;
+        stage.show();
+        let live = stage.s.live();
+        self.climb(&stage, &[live], left)
+    }
+
+    fn climb(&self, stage: &Stage, groups: &[Vec<usize>], left: &mut usize) -> Result<Option<Found>> {
+        let s = &stage.s;
+        if s.objective.degree() == 0 {
+            return Ok(None);
+        }
+        let local = |i: usize| {
+            groups.len() == 1 || groups.iter().any(|g| (0..s.names.len()).all(|k| !s.equal[i].uses(k) || g.contains(&k)))
+        };
         let rows = || s.equal.iter().chain(&s.least);
         let equations = s.equal.iter().any(|p| !p.is_zero());
         let own = s.objective.degree();
         let first = rows().map(Poly::degree).chain([own]).max().unwrap_or(0).next_multiple_of(2);
         let count = s.least.iter().filter(|p| p.degree() > 0).count();
         for degree in (own.next_multiple_of(2)..=(first + 4).min(super::DEGREE)).step_by(2) {
-            let mut ideal = Ideal::new(&s.equal, degree, left)?;
+            let mut ideal = Ideal::new(&s.equal, local, degree, left)?;
             let levels: &[usize] = match (equations, count) {
                 (_, 0) => &[0],
                 (true, 1) => &[0, 1],
                 (false, 1) => &[1],
-                (true, _) => &[0, 1, 2],
-                (false, _) => &[1, 2],
+                (true, _) => &[0, 1, 2, 3],
+                (false, _) => &[1, 2, 3],
             };
             for &level in levels {
-                if let Some(f) = self.attempt(&settled, &mut ideal, degree, level, 0, left)? {
+                if let Some(f) = self.attempt(stage, groups, &mut ideal, degree, level, 0, left)? {
                     return Ok(Some(f));
                 }
             }
@@ -57,8 +73,8 @@ impl Statement {
             for power in 1..=2 {
                 let degree = own.next_multiple_of(2) + 2 * power;
                 if degree <= super::DEGREE {
-                    let mut ideal = Ideal::new(&[], degree, left)?;
-                    if let Some(f) = self.attempt(&settled, &mut ideal, degree, 0, power, left)? {
+                    let mut ideal = Ideal::new(&[], local, degree, left)?;
+                    if let Some(f) = self.attempt(stage, groups, &mut ideal, degree, 0, power, left)? {
                         return Ok(Some(f));
                     }
                 }
@@ -67,22 +83,20 @@ impl Statement {
         Ok(None)
     }
 
-    fn constant(&self, _settled: &Settled, _left: &mut usize) -> Result<Option<Found>> {
-        Ok(None)
-    }
-
+    #[allow(clippy::too_many_arguments)]
     fn attempt(
         &self,
-        settled: &Settled,
+        stage: &Stage,
+        groups: &[Vec<usize>],
         ideal: &mut Ideal,
         degree: u32,
         level: usize,
         power: u32,
         left: &mut usize,
     ) -> Result<Option<Found>> {
-        let s = &settled.statement;
+        let s = &stage.s;
         let start = std::time::Instant::now();
-        let Some(r) = Relaxation::new(s, ideal, degree, level, power, left)? else {
+        let Some(r) = Relaxation::new(s, groups, ideal, degree, level, power, left)? else {
             trace!("degree {degree} level {level} power {power}: no relaxation");
             return Ok(None);
         };
@@ -115,42 +129,62 @@ impl Statement {
             return Ok(None);
         }
         // A point whose value meets the bound shows that the bound is tight.
+        // All of them together give the face that holds every certificate.
         let finder = Finder::new(s);
         let mut dice = Dice::new(1);
         let around = s.starts(&n.moments);
-        let mut point = None;
-        for k in 0..60 {
-            let spread = 0.05 * f64::from(k);
-            let start = around.iter().map(|(m, d)| m + (spread.min(1.0) * d + 0.02 * spread) * dice.normal());
-            let Some(x) = finder.approach(start.collect(), n.bound) else {
-                continue;
-            };
-            if let Some((field, x)) = finder.exact(&x, n.bound, left)? {
-                if let Some(x) = settled.complete(&field, x, left)? {
-                    if self.attained(&field, &x, left)? {
-                        point = Some((field, x));
-                        break;
+        let mut faces = r.faces();
+        let mut best: Option<(Field, Vec<Poly>, Poly)> = None;
+        let mut idle = 0;
+        for k in 0..200 {
+            let spread = (0.05 * f64::from(k)).min(1.0);
+            let start = around.iter().map(|(m, d)| m + spread * (d + 0.02) * dice.normal());
+            let near = finder.approach(start.collect(), n.bound);
+            let near = near.map(|x| finder.exact(&x, n.bound, left)).transpose()?.flatten();
+            let mut new = false;
+            if let Some((field, x)) = near {
+                let mut x = x;
+                stage.complete(&field, &mut x, left)?;
+                let value = field.value(&self.objective, &x, left)?;
+                let same = best.as_ref().is_none_or(|b| {
+                    let both = super::number::rational(&value);
+                    both.is_some() && both == super::number::rational(&b.2)
+                });
+                if same && self.attained(&field, &x, left)? {
+                    new = r.touch(&mut faces, &field, &x, left)?;
+                    if best.is_none() {
+                        best = Some((field, x, value));
                     }
                 }
             }
+            idle = if new { 0 } else { idle + 1 };
+            if idle > if best.is_some() { 12 } else { 60 } {
+                break;
+            }
         }
-        trace!("  point {:?} {:?}", point.as_ref().map(|(f, x)| x.iter().map(|x| f.write(x)).collect::<Vec<_>>()), start.elapsed());
-        if let Some((mut field, x)) = point {
-            let value = self.value(&field, &self.objective, &x, left)?;
-            let Some(v) = super::number::rational(&value) else {
-                trace!("  irrational value {}", field.write(&value));
-                return Ok(None);
-            };
-            let c = r.exact(&n, &[v.clone()], &size, left)?;
+        trace!("  point {:?} {:?}", best.as_ref().map(|(f, x, _)| x.iter().map(|x| f.write(x)).collect::<Vec<_>>()), start.elapsed());
+        let Some((field, mut x, value)) = best else {
+            return Ok(None);
+        };
+        let Some(v) = super::number::rational(&value) else {
+            trace!("  irrational value {}", field.write(&value));
+            return Ok(None);
+        };
+        let mut c = r.within(&v, &faces, &size, left)?;
+        trace!("  certificate {} {:?}", c.is_some(), start.elapsed());
+        if c.is_none() {
+            c = r.exact(&n, &[v.clone()], &size, left)?.map(|x| x.1);
             trace!("  certificate {} {:?}", c.is_some(), start.elapsed());
-            let Some((_, c)) = c else { return Ok(None) };
-            let proof = s.write(&v, c, power, ideal, left)?;
-            let Some(proof) = proof else { return Ok(None) };
-            let ok = self.proves(&mut field, &value, &proof, left)?;
-            trace!("  proved {ok} {:?}", start.elapsed());
-            return Ok(ok.then_some(Found { value, field, point: Some(x), proof }));
         }
-        Ok(None)
+        let Some(c) = c else { return Ok(None) };
+        let proof = s.write(&v, c, power, ideal, left)?;
+        let Some(proof) = proof else { return Ok(None) };
+        let mut proof = proof;
+        proof.steps = stage.steps.clone();
+        x.truncate(self.names.len());
+        let ok = self.proves(field.clone(), &value, &proof, left)?;
+        trace!("  proved {ok} {:?}", start.elapsed());
+        Ok(ok.then_some(Found { value, field, point: Some(x), proof }))
     }
 
     /// The certificate in text, with the multipliers of the equations.
@@ -183,7 +217,7 @@ impl Statement {
             return Ok(None);
         };
         Ok(Some(Squares {
-            steps: Vec::<Step>::new(),
+            steps: vec![],
             power,
             squares,
             equations: (equations.into_iter())
@@ -193,17 +227,13 @@ impl Statement {
     }
 }
 
-impl Settled {
-    /// Give the unknowns that were solved for their values.
-    fn complete(&self, field: &Field, mut x: Vec<Poly>, left: &mut usize) -> Result<Option<Vec<Poly>>> {
-        for (i, by) in &self.solved {
-            x[*i] = self.statement.value(field, by, &x, left)?;
-        }
-        Ok(Some(x))
+impl Stage {
+    fn show(&self) {
+        let s = &self.s;
+        trace!("unknowns {:?} steps {}", s.live().len(), self.steps.len());
+        for step in &self.steps { trace!("  {step:?}"); }
+        for p in s.equal.iter().filter(|p| !p.is_zero()) { trace!("  0 = {}", p.write(&s.names)); }
+        for p in &s.least { trace!("  0 <= {}", p.write(&s.names)); }
+        trace!("  least {}", s.objective.write(&s.names));
     }
-}
-
-#[allow(dead_code)]
-fn one() -> Q {
-    Q::one()
 }

@@ -39,7 +39,7 @@ mod projection;
 mod square_forms;
 #[path = "goal_squares.rs"]
 mod squares;
-pub use squares::{SquareBlock, Squares, Step as SquareStep};
+pub use squares::{Move as SquareMove, SquareBlock, Squares, Step as SquareStep};
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
 #[path = "goal_resources.rs"]

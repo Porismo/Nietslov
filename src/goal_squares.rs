@@ -8,6 +8,9 @@ use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
 
+macro_rules! trace {
+    ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
+}
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
 #[path = "goal_squares_number.rs"]
@@ -22,6 +25,10 @@ mod polynomial;
 mod search;
 #[path = "goal_squares_solve.rs"]
 mod solve;
+#[path = "goal_squares_steps.rs"]
+mod steps;
+use steps::Stage;
+pub use steps::{Move, Step};
 pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use polynomial::{Monomial, Poly, DEGREE, WIDTH};
 
@@ -110,20 +117,10 @@ pub(super) fn check(
         let value = field.read(value)?.scaled(&sign);
         let valid = example.len() == p.vars.len()
             && s.attained(&field, &x, left)?
-            && s.value(&field, &s.objective, &x, left)? == value
-            && s.proves(&mut field, &value, proof, left)?;
+            && field.value(&s.objective, &x, left)? == value
+            && s.proves(field, &value, proof, left)?;
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
-}
-
-/// A step that adds rows but keeps the best value.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Step {
-    /// A new unknown is the inverse of a row that is never zero.
-    Inverse { row: usize },
-    /// A new unknown is this irrational number.
-    Root { number: String },
 }
 
 /// Squares times the product of some inequality rows. The basis polynomials
@@ -149,13 +146,6 @@ pub struct Squares {
     pub squares: Vec<SquareBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equations: Vec<(usize, String)>,
-}
-
-/// A statement without the unknowns that its own equations give.
-pub(super) struct Settled {
-    pub statement: Statement,
-    /// In this order, each unknown in terms of those that remain.
-    pub solved: Vec<(usize, Poly)>,
 }
 
 impl Statement {
@@ -184,111 +174,6 @@ impl Statement {
         (0..seen.len()).filter(|&i| seen[i]).collect()
     }
 
-    fn fresh(&mut self) -> Result<usize> {
-        if self.names.len() == WIDTH {
-            return Err("unknown limit".into());
-        }
-        // Declared names start with a letter.
-        self.names.push(format!("~{}", self.names.len()));
-        Ok(self.names.len() - 1)
-    }
-
-    /// `named` lists the roots of the field that already are unknowns.
-    pub fn step(&mut self, step: &Step, field: &mut Field, named: &mut BTreeMap<usize, usize>, left: &mut usize) -> Result<()> {
-        match step {
-            Step::Inverse { row } => {
-                let p = self.apart.get(*row).ok_or(BAD)?.clone();
-                let i = self.fresh()?;
-                let mut q = p.product(&Poly::unknown(i), left)?;
-                q.add(Monomial::ONE, -Q::one());
-                self.equal.push(q);
-            }
-            Step::Root { number } => {
-                let x = field.read(number)?;
-                let r = field.index(&x).ok_or(BAD)?;
-                let i = self.fresh()?;
-                let (polynomial, [lower, upper]) = field.equation(r);
-                let mut p = Poly::default();
-                for (k, c) in polynomial.iter().enumerate() {
-                    let c = renamed(c, named).ok_or(BAD)?;
-                    p.combine(&c.product(&Poly::term(Monomial::power(i, k as u32), Q::one()), left)?, &Q::one());
-                }
-                self.equal.push(p);
-                // Only this root lies between the ends.
-                let mut p = Poly::term(Monomial::power(i, 2), -Q::one());
-                p.add(Monomial::power(i, 1), lower + upper);
-                p.add(Monomial::ONE, -(lower * upper));
-                self.least.push(p);
-                self.strict.push(false);
-                named.insert(r, i);
-            }
-        }
-        Ok(())
-    }
-
-    /// Two opposite inequalities are an equation, and an equation can give
-    /// one unknown in terms of the others. Both sides of a proof repeat this.
-    pub fn settle(mut self, left: &mut usize) -> Result<Settled> {
-        for i in 0..self.least.len() {
-            let p = self.least[i].primitive();
-            spend(left, self.least.len())?;
-            let opposite = |q: &Poly| q.primitive() == p.scaled(&-Q::one());
-            if !p.is_zero() && self.least[..i].iter().any(opposite) {
-                self.equal.push(p);
-            }
-        }
-        let top = self.rows().map(Poly::degree).max().unwrap_or(0);
-        let mut solved: Vec<(usize, Poly)> = vec![];
-        let mut at = 0;
-        while at < self.equal.len() {
-            let Some((i, by)) = self.explicit(at) else {
-                at += 1;
-                continue;
-            };
-            let mut next = self.clone();
-            let mut fits = by.degree() == 1;
-            let mut change = || -> Result<()> {
-                for p in next.rows_mut() {
-                    *p = p.substitute(i, &by, left)?;
-                }
-                Ok(())
-            };
-            match change() {
-                Ok(()) => fits |= next.rows().all(|p| p.degree() <= top),
-                Err(e) if e == "budget exhausted" => return Err(e),
-                Err(_) => fits = false,
-            }
-            if !fits {
-                at += 1;
-                continue;
-            }
-            for (_, p) in &mut solved {
-                *p = p.substitute(i, &by, left)?;
-            }
-            solved.push((i, by));
-            self = next;
-            at = 0;
-        }
-        Ok(Settled {
-            statement: self,
-            solved,
-        })
-    }
-
-    // The last unknown that this equation gives as a polynomial.
-    fn explicit(&self, at: usize) -> Option<(usize, Poly)> {
-        let p = &self.equal[at];
-        let single = |m: &Monomial| m.degree() == 1;
-        let own = p.0.iter().filter(|(m, _)| single(m));
-        let choice = own
-            .map(|(m, c)| (m.powers().next().unwrap().0, c))
-            .filter(|(i, _)| p.0.keys().filter(|m| m.get(*i) > 0).count() == 1)
-            .max_by_key(|(i, _)| *i)?;
-        let mut by = p.scaled(&-choice.1.recip());
-        by.add(Monomial::power(choice.0, 1), Q::one());
-        Some((choice.0, by))
-    }
-
     /// 1 + the sum of the squares of all live unknowns, to a power.
     fn weight(&self, power: u32) -> Poly {
         let mut p = Poly::constant(Q::one());
@@ -298,36 +183,22 @@ impl Statement {
         (0..power).fold(Poly::constant(Q::one()), |w, _| w.times(&p))
     }
 
-    /// The value of a polynomial at a point.
-    fn value(&self, field: &Field, p: &Poly, x: &[Poly], left: &mut usize) -> Result<Poly> {
-        let mut sum = Poly::default();
-        for (m, c) in &p.0 {
-            spend(left, 16)?;
-            let mut y = Poly::constant(c.clone());
-            for (i, k) in m.powers() {
-                y = field.times(&y, &field.power(&x[i], k));
-            }
-            sum.combine(&y, &Q::one());
-        }
-        Ok(sum)
-    }
-
     /// Whether a point meets every row.
     pub fn attained(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<bool> {
         for p in &self.equal {
-            if !self.value(field, p, x, left)?.is_zero() {
+            if !field.value(p, x, left)?.is_zero() {
                 return Ok(false);
             }
         }
         for (p, strict) in self.least.iter().zip(&self.strict) {
-            match field.sign(&self.value(field, p, x, left)?) {
+            match field.sign(&field.value(p, x, left)?) {
                 Some(Ordering::Greater) => {}
                 Some(Ordering::Equal) if !strict => {}
                 _ => return Ok(false),
             }
         }
         for p in &self.apart {
-            let sign = field.sign(&self.value(field, p, x, left)?);
+            let sign = field.sign(&field.value(p, x, left)?);
             if matches!(sign, None | Some(Ordering::Equal)) {
                 return Ok(false);
             }
@@ -335,17 +206,16 @@ impl Statement {
         Ok(true)
     }
 
-    /// Expand the identity. Nothing is searched.
-    pub fn proves(&self, field: &mut Field, value: &Poly, proof: &Squares, left: &mut usize) -> Result<bool> {
-        let mut s = self.clone();
-        let mut named = BTreeMap::new();
+    /// Repeat the steps and expand the identity. Nothing is searched.
+    pub fn proves(&self, field: Field, value: &Poly, proof: &Squares, left: &mut usize) -> Result<bool> {
+        let mut stage = Stage::new(self.clone(), field);
         for step in &proof.steps {
-            s.step(step, field, &mut named, left)?;
+            stage.apply(step.clone(), left)?;
         }
-        let s = s.settle(left)?.statement;
-        let Some(level) = renamed(value, &named) else {
+        let Some(level) = stage.level(value) else {
             return Ok(false);
         };
+        let s = &stage.s;
         let top = s.weight(1).degree() * proof.power;
         if top + s.objective.degree().max(level.degree()) > DEGREE {
             return Ok(false);
@@ -383,19 +253,6 @@ impl Statement {
         }
         Ok(rest.is_zero())
     }
-}
-
-/// A number with an unknown for every root that it uses.
-fn renamed(p: &Poly, named: &BTreeMap<usize, usize>) -> Option<Poly> {
-    let mut out = Poly::default();
-    for (m, c) in &p.0 {
-        let mut n = Monomial::ONE;
-        for (i, k) in m.powers() {
-            n = n.times(Monomial::power(*named.get(&i)?, k));
-        }
-        out.add(n, c.clone());
-    }
-    Some(out)
 }
 
 /// The sum of gram[i][j] * basis[i] * basis[j].
