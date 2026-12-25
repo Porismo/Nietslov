@@ -15,6 +15,8 @@ mod form;
 mod links;
 #[path = "goal_parts_name.rs"]
 mod name;
+#[path = "goal_parts_order.rs"]
+mod order;
 #[path = "goal_parts_setup.rs"]
 mod setup;
 pub(super) use form::{Form, Step};
@@ -262,6 +264,8 @@ const GONE: u32 = u32::MAX;
 
 #[derive(Clone)]
 enum Con {
+    /// Only at the start. The search keeps pairs apart.
+    Pair(Rc<Pair>),
     Row(Rc<Row>),
     Group(Rc<Group>),
     Table(Rc<Table>),
@@ -271,6 +275,7 @@ enum Con {
 impl Con {
     fn any(&self, mut see: impl FnMut(u32) -> bool) -> bool {
         match self {
+            Con::Pair(p) => see(p.a) || see(p.b),
             Con::Row(r) => r.terms.iter().any(|t| see(t.0)),
             Con::Group(g) => g.terms.iter().any(|t| see(t.0)),
             Con::Table(t) => t.slots.iter().any(|s| s.0 != GONE && see(s.0)),
@@ -286,6 +291,7 @@ impl Con {
     }
     fn size(&self) -> usize {
         match self {
+            Con::Pair(_) => 1,
             Con::Row(r) => r.terms.len(),
             Con::Group(g) => g.terms.len(),
             Con::Table(t) => t.slots.len(),
@@ -906,6 +912,8 @@ pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
     place: Vec<u32>,
+    /// The rank of each unknown when one sweep is best.
+    rank: Vec<u32>,
     memo: HashMap<Box<[u8]>, Known<W>>,
     live: usize,
     steps: usize,
@@ -918,6 +926,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             left,
             usage,
             place: vec![GONE; count],
+            rank: vec![],
             memo: HashMap::new(),
             live: 0,
             steps: 0,
@@ -964,6 +973,10 @@ impl<'a, W: Weight> Solver<'a, W> {
                     idle = false;
                     let now = f.clock;
                     let sound = match &con {
+                        Con::Pair(p) => {
+                            out.pairs.push((**p).clone());
+                            true
+                        }
                         Con::Row(r) => r.revise(&mut f, &mut out),
                         Con::Group(g) => g.revise(&mut f, &mut out),
                         Con::Table(t) => t.revise(&mut f, &mut out),
@@ -1238,7 +1251,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                 }
                 Con::Form(x) => Con::Form(Rc::new(x.renamed(out, by, &through))),
                 Con::Links(l) => Con::Links(Rc::new(l.renamed(out, by, &pull))),
-                Con::Table(_) => unreachable!(),
+                Con::Table(_) | Con::Pair(_) => unreachable!(),
             };
         }
         let mut fresh = vec![];
@@ -1267,6 +1280,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         let mut kinds: Vec<Kinds> = st.dom.iter().map(|&m| Kinds::new(m)).collect();
         for (c, _) in cons {
             match c {
+                Con::Pair(_) => unreachable!(),
                 Con::Row(r) => {
                     for (v, xs) in &r.terms {
                         kinds[at(*v)].split(|p| xs[p] as u64 as Mask);
@@ -1326,6 +1340,26 @@ impl<'a, W: Weight> Solver<'a, W> {
             st.dom[i] = keep;
             st.gain[i] = Some(Rc::new(sum));
         }
+    }
+
+    /// Tidy a whole question once and look at its shape before the search.
+    fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
+        let mut total = W::unit();
+        if !self.tidy(&mut st, &mut total, cap) {
+            return Ok(W::none());
+        }
+        for p in self.split(st.clone(), &mut W::unit()) {
+            for (i, &v) in p.vars.iter().enumerate() {
+                self.place[v as usize] = i as u32;
+            }
+            let rank = self.sweep(&p);
+            if !rank.is_empty() {
+                self.rank.resize(self.place.len(), GONE);
+                let new = self.rank.iter_mut().zip(rank);
+                new.for_each(|(r, n)| *r = (*r).min(n));
+            }
+        }
+        self.solve(st, cap)
     }
 
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
@@ -1470,7 +1504,14 @@ impl<'a, W: Weight> Solver<'a, W> {
             (Some(key), rank)
         };
         let before = self.steps;
-        let mut ways = net.choose(&rank);
+        let sweep = (st.vars.iter().enumerate())
+            .map(|(i, &v)| (self.rank.get(v as usize).copied().unwrap_or(GONE), i))
+            .min()
+            .filter(|r| r.0 != GONE);
+        let mut ways = match sweep {
+            Some((_, i)) => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
+            None => net.choose(&rank),
+        };
         let price = |&(i, m): &(u32, Mask)| {
             let g = st.gain[i as usize].as_ref();
             g.and_then(|g| g[first(m)].cost()).unwrap_or(0)

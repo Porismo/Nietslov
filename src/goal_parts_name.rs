@@ -255,6 +255,7 @@ impl<W: Weight> Solver<'_, W> {
         }
         for c in &st.cons {
             match c {
+                Con::Pair(_) => unreachable!(),
                 Con::Row(r) => {
                     let Some(s) = r.shape(|v| st.dom[at(v)]) else {
                         continue;

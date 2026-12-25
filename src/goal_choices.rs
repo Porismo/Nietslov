@@ -171,8 +171,18 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Conditions on one unknown shorten its list. False: nothing is left.
+    /// Conditions on one unknown shorten its list, which can leave others
+    /// with one unknown. False: nothing is left.
     fn shorten(&mut self, rows: &[(Id, &'static str, Id)]) -> Option<bool> {
+        loop {
+            match self.cut(rows) {
+                Some(true) => self.evaluate()?,
+                Some(false) => return Some(true),
+                None => return Some(false),
+            }
+        }
+    }
+    fn cut(&mut self, rows: &[(Id, &'static str, Id)]) -> Option<bool> {
         let mut keep: Vec<Option<Vec<bool>>> = vec![None; self.lists.len()];
         for &(a, op, b) in rows {
             let (a, b) = (&self.values[self.place[a]], &self.values[self.place[b]]);
@@ -184,7 +194,7 @@ impl<'a> Reader<'a> {
             let v = match (a, b) {
                 (Value::Known(a), Value::Known(b)) => {
                     if !holds(op, *a, *b) {
-                        return Some(false);
+                        return None;
                     }
                     continue;
                 }
@@ -205,14 +215,11 @@ impl<'a> Reader<'a> {
                 xs.retain(|_| *k.next().unwrap());
                 cut = true;
                 if xs.is_empty() {
-                    return Some(false);
+                    return None;
                 }
             }
         }
-        if cut {
-            self.evaluate()?;
-        }
-        Some(true)
+        Some(cut)
     }
 
     fn sum(&self, of: &[(i64, Id)]) -> Option<Sum> {
@@ -346,21 +353,28 @@ impl<'a> Reader<'a> {
         Some(Form::new(op, rhs, self.steps(&[(k, a), (-k, b)])?))
     }
 
+    /// Does the condition hold for every value that is left?
+    fn settled(&self, &(a, op, b): &(Id, &'static str, Id)) -> bool {
+        match (&self.values[self.place[a]], &self.values[self.place[b]]) {
+            (Value::Known(a), Value::Known(b)) => holds(op, *a, *b),
+            (Value::One(_, xs), Value::Known(b)) => xs.iter().all(|a| holds(op, *a, *b)),
+            (Value::Known(a), Value::One(_, ys)) => ys.iter().all(|b| holds(op, *a, *b)),
+            (Value::One(v, xs), Value::One(u, ys)) if v == u => {
+                xs.iter().zip(ys).all(|(a, b)| holds(op, *a, *b))
+            }
+            _ => false,
+        }
+    }
+
     fn question(&self, rows: &[(Id, &'static str, Id)]) -> Option<Question> {
         if self.lists.iter().any(|xs| xs.len() > WIDE) {
             return None;
         }
-        let open = |id: Id| !matches!(self.values[self.place[id]], Value::Known(_));
         Some(Question {
             sizes: self.lists.iter().map(Vec::len).collect(),
             forms: rows
                 .iter()
-                .filter(|r| match (&self.values[self.place[r.0]], &self.values[self.place[r.2]]) {
-                    // These have already shortened the lists.
-                    (Value::One(a, _), Value::One(b, _)) => a != b,
-                    (Value::Many(..), _) | (_, Value::Many(..)) => true,
-                    _ => open(r.0) && open(r.2),
-                })
+                .filter(|r| !self.settled(r))
                 .map(|&r| self.form(r))
                 .collect::<Option<_>>()?,
             links: vec![],
@@ -460,7 +474,7 @@ impl Graph {
                 Ok(n) => n,
                 Err(e) => return Some(Err(e)),
             };
-            let some = if r.shorten(&self.rows[k..])? {
+            let some = if r.shorten(&self.rows)? {
                 match r.question(&self.rows)?.count(left, usage)? {
                     Ok(n) => n,
                     Err(e) => return Some(Err(e)),

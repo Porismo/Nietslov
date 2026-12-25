@@ -1,7 +1,7 @@
 //! Bring a question into the form the search works on: sums over lists of
 //! weights, small tables and labels that all differ.
 use super::{
-    ends, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Rc, Result, Row, Solver, State, Step,
+    Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Rc, Result, Row, Solver, State, Step,
     Table, Total, Weight, BOUND,
 };
 use crate::{goal::ResourceUsage, Nat};
@@ -233,105 +233,278 @@ impl Setup {
     }
 }
 
-/// Differences between two unknowns that together say "all different".
-fn groups(rows: &mut Vec<Row>, sizes: &[usize]) -> Vec<Con> {
-    // For each unknown: the others it differs from, as two lists of labels.
-    type Side = (u32, List, List);
-    let mut near: BTreeMap<u32, Vec<Side>> = BTreeMap::new();
-    let mut seen: HashSet<(u32, u32, List, List)> = HashSet::new();
-    let mut count = 0;
-    let norm = |v: u32, xs: &List, ys: &List| -> (List, List) {
-        let (lo, hi) = ends(xs, Mask::MAX >> (128 - sizes[v as usize]));
-        let up: Vec<i64> = xs.iter().map(|x| x - lo).collect();
-        let down: Vec<i64> = xs.iter().map(|x| hi - x).collect();
-        if up <= down {
-            (up.into(), ys.iter().map(|y| y - lo).collect())
-        } else {
-            (down.into(), ys.iter().map(|y| hi - y).collect())
+/// For each pair of unknowns the positions that exclude each other.
+type Apart = BTreeMap<(u32, u32), Vec<Mask>>;
+
+/// Conditions on two unknowns, whatever expression states them. Those that
+/// together say "all different" become one condition on labels.
+fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
+    let mut room = 1usize << 21;
+    let mut apart = Apart::new();
+    let mut regs = vec![];
+    let mut put = |a: u32, b: u32, holds: &mut dyn FnMut(usize, usize) -> bool| -> bool {
+        let (n, m) = (sizes[a as usize], sizes[b as usize]);
+        let Some(rest) = room.checked_sub(n * m) else {
+            return false;
+        };
+        room = rest;
+        let no = apart.entry((a, b)).or_insert_with(|| vec![0; n]);
+        for (i, no) in no.iter_mut().enumerate() {
+            for j in (0..m).filter(|&j| !holds(i, j)) {
+                *no |= 1 << j;
+            }
         }
+        true
     };
-    let ok = |r: &Row| r.op == Op::Differ && r.terms.len() == 2;
-    if rows.iter().filter(|r| ok(r)).count() > 20_000 {
-        return vec![];
+    rows.retain(|r| match &r.terms[..] {
+        [(a, xs), (b, ys)] if a < b => {
+            !put(*a, *b, &mut |i, j| r.op.holds(xs[i] + ys[j], r.rhs))
+        }
+        [(b, ys), (a, xs)] => !put(*a, *b, &mut |i, j| r.op.holds(xs[i] + ys[j], r.rhs)),
+        _ => true,
+    });
+    cons.retain(|c| match c {
+        Con::Form(f) if f.scope.len() == 2 => {
+            let (a, b) = (f.scope[0], f.scope[1]);
+            !put(a, b, &mut |i, j| {
+                f.op.holds(f.run(|v| if v == a { i } else { j }, &mut regs), f.rhs)
+            })
+        }
+        _ => true,
+    });
+    apart.retain(|_, no| no.iter().any(|m| *m != 0));
+    let mut near: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for &(a, b) in apart.keys() {
+        near.entry(a).or_default().push(b);
+        near.entry(b).or_default().push(a);
     }
-    for r in rows.iter().filter(|r| ok(r)) {
-        let [(a, xs), (b, ys)] = &r.terms[..] else {
+    let mut done: HashSet<(u32, u32)> = HashSet::new();
+    let pairs: Vec<(u32, u32)> = apart.keys().copied().collect();
+    for (a, b) in pairs {
+        if done.contains(&(a, b)) {
+            continue;
+        }
+        // Positions of the first unknown are the labels. New ones follow.
+        let mut fresh = sizes[a as usize];
+        let own: Vec<usize> = (0..fresh).collect();
+        let Some(ys) = labels(&apart, a, &own, b, sizes, &mut fresh) else {
             continue;
         };
-        for ((a, xs), (b, ys)) in [((a, xs), (b, ys)), ((b, ys), (a, xs))] {
-            let other: List = ys.iter().map(|y| r.rhs - y).collect();
-            let (xs, ys) = norm(*a, xs, &other);
-            if seen.insert((*a, *b, xs.clone(), ys.clone())) {
-                near.entry(*a).or_default().push((*b, xs, ys));
-            }
-        }
-        count += 1;
-    }
-    if count == 0 {
-        return vec![];
-    }
-    let mut out = vec![];
-    let mut covered: HashSet<(u32, u32, List, List)> = HashSet::new();
-    for (&a, sides) in &near {
-        for (b, xs, ys) in sides {
-            if a > *b || covered.contains(&(a, *b, xs.clone(), ys.clone())) {
+        let mut group = vec![(a, own), (b, ys)];
+        for &c in near[&a].iter().filter(|&&c| c != b) {
+            if !group.iter().all(|g| apart.contains_key(&order(g.0, c))) {
                 continue;
             }
-            let mut group: Vec<(u32, List)> = vec![(a, xs.clone()), (*b, ys.clone())];
-            for (c, us, zs) in sides {
-                if us != xs || group.iter().any(|g| g.0 == *c) {
-                    continue;
-                }
-                let fits = group[1..].iter().all(|(v, ls)| {
-                    let (p, q) = norm(*v, ls, zs);
-                    seen.contains(&(*v, *c, p, q))
-                });
-                if fits {
-                    group.push((*c, zs.clone()));
-                }
-            }
-            if group.len() < 3 {
-                continue;
-            }
-            for (i, (v, ls)) in group.iter().enumerate() {
-                for (u, zs) in group[..i].iter().chain(&group[i + 1..]) {
-                    let (p, q) = norm(*v, ls, zs);
-                    covered.insert((*v, *u, p, q));
-                }
-            }
-            let mut names: Vec<i64> = group.iter().flat_map(|g| g.1.iter().copied()).collect();
-            names.sort_unstable();
-            names.dedup();
-            let terms = group.into_iter().map(|(v, ls)| {
-                let l = ls.iter().map(|x| names.binary_search(x).unwrap() as u16);
-                (v, l.collect())
+            let start = fresh;
+            let found = group.iter().find_map(|(v, xs)| {
+                fresh = start;
+                labels(&apart, *v, xs, c, sizes, &mut fresh)
             });
-            out.push(Con::Group(Rc::new(Group {
-                terms: terms.collect(),
-                labels: names.len(),
-            })));
+            let fits = found.filter(|zs| group.iter().all(|(v, xs)| differ(&apart, *v, xs, c, zs)));
+            match fits {
+                Some(zs) => group.push((c, zs)),
+                None => fresh = start,
+            }
+        }
+        if group.len() < 3 {
+            continue;
+        }
+        for (i, (v, xs)) in group.iter().enumerate() {
+            for (u, ys) in &group[..i] {
+                let key = order(*v, *u);
+                done.insert(key);
+                // What the labels say need not be said again.
+                let no = apart.get_mut(&key).unwrap();
+                let (xs, ys) = if key.0 == *v { (xs, ys) } else { (ys, xs) };
+                for (i, no) in no.iter_mut().enumerate() {
+                    for j in (0..ys.len()).filter(|&j| xs[i] == ys[j]) {
+                        *no &= !(1 << j);
+                    }
+                }
+            }
+        }
+        let terms = group.into_iter().map(|(v, xs)| (v, xs.iter().map(|&x| x as u16).collect()));
+        cons.push(Con::Group(Rc::new(Group {
+            terms: terms.collect(),
+            labels: fresh,
+        })));
+    }
+    for ((a, b), no) in apart {
+        if no.iter().any(|m| *m != 0) {
+            let all = Mask::MAX >> (128 - sizes[b as usize]);
+            let ok = no.iter().map(|m| all & !m).collect();
+            cons.push(Con::Pair(Rc::new(Pair { a, b, ok })));
         }
     }
-    rows.retain(|r| {
-        if !ok(r) {
-            return true;
+}
+
+fn order(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+/// Label the positions of `b` so that equal labels are exactly what the
+/// pair excludes. None if it excludes more than that.
+fn labels(
+    apart: &Apart,
+    a: u32,
+    xs: &[usize],
+    b: u32,
+    sizes: &[usize],
+    fresh: &mut usize,
+) -> Option<Vec<usize>> {
+    let no = apart.get(&order(a, b))?;
+    let mut ys = vec![usize::MAX; sizes[b as usize]];
+    let (mut used, start) = (false, *fresh);
+    for (i, &x) in xs.iter().enumerate() {
+        for (j, y) in ys.iter_mut().enumerate() {
+            let (p, q) = if a < b { (i, j) } else { (j, i) };
+            if no[p] >> q & 1 == 1 {
+                if *y != usize::MAX && *y != x {
+                    return None;
+                }
+                *y = x;
+                used = true;
+            }
         }
-        let [(a, xs), (b, ys)] = &r.terms[..] else {
-            return true;
-        };
-        let other: List = ys.iter().map(|y| r.rhs - y).collect();
-        let (xs, ys) = norm(*a, xs, &other);
-        !covered.contains(&(*a, *b, xs, ys))
+    }
+    for y in ys.iter_mut().filter(|y| **y == usize::MAX) {
+        *y = *fresh;
+        *fresh += 1;
+    }
+    let exact = (0..xs.len()).all(|i| {
+        (0..ys.len()).all(|j| {
+            let (p, q) = if a < b { (i, j) } else { (j, i) };
+            (xs[i] == ys[j]) == (no[p] >> q & 1 == 1)
+        })
     });
-    out
+    if used && exact && *fresh <= 1 << 16 {
+        return Some(ys);
+    }
+    *fresh = start;
+    None
+}
+
+/// Does the pair exclude all equal labels?
+fn differ(apart: &Apart, a: u32, xs: &[usize], b: u32, ys: &[usize]) -> bool {
+    let no = &apart[&order(a, b)];
+    xs.iter().enumerate().all(|(i, x)| {
+        ys.iter().enumerate().all(|(j, y)| {
+            let (p, q) = if a < b { (i, j) } else { (j, i) };
+            x != y || no[p] >> q & 1 == 1
+        })
+    })
+}
+
+/// Which unknown a declared one is part of, and as which digit.
+pub(super) struct Digit {
+    pub of: u32,
+    pub step: usize,
+    pub size: usize,
+}
+impl Digit {
+    fn at(&self, p: usize) -> usize {
+        p / self.step % self.size
+    }
+    /// The positions of the joint unknown in which this one is at `p`.
+    pub fn mask(&self, all: usize, p: usize) -> Mask {
+        (0..all).filter(|&q| self.at(q) == p).fold(0, |s, q| s | 1 << q)
+    }
 }
 
 impl Question {
+    /// Unknowns that the same conditions speak of become one, as long as
+    /// it has few positions.
+    fn tied(&self) -> (Question, Vec<Digit>) {
+        let n = self.sizes.len();
+        let mut uses: Vec<Vec<(usize, usize, usize)>> = vec![vec![]; n];
+        for (k, f) in self.forms.iter().enumerate().filter(|f| f.1.scope.len() > 1) {
+            f.scope.iter().for_each(|&v| uses[v as usize].push((0, k, 0)));
+        }
+        for (k, l) in self.links.iter().enumerate() {
+            for p in &l.pairs {
+                let (a, b) = order(p.a, p.b);
+                uses[p.by as usize].push((k + 1, a as usize, b as usize));
+            }
+        }
+        for (k, all) in self.distinct.iter().enumerate() {
+            for (i, steps) in all.iter().enumerate() {
+                for s in steps {
+                    if let Step::Read(v, _) = s {
+                        uses[*v as usize].push((usize::MAX, k, i));
+                    }
+                }
+            }
+        }
+        let mut same: HashMap<Vec<(usize, usize, usize)>, u32> = HashMap::new();
+        let mut sizes: Vec<usize> = vec![];
+        let mut digits = Vec::with_capacity(n);
+        for (v, mut u) in uses.into_iter().enumerate() {
+            let size = self.sizes[v];
+            u.sort_unstable();
+            u.dedup();
+            // One shared condition alone is a sum that the search handles.
+            let old = if u.len() > 1 { same.get(&u).copied() } else { None };
+            let fits = old.filter(|&w| sizes[w as usize] * size <= VALUES);
+            let of = fits.unwrap_or(sizes.len() as u32);
+            if fits.is_none() {
+                same.insert(u, of);
+                sizes.push(1);
+            }
+            let step = sizes[of as usize];
+            sizes[of as usize] *= size;
+            digits.push(Digit { of, step, size });
+        }
+        if sizes.len() == n {
+            return (self.clone(), digits);
+        }
+        let read = |steps: &[Step]| -> Vec<Step> {
+            let one = |s: &Step| match s {
+                Step::Read(v, xs) => {
+                    let d = &digits[*v as usize];
+                    let all = 0..sizes[d.of as usize];
+                    Step::Read(d.of, all.map(|p| xs[d.at(p)]).collect())
+                }
+                s => s.clone(),
+            };
+            steps.iter().map(one).collect()
+        };
+        let links = self.links.iter().map(|l| {
+            let mut l = l.clone();
+            for p in &mut l.pairs {
+                let d = &digits[p.by as usize];
+                p.yes = (0..sizes[d.of as usize])
+                    .filter(|&q| p.yes >> d.at(q) & 1 == 1)
+                    .fold(0, |s, q| s | 1 << q);
+                p.by = d.of;
+            }
+            l
+        });
+        let new = Question {
+            forms: (self.forms.iter())
+                .map(|f| Form::new(f.op, f.rhs, read(&f.steps)))
+                .collect(),
+            links: links.collect(),
+            distinct: (self.distinct.iter())
+                .map(|all| all.iter().map(|s| read(s)).collect())
+                .collect(),
+            target: read(&self.target),
+            sizes: sizes.clone(),
+        };
+        (new, digits)
+    }
+
     /// None: some value or some list is beyond what the search can hold.
-    fn state<W: Weight>(&self) -> Option<(State<W>, usize, W)> {
+    #[allow(clippy::type_complexity)]
+    fn state<W: Weight>(&self) -> Option<(State<W>, usize, W, Vec<Digit>)> {
         if self.sizes.iter().any(|&n| n == 0 || n > VALUES) {
             return None;
         }
+        let (tied, digits) = self.tied();
+        let (state, count, base) = tied.plain()?;
+        Some((state, count, base, digits))
+    }
+
+    fn plain<W: Weight>(&self) -> Option<(State<W>, usize, W)> {
         let mut s = Setup {
             sizes: self.sizes.clone(),
             funs: vec![],
@@ -368,7 +541,7 @@ impl Question {
             }
         }
         let mut rows = std::mem::take(&mut s.rows);
-        cons.extend(groups(&mut rows, &s.sizes));
+        groups(&mut rows, &mut cons, &s.sizes);
         cons.extend(rows.into_iter().map(|r| Con::Row(Rc::new(r))));
         cons.append(&mut s.funs);
         let count = s.sizes.len();
@@ -396,9 +569,9 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<W>> {
         self.within(|| {
-            let (state, count, base) = self.state::<W>()?;
+            let (state, count, base, _) = self.state::<W>()?;
             let mut s = Solver::new(count, left, usage);
-            Some(s.solve(state, cap).map(|w| w.times(&base)))
+            Some(s.start(state, cap).map(|w| w.times(&base)))
         })
     }
 
@@ -419,18 +592,19 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<Option<(i64, Vec<usize>)>>> {
         self.within(|| {
-            let (mut state, count, base) = self.state::<Cost>()?;
+            let (mut state, count, base, digits) = self.state::<Cost>()?;
             let mut s = Solver::new(count, left, usage);
             Some((|| {
-                let Some(v) = s.solve(state.clone(), None)?.0 else {
+                let Some(v) = s.start(state.clone(), None)?.0 else {
                     return Ok(None);
                 };
                 let mut at = vec![0; self.sizes.len()];
                 for i in (0..at.len()).rev() {
-                    let all = self.sizes[i];
+                    let (d, all) = (&digits[i], self.sizes[i]);
+                    let of = d.of as usize;
                     for p in 0..all {
                         let mut next = state.clone();
-                        next.dom[i] = 1 << p;
+                        next.dom[of] &= d.mask(128, p);
                         if p + 1 == all || s.solve(next.clone(), Some(v + 1))?.0.is_some() {
                             state = next;
                             at[i] = p;
