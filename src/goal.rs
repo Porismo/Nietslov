@@ -851,6 +851,40 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     if let Some(result) = special(problem, usage) {
         return result;
     }
+    let budget = usage.limits.work;
+    if budget == 0 || !squares::reads(problem) {
+        return other_methods(problem, usage);
+    }
+    // Sums of squares are the strongest method for real polynomials and
+    // the slowest one. Give the others a short run before them, and what
+    // is left of the budget after them.
+    let first = DEFAULT_BUDGET.min(budget - budget / 4);
+    usage.limits.work = first;
+    let mut result = other_methods(problem, usage);
+    if result.certificate.is_none() {
+        let rest = budget - result.work;
+        let share = if rest > 4 * first { rest / 2 } else { rest };
+        let mut left = share;
+        let found = squares::discover(problem, &mut left);
+        result.work += share - left;
+        if let Ok(Some(c)) = found {
+            result.reason = None;
+            result.partial = None;
+            result.certificate = Some(c);
+        } else if result.reason.as_deref() == Some("budget exhausted")
+            && budget - result.work > first
+        {
+            usage.limits.work = budget - result.work;
+            let spent = result.work;
+            result = other_methods(problem, usage);
+            result.work += spent;
+        }
+    }
+    usage.limits.work = budget;
+    result
+}
+
+fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut result = search_all(problem, usage);
     // Keep existing dense proofs. An unresolved small model may have
     // lost its pair structure when the polynomial reader expanded it.
@@ -1159,22 +1193,6 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
-    if problem.trim_start().starts_with("Model ")
-        && matches!(p.task, Goal::Minimum | Goal::Maximum)
-    {
-        if let Ok(Some(answer)) = squares::discover(problem, &mut left) {
-            result.work = initial - left;
-            result.certificate = Some(Certificate {
-                schema: SCHEMA.into(),
-                problem: problem.into(),
-                answer,
-                depth: 0,
-                projection: None,
-                composition: None,
-            });
-            return result;
-        }
-    }
     // Preserve the original pairing before dense elimination can
     // consume the budget on a distance system or a moment sequence.
     if p.space.is_none()
@@ -1571,14 +1589,23 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
-        if let Answer::Bound {
-            value,
-            example,
-            points,
-            proof: BoundProof::Squares(proof),
-        } = &self.answer
-        {
-            if self.depth != 0 || !points.is_empty() {
+        let squares = match (&self.answer, &self.projection) {
+            (
+                Answer::Bound {
+                    value,
+                    example,
+                    points,
+                    proof: BoundProof::Squares(proof),
+                },
+                None,
+            ) if points.is_empty() => Some((value, example, &**proof)),
+            (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
+                Some((value, example, proof.sole().ok_or("invalid identity")?))
+            }
+            _ => None,
+        };
+        if let Some((value, example, proof)) = squares {
+            if self.depth != 0 || self.composition.is_some() {
                 return Err("invalid sum of squares".into());
             }
             return squares::check(&self.problem, value, example, proof, limits);

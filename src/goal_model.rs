@@ -197,8 +197,8 @@ enum Test {
 impl Problem {
     /// The question as polynomials over the reals, if it is one.
     pub(in crate::goal) fn statement(&self) -> Option<Statement> {
-        let extremum = matches!(self.task, Goal::Minimum | Goal::Maximum);
-        if !extremum
+        let known = matches!(self.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known
             || !self.real_coordinates
             || self.space.is_some()
             || self.finite.is_some()
@@ -226,8 +226,7 @@ impl Problem {
             ..Statement::default()
         };
         let (_, terms, den) = self.target.as_ref()?;
-        let sign = Q::from_integer(if self.task == Goal::Minimum { 1 } else { -1 }.into());
-        s.objective = poly(terms, den)?.scaled(&sign);
+        s.objective = poly(terms, den)?.scaled(&squares::sign(self.task));
         for (terms, den) in &self.rows {
             s.equal.push(poly(terms, den)?);
         }

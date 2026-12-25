@@ -26,12 +26,14 @@ const MISSING: &str = "missing projection witness";
 pub(super) const UNKNOWN: &str = "unresolved observation";
 pub(super) const MAX_DEGREE: usize = 64;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Projection {
     /// One multiplier per original residual and one for the equation t - target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub multipliers: Vec<Sparse>,
     /// Powers in a covering identity, not solution multiplicities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub powers: Vec<usize>,
     /// Additional factors impossible under a guard on the observation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -46,6 +48,9 @@ pub struct Projection {
     /// Complete, ordered coordinate cover before testing the image conditions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preimages: Option<Vec<String>>,
+    /// Instead of all the above, the target written with the equations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<Box<super::Squares>>,
 }
 
 impl Problem {
@@ -706,7 +711,7 @@ fn close(
         excluded,
         positive_factor,
         quadratic,
-        preimages: None,
+        ..Projection::default()
     };
     proof.check(p, &answer, left)?;
     Ok((answer, proof))
@@ -728,6 +733,16 @@ pub(super) fn number(s: &str) -> Result<Q> {
 }
 
 impl Projection {
+    /// The identity, if the proof is nothing else.
+    pub(super) fn sole(&self) -> Option<&super::Squares> {
+        let rest = self.multipliers.is_empty()
+            && self.powers.is_empty()
+            && self.excluded.is_empty()
+            && self.positive_factor.is_empty()
+            && self.quadratic.is_none()
+            && self.preimages.is_none();
+        self.identity.as_deref().filter(|_| rest)
+    }
     fn factors<'a>(
         &'a self,
         values: &'a [String],
@@ -753,6 +768,9 @@ impl Projection {
     // Multiply the original generators by the supplied polynomials.
     // The result must be exactly the monic product, with no residual.
     pub(super) fn check(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<()> {
+        if self.identity.is_some() {
+            return Err(UNKNOWN.into());
+        }
         if p.guarded_image() {
             let roots = self.preimages.as_ref().ok_or(MISSING)?;
             if roots.len() > 12 || self.quadratic.is_some() || !self.excluded.is_empty() {

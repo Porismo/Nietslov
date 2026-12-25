@@ -2,7 +2,7 @@
 //!   objective - value = squares + squares * inequality rows
 //!                       + polynomials * equation rows.
 //! Floating point proposes it, exact arithmetic checks it.
-use super::{input, Answer, BoundProof, Goal, Problem, Resources};
+use super::{input, Answer, BoundProof, Certificate, Goal, Problem, Projection, Resources, SCHEMA};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ pub(in crate::goal) struct Statement {
 
 /// Read a model. Search and replay share this reading.
 pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
-    if let Ok(p) = input::factored_model(text.trim()) {
+    if let Ok(p) = input::algebra(text.trim()) {
         if let Some(input::Space::Factored(g)) = &p.space {
             if let Some(s) = g.statement(&p, left)? {
                 return Ok(Some((p, s)));
@@ -85,22 +85,56 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
     Ok(p.statement().map(|s| (p, s)))
 }
 
-/// Search for the best value of a model and prove it.
-pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Answer>> {
+/// Whether a question has such a reading, before any search.
+pub(in crate::goal) fn reads(text: &str) -> bool {
+    text.trim_start().starts_with("Model ") && matches!(read(text, &mut REPLAY.clone()), Ok(Some(_)))
+}
+
+/// A maximum is the negative of the least value of the negative objective.
+pub(in crate::goal) fn sign(task: Goal) -> Q {
+    if task == Goal::Maximum {
+        -Q::one()
+    } else {
+        Q::one()
+    }
+}
+
+/// Search for the best value of a model and prove it. For `find`, prove that
+/// the expression has one value.
+pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
         let Some((p, s)) = read(text, left)? else {
             return Ok(None);
         };
-        let Some(f) = s.solve(left)? else {
-            return Ok(None);
-        };
+        let fixed = p.task == Goal::Determine;
+        let found = if fixed { s.determine(left)? } else { s.solve(left)? };
+        let Some(f) = found else { return Ok(None) };
         let Some(x) = f.point else { return Ok(None) };
-        let sign = if p.task == Goal::Minimum { Q::one() } else { -Q::one() };
-        Ok(Some(Answer::Bound {
-            value: f.field.write(&f.value.scaled(&sign)),
-            example: p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), f.field.write(x))).collect(),
-            points: vec![],
-            proof: BoundProof::Squares(Box::new(f.proof)),
+        let value = f.field.write(&f.value.scaled(&sign(p.task)));
+        let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), f.field.write(x))).collect();
+        let proof = Box::new(f.proof);
+        let (answer, projection) = if fixed {
+            let proof = Projection {
+                identity: Some(proof),
+                ..Projection::default()
+            };
+            (Answer::Determined { value, example }, Some(proof))
+        } else {
+            let answer = Answer::Bound {
+                value,
+                example,
+                points: vec![],
+                proof: BoundProof::Squares(proof),
+            };
+            (answer, None)
+        };
+        Ok(Some(Certificate {
+            schema: SCHEMA.into(),
+            problem: text.into(),
+            depth: 0,
+            answer,
+            projection,
+            composition: None,
         }))
     })
 }
@@ -121,9 +155,11 @@ pub(super) fn check(
         for n in &p.vars {
             x.push(field.read(example.get(n).ok_or(BAD)?)?);
         }
-        let sign = if p.task == Goal::Minimum { Q::one() } else { -Q::one() };
-        let value = field.read(value)?.scaled(&sign);
+        let value = field.read(value)?.scaled(&sign(p.task));
+        // An identity without squares bounds the expression on both sides.
+        let one_value = p.task != Goal::Determine || proof.squares.is_empty();
         let valid = example.len() == p.vars.len()
+            && one_value
             && s.attained(&field, &x, left)?
             && field.value(&s.objective, &x, left)? == value
             && s.proves(field, &value, proof, left)?;

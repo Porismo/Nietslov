@@ -96,6 +96,8 @@ pub(in crate::goal) struct Graph {
     images: Option<images::Images>,
     count: Option<Counting>,
     cover: Option<frontier::Board>,
+    /// Real algebra only: fractions, quotients and traces are welcome.
+    algebra: bool,
 }
 
 impl Graph {
@@ -149,9 +151,55 @@ impl Graph {
                     .map(|x| self.intern(x, axes))
                     .collect::<Result<_>>()?,
             ),
+            Expr::Number(q) if self.algebra => {
+                let part = |n: &crate::Int| Ok::<_, String>(Node::Num(n.to_i128().ok_or(LIMIT)?));
+                let a = self.nodes.insert_full(part(q.numer())?).0;
+                Node::Binary('/', a, self.nodes.insert_full(part(q.denom())?).0)
+            }
+            Expr::Apply('/', a, b) if self.algebra => {
+                Node::Binary('/', self.intern(a, axes)?, self.intern(b, axes)?)
+            }
+            Expr::Scalar(op, xs) if self.algebra && op == "trace" => {
+                let Some((Expr::Number(k), xs)) = xs.split_first() else {
+                    return Err(SYNTAX.into());
+                };
+                let ids = xs.iter().map(|x| self.intern(x, axes)).collect::<Result<Vec<_>>>()?;
+                return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
+            }
             _ => return Err(SYNTAX.into()),
         };
         Ok(self.nodes.insert_full(n).0)
+    }
+
+    fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
+        ids.into_iter().reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
+    }
+
+    /// The trace of a power of a square matrix, from products of its lower
+    /// powers.
+    fn trace_power(&mut self, a: &[Id], k: u32) -> Result<Id> {
+        let n = a.len().isqrt();
+        let mut entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
+            let terms: Vec<Id> = (0..n)
+                .map(|r| g.nodes.insert_full(Node::Binary('*', a[i * n + r], b[r * n + j])).0)
+                .collect();
+            g.sum(terms).ok_or_else(|| SYNTAX.to_string())
+        };
+        let mut powers = vec![a.to_vec()];
+        for _ in 1..k.div_ceil(2) {
+            let last = powers.last().unwrap().clone();
+            let next = (0..n * n).map(|c| entry(self, &last, a, c / n, c % n));
+            powers.push(next.collect::<Result<_>>()?);
+            if self.nodes.len() > 65536 {
+                return Err(LIMIT.into());
+            }
+        }
+        let half = powers.last().unwrap().clone();
+        let diagonal: Vec<Id> = match k as usize - powers.len() {
+            0 => (0..n).map(|i| a[i * n + i]).collect(),
+            rest => (0..n).map(|i| entry(self, &half, &powers[rest - 1], i, i)).collect::<Result<_>>()?,
+        };
+        self.sum(diagonal).ok_or_else(|| SYNTAX.into())
     }
 
     fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
@@ -459,19 +507,32 @@ pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
 }
 
 pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
+    read_as(s, false)
+}
+
+/// A model over the reals. Fractions, quotients and traces may occur, and
+/// `find` may ask for any expression.
+pub(in crate::goal) fn algebra(s: &str) -> Result<Problem> {
+    read_as(s, true)
+}
+
+fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     if s.len() > 2_097_152 || s.contains('@') || (s.contains('|') && !s.starts_with("Space ")) {
         return Err(LIMIT.into());
     }
     let (kind, body) = s.split_once(' ').ok_or(SYNTAX)?;
     let finite = match kind {
         "Model" => false,
-        "Space" => true,
+        "Space" if !algebra => true,
         _ => return Err(SYNTAX.into()),
     };
     let (facts, query) = body.rsplit_once(';').ok_or(SYNTAX)?;
     let mut names = vec![];
     let mut symbols = model::Symbols::new();
-    let mut g = Graph::default();
+    let mut g = Graph {
+        algebra,
+        ..Graph::default()
+    };
     let register = |symbols: &mut model::Symbols, key: &str, id| -> Result<()> {
         if symbols.len() >= 4096
             || symbols
@@ -554,6 +615,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             // Keep a determinant scale on the root. Do not pull a
             // denominator out of a sum or permit integer division.
             g.target = if op == "maximum"
+                && !algebra
                 && target.contains('/')
                 && g.domains.iter().all(|d| *d == Domain::Real)
             {
@@ -583,7 +645,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
                 }
                 "minimum" => Goal::Minimum,
                 "maximum" => Goal::Maximum,
-                "find" if !finite && g.linear_candidate() => Goal::Determine,
+                "find" if !finite && (algebra || g.linear_candidate()) => Goal::Determine,
                 "sum" | "expectation" if finite => {
                     g.measure = Some(if op == "sum" {
                         frontier::Measure::Sum
@@ -711,8 +773,8 @@ impl Graph {
     ) -> Result<Option<Statement>> {
         use crate::Rational as Q;
         use num_traits::One;
-        let extremum = matches!(p.task, Goal::Minimum | Goal::Maximum);
-        if !extremum || !self.distinct.is_empty() || self.domains.len() > squares::WIDTH {
+        let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || !self.distinct.is_empty() || self.domains.len() > squares::WIDTH {
             return Ok(None);
         }
         let mut s = Statement {
@@ -779,7 +841,7 @@ impl Graph {
         let Some(target) = value(self.target, left)? else {
             return Ok(None);
         };
-        s.objective = target.scaled(&if p.task == Goal::Minimum { Q::one() } else { -Q::one() });
+        s.objective = target.scaled(&squares::sign(p.task));
         for &(a, op, b) in &self.rows {
             let (Some(a), Some(b)) = (value(a, left)?, value(b, left)?) else {
                 return Ok(None);

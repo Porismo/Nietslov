@@ -108,13 +108,14 @@ impl Reader<'_> {
             return Err(SQUARE.into());
         }
         if matches!(self.mode, super::ReadMode::Shared | super::ReadMode::Terms) {
-            if name != "det" || !self.eat(')') {
+            let exponent = self.exponent()?;
+            if !self.eat(')') || name == "det" && exponent > 1 {
                 return Err(SYNTAX.into());
             }
-            return Ok(Expr::Scalar(
-                name.into(),
-                rows.into_iter().flatten().collect(),
-            ));
+            // The entries of a power share their factors, so keep it whole.
+            let power = (name == "trace").then(|| Expr::Number(Q::from_integer(exponent.into())));
+            let entries = power.into_iter().chain(rows.into_iter().flatten());
+            return Ok(Expr::Scalar(name.into(), entries.collect()));
         }
         let exponent = self.exponent()?;
         let sum = if self.eat('+') {

@@ -3,12 +3,13 @@
 use super::{
     number::Field,
     polynomial::{Monomial, Poly},
+    scalar::{invert, multiply, Rationals, Scalars},
     spend, Statement, BAD, WIDTH,
 };
 use crate::{goal::projection::number, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -17,6 +18,9 @@ pub enum Step {
     Opposite { first: usize, second: usize },
     /// An equation gives an unknown in terms of the others.
     Solve { equation: usize, unknown: String },
+    /// The objective loses these multiples of products of equations, given
+    /// by the power of each. All of them are zero.
+    Express { terms: Vec<(String, BTreeMap<usize, u32>)> },
     /// A new unknown is the inverse of a row that is never zero.
     Inverse { row: usize },
     /// A new unknown is this irrational number.
@@ -117,6 +121,21 @@ impl Stage {
                 }
                 self.solved.push((i, by));
             }
+            Step::Express { terms } => {
+                for (c, powers) in terms {
+                    let mut p = Poly::constant(number(c)?);
+                    if powers.values().all(|k| *k == 0) {
+                        return Err(BAD.into());
+                    }
+                    for (i, k) in powers {
+                        let row = self.s.equal.get(*i).ok_or(BAD)?;
+                        for _ in 0..*k {
+                            p = p.product(row, left)?;
+                        }
+                    }
+                    self.s.objective = self.s.objective.minus(&p);
+                }
+            }
             Step::Inverse { row } => {
                 let p = self.s.apart.get(*row).ok_or(BAD)?.clone();
                 let i = self.fresh()?;
@@ -197,6 +216,113 @@ impl Stage {
         }
         self.steps.push(step);
         Ok(())
+    }
+
+    /// If the objective is a polynomial in what the equations fix, replace
+    /// it by its value.
+    pub fn express(&mut self, left: &mut usize) -> Result<bool> {
+        const TERMS: usize = 200;
+        let s = &self.s;
+        let split = |p: &Poly| {
+            let c = p.get(Monomial::ONE);
+            (p.minus(&Poly::constant(c.clone())), c)
+        };
+        let (f, _) = split(&s.objective);
+        let rows: Vec<(usize, Poly, Q)> = (s.equal.iter().enumerate())
+            .filter(|x| x.1.degree() > 0)
+            .map(|(i, p)| (i, split(p)))
+            .map(|(i, (p, c))| (i, p, c))
+            .collect();
+        if f.is_zero() || rows.is_empty() || rows.len() > WIDTH {
+            return Ok(f.is_zero());
+        }
+        // Products of the rows, of the right degree if all are homogeneous.
+        let top = f.degree();
+        let even = |p: &Poly| p.0.keys().all(|m| m.degree() == p.degree());
+        let same = even(&f) && rows.iter().all(|r| even(&r.1));
+        let mut all = vec![(Monomial::ONE, 0)];
+        for (k, (_, p, _)) in rows.iter().enumerate() {
+            let mut at = 0;
+            while at < all.len() {
+                let (m, d) = all[at];
+                if d + p.degree() <= top && all.len() < 8 * TERMS {
+                    all.push((m.times(Monomial::power(k, 1)), d + p.degree()));
+                }
+                at += 1;
+            }
+        }
+        let used: BTreeSet<Monomial> = all.into_iter().filter(|x| x.1 == top || !same && x.1 > 0).map(|x| x.0).collect();
+        let used: Vec<Monomial> = used.into_iter().collect();
+        if used.is_empty() || used.len() > TERMS {
+            return Ok(false);
+        }
+        // Compare values at small points, modulo a prime.
+        let p = Rationals.prime();
+        let image = |q: &Poly| -> Option<Vec<(u64, Monomial)>> {
+            q.0.iter().map(|(m, c)| Some((Rationals.image(c)?, *m))).collect()
+        };
+        let Some(target) = image(&f) else { return Ok(false) };
+        let Some(parts) = rows.iter().map(|r| image(&r.1)).collect::<Option<Vec<_>>>() else {
+            return Ok(false);
+        };
+        let at = |q: &Vec<(u64, Monomial)>, x: &[u64]| {
+            let raise = |v, (i, k): (usize, u32)| (0..k).fold(v, |v, _| multiply(v, x[i], p));
+            q.iter().fold(0, |sum, (c, m)| (sum + m.powers().fold(*c, raise)) % p)
+        };
+        let mut seed = 1u64;
+        let mut done: Vec<(usize, Vec<u64>)> = vec![];
+        let n = used.len();
+        for _ in 0..n + 8 {
+            let mut next = || {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                seed >> 40
+            };
+            let x: Vec<u64> = s.names.iter().map(|_| next()).collect();
+            spend(left, f.0.len() + n * n)?;
+            let y: Vec<u64> = parts.iter().map(|q| at(q, &x)).collect();
+            let value = |m: &Monomial| at(&vec![(1, *m)], &y);
+            let mut row: Vec<u64> = used.iter().map(value).chain([at(&target, &x)]).collect();
+            let mut subtract = |row: &mut [u64], c: u64, other: &[u64]| {
+                for (a, b) in row.iter_mut().zip(other) {
+                    *a = (*a + p - multiply(c, *b, p)) % p;
+                }
+            };
+            for (c, other) in &done {
+                let by = row[*c];
+                subtract(&mut row, by, other);
+            }
+            let Some(c) = row.iter().position(|v| *v != 0) else { continue };
+            if c == n {
+                return Ok(false);
+            }
+            let by = invert(row[c], p);
+            row.iter_mut().for_each(|v| *v = multiply(*v, by, p));
+            for (_, other) in &mut done {
+                let by = other[c];
+                subtract(other, by, &row);
+            }
+            done.push((c, row));
+        }
+        // The same polynomial in the equations themselves.
+        let mut form = Poly::default();
+        for (c, row) in &done {
+            let Some(q) = fraction(row[n], p) else { return Ok(false) };
+            form.add(used[*c], q);
+        }
+        for (k, (_, _, c)) in rows.iter().enumerate() {
+            let mut by = Poly::unknown(k);
+            by.add(Monomial::ONE, -c);
+            form = form.substitute(k, &by, left)?;
+        }
+        let term = |(m, c): (&Monomial, &Q)| (c.to_string(), m.powers().map(|(k, e)| (rows[k].0, e)).collect());
+        let terms = form.0.iter().filter(|x| *x.0 != Monomial::ONE).map(term).collect();
+        let mut next = self.clone();
+        next.apply(Step::Express { terms }, left)?;
+        let done = next.s.objective.degree() == 0;
+        if done {
+            *self = next;
+        }
+        Ok(done)
     }
 
     /// Whether the rows, the objective and the weighted squares are constant
@@ -586,4 +712,15 @@ fn renamed(p: &Poly, named: &BTreeMap<usize, usize>) -> Option<Poly> {
         out.add(n, c.clone());
     }
     Some(out)
+}
+
+/// The short fraction with this image modulo p.
+fn fraction(v: u64, p: u64) -> Option<Q> {
+    let (mut a, mut b) = ((i128::from(p), 0i128), (i128::from(v), 1i128));
+    while b.0 * b.0 * 2 > i128::from(p) {
+        let q = a.0 / b.0;
+        (a, b) = (b, (a.0 - q * b.0, a.1 - q * b.1));
+    }
+    let short = b.1 != 0 && b.1 * b.1 * 2 < i128::from(p);
+    short.then(|| Q::new(b.0.into(), b.1.into()))
 }

@@ -23,6 +23,20 @@ pub(in crate::goal) struct Found {
 }
 
 impl Statement {
+    /// Show that the equations fix the objective.
+    pub fn determine(&self, left: &mut usize) -> Result<Option<Found>> {
+        let mut stage = Stage::new(self.clone(), Field::default());
+        if !stage.express(left)? {
+            return Ok(None);
+        }
+        let mut climb = Climb {
+            question: self,
+            group: vec![],
+            dice: Dice::new(1),
+        };
+        climb.constant(&stage, left)
+    }
+
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
         let mut climb = Climb {
             question: self,
