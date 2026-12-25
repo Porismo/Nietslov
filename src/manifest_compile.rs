@@ -691,9 +691,11 @@ impl Compiler {
                 && d.constraints.is_empty()
                 && matches!(d.goal, Goal::Evaluate(_) | Goal::Expectation(_)))
         {
-            return Err("random unknowns take no constraints and no other unknowns, \
+            return Err(
+                "random unknowns take no constraints and no other unknowns, \
                         and the goal is expectation or evaluate"
-                .into());
+                    .into(),
+            );
         }
         self.matrix_definitions(d)?;
         Ok((rows, finite.unwrap_or(false)))
@@ -965,6 +967,11 @@ impl Compiler {
                         .collect::<Vec<_>>()
                         .join("*")
                 ));
+            }
+        }
+        if matches!(id, "min" | "max") {
+            if let Some(terms) = self.aggregate(body, depth)? {
+                return Ok(format!("{id}({})", terms.join(",")));
             }
         }
         if !self.matrices.is_empty()
@@ -1329,6 +1336,33 @@ impl Compiler {
             }
         }
         let (a, op, b) = comparison(s).ok_or("expected a comparison")?;
+        // The least of a family passes a lower bound exactly when each member
+        // does, and so for the greatest. Separate tests are easier to use.
+        for (left, side, other) in [(true, a, b), (false, b, a)] {
+            let id = match op {
+                ">" | ">=" if left => "min",
+                "<" | "<=" if !left => "min",
+                "<" | "<=" | ">" | ">=" => "max",
+                _ => break,
+            };
+            let Some(tail) = side.trim().strip_prefix(id).filter(|t| t.starts_with('(')) else {
+                continue;
+            };
+            let (body, "") = call(tail)? else {
+                continue;
+            };
+            if let Some(terms) = self.aggregate(body, depth + 1)? {
+                let bound = self.expr(other, 0)?;
+                self.charge(terms.len() * (bound.len() + 2))?;
+                return Ok(terms
+                    .into_iter()
+                    .map(|t| match left {
+                        true => format!("{t}{op}{bound}"),
+                        false => format!("{bound}{op}{t}"),
+                    })
+                    .collect());
+            }
+        }
         Ok(vec![format!(
             "{}{op}{}",
             self.expr(a, 0)?,

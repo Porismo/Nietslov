@@ -809,7 +809,8 @@ impl Tables {
                         m.loops.pop();
                     } else {
                         l.at += 1;
-                        m.slots[base + l.slot] = l.list.as_ref().map_or(l.at, |xs| xs[l.at as usize]);
+                        m.slots[base + l.slot] =
+                            l.list.as_ref().map_or(l.at, |xs| xs[l.at as usize]);
                         f.at = *body;
                     }
                 }

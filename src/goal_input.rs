@@ -1,8 +1,10 @@
 //! Parse the whole request. An unrecognized qualification is never discarded.
 use super::{calculus, finite::Domain, sum::Range, Goal, Problem};
 use crate::{polynomial, Rational as Q, Result};
+use num_integer::Integer;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[path = "goal_factored.rs"]
 mod factored;
@@ -51,6 +53,22 @@ pub(super) enum Expr {
     Variance { values: Vec<Expr>, sample: bool },
     // Deferred until the observation has a suitable representation.
     Scalar(String, Vec<Expr>),
+}
+
+/// A polynomial with one coefficient for each list of exponents.
+type Collected = BTreeMap<Vec<usize>, Q>;
+
+fn product(a: &Collected, b: &Collected, left: &mut usize) -> Result<Collected> {
+    *left = left.checked_sub(a.len() * b.len() + 1).ok_or(LIMIT)?;
+    let mut out = Collected::new();
+    for (x, c) in a {
+        for (y, d) in b {
+            let m = x.iter().zip(y).map(|(i, j)| i + j).collect();
+            *out.entry(m).or_insert_with(Q::zero) += c * d;
+        }
+    }
+    out.retain(|_, c| !c.is_zero());
+    Ok(out)
 }
 
 pub(super) fn binary(op: char, a: Expr, b: Expr) -> Expr {
@@ -289,6 +307,60 @@ impl Expr {
         polynomial::exact(n, &self.lower()?.0)
     }
 
+    // Collect like terms at every step. How long a product is written says
+    // little about its expansion. The limit counts products of two terms.
+    fn expand(&self, n: usize, left: &mut usize) -> Result<Collected> {
+        let constant = |q: Q| Collected::from([(vec![0; n], q)]);
+        let mut out = match self {
+            Self::Number(q) => constant(q.clone()),
+            Self::Variable(j) => {
+                let mut m = vec![0; n];
+                *m.get_mut(*j).ok_or(SYNTAX)? = 1;
+                Collected::from([(m, Q::one())])
+            }
+            Self::Power(a, k) => {
+                let a = a.expand(n, left)?;
+                (0..*k).try_fold(constant(Q::one()), |p, _| product(&p, &a, left))?
+            }
+            // A long sum or product leans to the left. Follow it in a loop.
+            Self::Apply(sign, ..) => {
+                let scales = |op: char| matches!(op, '*' | '/');
+                let (mut e, mut parts) = (self, vec![]);
+                while let Self::Apply(op, a, b) = e {
+                    if scales(*op) != scales(*sign) {
+                        break;
+                    }
+                    parts.push((*op, &**b));
+                    e = a;
+                }
+                let mut total = e.expand(n, left)?;
+                for (op, b) in parts.into_iter().rev() {
+                    let mut b = b.expand(n, left)?;
+                    match op {
+                        '*' => total = product(&total, &b, left)?,
+                        '/' => {
+                            let (m, c) = b.pop_first().ok_or("zero divisor")?;
+                            if !b.is_empty() || m.iter().any(|&k| k != 0) {
+                                return Err("nonconstant divisor".into());
+                            }
+                            total.values_mut().for_each(|v| *v /= &c);
+                        }
+                        _ => {
+                            for (m, c) in b {
+                                let c = if op == '-' { -c } else { c };
+                                *total.entry(m).or_insert_with(Q::zero) += c;
+                            }
+                        }
+                    }
+                }
+                total
+            }
+            Self::Scalar(..) | Self::Variance { .. } => return Err(SYNTAX.into()),
+        };
+        out.retain(|_, c| !c.is_zero());
+        Ok(out)
+    }
+
     pub(super) fn lean(&self) -> String {
         self.lean_over("K")
     }
@@ -482,7 +554,7 @@ impl Reader<'_> {
             let max = match self.mode {
                 ReadMode::Modular => 65536,
                 // Explicit polynomial extraction bounds expansion in
-                // Expr::lower before any coefficient arithmetic.
+                // Expr::expand as it goes.
                 ReadMode::Terms => EXPR_SIZE,
                 _ => 32,
             };
@@ -577,7 +649,16 @@ pub(crate) fn polynomial_terms(
     s: &str,
     names: &[String],
 ) -> Result<(polynomial::Terms, crate::Int)> {
-    if names.len() > u16::BITS as usize {
+    let mut depth = 0usize;
+    let deep = s.bytes().any(|c| {
+        depth = match c {
+            b'(' => depth + 1,
+            b')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        depth > 128
+    });
+    if names.len() > 64 || deep {
         return Err(LIMIT.into());
     }
     let symbols = names
@@ -590,7 +671,12 @@ pub(crate) fn polynomial_terms(
     if !checks.is_empty() {
         return Err(SYNTAX.into());
     }
-    expr.compile(names.len())
+    let terms = expr.expand(names.len(), &mut (1 << 20))?;
+    let den = terms
+        .values()
+        .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));
+    let whole = |(m, c): (Vec<usize>, Q)| (m, c.numer() * (&den / c.denom()));
+    Ok((terms.into_iter().map(whole).collect(), den.clone()))
 }
 
 fn definitions(header: &str, checks: &mut Vec<Check>) -> Result<Vec<Definition>> {

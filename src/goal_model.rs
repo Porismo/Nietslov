@@ -162,10 +162,10 @@ pub(super) fn read_expr(
         definitions: &[],
         symbols: Some(symbols),
         checks,
-        left: if matches!(mode, super::ReadMode::Shared | super::ReadMode::Terms) {
-            256
-        } else {
-            48
+        left: match mode {
+            super::ReadMode::Terms => 4096,
+            super::ReadMode::Shared => 256,
+            _ => 48,
         },
         mode,
     };
