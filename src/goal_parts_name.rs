@@ -1,0 +1,414 @@
+//! Draw a part as a network of points: what an unknown can take, what
+//! excludes or requires what. Two parts with the same drawing have the same
+//! answer. The name is the complete drawing, so equal names prove it.
+use super::{bits, Con, Mask, Op, Solver, State, Step, Weight, GONE};
+
+const EVENT: u64 = 1;
+const ONE: u64 = 2;
+const FEW: u64 = 3;
+const ROW: u64 = 4;
+const TABLE: u64 = 7;
+const WAY: u64 = 8;
+const FORM: u64 = 9;
+const POINT: u64 = 16;
+const JOIN: u64 = 17;
+const PAIR: u64 = 18;
+// Kinds of lines between two points of the drawing.
+const IN: u64 = 1 << 56;
+const NOT: u64 = 2 << 56;
+const EITHER: u64 = 3 << 56;
+const BOTH: u64 = 4 << 56;
+const WORTH: u64 = 5 << 56;
+const SLOT: u64 = 6 << 56;
+const END: u64 = 7 << 56;
+
+fn small(x: i64) -> u64 {
+    x as u64 & ((1 << 56) - 1)
+}
+fn mix(a: u64, b: u64) -> u64 {
+    let mut x = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23);
+    x = (x ^ (x >> 32)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    x = (x ^ (x >> 32)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    x ^ (x >> 32)
+}
+
+#[derive(Default)]
+pub(super) struct Net {
+    /// The words that describe point `i` end at `ends[i]`.
+    words: Vec<u64>,
+    ends: Vec<u32>,
+    lines: Vec<(u32, u32, u64)>,
+    /// Exactly one of these events happens. The point that says so.
+    sets: Vec<(u32, Vec<u32>)>,
+    /// The unknown and the position behind each event.
+    event: Vec<(u32, u8)>,
+    /// How tightly each unknown is held. Only guides the search.
+    load: Vec<u64>,
+}
+
+impl Net {
+    pub(super) fn size(&self) -> usize {
+        self.ends.len() + self.lines.len()
+    }
+    fn point(&mut self, words: &[u64]) -> u32 {
+        self.words.extend_from_slice(words);
+        self.ends.push(self.words.len() as u32);
+        self.ends.len() as u32 - 1
+    }
+    fn line(&mut self, a: u32, b: u32, kind: u64) {
+        self.lines.push((a, b, kind));
+    }
+    /// Exactly one of the events, or at most one.
+    fn only(&mut self, events: Vec<u32>, exactly: bool) {
+        let node = match (&events[..], exactly) {
+            ([a, b], true) => {
+                self.line(*a, *b, EITHER);
+                GONE
+            }
+            ([a, b], false) => {
+                self.line(*a, *b, NOT);
+                GONE
+            }
+            _ => {
+                let p = self.point(&[if exactly { ONE } else { FEW }]);
+                events.iter().for_each(|&e| self.line(p, e, IN));
+                p
+            }
+        };
+        if exactly {
+            self.sets.push((node, events));
+        }
+    }
+
+    /// The events of the set to branch on, as unknown and positions.
+    pub(super) fn choose(&self, rank: &[u32]) -> Vec<(u32, Mask)> {
+        let score = |(node, events): &&(u32, Vec<u32>)| {
+            let load: u64 = events
+                .iter()
+                .map(|&e| self.load[self.event[e as usize].0 as usize])
+                .sum();
+            let seat = if rank.is_empty() {
+                0
+            } else if *node == GONE {
+                events.iter().map(|&e| rank[e as usize]).min().unwrap()
+            } else {
+                rank[*node as usize]
+            };
+            (
+                events.len(),
+                std::cmp::Reverse(load / events.len() as u64),
+                seat,
+            )
+        };
+        let (_, events) = self.sets.iter().min_by_key(score).unwrap();
+        events
+            .iter()
+            .map(|&e| {
+                let (v, p) = self.event[e as usize];
+                (v, 1 << p)
+            })
+            .collect()
+    }
+
+    /// The whole drawing with its points in an order that depends on the
+    /// drawing alone, as far as symmetry allows. Also returns that order.
+    pub(super) fn name(&self) -> (Box<[u8]>, Vec<u32>) {
+        let n = self.ends.len();
+        let mut color: Vec<u64> = Vec::with_capacity(n);
+        let mut from = 0;
+        for &to in &self.ends {
+            let words = &self.words[from..to as usize];
+            color.push(words.iter().fold(7, |c, &w| mix(c, w)));
+            from = to as usize;
+        }
+        let shade: Vec<u64> = self.lines.iter().map(|l| mix(11, l.2)).collect();
+        let mut sorted = vec![0u64; n];
+        let mut sum = vec![0u64; n];
+        let mut classes = 0;
+        loop {
+            loop {
+                sum.fill(0);
+                for (&(a, b, _), &s) in self.lines.iter().zip(&shade) {
+                    let (a, b) = (a as usize, b as usize);
+                    sum[a] = sum[a].wrapping_add(mix(color[b], s));
+                    sum[b] = sum[b].wrapping_add(mix(color[a], s));
+                }
+                for (c, s) in color.iter_mut().zip(&sum) {
+                    *c = mix(*c, *s);
+                }
+                sorted.copy_from_slice(&color);
+                sorted.sort_unstable();
+                let k = 1 + sorted.windows(2).filter(|w| w[0] != w[1]).count();
+                let stable = k <= classes || k == n;
+                classes = k;
+                if stable {
+                    break;
+                }
+            }
+            if classes == n {
+                break;
+            }
+            // Points that still look alike: single one out and look again.
+            let mut best = (usize::MAX, 0);
+            let mut i = 0;
+            while i < n {
+                let mut j = i + 1;
+                while j < n && sorted[j] == sorted[i] {
+                    j += 1;
+                }
+                if j - i > 1 && j - i < best.0 {
+                    best = (j - i, sorted[i]);
+                }
+                i = j;
+            }
+            let v = color.iter().position(|&c| c == best.1).unwrap();
+            color[v] = mix(color[v], 99);
+        }
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        order.sort_unstable_by_key(|&i| color[i as usize]);
+        let mut rank = vec![0u32; n];
+        for (r, &i) in order.iter().enumerate() {
+            rank[i as usize] = r as u32;
+        }
+        let mut key = Vec::with_capacity(8 + 2 * n + 4 * self.lines.len());
+        put(&mut key, n as u64);
+        for &i in &order {
+            let i = i as usize;
+            let from = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+            let words = &self.words[from..self.ends[i] as usize];
+            put(&mut key, words.len() as u64);
+            words.iter().for_each(|&w| put(&mut key, w));
+        }
+        let mut lines: Vec<(u32, u32, u64)> = self
+            .lines
+            .iter()
+            .map(|&(a, b, k)| {
+                let (a, b) = (rank[a as usize], rank[b as usize]);
+                (a.min(b), a.max(b), k)
+            })
+            .collect();
+        lines.sort_unstable();
+        let mut last = 0;
+        for (a, b, k) in lines {
+            put(&mut key, u64::from(a - last));
+            put(&mut key, u64::from(b));
+            put(&mut key, k >> 56);
+            put(&mut key, k & ((1 << 56) - 1));
+            last = a;
+        }
+        (key.into_boxed_slice(), rank)
+    }
+}
+
+/// Seven bits at a time, so that small numbers stay short.
+fn put(out: &mut Vec<u8>, mut x: u64) {
+    while x > 127 {
+        out.push(x as u8 | 128);
+        x >>= 7;
+    }
+    out.push(x as u8);
+}
+
+impl<W: Weight> Solver<'_, W> {
+    pub(super) fn net(&self, st: &State<W>) -> Net {
+        let mut net = Net::default();
+        let mut base = Vec::with_capacity(st.vars.len());
+        let mut words = vec![];
+        for (i, &m) in st.dom.iter().enumerate() {
+            base.push(net.event.len() as u32);
+            for p in bits(m) {
+                words.clear();
+                words.push(EVENT);
+                if let Some(g) = &st.gain[i] {
+                    g[p].words(&mut words);
+                }
+                net.point(&words);
+                net.event.push((i as u32, p as u8));
+            }
+        }
+        net.load = vec![0; st.vars.len()];
+        let at = |v: u32| self.place[v as usize] as usize;
+        let spot = |i: usize, p: usize| {
+            base[i] + (st.dom[i] & ((1 << p) - 1)).count_ones()
+        };
+        for (i, &m) in st.dom.iter().enumerate() {
+            net.only(bits(m).map(|p| spot(i, p)).collect(), true);
+        }
+        for p in &st.pairs {
+            let (a, b) = (at(p.a), at(p.b));
+            let (da, db) = (st.dom[a], st.dom[b]);
+            let yes: u32 = bits(da).map(|i| (p.with(i) & db).count_ones()).sum();
+            // Draw what is excluded or what is allowed, whichever is less.
+            let few = 2 * yes >= da.count_ones() * db.count_ones();
+            if !few {
+                let c = net.point(&[PAIR]);
+                bits(da).for_each(|i| net.line(c, spot(a, i), IN));
+                bits(db).for_each(|j| net.line(c, spot(b, j), IN));
+            }
+            for i in bits(da) {
+                for j in bits(if few { db & !p.with(i) } else { db & p.with(i) }) {
+                    net.line(spot(a, i), spot(b, j), if few { NOT } else { BOTH });
+                }
+            }
+            net.load[a] += 1 << 30;
+            net.load[b] += 1 << 30;
+        }
+        for c in &st.cons {
+            match c {
+                Con::Row(r) => {
+                    let Some(s) = r.shape(|v| st.dom[at(v)]) else {
+                        continue;
+                    };
+                    let unit = s.rhs == 1 && s.terms.iter().all(|t| t.1.iter().all(|x| x.1 < 2));
+                    if unit && r.op != Op::Differ {
+                        let mut events = vec![];
+                        for (v, xs) in &s.terms {
+                            events.extend(xs.iter().filter(|x| x.1 == 1).map(|x| spot(at(*v), x.0)));
+                        }
+                        net.only(events, r.op == Op::Equal);
+                    } else {
+                        let c = net.point(&[ROW + r.op as u64, s.rhs as u64]);
+                        for (v, xs) in &s.terms {
+                            for &(p, x) in xs.iter().filter(|x| x.1 != 0) {
+                                net.line(c, spot(at(*v), p), WORTH | small(x));
+                            }
+                        }
+                    }
+                    for t in &r.terms {
+                        net.load[at(t.0)] += (1 << 32) >> r.terms.len().min(32);
+                    }
+                }
+                Con::Group(g) => {
+                    let mut takers: Vec<Vec<u32>> = vec![vec![]; g.labels];
+                    for (v, xs) in &g.terms {
+                        let i = at(*v);
+                        for p in bits(st.dom[i]) {
+                            takers[xs[p] as usize].push(spot(i, p));
+                        }
+                    }
+                    let used = takers.iter().filter(|t| !t.is_empty()).count();
+                    let tight = used == g.terms.len();
+                    for t in takers {
+                        if t.len() > 1 {
+                            net.only(t, tight);
+                        }
+                    }
+                    for t in &g.terms {
+                        net.load[at(t.0)] += (g.terms.len() as u64) << 29;
+                    }
+                }
+                Con::Table(t) => {
+                    let n = t.slots.len() - 1;
+                    let get = |v: u32| st.dom[at(v)];
+                    if t.ways(get) <= 48 {
+                        let c = net.point(&[TABLE]);
+                        let (to, allowed) = t.slots[n];
+                        let allowed = if to == GONE { allowed } else { get(to) };
+                        t.combos(get, |pick, o| {
+                            if allowed >> o & 1 == 0 {
+                                return;
+                            }
+                            let w = net.point(&[WAY]);
+                            net.line(c, w, IN);
+                            for (&(v, _), &p) in t.slots.iter().zip(pick.iter().chain([&o])) {
+                                if v != GONE {
+                                    net.line(w, spot(at(v), p), IN);
+                                }
+                            }
+                        });
+                    } else {
+                        // Large tables keep the names of their positions.
+                        let mut words = vec![TABLE, u64::from(t.fun.id)];
+                        let mut spare = vec![];
+                        for (k, &(v, m)) in t.slots.iter().enumerate() {
+                            let slot = if t.fun.commutes && k < n { 0 } else { k as u64 };
+                            if v == GONE {
+                                spare.push([slot, m as u64, (m >> 64) as u64]);
+                            }
+                        }
+                        spare.sort_unstable();
+                        words.extend(spare.iter().flatten());
+                        let c = net.point(&words);
+                        for (k, &(v, _)) in t.slots.iter().enumerate() {
+                            let slot = if t.fun.commutes && k < n { 0 } else { k as u64 };
+                            if v != GONE {
+                                for p in bits(get(v)) {
+                                    net.line(c, spot(at(v), p), SLOT | slot << 8 | p as u64);
+                                }
+                            }
+                        }
+                    }
+                    for s in t.slots.iter().filter(|s| s.0 != GONE) {
+                        net.load[at(s.0)] += 1 << 29;
+                    }
+                }
+                Con::Form(f) => {
+                    let mut spots = Vec::with_capacity(f.steps.len());
+                    for (i, s) in f.steps.iter().enumerate() {
+                        let head = if i + 1 == f.steps.len() {
+                            [f.op as u64 + 1, f.rhs as u64]
+                        } else {
+                            [0, 0]
+                        };
+                        let word = match s {
+                            Step::Read(..) => [FORM, 0],
+                            Step::Sum(c, _) => [FORM + 1, *c as u64],
+                            Step::Times(..) => [FORM + 2, 0],
+                            Step::Power(_, k) => [FORM + 3, u64::from(*k)],
+                            Step::Most(..) => [FORM + 4, 0],
+                            Step::Fewest(..) => [FORM + 5, 0],
+                            Step::Rest(..) => [FORM + 6, 0],
+                        };
+                        let c = net.point(&[word[0], word[1], head[0], head[1]]);
+                        spots.push(c);
+                        let mut slot = 0;
+                        match s {
+                            Step::Read(v, xs) => {
+                                for p in bits(st.dom[at(*v)]) {
+                                    net.line(c, spot(at(*v), p), WORTH | small(xs[p]));
+                                }
+                            }
+                            Step::Sum(_, ts) => {
+                                for (k, j) in ts {
+                                    net.line(c, spots[*j as usize], SLOT | small(*k));
+                                }
+                            }
+                            _ => s.args(|j| {
+                                slot += u64::from(matches!(s, Step::Rest(..)));
+                                net.line(c, spots[j as usize], SLOT | slot);
+                            }),
+                        }
+                    }
+                    for &v in &f.scope {
+                        net.load[at(v)] += (1 << 32) >> f.scope.len().min(32);
+                    }
+                }
+                Con::Links(l) => {
+                    let points: Vec<u32> = l
+                        .needed
+                        .iter()
+                        .map(|&x| net.point(&[POINT, u64::from(l.joined) * 2 + u64::from(x)]))
+                        .collect();
+                    let mut degree = vec![0; points.len()];
+                    for q in &l.pairs {
+                        degree[q.a as usize] += 1;
+                        degree[q.b as usize] += 1;
+                    }
+                    for q in &l.pairs {
+                        let c = net.point(&[JOIN]);
+                        net.line(c, points[q.a as usize], END);
+                        net.line(c, points[q.b as usize], END);
+                        let i = at(q.by);
+                        for p in bits(q.yes & st.dom[i]) {
+                            net.line(c, spot(i, p), IN);
+                        }
+                        for e in [q.a, q.b] {
+                            net.load[i] += (1 << 32) >> degree[e as usize].min(32);
+                        }
+                    }
+                }
+            }
+        }
+        net
+    }
+}
