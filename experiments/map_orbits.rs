@@ -1,7 +1,9 @@
 //! A rotation system on fixed paired darts determines a map. Walk
-//! from every possible dart to remove arbitrary input labels.
+//! from every possible dart to remove arbitrary input labels. This tests the
+//! rules of the shared file `maps`, which average over cyclic quotients.
 use crate::{
     goal::{Answer, Resources},
+    library::Library,
     manifest::Manifest,
     Result,
 };
@@ -50,6 +52,7 @@ fn permutations(p: &mut [usize], i: usize, apply: &mut impl FnMut(&[usize])) {
 }
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
+    let rules = Library::shipped("maps")?;
     for n in 1..=4 {
         let mut distinct = vec![BTreeSet::new(); n / 2 + 1];
         permutations(&mut (0..2 * n).collect::<Vec<_>>(), 0, &mut |p| {
@@ -63,21 +66,20 @@ pub fn study() -> Result<Value> {
             }
         });
         for (g, set) in distinct.into_iter().enumerate() {
-            let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-                "domain":{"cellular_maps":{"orientable":true,"edges":n,"genus":g}},
-                "constraints":["connected"],"quotient":["orientation_preserving"]
-            }}}))?;
+            let goal = json!({"evaluate":format!("unrooted_maps({n},{g})")});
+            let mut input = Manifest::from_value(&json!({"version":1,"goal":goal}))?;
+            input.include(std::slice::from_ref(&rules))?;
             let budget = Resources::with_work(100_000);
             let reply = input.discover_with_resources(budget)?;
             let mut proof = reply.certificate().ok_or("map proof unavailable")?;
-            if !matches!(&proof.proof.answer,Answer::Count{count} if count==&set.len().to_string())
+            if !matches!(&proof.proof.answer,Answer::Value{value} if value==&set.len().to_string())
                 || !proof.verify_against(&input, Some(budget))?
             {
                 return Err("disagreement with rotation systems".into());
             }
             cases.push(json!({"proof":proof,"direct":set.len(),"work":reply.result.work}));
-            proof.proof.answer = Answer::Count {
-                count: (set.len() + 1).to_string(),
+            proof.proof.answer = Answer::Value {
+                value: (set.len() + 1).to_string(),
             };
             if proof.verify_against(&input, Some(budget))? {
                 return Err("altered class count accepted".into());

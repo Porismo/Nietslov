@@ -67,7 +67,7 @@ impl Compiler {
             None => (s, None),
         };
         let (a, arrow, b) = ends(pair).ok_or("expected a pair i-j or i->j")?;
-        let mut point = |s: &str| -> Result<i64> {
+        let point = |s: &str| -> Result<i64> {
             (self.integer(s, 0).ok())
                 .filter(|&n| n >= 0)
                 .ok_or_else(|| format!("expected a natural number for the point {}", s.trim()))
@@ -258,6 +258,7 @@ impl Compiler {
         match domain {
             Domain::Values(xs) => Ok(xs.clone()),
             Domain::Named(s) => self.axis(s),
+            Domain::Random(_) => Err("a change needs finite domains".into()),
         }
     }
 }

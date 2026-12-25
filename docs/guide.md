@@ -182,11 +182,29 @@ nietslov construct '{"problem":"Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z
 nietslov run certified-reductions --output reductions
 ```
 
+## What if the question is a recursion or an average?
+
+```sh
+echo '{"version":1,"tables":{"T":{"indices":["n"],"rules":[{"where":"n<0","value":0},{"where":"n=0","value":1},{"value":"T(n-1)+T(n-3)"}]}},"goal":{"evaluate":"T(30)"}}' | nietslov manifest -
+echo '{"version":1,"unknowns":{"x":{"uniform":[0,1]},"y":{"uniform":[0,1]}},"goal":{"expectation":"(x-y)^2"}}' | nietslov manifest -
+nietslov run given-rules --output rules
+```
+
+The first question fills a strip of 30 cells with pieces of one and three
+cells. Its [table](reference.md#tables-given-by-rules) says how an entry
+follows from earlier ones. Nietslov works out the entries that the answer
+needs and finds 58,425. The second question asks for the average squared
+distance of two [random](reference.md#averages-over-random-unknowns) points
+on a segment of length one, which is exactly 1/6. Certificates hold the rules
+and the laws, and replay works out everything again.
+The [experiment](../experiments/README.md#rules-and-laws-that-a-question-brings)
+compares 27 such questions with direct lists.
+
 ## Which value follows from the relationships?
 
 ```sh
-nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}'
-nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}'
+nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}' --include relations
+nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}' --include relations
 nietslov run relational-models --output models
 nietslov verify --verifier lean - < models/certificate24.json
 ```
@@ -198,7 +216,9 @@ excludes −5. The certificate accounts for both factors and shows that
 the remaining value is attainable.
 
 A [model](reference.md#relational-models) can combine named relations,
-domains, unknown polynomials and finite recurrences. The caller supplies
+domains, unknown polynomials and finite recurrences. The solver knows no
+relation by name. Here `rate` and `distance` come from a
+[definition file](reference.md#shared-definitions) that the question includes. The caller supplies
 the mathematical statement. The solver searches for a representation
 that determines the requested value. The [experiment](../experiments/README.md#which-relationships-determine-an-observation)
 varies which quantities are given and which one is requested.
@@ -225,8 +245,8 @@ space by count, probability, expectation, sum, minimum or maximum.
 ## Can one definition work in every direction?
 
 ```sh
-nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}'
-nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}'
+nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}' --include shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
 nietslov run definition-closure --output definitions
 ```
 
@@ -240,8 +260,8 @@ checks both directions against explicit simultaneous equations.
 ## Which quantity did the question ask for?
 
 ```sh
-nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}'
-nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}'
+nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}' --include shapes --include units
+nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}' --include quantities --include units
 nietslov run measured-objects --output measurements
 ```
 

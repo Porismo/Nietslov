@@ -3183,34 +3183,21 @@ treated as balanced components.
 ### Joint integrals and boundary contact
 
 Run `nietslov run joint-integrals --output paths`. The
-[study](joint_integrals.rs) counts endpoint-conditioned step sequences
-directly and compares with a determinant of single-particle counts.
-Swapping tails after the first collision cancels opposite permutations
-in the determinant. With equal parity, paths cannot exchange order
-without a collision. For a positive wall, reflection up to first contact
-with zero subtracts the count starting at the reflected position.
-The denominator counts all independent bridges. Both boundary choices
-are tested, including perturbed certificates.
+[study](joint_integrals.rs) asks two kinds of joint average and changes
+every answer to check that replay refuses it.
 
-The same determinant engine applies to polynomial ensembles. Expanding
-the two alternating determinants and integrating each variable gives
-the determinant of one-coordinate moments times a factorial. The
-normalizer cancels that factorial. For the fourth power of the
-Vandermonde, repeat each column with its derivative, integrate column
-pairs and expand over pairings. The resulting skew moment has entry
-(j−i) times moment i+j−1 for zero-based indices. Fraction-free
-Pfaffian elimination computes the ratio on any supported interval union.
+Six questions are about two or three walks that end where they began. The
+declaration lists the steps, defines the positions as sums and asks for the
+probability that the walks never meet, with and without a wall at zero.
+The control goes through all sequences of steps. The denominator counts all
+walks that return, so the control uses no determinant and no reflection.
 
-The Weyl integration formula gives the Fourier basis for the unitary
-law and the sine basis for paired symplectic eigenvalues. The Hermitian
-Gaussian eigenvalue law gives monic Hermite polynomials. Compressing
-multiplication to the first n basis functions gives the normalized
-expectation of a product over eigenvalues. A trace is a sum over those
-eigenvalues. Exponentiating a linear combination of traces converts
-that sum to a product. Differentiating the resulting determinant at
-zero recovers the joint moments without a large-dimension limit.
-Projection occurs only after applying every factor so excursions beyond
-the first n basis functions can contribute on return.
+Fifteen questions are averages of |trace U|^(2k) over random unitary matrices
+of order one to three. The eigenvalues have the product of their squared
+distances as density. That makes the average the constant term of a
+polynomial, which the declaration writes out. The same number counts the
+permutations of k without an increasing subsequence longer than the order.
+The control lists the permutations and finds their longest one.
 
 ### Colorings across a cut
 
@@ -3223,10 +3210,14 @@ dependencies are required.
 ### Simultaneous subsequence restrictions
 
 Run `nietslov run character-counts --output shapes`. The
-[study](character_counts.rs) enumerates permutations and their
-subsequences directly, compares twelve exact probabilities with the
-public API, replays the proofs and rejects altered probabilities.
-The installed CLI includes the controls and needs no external data.
+[study](character_counts.rs) asks for the probability that an order has
+neither a long increasing nor a long decreasing subsequence. It asks each of
+twelve cases twice. One declaration puts the conditions on the order itself.
+The other counts pairs of fillings of a diagram that fits into the two
+bounds, with the shared file `diagrams`. That both agree with an enumeration
+of all permutations and their subsequences is the evidence for the shape
+rule. All proofs are replayed and altered probabilities refused. The
+installed CLI includes the controls and needs no external data.
 
 ### Removing the root from a map
 
@@ -3234,8 +3225,11 @@ Run `nietslov run map-orbits --output maps`. The
 [study](map_orbits.rs) enumerates rotation systems on paired darts.
 Walking from every possible initial dart gives a canonical description
 of each connected orientable map. The experiment compares those counts
-with the cyclic quotient calculation, replays all answers and checks
-rejection of modified counts. It requires only the installed CLI.
+with the tables of the shared file `maps`. Its rules take a published
+recursion for maps with a marked half-edge and average over the rotations
+that leave a map alone. The solver knows neither, so the enumeration is the
+evidence for the file. All answers are replayed and modified counts
+rejected. It requires only the installed CLI.
 
 ### Sharp bounds on uniform vector families
 
@@ -3278,11 +3272,32 @@ recovered counts against independent cell assignments on three systems,
 then replays each result and rejects a modified one. The installed CLI
 needs no additional dependencies.
 
+### Rules and laws that a question brings
+
+Run `nietslov run given-rules --output rules`. The
+[study](given_rules.rs) asks 27 small questions with a table given by rules,
+with random unknowns or with a constant term. Each has a control that lists
+the objects themselves: falling lists, lists that use every value, pairings
+of factors, orders of numbers, signs and moves of a king. Where the solver can
+also search the same objects, the study asks for that too and records both
+amounts of work. Every proof is replayed within exactly its own work. One
+step less, a reversed list of rules and a changed answer must all fail.
+
+Rules pay off when the lists grow. For lists of three places that use two
+values the search takes 8 steps and the table 257. For seven places and four
+values the search takes 16,384 and the table 936. The 3,972,999,029,388
+partitions of 200 take 687,619 steps, and no list could reach them. A law
+given by its averages is not always the better question. The sixth power of
+a sum of eight signs takes 25,817 steps, while the search keeps only the sum
+and takes 72. The study needs only the installed CLI.
+
 ### Transportation sections
 
 Run `nietslov run margin-volumes --output volumes` from the installed
-CLI. The [study](margin_volumes.rs) compares normalized lattice volumes
-with inclusion-exclusion on capped simplex sections. It replays every
+CLI. The [study](margin_volumes.rs) states a table whose entries count the
+whole points in the multiples of a section, and asks for its last difference.
+This is the volume in units of the smallest lattice simplex. The control is
+inclusion-exclusion on capped simplex sections. The study replays every
 result and rejects a changed volume. No extra dependencies are needed.
 
 ### Interior cuts in products of chains

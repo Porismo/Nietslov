@@ -1,9 +1,15 @@
 use nietslov::{
     execute,
-    goal::{discover, Certificate, DEFAULT_BUDGET},
+    goal::{self, Certificate, DEFAULT_BUDGET},
     lean,
+    library::complete,
 };
 use serde_json::json;
+
+// The questions use words from the shared files. The rest stay as they are.
+fn discover(q: &str, work: usize) -> goal::Discovery {
+    goal::discover(&complete(q).unwrap(), work)
+}
 
 fn solved(q: &str, v: &str) -> Certificate {
     let result = discover(q, DEFAULT_BUDGET);
@@ -12,7 +18,7 @@ fn solved(q: &str, v: &str) -> Certificate {
         .unwrap_or_else(|| panic!("{q}: {:?}", result.reason));
     assert!(c.verify());
     assert_eq!(json!(c.answer)["value"], v);
-    assert_eq!(c.problem, q);
+    assert_eq!(c.problem, complete(q).unwrap());
     c
 }
 

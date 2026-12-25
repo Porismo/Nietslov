@@ -105,6 +105,48 @@ impl Certificate {
             && !self.rules.is_empty()
             && self.rules.iter().all(|r| r.valid(&self.branches))
     }
+
+    /// Export the quantified reduction for every rule, without running search.
+    pub fn lean_source(&self) -> Result<String> {
+        if !self.verify() {
+            return Err("invalid reduction certificate".into());
+        }
+        let branches = self
+            .branches
+            .iter()
+            .map(|[p, q]| format!("({p},{q})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        // Group the data to bound the depth of Lean's list elaboration.
+        let groups = self
+            .rules
+            .chunks(48)
+            .map(|chunk| {
+                let rows = chunk
+                    .iter()
+                    .map(|rule| {
+                        let [a, b] = rule.steps;
+                        let [c, f] = rule.bases;
+                        let [d, e] = &rule.strides;
+                        format!("⟨{a},{b},{d},{c},{e},{f}⟩")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("[{rows}]")
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let checker = include_str!("../../lean/Reduction.lean");
+        Ok(format!("{checker}
+open Nietslov
+def problem : System := [{branches}]
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+noncomputable def rules : List Rule := List.flatten [{groups}]
+theorem certified : ∀ r ∈ rules, Reduces problem r := sound problem (by decide) rules (by decide +kernel)
+#print axioms certified
+"))
+    }
 }
 
 // Shifting a start by d^a preserves all a branch choices. Its endpoint

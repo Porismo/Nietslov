@@ -1,9 +1,12 @@
 //! Can the solver move from a question to a verified infinite family by itself?
-use super::sample;
-use crate::{
-    construction::{discover, Problem, DEFAULT_BUDGET},
-    grid, lean, wire, Result,
+use super::{
+    sample,
+    tools::{
+        self,
+        construction::{discover, Problem, DEFAULT_BUDGET},
+    },
 };
+use crate::{grid, wire, Result};
 use serde_json::{json, Value};
 
 pub fn study() -> Result<Value> {
@@ -51,11 +54,11 @@ pub fn study() -> Result<Value> {
         }
         let mut report = json!({"problem":problem,"anchors":result.anchors,"rounds":result.rounds,"work":result.work,"status":"unknown"});
         if let Some(c) = result.certificate {
-            if c.problem != *problem || !c.verify() || !lean::verify_family(&c)? {
+            if c.problem != *problem || !c.verify() || !tools::verify_family(&c)? {
                 return Err("failed family verification".into());
             }
             report["status"] = json!("verified");
-            report["certificate"] = wire::family_certificate(&c);
+            report["certificate"] = tools::family_certificate(&c);
         } else if i < 2 {
             return Err("no family for a positive control".into());
         }

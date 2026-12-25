@@ -1,0 +1,22 @@
+{
+  "title": "Plane and solid shapes. Lengths are in metres. A value over pi has to be named",
+  "statements": [
+    "type Point(x:real m,y:real m)",
+    "type Segment(start:Point,end:Point,length:nonnegative m)=length^2=(start.x-end.x)^2+(start.y-end.y)^2",
+    "type Rectangle(width:positive m,height:positive m,area:positive m^2,perimeter:positive m)=area=width*height&perimeter=2*(width+height)",
+    "type Square(side:positive m,area:positive m^2,perimeter:positive m)=area=side^2&perimeter=4*side",
+    "type RightTriangle(a:positive m,b:positive m,hypotenuse:positive m,area:positive m^2)=hypotenuse^2=a^2+b^2&area=a*b/2",
+    "type Triangle(base:positive m,height:positive m,area:positive m^2)=area=base*height/2",
+    "type Parallelogram(base:positive m,height:positive m,area:positive m^2)=area=base*height",
+    "type Trapezoid(base:positive m,top:positive m,height:positive m,area:positive m^2)=area=(base+top)*height/2",
+    "type Rhombus(diagonal:positive m,other:positive m,side:positive m,area:positive m^2,perimeter:positive m)=4*side^2=diagonal^2+other^2&area=diagonal*other/2&perimeter=4*side",
+    "type Circle(radius:positive m,diameter:positive m,areaOverPi:positive m^2 named,circumferenceOverPi:positive m named)=diameter=2*radius&areaOverPi=radius^2&circumferenceOverPi=diameter",
+    "type Box(width:positive m,height:positive m,depth:positive m,volume:positive m^3,surface:positive m^2)=volume=width*height*depth&surface=2*(width*height+width*depth+depth*height)",
+    "type Cube(side:positive m,volume:positive m^3,surface:positive m^2)=volume=side^3&surface=6*side^2",
+    "type Prism(baseArea:positive m^2,height:positive m,volume:positive m^3)=volume=baseArea*height",
+    "type Pyramid(baseArea:positive m^2,height:positive m,volume:positive m^3)=volume=baseArea*height/3",
+    "type Cylinder(radius:positive m,height:positive m,volumeOverPi:positive m^3 named,surfaceOverPi:positive m^2 named)=volumeOverPi=radius^2*height&surfaceOverPi=2*radius*(radius+height)",
+    "type Sphere(radius:positive m,diameter:positive m,volumeOverPi:positive m^3 named,surfaceOverPi:positive m^2 named)=diameter=2*radius&volumeOverPi=4*radius^3/3&surfaceOverPi=4*radius^2",
+    "type Cone(radius:positive m,height:positive m,volumeOverPi:positive m^3 named)=volumeOverPi=radius^2*height/3"
+  ]
+}

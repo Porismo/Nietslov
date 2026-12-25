@@ -1,9 +1,10 @@
 //! Complete transcripts. Only the apparatus knows the target. Choosing
 //! a better question never changes the closure learner's stopping rule.
+use super::tools::successors::successor_sweep;
 use crate::{
     closure::{Explorer, Probe},
     finite::{self, Machine},
-    sweep::{successor_sweep, Objective, Sweep},
+    sweep::{Objective, Sweep},
     Result,
 };
 use serde_json::{json, Value};

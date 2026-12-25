@@ -1,0 +1,41 @@
+{
+  "title": "Units of length, volume, time and mass. In a manifest a unit is a number of metres, cubic metres, seconds or kilograms",
+  "statements": [
+    "unit m meter meters metre metres",
+    "unit s sec second seconds",
+    "unit kg kilogram kilograms",
+    "unit mm millimeter millimeters millimetre millimetres=1/1000 m",
+    "unit cm centimeter centimeters centimetre centimetres=1/100 m",
+    "unit dm decimeter decimeters decimetre decimetres=1/10 m",
+    "unit km kilometer kilometers kilometre kilometres=1000 m",
+    "unit in inch inches=127/5000 m",
+    "unit ft foot feet=381/1250 m",
+    "unit yd yard yards=1143/1250 m",
+    "unit mi mile miles=201168/125 m",
+    "unit min minute minutes=60 s",
+    "unit h hr hour hours=3600 s",
+    "unit mg milligram milligrams=1/1000000 kg",
+    "unit g gram grams=1/1000 kg",
+    "unit L l liter liters litre litres=dm^3",
+    "unit mL ml milliliter milliliters millilitre millilitres=cm^3"
+  ],
+  "given": {
+    "mm": "1/1000",
+    "cm": "1/100",
+    "dm": "1/10",
+    "m": 1,
+    "km": 1000,
+    "inch": "127/5000",
+    "foot": "381/1250",
+    "yard": "1143/1250",
+    "mile": "201168/125",
+    "litre": "1/1000",
+    "ml": "1/1000000",
+    "s": 1,
+    "minute": 60,
+    "hour": 3600,
+    "mg": "1/1000000",
+    "gram": "1/1000",
+    "kg": 1
+  }
+}

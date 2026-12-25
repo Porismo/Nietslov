@@ -1,9 +1,12 @@
 //! Which blocked runs can the solver prove by asking a stronger question?
-use super::sample;
-use crate::{
-    construction::{discover, discover_with, Discovery, Problem, Strategy, DEFAULT_BUDGET},
-    lean, wire, Result,
+use super::{
+    sample,
+    tools::{
+        self,
+        construction::{discover, discover_with, Discovery, Problem, Strategy, DEFAULT_BUDGET},
+    },
 };
+use crate::Result;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -85,11 +88,11 @@ fn compare(inputs: &[Problem], cases: &mut Vec<Value>) -> Result<Value> {
         }
         let mut report = json!({"problem":problem,"trials":trials, "status":"unknown"});
         if let Some(c) = &result.certificate {
-            if !lean::verify_family(c)? {
+            if !tools::verify_family(c)? {
                 return Err("unverified family".into());
             }
             report["status"] = json!("verified");
-            report["certificate"] = wire::family_certificate(c);
+            report["certificate"] = tools::family_certificate(c);
             if let Some(trace) = &result.auxiliary {
                 let source = &trace.attempts.last().ok_or("missing source")?.question;
                 root_questions.insert(json!(source).to_string());

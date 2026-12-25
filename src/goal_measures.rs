@@ -5,24 +5,16 @@ use crate::{Int, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[path = "goal_characters.rs"]
-pub mod characters;
 #[path = "goal_circulant.rs"]
 pub mod circulant;
 #[path = "goal_cycles.rs"]
 mod cycles;
 #[path = "goal_design.rs"]
 pub(crate) mod design;
-#[path = "goal_enumeration.rs"]
-pub mod enumeration;
 #[path = "goal_graph_fields.rs"]
 pub mod fields;
-#[path = "goal_integrals.rs"]
-pub mod integrals;
 #[path = "goal_transfers.rs"]
 pub mod transfers;
-#[path = "goal_margin_volume.rs"]
-pub(crate) mod volume;
 
 /// Additional closed measures whose domain isn't a finite relation.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -30,16 +22,12 @@ pub(crate) mod volume;
 pub enum Observable {
     Selection { measure: circulant::Objective },
     Transfer { measure: transfers::Transfer },
-    Character { measure: characters::Character },
-    Enumeration { measure: enumeration::Enumeration },
 }
 impl Observable {
     pub(crate) fn compile(&self) -> Result<String> {
         match self {
             Self::Selection { measure } => measure.compile(),
             Self::Transfer { measure } => measure.compile(),
-            Self::Character { measure } => measure.compile(),
-            Self::Enumeration { measure } => measure.compile(),
         }
     }
 }
@@ -155,26 +143,6 @@ impl Measure {
     }
 }
 
-fn mobius(mut n: usize) -> i32 {
-    let mut sign = 1;
-    let mut p = 2;
-    while p * p <= n {
-        if n % p == 0 {
-            n /= p;
-            if n % p == 0 {
-                return 0;
-            }
-            sign = -sign;
-        }
-        p += 1;
-    }
-    if n == 1 {
-        sign
-    } else {
-        -sign
-    }
-}
-
 struct Meter<'a> {
     usage: &'a mut ResourceUsage,
     work: usize,
@@ -201,12 +169,7 @@ pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
     if let Some(p) = problem.strip_prefix(design::MAX) {
         return Some((Goal::Maximum, p));
     }
-    if problem.starts_with(volume::PREFIX)
-        || problem.starts_with(circulant::PREFIX)
-        || problem.starts_with(transfers::PREFIX)
-        || problem.starts_with(characters::PREFIX)
-        || problem.starts_with(enumeration::PREFIX)
-    {
+    if problem.starts_with(circulant::PREFIX) || problem.starts_with(transfers::PREFIX) {
         return Some((Goal::Measure, problem));
     }
     problem
@@ -216,11 +179,6 @@ pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
             problem
                 .strip_prefix(fields::EVENT)
                 .map(|_| (Goal::Measure, problem))
-        })
-        .or_else(|| {
-            problem
-                .strip_prefix(integrals::PREFIX)
-                .map(|s| (Goal::Integral, s))
         })
 }
 fn evaluate((task, text): (Goal, &str), meter: &mut Meter) -> Result<Answer> {
@@ -232,9 +190,6 @@ fn evaluate((task, text): (Goal, &str), meter: &mut Meter) -> Result<Answer> {
         return s.evaluate(task, meter);
     }
     let text = if task == Goal::Measure {
-        if let Some(raw) = text.strip_prefix(volume::PREFIX) {
-            return volume::evaluate(raw, meter);
-        }
         if let Some(raw) = text.strip_prefix(circulant::PREFIX) {
             let g: circulant::Objective = serde_json::from_str(raw).map_err(|e| e.to_string())?;
             return g.evaluate(meter);
@@ -245,26 +200,10 @@ fn evaluate((task, text): (Goal, &str), meter: &mut Meter) -> Result<Answer> {
                 count: t.plan()?.count(meter)?.to_string(),
             });
         }
-        if let Some(raw) = text.strip_prefix(characters::PREFIX) {
-            let c: characters::Character = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-            return c.evaluate(meter);
-        }
-        if let Some(raw) = text.strip_prefix(enumeration::PREFIX) {
-            let e: enumeration::Enumeration =
-                serde_json::from_str(raw).map_err(|e| e.to_string())?;
-            return e.evaluate(meter);
-        }
         text.strip_prefix(fields::EVENT).ok_or(INVALID)?
     } else {
         text
     };
-    if task == Goal::Integral {
-        let i: integrals::Integral = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let value = i.evaluate(meter)?;
-        return Ok(Answer::Value {
-            value: value.to_string(),
-        });
-    }
     let m: Measure = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if (task == Goal::Measure) != m.probability.is_some() {
         return Err(INVALID.into());

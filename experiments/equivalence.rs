@@ -1,5 +1,5 @@
 //! Hold the mathematics fixed as the request and its representation change.
-use crate::{execute, goal, lean, Rational, Result};
+use crate::{execute, goal, lean, library::complete, Rational, Result};
 use serde_json::{json, Value};
 
 fn check(cases: &mut Vec<Value>, problem: &str, expected: Option<String>) -> Result<()> {
@@ -12,6 +12,7 @@ fn check_quantity(
     expected: Option<String>,
     unit: Option<&str>,
 ) -> Result<()> {
+    let problem = &complete(problem)?;
     let d = goal::discover(problem, goal::DEFAULT_BUDGET);
     let response = execute(&json!({"operation":"construct","problem":problem}))?;
     if response["certificate"] != json!(d.certificate)
@@ -23,7 +24,7 @@ fn check_quantity(
         return Err(format!("request mismatch for {problem}"));
     }
     match (&d.certificate, &expected) {
-        (Some(c), Some(_)) if c.problem == problem && c.verify() && lean::verify_goal(c)? => {}
+        (Some(c), Some(_)) if c.problem == *problem && c.verify() && lean::verify_goal(c)? => {}
         (None, None) => {}
         _ => return Err(format!("failed equivalence control for {problem}")),
     }

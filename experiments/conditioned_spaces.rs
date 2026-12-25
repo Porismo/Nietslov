@@ -2,7 +2,9 @@
 use super::sample;
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
-    lean, Rational, Result,
+    lean,
+    library::complete,
+    Rational, Result,
 };
 use serde_json::{json, Value};
 
@@ -50,10 +52,11 @@ const CASES:&[(&str,Option<&str>)]=&[
 ];
 
 fn test(q: &str, expected: Option<&str>, prove: bool) -> Result<Value> {
+    let q = &complete(q)?;
     let d = discover(q, DEFAULT_BUDGET);
     let mut value = None;
     if let Some(c) = &d.certificate {
-        if c.problem != q || !c.verify() || (prove && !lean::verify_goal(c)?) {
+        if c.problem != *q || !c.verify() || (prove && !lean::verify_goal(c)?) {
             return Err(format!("invalid proof for {q}"));
         }
         value = match &c.answer {

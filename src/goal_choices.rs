@@ -552,7 +552,7 @@ impl Graph {
                 value: v.to_string(),
             })
         };
-        if let Some(Measure::Probability(k)) = self.measure {
+        if let Some(Measure::Probability(_)) = self.measure {
             let all = match q.count(left, usage)? {
                 Ok(n) if n == Default::default() => return Some(none(self)),
                 Ok(n) => n,

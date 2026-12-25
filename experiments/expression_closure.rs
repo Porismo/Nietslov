@@ -1,7 +1,9 @@
 //! Same scalar in four mathematical contexts, plus open expressions.
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
-    lean, Result,
+    lean,
+    library::complete,
+    Result,
 };
 use serde_json::{json, Value};
 
@@ -71,6 +73,7 @@ const MIXED: &[(&str, &str)] = &[
 ];
 
 fn check(problem: &str, expected: &str) -> Result<Value> {
+    let problem = &complete(problem)?;
     let d = discover(problem, DEFAULT_BUDGET);
     let cert = d
         .certificate
@@ -79,7 +82,7 @@ fn check(problem: &str, expected: &str) -> Result<Value> {
         Answer::Value { value } | Answer::Determined { value, .. } => value,
         _ => return Err(format!("wrong answer kind for {problem}")),
     };
-    if value != expected || cert.problem != problem || !cert.verify() || !lean::verify_goal(&cert)?
+    if value != expected || cert.problem != *problem || !cert.verify() || !lean::verify_goal(&cert)?
     {
         return Err(format!("failed control for {problem}"));
     }

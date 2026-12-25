@@ -234,6 +234,9 @@ Python exposes `nietslov.questions` with the same argument names as the CLI.
 
 ## Reducing whole progressions
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov reduce '{"branches":[[1,0],[3,2]],"through":100,"depth":24,"extra":24}'
 nietslov run reductions --output reductions
@@ -283,8 +286,8 @@ Compare the certificate's branch table with the intended system.
 checker and Lean both propagate the two progressions exactly. Lean proves
 the property for every t. Invalid evidence cannot be exported as a proof.
 
-Rust callers use `reduction::discover`, `Certificate::{apply,verify,lean_source}`,
-`wire::{reduction_certificate,parse_reduction}` and `lean::verify_reduction`.
+Rust callers use `reduction::{discover,Certificate}` and `verify_reduction`,
+`reduction_certificate` and `parse_reduction` in `experiments::tools`.
 The Python binding exposes `nietslov.reduce` with the same argument names.
 
 ## Unknown polynomial functions
@@ -749,6 +752,117 @@ too long for the expression reader, there are two other forms.
   partial total has more than 65,536 bits, the sum is written out term by
   term instead. A long one then ends with `expression limit`.
 
+### Tables given by rules
+
+```yaml
+version: 1
+tables:
+  T:
+    indices: [n]
+    rules:
+      - {where: "n<0", value: 0}
+      - {where: "n=0", value: 1}
+      - {value: "T(n-1)+T(n-3)"}
+goal: {evaluate: "T(30)"}
+```
+
+This counts the 58,425 ways to fill a strip of 30 cells with pieces of one
+and three cells. An entry follows the first rule whose `where` holds, and a
+rule without `where` always holds. A rule can use every table of the
+question in any order. An entry is worked out when it is first needed and
+then kept. So a table has no size, and entries that nobody uses cost nothing.
+
+A rule reads its indices, `given` numbers, matrices and index domains.
+
+| Part | Meaning |
+| --- | --- |
+| `+ - * /` | Exact arithmetic on fractions |
+| `a%b`, `mod(a,b)` | The remainder from 0 to b−1 of whole numbers, for positive b |
+| `x^k` | A whole power. `x^0` is 1 for every x, also for 0. |
+| `=`, `!=`, `<`, `<=`, `>`, `>=`, `&`, <code>&#124;</code> | Conditions for `where` |
+| `abs`, `floor`, `ceil`, `factorial`, `choose`, `gcd`, `lcm`, `min`, `max` | Functions of numbers |
+| `sum(a in 0..n, b in 0..a where a!=b: ...)` | A total over indices. `product`, `min` and `max` read the same way. |
+
+A range can depend on the indices before it. An empty sum is 0 and an empty
+product is 1. An empty minimum or maximum is an error.
+
+Nothing missing counts as zero. Compilation stops if no rule covers an entry,
+if entries need each other in a circle, if a divisor is zero or if an index is
+no whole number. The error names the entry.
+
+Use an entry wherever a declaration takes a number: in the goal, constraints,
+definitions, ranges, domains and `where`. Its indices must be known while
+compiling, so an unknown cannot be an index.
+
+Rules are assumptions of the question, like its other declarations. The
+certificate says what follows from them. A rule can state a published
+recursion, and the caller answers for its source. Files that several
+questions share can hold such rules, see [Shared definitions](#shared-definitions).
+
+Working out entries is part of `work`, and the kept entries are part of
+`table_bytes`. The search gets the rest. `compile_manifest` has fixed limits
+of its own. The compiled problem shows the numbers. Replay starts from the
+declaration and works out every used entry again. Lean would only see the
+numbers, so there is no Lean export.
+
+### Averages over random unknowns
+
+```yaml
+version: 1
+unknowns:
+  M: {type: matrix, rows: 2, columns: 2, domain: {normal: {mean: 0, variance: 1}}}
+  u: {uniform: [0, 1]}
+goal: {expectation: "(det(M)+u)^2"}
+```
+
+The answer is 7/3. A random unknown has one of three laws.
+
+| Domain | Law |
+| --- | --- |
+| `{normal: {mean: m, variance: v}}` | Normal. The variance is not negative. |
+| `{uniform: [a, b]}` | Evenly spread between a and b |
+| `{moments: name}` | Given by a table with one index k, the average of x^k. `name(0)` must be 1. The caller answers for the existence of such a law. |
+
+Numbers in a law can be fractions such as `"1/2"`, `given` numbers and table
+entries. The coordinates of a matrix or function are independent, and so are
+different unknowns. A symmetric matrix uses each coordinate twice.
+
+The goal `expectation` takes a polynomial in the random unknowns. For other
+statistics use `expectation(...)` in `evaluate`, for example
+`expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
+and cannot stand next to other unknowns. A law with a joint density is a
+quotient of [constant terms or integrals](#constant-terms). Work, replay
+and Lean follow the same rules as for tables.
+
+### Constant terms
+
+`coefficient(f,x,k)` is the coefficient of x^k in a polynomial and
+`integral(f,x,a,b)` its integral between rational ends. Both can be nested,
+which covers several unknowns.
+
+```yaml
+version: 1
+goal: {evaluate: "coefficient(coefficient((x^2*y+y+x*y^2+x)^6,x,6),y,6)"}
+```
+
+This counts the 400 closed walks of six steps on the square grid. A step
+multiplies by x, 1/x, y or 1/y. Every step has an extra factor xy, so that
+all powers stay positive, and the coefficient moves accordingly.
+
+Many counts and averages have this form.
+
+| Question | Declaration |
+| --- | --- |
+| Invariants of a representation of SL(2) with weights w | The coefficient of 1 in the sum of all x^w times 1−x² |
+| Intersections of conditions on k-planes in n-space | The coefficient of the product of all xᵢ^(n−i) in the symmetric polynomials of the conditions times all xᵢ−xⱼ with i<j |
+| Averages over unitary matrices of order n | The constant term of the function of the eigenvalues times all 1−xᵢ/xⱼ with i≠j, divided by n! |
+| Averages for a density with powers of xᵢ−xⱼ | A quotient of two nested integrals |
+| Volume of a body with whole corners in dimension d | `sum(j in 0..d: (-1)^(d-j)*choose(d,j)*P(j))`, where P(j) counts the whole points of its j-th multiple. The unit is the smallest simplex. |
+
+A variable is a single letter that the question does not use otherwise. It
+occurs with powers up to 128. An expansion may take up to 1,048,576 products
+of two terms. They are part of `work`.
+
 ### Subsets and scoped predicates
 
 ```yaml
@@ -821,64 +935,6 @@ There is no Lean exporter for this reduction. Work charges class visits,
 cycle splits, coefficient transitions and function assignments by orbit.
 Retained state counts toward the table budget. Unrepresentable widths
 and exhausted budgets give no cardinality.
-
-### Exact joint integrals
-
-The closed `integral` goal has a `domain` and one statistic. It takes no
-outer data. For example, a Hermitian Gaussian with matrix variable H
-has independent, centered coordinates on and above the diagonal. The
-upper entries have independent real and imaginary parts.
-
-```yaml
-version: 1
-goal:
-  integral:
-    domain:
-      hermitian_gaussian:
-        order: 2
-        diagonal_variance: 2
-        off_diagonal_component_variance: 1
-    expectation:
-      - trace: H^2+I
-```
-
-For Rust use `goal::measure::integrals::Integral` or the regular
-manifest methods. Inspect `joint_integral_example` under `describe
-manifest` in a research installation. The finite rational result is
-returned as `answer.value`. Native replay reconstructs the joint law,
-normalization and statistic. No Lean exporter is provided.
-
-**Matrix laws.** The positive integral diagonal variance must be twice
-the rational variance of each off-diagonal component. A second family
-uses `domain: {haar: {unitary: n}}` or
-`domain: {haar: {unitary_symplectic: n}}`. Here U is the random matrix
-and n is its full complex size, even in the symplectic case.
-
-The `expectation` list multiplies scalar observations. Use either traces
-or absolute determinants throughout. Each observation contains
-`trace` or `abs_det` of a rational polynomial in the matrix and identity
-I, with optional scalar `power` defaulting to 1. Absolute determinant
-powers must be even. A `covariance` list takes two real statistics.
-Complex unitary trace covariance is unsupported. Trace products use
-exact derivative tables. Determinants use fraction-free elimination.
-
-**Polynomial densities.** A domain with `product` and `density`
-specifies one `{interval: [a,b]}` per coordinate on identical supports.
-The density multiplies the same factors on each coordinate and a power
-of every pair difference. A factor `{linear: [c,d], power: k}` contributes
-(c+d x) raised to k. The `density.each` list accepts nonnegative factors
-with nonzero weight. The `density.pair_difference_power` can be 0, 2 or 4.
-Use `probability: {each_in: [[u,v],[w,z]]}` for a union of intervals
-applied to every coordinate. The compiler clips and merges intervals.
-Specify exact fractions as strings.
-
-**Walk bridges.** A `walks` domain takes equal-length `start` and `end`
-lists, `increments: [-1,1]` and an integer `steps`. Every path takes
-independent fair steps conditioned on its specified endpoint.
-`probability.every_time` takes a list of simultaneous predicates
-including endpoints. `positive` excludes zero and negative positions.
-`strictly_increasing` orders the positions by path index and requires
-equal parity among the starts. Impossible conditioning is an error.
 
 ### Replay and scope
 
@@ -1110,7 +1166,7 @@ the count over the full interval by induction on repeated blocks.
 
 ```sh
 nietslov construct '{"problem":"Space x,y in 1..6; where x+y>=6; probability x=y"}'
-echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area"}' | nietslov agent
+echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area","include":["shapes"]}' | nietslov agent
 ```
 
 Conditioning on a sum of at least six leaves 26 ordered pairs, four with
@@ -1612,11 +1668,65 @@ can use substantial memory. The ordinary 5 × 5 full count exceeded 16 GiB.
 For large problems, export the source and check it with a resource limit.
 The existing answer verifier retains its nine-position limit.
 
+### Shared definitions
+
+```sh
+nietslov library
+nietslov library shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
+echo '{"operation":"construct","problem":"Theory T:Tank; T.depth=4; find T.litres","include":[{"title":"Tanks","statements":["type Tank(litres:nonnegative,depth:positive)=litres=3*depth"]}]}' | nietslov agent
+```
+
+The solver knows no shape, quantity, relation or unit by name. A caller
+declares them in the question, or includes files that do. The package
+comes with seven such files. `library` lists them with the words they define.
+
+| File | Defines |
+|---|---|
+| `shapes` | Lengths, areas and volumes of common figures and bodies |
+| `quantities` | Motion, work, mixtures, purchases and other pairs of amounts and rates |
+| `relations` | Relations between numbers and between points of the plane |
+| `units` | Units of length, area, volume, time, mass and speed |
+| `diagrams` | The number of fillings of a diagram of boxes that increase along rows and columns |
+| `maps` | Maps on orientable surfaces by edges and genus, with or without a marked half-edge |
+| `curves` | Rational curves in the plane and in space through general points and lines, and spaces of marked curves |
+
+The last three hold tables for a manifest. `maps` states the
+[recursion of Carrell and Chapuy](https://arxiv.org/abs/1402.6300) and the
+[averages over cyclic quotients](https://www.mathnet.ru/PresentFiles/7556/nedela.pdf#page=37).
+`curves` states the recursions that follow from splitting curves with four
+marked points. These theorems are assumptions of a question that includes the file.
+
+```sh
+nietslov manifest maps.yaml --include maps
+```
+
+`construct`, `manifest`, `compile_manifest`, `verify` and `lean_source`
+accept `include`, a list. An item is the name of a file that comes with
+the package or an object with the same fields as such a file.
+On the command line `--include` takes a name or the path of a JSON file.
+A request never makes Nietslov read a file. In Rust use `library::include`
+for a text and `Manifest::include` for a manifest.
+
+| Field | Content |
+|---|---|
+| `title` | One line that says what the file defines. Required. |
+| `statements` | `type`, `rel` and `unit` statements for a text question |
+| `given`, `definitions`, `tables` | The fields of a [manifest](#problem-manifests) with the same names |
+
+Only the definitions that a question uses, and those that they need, become
+part of it. The certificate holds the complete question, so it replays
+without the files. A word that the question declares itself keeps its own
+meaning in the question. If an included definition needs that word with the
+meaning of its file, the request is refused. So are two included files that
+define one word differently.
+The definitions do not count toward the 1,024 characters of a text question.
+They may use another 15,360.
+
 ### Mathematical objects
 
 ```sh
-nietslov describe construct
-nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}'
+nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}' --include quantities
 echo '{"operation":"construct","problem":"Theory type Gauge(x:real,y:real)=y=3*x+1; A,B:Gauge; A.x=2; B.x=A.y; find B.y"}' | nietslov agent
 ```
 
@@ -1626,15 +1736,12 @@ input and output. Connecting the first output to the second input gives
 a final reading of **22**.
 
 Use `goal::discover` or `construct`. Both accept
-`Theory DECL; FACT; ...; find EXPR`. The built-in definitions appear in
-`goal::THEORY_TYPES` and the `types` field of `describe construct`.
-Additional definitions in `goal::OBJECT_TYPES` appear under `objects`.
-An object name there is imported on first use unless already defined
-locally. Each entry uses the same syntax as a local definition without the
-leading `type `. These definitions specify the model's assumptions.
-For example, Motion has a strictly positive duration and nonnegative
-distance and speed. Use a scalar rate for signed change. Work in a
-single consistent system of units.
+`Theory DECL; FACT; ...; find EXPR`. Declare each type in the question
+or [include](#shared-definitions) a file that does. The files `shapes` and
+`quantities` define the common ones. These definitions specify the model's
+assumptions. For example, Motion has a strictly positive duration and
+nonnegative distance and speed. Use a scalar rate for signed change. Work in
+a single consistent system of units.
 
 - Bind names before use with `A,B:Rectangle` or `k:integer`. Scalar
   domains are `real`, `positive`, `nonnegative`, `integer` and
@@ -1643,8 +1750,8 @@ single consistent system of units.
 - Define a type with `type Name(field:Type,other:Type)=FACT&FACT`.
   Omit the equals sign and facts for a record with independent fields.
   Inside its definition only its own fields are visible. Types may nest.
-  A type must be used. Recursive instantiation and shadowing a built-in
-  type are rejected. Names are case sensitive and begin with a letter
+  A type must be used. Recursive instantiation and a second definition of
+  a type are rejected. Names are case sensitive and begin with a letter
   followed by letters or digits. Underscores separate field paths in
   the compiled model.
 - State simultaneous comparisons and equations. Use the scalar expression
@@ -1664,8 +1771,8 @@ including a satisfying instance for a determined result. Applicability
 of a type to the situation and the meaning of its defining equations
 remain assumptions.
 
-Limits include 1,024 bytes each for input and compiled model, 24 bytes
-per flattened field name, eight levels below each root, 128 objects
+Limits include 1,024 bytes each for the input without its definitions and
+for the compiled model, 24 bytes per flattened field name, eight levels below each root, 128 objects
 including scalar fields and 128 expanded facts. Model limits apply to
 the remaining unknowns and constraints. A determination can fail even
 when a value is unique, including when a polynomial factor remains
@@ -1674,8 +1781,8 @@ unresolved.
 ### Measured objects
 
 ```sh
-nietslov describe construct
-echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h"}' | nietslov agent
+echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h","include":["quantities","units"]}' | nietslov agent
+nietslov construct '{"problem":"Measure unit m; unit s; unit min=60 s; type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)=time=way*pace; P:Pace; P=200 m; P=5 min; find P.pace"}'
 ```
 
 The two journeys share a speed. The second takes **4/3 h**. Give each
@@ -1685,21 +1792,26 @@ a signed integer, decimal or fraction. Supply units on every literal or
 omit them throughout. An equality between fields requires matching
 dimensions. Omit a field name only when its dimension singles it out.
 A length alone cannot distinguish the side of a square from its perimeter.
-Fields ending in `OverPi` must always be named. They denote a quantity
-divided by π.
 
-The public catalog exposes `goal::MEASURE_TYPES` as `dimensions` and
-`goal::MEASURE_UNITS` as `units`. Each unit entry gives its spellings,
-axis (0 for length, 1 for time, 2 for mass), exponent, numerator and
-denominator of the scale before exponentiation in metres, seconds or
-kilograms. Thus one litre is (1/10 m)³. Use `cm^2`, `cm²` or
-`square centimetres` for area, and `/` or ` per ` for rates. An explicit
-`in UNIT` selects the output basis. Other axes use metres, seconds or
-kilograms. Without a requested unit, all observations must agree on one
-scale per axis.
+Units and dimensions come from the question or from an
+[included](#shared-definitions) file, here `units` and `shapes`.
 
-Use `Measure X:Cube; X.volume=8 L; find X.side in cm` to obtain
-**20 cm**. The clauses correspond to the formal fields. Lean checks
+- `unit m metre metres` declares a base unit and its other spellings.
+  `unit min minute=60 s` and `unit L litre=dm^3` declare multiples.
+  Up to eight base units give the axes.
+- A field takes its unit after its domain, as in
+  `type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)`.
+  A field without one is a pure number. Add `named` to a field that must
+  always be named, as in `areaOverPi:positive m^2 named`.
+- Use `cm^2`, `cm²` or `square centimetres` for area, `*` between units, and
+  `/` or ` per ` for rates.
+
+An explicit `in UNIT` selects the output basis. Other axes use their base
+unit. Without a requested unit, all observations must agree on one scale
+per axis.
+
+With `shapes` and `units`, `Measure X:Cube; X.volume=8 L; find X.side in cm`
+gives **20 cm**. The clauses correspond to the formal fields. Lean checks
 the normalized equations and witnesses. Units and conversions are
 assumptions of that mathematical proof.
 
@@ -1718,7 +1830,7 @@ works through the agent transport.
 
 ```sh
 echo '{"operation":"construct","problem":"Model poly u 2; u[1]=3; u(0)=7; find u(4)-u(-4)"}' | nietslov agent
-nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}'
+nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}' --include relations
 nietslov construct '{"problem":"Model rel shear(A,k,B)=B.x=A.x+k*A.y&B.y=A.y; point U=3,7; point V=17,7; real k; shear(U,k,V); find k"}'
 ```
 
@@ -1736,11 +1848,16 @@ to the original wording, including units, object identity and domain.
 | `point A`, `point B=u,v` | Unknown or given point with coordinates `A.x`, `A.y`. |
 | `seq integer a 4=4,3,7,9` | Four entries in order. `a(1)` is first. `total(a)` and `avg(a)` require a complete sequence. |
 | `seq real b 6=1\|b(i-1)/2` | Initial terms before the bar, then the update for each remaining one-based index `i`. Terms may depend on earlier terms and scalar unknowns. Indices must be closed. |
+| `rel link(a,b,t)=a+2*b=t&a>0` | Relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
+
+The file `relations` defines these. [Include](#shared-definitions) it to use them.
+
+| Relation | Meaning |
+|---|---|
 | `rate(a,t,r)`, `ratio(a,b,c,d)` | Uniform amount over positive duration, or equal ratios with both divisors nonzero. |
 | `distance(A,B,d)`, `midpoint(A,B,M)`, `collinear(A,B,C)` | Nonnegative Euclidean distance, midpoint or collinearity. |
 | `parallel(A,B,C,D)`, `perpendicular(A,B,C,D)` | Directions of AB and CD, each with distinct endpoints. Parallel includes coincident lines. |
 | `turn(A,C,B)`, `translate(A,u,v,B)`, `reflectX(A,k,B)`, `reflectY(A,k,B)` | B is A after a counterclockwise quarter turn around C, a translation, a reflection across x = k or one across y = k. |
-| `rel link(a,b,t)=a+2*b=t&a>0` | Local relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
 
 Use `=`, `!=`, `<`, `<=`, `>` or `>=` for one comparison. Write
 multiplication explicitly. Division requires a nonzero constant divisor,
@@ -2866,6 +2983,9 @@ external verifier's resources even when the counted index is small.
 
 ## Discovering infinite families
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov construct '{"problem":{"sum":{"power":3,"terms":3,"value":2}}}'
 echo '{"operation":"construct","problem":{"run":{"power":3,"counts":[2,3,4,4,3,2]}}}' | nietslov agent
@@ -2914,7 +3034,8 @@ For comparison, `direct` disables the extra search, `nearest` tries the
 first feasible unit extension, `extend` continues through unit extensions
 and `blind` enumerates arbitrary extra counts within the same distance
 limits. Only `auto` moves signed terms. Rust callers can select these
-controls with `construction::discover_with` and `construction::Strategy`.
+controls with `discover_with` and `Strategy` in
+`experiments::tools::construction`.
 
 `rounds` records the base radius, observations retained, up to 16 example
 starts, histories tested for polynomials and recurrences, and the number of
@@ -2940,9 +3061,8 @@ sign and one-based index of a coordinate that grows strictly. Growth follows
 from a positive constant increment with all other coefficients nonnegative
 on the nonnegative state space. The unused field is zero.
 
-Rust callers use `construction::discover`, the `verify` and `lean_source`
-methods on `construction::Certificate`, `wire::{family_certificate, parse_family}`
-and `lean::verify_family`.
+Rust callers use `construction::{discover,Certificate}` and `verify_family`,
+`family_certificate` and `parse_family` in `experiments::tools`.
 Native replay checks polynomial identities without repeating discovery.
 Lean export requires a valid witness. The generated theorem proves the
 quantified claim directly. Rejected input to the exporter or failure of
@@ -3470,7 +3590,9 @@ determine every union. Give `probes` to choose another set of candidate
 seeds. Ties use the lowest bit mask. At completion `resolved[i]` contains
 the sites reachable from i. Several wirings can still agree on every answer.
 
-Rust's `sweep::successor_sweep` takes bit masks with bit i for site i.
+It belongs to the studies, so a build without the `research` feature does
+not have it. Rust's `experiments::tools::successors::successor_sweep` takes
+bit masks with bit i for site i.
 The CLI, agent and Python's `nietslov.successor_sweep` use lists of sites.
 The search can take exponential time and space. The [five studies](../experiments/sweeps.md)
 measure how many observations the choices save over complete runs.
@@ -4852,94 +4974,6 @@ the solver joins two half-board transfers on matching edge masks.
 Undeclared predicates, width limits and resource stops yield no proof.
 Native replay repeats the exact count. Lean export is unavailable.
 
-### Character measures
-
-Place the following objects under `goal.measure`. Inspect the complete
-schema and `character_example` under `describe manifest`. Only closed
-declarations are accepted.
-
-* `multiplicity` takes `of` and an array `in_tensor` of complex Specht
-  modules written as `{"specht":[...]}` with nonincreasing positive
-  parts of the same total. Native replay recomputes the character
-  inner product by Murnaghan–Nakayama. The compact bead diagram holds
-  64 positions. Checked intermediate character overflow stops the proof.
-* `dimension.invariants` takes a `tensor_power`, `free_lie` or nested
-  `homogeneous_functions` object with `degree` and `of`. Start from
-  `{"standard":{"sl":r}}` over the complex numbers. Use a single Lie
-  or tensor power or up to two polynomial functors. Alternating the
-  weights projects onto determinant powers. Lie weights use the
-  multigraded Witt formula.
-* Tensor powers also accept `{"irreducible":{"group":G,"dimension":D}}`
-  for a finite simple Dynkin type such as `"B3"`. Dimension must
-  identify a unique highest weight for the simply connected group.
-  The Weyl dimension formula bounds that search. After enumerating
-  its orbit, a remainder of at most the rank must be at weight zero.
-  Every other orbit spans the ambient space and has zero barycenter.
-  Larger unresolved remainders produce no proof. The two tensor
-  halves are decomposed using the Weyl alternant and paired by duality.
-* A domain `{"grassmannian":[r,n]}` accepts a list of independent
-  `{"general_flag":partition}` conditions on complex r-planes in
-  dimension n. Partitions fit in the rectangle with r rows and n−r
-  columns. Require at least the full codimension. Littlewood–Richardson
-  multiplication and complementary partitions give the intersection.
-* For `{"words":{"alphabet":{"transpositions":n},"length":k}}`, specify
-  one `{"product":{"cycles":[...]}}` with disjoint cycles on 1 through n.
-  Omitted letters are fixed. The optional `"transitive"` constraint
-  requires one orbit. Cut and join count ordered products equal to
-  the particular target. Component subtraction keeps cycles labeled.
-* On `{"permutations":n}`, `probability.all` accepts
-  `longest_increasing_at_most` and `longest_decreasing_at_most`.
-  Robinson–Schensted and the hook formula count both restrictions
-  simultaneously under the uniform law.
-
-All counts are exact. Resource exhaustion gives no certificate.
-These routes support native replay only.
-
-### Enumerative measures
-
-These are closed `goal.measure` declarations. See
-`enumeration_example` under `describe manifest`. The following
-theorem-based methods are implemented over exact integers and
-rationals. Native replay reconstructs the calculation. The mathematical
-theorems are assumptions of the methods and have no Lean proof here.
-
-* `domain.ideals.product` is a list of one to three nonnegative
-  chain lengths. The optional constraint `"symmetric"` requires
-  invariance under all coordinate permutations on equal axes.
-  Counting uses MacMahon's box product and
-  [Stembridge's theorem](https://www.sciencedirect.com/science/article/pii/S0001870885710237).
-* `domain.cellular_maps` declares a positive number of `edges`,
-  `genus` and `orientable:true`. Specify `constraints:["connected"]`
-  and `quotient:["orientation_preserving"]`. Loops and parallel
-  edges are allowed. The computation combines the
-  [Carrell–Chapuy recurrence](https://arxiv.org/abs/1402.6300) with
-  [cyclic quotients](https://www.mathnet.ru/PresentFiles/7556/nedela.pdf#page=37).
-  A reversed edge produces a half-edge. Convolution over cyclic
-  residues counts branch assignments satisfying Riemann–Hurwitz.
-  Divisor inversion enforces surjectivity.
-* `domain.curves` specifies `projective_space` of dimension at
-  least two, `degree` and `genus:0`. Require `"irreducible"` with
-  `general_points` or `general_linear_spaces` giving a `codimension`
-  of at least two and a `count`. General complex incidences must
-  give expected dimension zero. Genus-zero reconstruction uses the
-  two splittings of the four-pointed line and the divisor equation.
-  Equal conditions remain labeled throughout the recursion.
-* `dimension.cohomology` with `field:"Q"` and
-  `space.stable_curves` containing `genus:0` and at least three
-  labeled `marked` points requests total Betti number of the compact
-  space. The [stable tree decomposition](https://people.math.harvard.edu/~ctm/papers/home/text/papers/euler/euler.pdf)
-  uses the Euler characteristic of each open stratum and the
-  vanishing of odd cohomology.
-* `coefficients.given.gromov_witten` specifies the dimension of
-  `projective_space`, the degrees of the `hypersurfaces`, `genus:0`
-  and `marks:0`. The intersection must be a smooth Calabi–Yau
-  threefold. `coefficients.divisor_convolution.power` gives p in
-  `N(d) = sum(k | d, k^p a(d/k))`. The result is a at the positive
-  `coefficients.index`. The genus-zero mirror theorem supplies the
-  Yukawa series. The change to flat coordinates is triangular, followed
-  by Möbius inversion. The invariant alone makes no assertion about
-  the number of embedded curves.
-
 ### Large uniform spherical families
 
 For real vector families exceeding the coordinate model's width the
@@ -5075,35 +5109,6 @@ and permuting the other blocks preserve the number of completions.
 Sum orbits with their exact sizes and restore the ordered columns.
 For two or three bands, the last column sets are forced once the
 preceding bands have been chosen. Native replay repeats the count.
-
-### Normalized lattice volume
-
-Request `{"volume":"normalized_lattice"}` on nonnegative real variables
-with complete equal row and column sums. The two positive integral
-margins may differ. The coefficient reader recovers two partitions of
-the coordinates, with each pair meeting once, and checks their totals.
-Equations may be reordered and rescaled. The coordinate order and
-choice of matrix or indexed declaration are immaterial. Each side
-has length 2 through 16, subject to polynomial, table and work limits.
-Partial counts require a proved 128-bit bound. An unsupported width
-or incomplete calculation yields no certificate.
-
-The output assigns volume one to a unimodular simplex in the induced
-affine lattice. The dimension is (h−1)(w−1). Divide both margins by
-their common factor to obtain primitive margins w/g and h/g, where
-g = gcd(h,w). The incidence matrix is totally unimodular. Ehrhart
-reciprocity converts negative dilations into counts of positive tables.
-Subtracting the all-ones matrix lowers the dilation by g. This supplies
-the other half of the samples for a full finite difference of order
-equal to the dimension. Finally restore the common scale to that power.
-
-Each additional row is a product of prefix sums on the column totals,
-restricted to the required total degree. An adjacent prefix operation
-applied to equal coordinates has binomial multiplicities. Store one
-entry per sorted tuple and update in descending rank. Complementary
-totals join the two halves with the number of distinct permutations
-of that tuple. Native verification recomputes the count and difference.
-The geometric theorems are assumptions. There is no Lean export.
 
 ### Finite ideals in products of chains
 

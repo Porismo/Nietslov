@@ -1,9 +1,49 @@
 //! Candidate configurations from finite reflection orbits and signed
 //! incidence systems. Only an independent sharp bound can accept one.
-use super::super::characters::cartan;
+use super::super::INVALID;
 use super::{q, Answer, Design, Field, Meter, Result};
 use num_integer::Integer;
 use std::collections::{BTreeSet, HashMap};
+
+fn cartan(group: &str) -> Result<Vec<Vec<i64>>> {
+    let Some((kind, rank)) = group.split_at_checked(1) else {
+        return Err(INVALID.into());
+    };
+    let n = rank.parse::<u8>().map_err(|_| INVALID)? as usize;
+    if n == 0 {
+        return Err(INVALID.into());
+    }
+    // Column j contains the simple coroot pairings of root j.
+    let mut a = vec![vec![0; n]; n];
+    for i in 0..n {
+        a[i][i] = 2;
+        if i > 0 {
+            a[i - 1][i] = -1;
+            a[i][i - 1] = -1;
+        }
+    }
+    match kind {
+        "A" => (),
+        "B" if n >= 2 => a[n - 1][n - 2] = -2,
+        "C" if n >= 2 => a[n - 2][n - 1] = -2,
+        "D" if n >= 4 => {
+            a[n - 2][n - 1] = 0;
+            a[n - 1][n - 2] = 0;
+            a[n - 3][n - 1] = -1;
+            a[n - 1][n - 3] = -1;
+        }
+        "E" if (6..=8).contains(&n) => {
+            a[n - 2][n - 1] = 0;
+            a[n - 1][n - 2] = 0;
+            a[2][n - 1] = -1;
+            a[n - 1][2] = -1;
+        }
+        "F" if n == 4 => a[2][1] = -2,
+        "G" if n == 2 => a[0][1] = -3,
+        _ => return Err(INVALID.into()),
+    }
+    Ok(a)
+}
 
 // The finite simply laced systems and the fivefold edge use the ring
 // Z[phi]. In fundamental coordinates the simple reflections are sparse.

@@ -1,0 +1,9 @@
+{
+  "title": "Diagrams of at most four rows and their fillings by 1, 2, 3 and so on that increase along rows and columns",
+  "tables": {
+    "fillings": {"indices": ["a", "b", "c", "d"], "rules": [
+      {"where": "a=0&b=0&c=0&d=0", "value": 1},
+      {"value": "sum(z in 1..1 where a>b: fillings(a-1,b,c,d))+sum(z in 1..1 where b>c: fillings(a,b-1,c,d))+sum(z in 1..1 where c>d: fillings(a,b,c-1,d))+sum(z in 1..1 where d>0: fillings(a,b,c,d-1))"}
+    ]}
+  }
+}

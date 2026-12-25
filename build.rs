@@ -51,7 +51,8 @@ fn revision() -> Option<String> {
     Some(format!("{hash}{dirty}"))
 }
 
-// Keep the worked examples and study inputs out of standalone binaries.
+// Keep the worked examples, the study inputs and the operations that only the
+// studies use out of standalone binaries.
 // Removing them at runtime would still embed them in the executable.
 fn catalog() {
     println!("cargo:rerun-if-changed=src/operations.json");
@@ -59,12 +60,11 @@ fn catalog() {
     if std::env::var_os("CARGO_FEATURE_RESEARCH").is_none() {
         let mut operations: serde_json::Value = serde_json::from_slice(&source).unwrap();
         let map = operations.as_object_mut().unwrap();
-        map.remove("list");
-        map.remove("run");
+        map.retain(|_, spec| spec.get("research").is_none());
         for spec in map.values_mut() {
             spec.as_object_mut()
                 .unwrap()
-                .retain(|k, _| !k.ends_with("example"));
+                .retain(|k, _| !k.ends_with("example") && !k.starts_with("research"));
         }
         source = serde_json::to_vec(&operations).unwrap();
     }

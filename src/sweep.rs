@@ -6,10 +6,6 @@ use indexmap::IndexMap;
 use num_traits::One;
 use std::sync::Arc;
 
-#[path = "successors.rs"]
-mod successors;
-pub use successors::{successor_sweep, SuccessorSweep};
-
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Objective {
     #[default]
@@ -34,7 +30,7 @@ impl Split {
         }
     }
 
-    fn consider(self, best: &mut Option<Self>, objective: Objective) {
+    pub(crate) fn consider(self, best: &mut Option<Self>, objective: Objective) {
         if best.as_ref().is_none_or(|old| {
             (self.score(objective), self.probe) < (old.score(objective), old.probe)
         }) {

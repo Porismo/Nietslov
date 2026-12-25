@@ -1,4 +1,8 @@
-use nietslov::{execute, reduction::discover, wire, Nat};
+use nietslov::{
+    execute,
+    experiments::tools::{self, reduction::discover},
+    Nat,
+};
 use serde_json::json;
 
 const MAP: [[u64; 2]; 2] = [[1, 0], [3, 2]];
@@ -10,8 +14,8 @@ fn learns_from_a_prefix_and_reduces_later_starts() {
     assert_eq!(d.unresolved, [27]);
     let c = d.certificate.unwrap();
     assert_eq!(c.rules.len(), 4);
-    let v = wire::reduction_certificate(&c);
-    assert_eq!(wire::parse_reduction(&v).unwrap(), c);
+    let v = tools::reduction_certificate(&c);
+    assert_eq!(tools::parse_reduction(&v).unwrap(), c);
     let from_cli =
         execute(&json!({"operation":"reduce","branches":MAP,"through":100,"depth":24,"extra":24}))
             .unwrap();
@@ -52,9 +56,9 @@ fn zero_paths_and_unequal_clocks() {
     assert_eq!(c.rules.len(), 1);
     assert_eq!(c.apply(&[u64::MAX]).unwrap(), [Some((0, u64::MAX - 1))]);
     c.rules[0].strides = [Nat::from(1u8) << 100, Nat::from(1u8) << 100];
-    let encoded = wire::reduction_certificate(&c);
+    let encoded = tools::reduction_certificate(&c);
     assert_eq!(
-        wire::parse_reduction(&encoded)
+        tools::parse_reduction(&encoded)
             .unwrap()
             .apply(&[2, 3])
             .unwrap(),
@@ -90,7 +94,7 @@ fn rejects_a_point_match_with_an_invalid_progression() {
         .unwrap()
         .certificate
         .unwrap();
-    let v = wire::reduction_certificate(&c);
+    let v = tools::reduction_certificate(&c);
     let check =
         |cert: &serde_json::Value| execute(&json!({"operation":"verify","certificate":cert}));
     assert_eq!(check(&v).unwrap()["valid"], true);

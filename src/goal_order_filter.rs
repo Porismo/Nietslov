@@ -1,6 +1,6 @@
 //! Exact induced-suborder composition for forbidden triples.
 use super::{BTreeMap, Int, Meter, One, Result, Triple, Zero, INVALID};
-use crate::goal::polynomial_terms;
+use crate::goal::{polynomial_terms, EXPANSION};
 use num_traits::ToPrimitive;
 
 pub(in crate::goal::measure) struct Rule([i64; 4]);
@@ -45,7 +45,7 @@ impl Rule {
             }
         }
         let (a, b) = text.split_once("!=").ok_or(INVALID)?;
-        let (terms, _) = polynomial_terms(&format!("({a})-({b})"), &names)?;
+        let (terms, _) = polynomial_terms(&format!("({a})-({b})"), &names, &mut { EXPANSION })?;
         let mut c = [0; 4];
         for (powers, v) in terms {
             if powers.iter().sum::<usize>() > 1 {
