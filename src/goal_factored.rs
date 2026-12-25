@@ -13,6 +13,8 @@ use std::collections::HashSet;
 #[path = "goal_attainment.rs"]
 mod attainment;
 pub(in crate::goal) use attainment::cone;
+#[path = "goal_choices.rs"]
+mod choices;
 #[path = "goal_consequence.rs"]
 mod consequence;
 pub use consequence::{
@@ -824,6 +826,9 @@ impl Graph {
     }
 
     fn finite(&self, p: &Problem, left: &mut usize, usage: &mut ResourceUsage) -> Result<Answer> {
+        if let Some(result) = self.choices(p, left, usage) {
+            return result;
+        }
         if let Some(board) = &self.cover {
             return board.minimum(self, left, usage);
         }

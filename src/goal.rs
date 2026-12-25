@@ -31,6 +31,8 @@ pub(crate) const MODEL_AXES: usize = 128;
 pub(crate) use input::{parts, polynomial_terms, series, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
+#[path = "goal_parts.rs"]
+mod parts;
 #[path = "goal_measures.rs"]
 pub mod measure;
 #[path = "goal_projection.rs"]

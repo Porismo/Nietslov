@@ -13,6 +13,8 @@ pub(crate) struct Question {
     pub sizes: Vec<usize>,
     pub forms: Vec<Form>,
     pub links: Vec<Links>,
+    /// Lists of expressions whose values all differ.
+    pub distinct: Vec<Vec<Vec<Step>>>,
     /// What a choice is worth, as the last of these steps.
     pub target: Vec<Step>,
 }
@@ -204,6 +206,33 @@ impl Setup {
     }
 }
 
+impl Setup {
+    /// Values that all differ are labels, if each can be read off.
+    fn differ(&mut self, all: &[Vec<Step>]) -> Option<Option<Con>> {
+        let mut reads = vec![];
+        for steps in all {
+            reads.push(self.read(steps, steps.len() as u32 - 1)?);
+        }
+        if let [(a, xs), (b, ys)] = &reads[..] {
+            let down = |ys: &List| ys.iter().map(|y| -y).collect();
+            let terms = vec![(*a, xs.clone()), (*b, down(ys))];
+            let (op, rhs) = (Op::Differ, 0);
+            self.rows.push(Row { op, rhs, terms });
+            return Some(None);
+        }
+        let mut names: Vec<i64> = reads.iter().flat_map(|r| r.1.iter().copied()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let labels = names.len();
+        let terms = reads.into_iter().map(|(v, xs)| {
+            let l = xs.iter().map(|x| names.binary_search(x).unwrap() as u16);
+            (v, l.collect())
+        });
+        let terms = terms.collect();
+        Some((labels <= 1 << 16).then(|| Con::Group(Rc::new(Group { terms, labels }))))
+    }
+}
+
 /// Differences between two unknowns that together say "all different".
 fn groups(rows: &mut Vec<Row>, sizes: &[usize]) -> Vec<Con> {
     // For each unknown: the others it differs from, as two lists of labels.
@@ -318,6 +347,9 @@ impl Question {
         for f in &self.forms {
             cons.extend(s.condition(f));
         }
+        for all in &self.distinct {
+            cons.extend(s.differ(all)?);
+        }
         let mut base = 0;
         let mut worth: BTreeMap<u32, Vec<i64>> = BTreeMap::new();
         if W::PRICED && !self.target.is_empty() {
@@ -363,18 +395,51 @@ impl Question {
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<W>> {
-        // Every open unknown can add a level of nesting.
+        self.within(|| {
+            let (state, count, base) = self.state::<W>()?;
+            let mut s = Solver::new(count, left, usage);
+            Some(s.solve(state, cap).map(|w| w.times(&base)))
+        })
+    }
+
+    /// Every open unknown can add a level of nesting.
+    fn within<T: Send>(&self, work: impl FnOnce() -> Option<T> + Send) -> Option<T> {
         std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(1 << 28)
-                .spawn_scoped(scope, || {
-                    let (state, count, base) = self.state::<W>()?;
-                    let mut s = Solver::new(count, left, usage);
-                    Some(s.solve(state, cap).map(|w| w.times(&base)))
-                })
-                .ok()?
-                .join()
-                .ok()?
+            let thread = std::thread::Builder::new().stack_size(1 << 28);
+            thread.spawn_scoped(scope, work).ok()?.join().ok()?
+        })
+    }
+
+    /// The least worth and the first choice that has it: smaller positions
+    /// first, the last unknown counting most.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn best(
+        &self,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Option<(i64, Vec<usize>)>>> {
+        self.within(|| {
+            let (mut state, count, base) = self.state::<Cost>()?;
+            let mut s = Solver::new(count, left, usage);
+            Some((|| {
+                let Some(v) = s.solve(state.clone(), None)?.0 else {
+                    return Ok(None);
+                };
+                let mut at = vec![0; self.sizes.len()];
+                for i in (0..at.len()).rev() {
+                    let all = self.sizes[i];
+                    for p in 0..all {
+                        let mut next = state.clone();
+                        next.dom[i] = 1 << p;
+                        if p + 1 == all || s.solve(next.clone(), Some(v + 1))?.0.is_some() {
+                            state = next;
+                            at[i] = p;
+                            break;
+                        }
+                    }
+                }
+                Ok(Some((v + base.0.unwrap(), at)))
+            })())
         })
     }
 
