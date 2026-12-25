@@ -442,6 +442,13 @@ impl<W: Weight> Solver<'_, W> {
                         .iter()
                         .map(|&x| net.point(&[POINT, u64::from(l.joined) * 2 + u64::from(x)]))
                         .collect();
+                    // Of a directed pair the two ends differ.
+                    let (from, to) = (END, END | u64::from(l.directed));
+                    for &(a, b) in &l.fixed {
+                        let c = net.point(&[JOIN, 1]);
+                        net.line(c, points[a as usize], from);
+                        net.line(c, points[b as usize], to);
+                    }
                     let mut degree = vec![0; points.len()];
                     for q in &l.pairs {
                         degree[q.a as usize] += 1;
@@ -449,8 +456,8 @@ impl<W: Weight> Solver<'_, W> {
                     }
                     for q in &l.pairs {
                         let c = net.point(&[JOIN]);
-                        net.line(c, points[q.a as usize], END);
-                        net.line(c, points[q.b as usize], END);
+                        net.line(c, points[q.a as usize], from);
+                        net.line(c, points[q.b as usize], to);
                         let i = at(q.by);
                         net.look[i] = net.look[i].wrapping_add(mix(k, c.into()));
                         for p in bits(q.yes & st.dom[i]) {

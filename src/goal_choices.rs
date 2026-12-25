@@ -3,7 +3,7 @@
 use super::{assignment, frontier::Measure, Domain, Goal, Graph, Id, Node, Problem};
 use crate::{
     goal::{
-        parts::{Form, List, Op, Question, Step, BOUND},
+        parts::{Form, Link, Links, List, Op, Question, Step, BOUND},
         Answer, ResourceUsage,
     },
     Rational as Q, Result,
@@ -372,7 +372,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn question(&self, rows: &[(Id, &'static str, Id)]) -> Option<Question> {
+    fn question(&self, rows: &[(Id, &'static str, Id)], event: bool) -> Option<Question> {
         if self.lists.iter().any(|xs| xs.len() > WIDE) {
             return None;
         }
@@ -407,13 +407,59 @@ impl<'a> Reader<'a> {
                 distinct.push(d.axes.iter().map(|&v| vec![seat(v, 1)]).collect());
             }
         }
-        Some(Question {
+        let mut q = Question {
             sizes: self.lists.iter().map(Vec::len).collect(),
             forms,
-            links: vec![],
             distinct,
-            target: vec![],
-        })
+            ..Question::default()
+        };
+        let mut known: HashMap<Id, u32> = HashMap::new();
+        for p in self.graph.paths.iter().filter(|p| event || !p.event) {
+            let mut l = Links {
+                joined: p.joined,
+                directed: p.directed,
+                needed: p.needed.clone(),
+                pairs: vec![],
+                fixed: vec![],
+            };
+            for &(a, b, when) in &p.pairs {
+                let node = when.map(|i| self.place[i]);
+                let (by, yes) = match node.map(|i| (i, &self.values[i])) {
+                    None => {
+                        l.fixed.push((a, b));
+                        continue;
+                    }
+                    Some((_, Value::Known(x))) => {
+                        if *x != 0 {
+                            l.fixed.push((a, b));
+                        }
+                        continue;
+                    }
+                    Some((_, Value::One(v, xs))) => {
+                        let bit = |(i, x): (usize, &i64)| u128::from(*x != 0) << i;
+                        (*v, xs.iter().enumerate().map(bit).sum())
+                    }
+                    // One more unknown says whether the condition holds.
+                    Some((i, Value::Many(..))) => match known.get(&i) {
+                        Some(v) => (*v, 2),
+                        None => {
+                            let mut steps = self.steps(&[(1, i)])?;
+                            let (last, v) = (steps.len() as u32 - 1, q.sizes.len() as u32);
+                            steps.push(Step::Read(v, [0, -1].into()));
+                            steps.push(Step::Sum(0, vec![(1, last), (1, last + 1)]));
+                            q.forms.push(Form::new(Op::Equal, 0, steps));
+                            q.sizes.push(2);
+                            q.helpers += 1;
+                            known.insert(i, v);
+                            (v, 2)
+                        }
+                    },
+                };
+                l.pairs.push(Link { a, b, by, yes });
+            }
+            q.links.push(l);
+        }
+        Some(q)
     }
 }
 
@@ -490,9 +536,13 @@ impl Graph {
         if !r.shorten(given)? {
             return Some(none(self));
         }
-        let mut q = r.question(given)?;
+        let mut q = r.question(given, false)?;
         if p.task == Goal::Count {
-            let count = q.count(left, usage)?;
+            let count = if self.alike.is_empty() {
+                q.count(left, usage)?
+            } else {
+                self.alike.count(&q, &r.seats, left, usage)?
+            };
             return Some(count.map(|n| Answer::Count {
                 count: n.to_string(),
             }));
@@ -509,7 +559,7 @@ impl Graph {
                 Err(e) => return Some(Err(e)),
             };
             let some = if r.shorten(&self.rows)? {
-                match r.question(&self.rows)?.count(left, usage)? {
+                match r.question(&self.rows, true)?.count(left, usage)? {
                     Ok(n) => n,
                     Err(e) => return Some(Err(e)),
                 }

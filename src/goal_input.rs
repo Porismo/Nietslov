@@ -787,7 +787,11 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
             return factored::read(text.trim());
         }
         return space::read(body)
-            .or_else(|e| factored::read(text.trim()).map_err(|_| e))
+            .or_else(|e| {
+                // The second reader knows more, so it can say more.
+                let plain = |f: String| if f == SYNTAX || f == LIMIT { e } else { f };
+                factored::read(text.trim()).map_err(plain)
+            })
             .or_else(|e| space::extended(body).map_err(|_| e));
     }
     if let Some(body) = text.trim().strip_prefix("Theory ") {

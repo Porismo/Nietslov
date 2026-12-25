@@ -316,7 +316,7 @@ impl Con {
             Con::Group(g) => g.terms.len(),
             Con::Table(t) => t.slots.len(),
             Con::Form(f) => f.steps.len(),
-            Con::Links(l) => l.pairs.len(),
+            Con::Links(l) => l.pairs.len() + l.fixed.len(),
         }
     }
 }

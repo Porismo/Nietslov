@@ -62,7 +62,24 @@ pub struct Declaration {
     pub constraints: Vec<Constraint>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub definitions: Names<Definition>,
+    /// Count choices once if these changes turn them into each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alike: Vec<Change>,
     pub goal: Goal,
+}
+
+/// A change of the unknowns that does not make a different choice. Every
+/// combination of changes counts, in any order.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    /// Names for arrangements of finite domains, such as p: 1..4. Every
+    /// arrangement is a change.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub permute: Names<String>,
+    /// New coordinates from old ones, for all indices: "x(i,j)": "x(p(i),p(j))"
+    /// renames labels, "x(i)": "p(x(i))" renames values.
+    pub map: Names<String>,
 }
 
 /// A named expression, possibly indexed over a finite domain. It

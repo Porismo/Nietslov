@@ -1,5 +1,6 @@
 //! Points, and pairs of them that unknowns choose. The chosen pairs have
-//! to join all the needed points, or must not close a loop.
+//! to join all the needed points, or must not close a loop. A directed pair
+//! can only be passed from `a` to `b`.
 use super::{add, Con, Field, List, Mask, Op, Out, Rc, Row};
 
 /// The pair `a`, `b` is chosen while unknown `by` takes a position in `yes`.
@@ -13,8 +14,19 @@ pub(crate) struct Link {
 #[derive(Clone, Debug)]
 pub(crate) struct Links {
     pub joined: bool,
+    pub directed: bool,
     pub needed: Vec<bool>,
     pub pairs: Vec<Link>,
+    /// Pairs that are chosen in any case.
+    pub fixed: Vec<(u32, u32)>,
+}
+
+/// A directed pair, chosen unless it still depends on an unknown.
+#[derive(Clone)]
+struct Arc {
+    a: usize,
+    b: usize,
+    by: Option<(u32, Mask)>,
 }
 
 fn top(root: &mut [usize], mut i: usize) -> usize {
@@ -29,9 +41,20 @@ impl Links {
     /// Points joined for good become one. What is left falls apart at
     /// points that every connection between two sides has to pass.
     pub(super) fn revise(self: &Rc<Self>, f: &mut Field, out: &mut Out) -> bool {
+        if self.directed {
+            return self.arcs(f, out);
+        }
         let n = self.needed.len();
         let mut root: Vec<usize> = (0..n).collect();
         let mut open = vec![];
+        for &(a, b) in &self.fixed {
+            let (a, b) = (top(&mut root, a as usize), top(&mut root, b as usize));
+            if a != b {
+                root[a] = b;
+            } else if !self.joined {
+                return false;
+            }
+        }
         for l in &self.pairs {
             let m = f.get(l.by);
             if m & l.yes == 0 {
@@ -163,9 +186,171 @@ impl Links {
         });
         out.cons.push(Con::Links(Rc::new(Links {
             joined: self.joined,
+            directed: false,
             needed,
             pairs: pairs.collect(),
+            fixed: vec![],
         })));
+        true
+    }
+
+    /// The same for directed pairs. Points that reach each other for good
+    /// become one. Only pairs between points that could still reach each
+    /// other matter.
+    fn arcs(&self, f: &mut Field, out: &mut Out) -> bool {
+        let n = self.needed.len();
+        let mut needed = self.needed.clone();
+        let sure = self.fixed.iter().map(|&(a, b)| Arc {
+            a: a as usize,
+            b: b as usize,
+            by: None,
+        });
+        let open = self.pairs.iter().map(|l| Arc {
+            a: l.a as usize,
+            b: l.b as usize,
+            by: Some((l.by, l.yes)),
+        });
+        let mut arcs: Vec<Arc> = sure.chain(open).collect();
+        loop {
+            arcs.retain_mut(|x| {
+                let Some((v, yes)) = x.by else { return true };
+                let m = f.get(v);
+                if m & !yes == 0 {
+                    x.by = None;
+                }
+                m & yes != 0
+            });
+            let part = strong(n, &arcs, |_| true);
+            let one = strong(n, &arcs, |x| x.by.is_none());
+            let merged = (0..n).any(|p| one[p] != p);
+            if self.joined {
+                arcs.iter_mut()
+                    .for_each(|x| (x.a, x.b) = (one[x.a], one[x.b]));
+                for p in (0..n).filter(|&p| one[p] != p) {
+                    needed[one[p]] |= std::mem::take(&mut needed[p]);
+                }
+                let mut homes = (0..n).filter(|&p| needed[p]).map(|p| part[p]);
+                let Some(home) = homes.next() else {
+                    return true;
+                };
+                let mut others = homes.peekable();
+                if others.peek().is_none() {
+                    return true;
+                }
+                if others.any(|p| p != home) {
+                    return false;
+                }
+                arcs.retain(|x| x.a != x.b && part[x.a] == home && part[x.b] == home);
+            } else {
+                if merged || arcs.iter().any(|x| x.by.is_none() && x.a == x.b) {
+                    return false;
+                }
+                arcs.retain(|x| part[x.a] == part[x.b]);
+            }
+            let far = reach(n, &arcs);
+            let mut stable = !merged;
+            if !self.joined {
+                for x in &arcs {
+                    let Some((v, yes)) = x.by else { continue };
+                    if x.a == x.b || far[x.b][x.a] {
+                        stable = false;
+                        if !f.keep(v, !yes) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            // What a chosen way says already need not be said again.
+            let count = arcs.len();
+            let mut seen: Vec<(usize, usize)> = vec![];
+            let ways: Vec<(usize, usize)> = (arcs.iter())
+                .filter(|x| x.by.is_none())
+                .map(|x| (x.a, x.b))
+                .collect();
+            arcs.retain(|x| {
+                if x.by.is_some() {
+                    return !far[x.a][x.b];
+                }
+                let around = |&(a, c): &(usize, usize)| a == x.a && c != x.b && far[c][x.b];
+                let new = !seen.contains(&(x.a, x.b));
+                seen.push((x.a, x.b));
+                new && !ways.iter().any(around)
+            });
+            stable &= arcs.len() == count;
+            for (p, &needed) in needed.iter().enumerate().take(n) {
+                for into in [true, false] {
+                    let here = |x: &&Arc| if into { x.b == p } else { x.a == p };
+                    let mut at = arcs.iter().filter(here);
+                    let Some(first) = at.next() else { continue };
+                    if self.joined && needed {
+                        // Some pair has to lead here, and some away.
+                        let Some((v, mut some)) = first.by else {
+                            continue;
+                        };
+                        let alone = at.all(|x| {
+                            let own = x.by.filter(|b| b.0 == v);
+                            some |= own.map_or(0, |b| b.1);
+                            own.is_some()
+                        });
+                        if alone && f.get(v) & !some != 0 {
+                            stable = false;
+                            if !f.keep(v, some) {
+                                return false;
+                            }
+                        }
+                    } else if !self.joined && first.by.is_none() && at.next().is_none() {
+                        // Every loop through here takes this pair.
+                        let (a, b) = (first.a, first.b);
+                        arcs.retain(|x| (x.a, x.b) != (a, b));
+                        for x in &mut arcs {
+                            for e in [&mut x.a, &mut x.b] {
+                                *e = if *e == p { a + b - p } else { *e };
+                            }
+                        }
+                        stable = false;
+                        break;
+                    }
+                }
+            }
+            if stable {
+                break;
+            }
+        }
+        let part = strong(n, &arcs, |_| true);
+        let mut homes: Vec<usize> = arcs.iter().map(|x| part[x.a]).collect();
+        homes.sort_unstable();
+        homes.dedup();
+        if self.joined && homes.is_empty() {
+            return false;
+        }
+        for home in homes {
+            let here = || arcs.iter().filter(|x| part[x.a] == home);
+            if here().all(|x| x.by.is_none()) {
+                if self.joined {
+                    return false;
+                }
+                continue;
+            }
+            let mut points: Vec<usize> = here().flat_map(|x| [x.a, x.b]).collect();
+            points.sort_unstable();
+            points.dedup();
+            let at = |p: usize| points.binary_search(&p).unwrap() as u32;
+            out.cons.push(Con::Links(Rc::new(Links {
+                joined: self.joined,
+                directed: true,
+                needed: points.iter().map(|&p| self.joined && needed[p]).collect(),
+                pairs: (here())
+                    .filter_map(|x| {
+                        let (by, yes) = x.by?;
+                        let (a, b) = (at(x.a), at(x.b));
+                        Some(Link { a, b, by, yes })
+                    })
+                    .collect(),
+                fixed: (here().filter(|x| x.by.is_none()))
+                    .map(|x| (at(x.a), at(x.b)))
+                    .collect(),
+            })));
+        }
         true
     }
 
@@ -177,6 +362,74 @@ impl Links {
         }
         l
     }
+}
+
+/// For each point one of those that it reaches and that reach it back.
+fn strong(n: usize, arcs: &[Arc], with: impl Fn(&Arc) -> bool) -> Vec<usize> {
+    let mut next = vec![vec![]; n];
+    let mut back = vec![vec![]; n];
+    for x in arcs.iter().filter(|x| with(x)) {
+        next[x.a].push(x.b);
+        back[x.b].push(x.a);
+    }
+    let mut seen = vec![false; n];
+    let mut done = Vec::with_capacity(n);
+    for s in 0..n {
+        if std::mem::replace(&mut seen[s], true) {
+            continue;
+        }
+        let mut stack = vec![(s, 0)];
+        while let Some((v, i)) = stack.last_mut() {
+            if let Some(&w) = next[*v].get(*i) {
+                *i += 1;
+                if !std::mem::replace(&mut seen[w], true) {
+                    stack.push((w, 0));
+                }
+            } else {
+                done.push(*v);
+                stack.pop();
+            }
+        }
+    }
+    let mut part = vec![usize::MAX; n];
+    for s in done.into_iter().rev() {
+        if part[s] != usize::MAX {
+            continue;
+        }
+        part[s] = s;
+        let mut stack = vec![s];
+        while let Some(v) = stack.pop() {
+            for &w in &back[v] {
+                if part[w] == usize::MAX {
+                    part[w] = s;
+                    stack.push(w);
+                }
+            }
+        }
+    }
+    part
+}
+
+/// Which points a point reaches along pairs that are chosen for good.
+fn reach(n: usize, arcs: &[Arc]) -> Vec<Vec<bool>> {
+    let mut next = vec![vec![]; n];
+    for x in arcs.iter().filter(|x| x.by.is_none()) {
+        next[x.a].push(x.b);
+    }
+    (0..n)
+        .map(|s| {
+            let mut seen = vec![false; n];
+            let mut stack = vec![s];
+            while let Some(v) = stack.pop() {
+                for &w in &next[v] {
+                    if !std::mem::replace(&mut seen[w], true) {
+                        stack.push(w);
+                    }
+                }
+            }
+            seen
+        })
+        .collect()
 }
 
 /// Walk along the pairs and cut the walk into blocks. No single point

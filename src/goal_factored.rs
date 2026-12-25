@@ -10,6 +10,8 @@ use num_traits::ToPrimitive;
 use serde::Serialize;
 use std::collections::HashSet;
 
+#[path = "goal_alike.rs"]
+mod alike;
 #[path = "goal_attainment.rs"]
 mod attainment;
 pub(in crate::goal) use attainment::cone;
@@ -32,6 +34,8 @@ mod implications;
 mod intervals;
 #[path = "goal_orders.rs"]
 mod orders;
+#[path = "goal_paths.rs"]
+mod paths;
 #[path = "goal_posets.rs"]
 mod posets;
 #[path = "goal_rectangles.rs"]
@@ -95,6 +99,8 @@ pub(in crate::goal) struct Graph {
     rows: Vec<(Id, &'static str, Id)>,
     distinct: Vec<Id>,
     drawn: Vec<Drawn>,
+    paths: Vec<paths::Paths>,
+    alike: alike::Alike,
     target: Id,
     witness: bool,
     measure: Option<frontier::Measure>,
@@ -209,6 +215,34 @@ impl Graph {
     }
 
     fn comparisons(&mut self, row: &str, symbols: &model::Symbols) -> Result<()> {
+        let event = matches!(self.measure, Some(frontier::Measure::Probability(_)));
+        let special = |s: &str| s.contains("joined(") || s.contains("loop_free(");
+        if self.finite_axes() && special(row) {
+            if space::parts(row, '|')?.len() > 1 {
+                return Err("joined and loop_free cannot be an alternative".into());
+            }
+            let mut rest = vec![];
+            for item in space::parts(row, '&')? {
+                match self.paths(item, symbols)? {
+                    Some(paths) => self.paths.push(paths::Paths { event, ..paths }),
+                    None => rest.push(item),
+                }
+            }
+            for item in rest {
+                let (condition, atoms) = self.predicate(item, symbols)?;
+                self.conjunction(&condition, &atoms)?;
+            }
+            return Ok(());
+        }
+        let (condition, atoms) = self.predicate(row, symbols)?;
+        self.conjunction(&condition, &atoms)
+    }
+
+    fn predicate(
+        &mut self,
+        row: &str,
+        symbols: &model::Symbols,
+    ) -> Result<(space::Predicate, Vec<(Id, Id)>)> {
         let mut atoms = vec![];
         let condition = space::Predicate::read(row, 0, &mut |a, b, op| {
             if self.rows.len() + atoms.len() >= 65536 {
@@ -219,7 +253,13 @@ impl Graph {
             atoms.push((x, y));
             Ok(space::Predicate::Atom(atoms.len() - 1, op))
         })?;
-        self.conjunction(&condition, &atoms)
+        Ok((condition, atoms))
+    }
+
+    /// The node that is one where a condition holds and zero elsewhere.
+    fn test(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
+        let (condition, atoms) = self.predicate(s, symbols)?;
+        self.indicator(&condition, &atoms)
     }
 
     fn conjunction(&mut self, pred: &space::Predicate, atoms: &[(Id, Id)]) -> Result<()> {
@@ -415,7 +455,9 @@ impl Graph {
         Factorization {
             variables: self.domains.len(),
             nodes: self.nodes.len(),
-            constraints: self.rows.len() + usize::from(!self.distinct.is_empty()),
+            constraints: self.rows.len()
+                + self.paths.len()
+                + usize::from(!self.distinct.is_empty()),
             all_different: self.distinct.len(),
             additive_terms: self
                 .search
@@ -532,6 +574,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
         }
         Ok(())
     };
+    let mut changed = None;
     for part in facts.split(';').map(str::trim) {
         if let Some(def) = part.strip_prefix("let ") {
             let (key, rhs) = def.split_once('=').ok_or(SYNTAX)?;
@@ -578,11 +621,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
         };
         if let Some((ids, domain)) = declaration {
             for id in ids.split(',') {
-                if (!finite && names.len() >= crate::goal::MODEL_AXES)
-                    || (finite
-                        && names.len() >= 256
-                        && !matches!(&domain,Domain::Finite(v) if matches!(v.as_slice(), [0,1]|[1,0])))
-                {
+                if !finite && names.len() >= crate::goal::MODEL_AXES {
                     return Err(LIMIT.into());
                 }
                 let var = g.nodes.insert_full(Node::Var(names.len())).0;
@@ -593,6 +632,12 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             if let Some((ordered, _)) = drawn.filter(|_| names.len() > first + 1) {
                 let axes = (first..names.len()).collect();
                 g.drawn.push(Drawn { axes, ordered });
+            }
+            continue;
+        }
+        if let Some(changes) = part.strip_prefix("alike ").filter(|_| finite) {
+            if changed.replace((changes, names.len())).is_some() {
+                return Err("declare all changes in one place".into());
             }
             continue;
         }
@@ -660,13 +705,17 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             }
         }
     };
+    if let Some((changes, declared)) = changed {
+        if task != Goal::Count {
+            return Err("alike needs the goal count".into());
+        }
+        if declared < names.len() {
+            return Err("declare the unknowns before the changes".into());
+        }
+        g.alike = alike::Alike::read(changes, &names, &g.domains)?;
+    }
     if task == Goal::Minimum && finite && !g.witness {
         g.cover = frontier::Board::compile(&g);
-    }
-    // Only the validated incidence problem can bypass the general
-    // frontier's axis limit. All other wide spaces fail as before.
-    if finite && names.len() > 256 && g.cover.is_none() {
-        return Err(LIMIT.into());
     }
     if task == Goal::Count && finite {
         g.count = cube::Cycle::compile(&g)
@@ -848,7 +897,12 @@ impl Graph {
             .ok_or(bad)?;
         let mut out = vec![0; self.nodes.len()];
         evaluate(&self.nodes, &x, &mut out)?;
-        if out[self.target].to_string() != *value || !self.holds(&out) {
+        let places = self.drawn.iter().all(|d| match &self.domains[d.axes[0]] {
+            Domain::Finite(list) => d.hold(list, &x),
+            _ => false,
+        });
+        let holds = places && self.holds(&out) && self.paths.iter().all(|p| p.hold(&out));
+        if out[self.target].to_string() != *value || !holds {
             return Err(bad.into());
         }
         Ok(())
@@ -878,7 +932,7 @@ impl Graph {
         if let Some(result) = self.choices(p, left, usage) {
             return result;
         }
-        if !self.drawn.is_empty() {
+        if !self.drawn.is_empty() || !self.paths.is_empty() || !self.alike.is_empty() {
             return Err(LIMIT.into());
         }
         if let Some(board) = &self.cover {

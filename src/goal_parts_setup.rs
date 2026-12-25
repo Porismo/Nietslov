@@ -17,6 +17,8 @@ pub(crate) struct Question {
     pub distinct: Vec<Vec<Vec<Step>>>,
     /// What a choice is worth, as the last of these steps.
     pub target: Vec<Step>,
+    /// So many of the last unknowns follow from the others.
+    pub helpers: usize,
 }
 
 /// Tables with more entries or more values stay expressions.
@@ -481,12 +483,23 @@ impl Question {
         if sizes.len() == n {
             return (self.clone(), digits);
         }
+        let at: Vec<(u32, Vec<u32>)> = (digits.iter())
+            .map(|d| {
+                let all = 0..sizes[d.of as usize];
+                (d.of, all.map(|p| d.at(p) as u32).collect())
+            })
+            .collect();
+        (self.onto(sizes, &at), digits)
+    }
+
+    /// The same conditions on other unknowns. `at` says which of them decides
+    /// an old one now, and which old position each of its positions means.
+    pub(crate) fn onto(&self, sizes: Vec<usize>, at: &[(u32, Vec<u32>)]) -> Question {
         let read = |steps: &[Step]| -> Vec<Step> {
             let one = |s: &Step| match s {
                 Step::Read(v, xs) => {
-                    let d = &digits[*v as usize];
-                    let all = 0..sizes[d.of as usize];
-                    Step::Read(d.of, all.map(|p| xs[d.at(p)]).collect())
+                    let (of, ps) = &at[*v as usize];
+                    Step::Read(*of, ps.iter().map(|&p| xs[p as usize]).collect())
                 }
                 s => s.clone(),
             };
@@ -495,15 +508,15 @@ impl Question {
         let links = self.links.iter().map(|l| {
             let mut l = l.clone();
             for p in &mut l.pairs {
-                let d = &digits[p.by as usize];
-                p.yes = (0..sizes[d.of as usize])
-                    .filter(|&q| p.yes >> d.at(q) & 1 == 1)
-                    .fold(0, |s, q| s | 1 << q);
-                p.by = d.of;
+                let (of, ps) = &at[p.by as usize];
+                p.yes = (ps.iter().zip(0..))
+                    .filter(|(&q, _)| p.yes >> q & 1 == 1)
+                    .fold(0, |s, (_, q)| s | 1 << q);
+                p.by = *of;
             }
             l
         });
-        let new = Question {
+        Question {
             forms: (self.forms.iter())
                 .map(|f| Form::new(f.op, f.rhs, read(&f.steps)))
                 .collect(),
@@ -512,9 +525,122 @@ impl Question {
                 .map(|all| all.iter().map(|s| read(s)).collect())
                 .collect(),
             target: read(&self.target),
-            sizes: sizes.clone(),
+            sizes,
+            helpers: 0,
+        }
+    }
+
+    /// Ask for the conditions of the other question as well.
+    pub(crate) fn join(&mut self, other: Question) {
+        self.forms.extend(other.forms);
+        self.links.extend(other.links);
+        self.distinct.extend(other.distinct);
+    }
+
+    /// Conditions in one fixed spelling. Two questions with equal lists say
+    /// the same. None: a condition has no spelling that shows it.
+    pub(crate) fn spelled(&self, names: &mut HashMap<Vec<i64>, i64>) -> Option<Vec<i64>> {
+        let mut name = |key: Vec<i64>| {
+            let n = names.len() as i64;
+            *names.entry(key).or_insert(n)
         };
-        (new, digits)
+        let mut steps = |steps: &[Step]| -> i64 {
+            let mut ids: Vec<i64> = Vec::with_capacity(steps.len());
+            for s in steps {
+                let two = |k: i64, a: &u32, b: &u32| {
+                    let (a, b) = (ids[*a as usize], ids[*b as usize]);
+                    vec![k, a.min(b), a.max(b)]
+                };
+                let key = match s {
+                    Step::Read(v, xs) => {
+                        let xs = &xs[..self.sizes[*v as usize]];
+                        [0, (*v).into()].iter().chain(xs).copied().collect()
+                    }
+                    Step::Sum(c, ts) => {
+                        let mut ts: Vec<(i64, i64)> =
+                            ts.iter().map(|(k, i)| (ids[*i as usize], *k)).collect();
+                        ts.sort_unstable();
+                        let ts = ts.iter().flat_map(|t| [t.0, t.1]);
+                        [1, *c].into_iter().chain(ts).collect()
+                    }
+                    Step::Times(a, b) => two(2, a, b),
+                    Step::Power(a, k) => vec![3, ids[*a as usize], (*k).into()],
+                    Step::Most(a, b) => two(4, a, b),
+                    Step::Fewest(a, b) => two(5, a, b),
+                    Step::Rest(a, b) => vec![6, ids[*a as usize], ids[*b as usize]],
+                };
+                ids.push(name(key));
+            }
+            *ids.last().unwrap()
+        };
+        let mut out = vec![];
+        let mut keys = vec![];
+        for f in &self.forms {
+            let Some(row) = f.linear() else {
+                keys.push(vec![8, f.op as i64, f.rhs, steps(&f.steps)]);
+                continue;
+            };
+            let spell = |sign: i64| {
+                let mut terms: Vec<(u32, Vec<i64>)> = vec![];
+                let mut rhs = sign * row.rhs;
+                for (v, xs) in &row.terms {
+                    let xs = xs[..self.sizes[*v as usize]].iter().map(|x| sign * x);
+                    let low = xs.clone().min().unwrap();
+                    rhs -= low;
+                    terms.push((*v, xs.map(|x| x - low).collect()));
+                }
+                terms.sort_unstable();
+                let mut key = vec![7, row.op as i64, rhs];
+                for (v, xs) in terms {
+                    key.push(v.into());
+                    key.extend(xs);
+                }
+                key
+            };
+            // An equation says the same with all signs turned.
+            let key = spell(1);
+            keys.push(if row.op == Op::AtMost {
+                key
+            } else {
+                key.min(spell(-1))
+            });
+        }
+        for l in &self.links {
+            // Points have no names. What meets there tells them apart, as
+            // long as no two pairs depend on the same thing.
+            let mut seen = HashSet::new();
+            if !l.fixed.is_empty() || !l.pairs.iter().all(|p| seen.insert((p.by, p.yes))) {
+                return None;
+            }
+            let mut points: Vec<Vec<[i64; 4]>> = vec![vec![]; l.needed.len()];
+            for p in &l.pairs {
+                let (low, high) = (p.yes as i64, (p.yes >> 64) as i64);
+                let to = i64::from(l.directed);
+                points[p.a as usize].push([p.by.into(), low, high, 0]);
+                points[p.b as usize].push([p.by.into(), low, high, to]);
+            }
+            let mut all: Vec<Vec<i64>> = vec![];
+            for (mut at, &needed) in points.into_iter().zip(&l.needed) {
+                at.sort_unstable();
+                let head = [i64::from(needed), at.len() as i64];
+                all.push(head.into_iter().chain(at.into_iter().flatten()).collect());
+            }
+            all.sort_unstable();
+            let head = [9, i64::from(l.joined), i64::from(l.directed)];
+            keys.push(head.into_iter().chain(all.into_iter().flatten()).collect());
+        }
+        for all in &self.distinct {
+            let mut ids: Vec<i64> = all.iter().map(|s| steps(s)).collect();
+            ids.sort_unstable();
+            keys.push([10].into_iter().chain(ids).collect());
+        }
+        for key in keys {
+            let n = names.len() as i64;
+            out.push(*names.entry(key).or_insert(n));
+        }
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
     }
 
     /// None: some value or some list is beyond what the search can hold.
@@ -624,7 +750,7 @@ impl Question {
                     return Ok(None);
                 };
                 let mut at = vec![0; self.sizes.len()];
-                for i in (0..at.len()).rev() {
+                for i in (0..at.len() - self.helpers).rev() {
                     let (d, all) = (&digits[i], self.sizes[i]);
                     let of = d.of as usize;
                     for p in 0..all {

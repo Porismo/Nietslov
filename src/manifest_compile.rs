@@ -1,5 +1,7 @@
 //! Compile formal declarations to the native mathematical grammars.
 use super::*;
+#[path = "manifest_alike.rs"]
+mod alike;
 #[path = "manifest_bindings.rs"]
 mod bindings;
 #[path = "manifest_design.rs"]
@@ -65,6 +67,8 @@ struct Compiler {
     domains: Names<String>,
     names: IndexSet<String>,
     indices: Names<i64>,
+    /// Where each label goes, while a change is written out.
+    arrangements: Names<BTreeMap<i64, i64>>,
     sets: Names<Vec<i64>>,
     set_functions: IndexSet<String>,
     expressions: Names<BTreeMap<Vec<i64>, String>>,
@@ -210,6 +214,11 @@ impl Compiler {
             if let Some(x) = self.indices.get(id.trim()) {
                 let k = k.trim().parse::<u32>().map_err(|_| INDEX)?;
                 return x.checked_pow(k).ok_or_else(|| INDEX.into());
+            }
+        }
+        if let Some((id, body)) = s.strip_suffix(')').and_then(|s| s.split_once('(')) {
+            if let Some(table) = self.arrangements.get(id.trim()) {
+                return table.get(&next(body)?).copied().ok_or(INDEX.into());
             }
         }
         Err(format!("invalid integer index {s}"))
@@ -807,11 +816,17 @@ impl Compiler {
 
     fn function(&mut self, id: &str, body: &str, depth: usize) -> Result<String> {
         if self.set_functions.contains(id) {
-            let key = self
-                .sets
-                .get(body.trim())
-                .ok_or("expected a bound subset")?
-                .clone();
+            // A bound subset, or its elements in any order.
+            let key = match self.sets.get(body.trim()) {
+                Some(key) => key.clone(),
+                None => {
+                    let mut key = (goal::parts(body, ',')?.into_iter())
+                        .map(|a| self.integer(a, 0))
+                        .collect::<Result<Vec<_>>>()?;
+                    key.sort_unstable();
+                    key
+                }
+            };
             return self.cell(id, &key);
         }
         // A finite integer equals the requested mark iff its squared
@@ -1138,6 +1153,17 @@ impl Compiler {
                 return self.contains_all(body);
             }
         }
+        for kind in ["joined", "loop_free"] {
+            if let Some(tail) = (s.strip_prefix(kind))
+                .filter(|t| t.trim_start().starts_with('(') && !self.names.contains(kind))
+            {
+                let (body, rest) = call(tail.trim_start())?;
+                if !rest.trim().is_empty() {
+                    return Err("unexpected predicate suffix".into());
+                }
+                return Ok(vec![self.paths(kind, body)?]);
+            }
+        }
         for (kind, order) in [
             ("not all_equal", None),
             ("all_different", None),
@@ -1257,24 +1283,30 @@ impl Compiler {
         })
     }
 
-    fn aggregate(&mut self, body: &str, depth: usize) -> Result<Option<Vec<String>>> {
-        let Some((head, term)) = body
+    /// The indices, the filter and the term of `i in 1..3 where i!=2: x(i)`.
+    #[allow(clippy::type_complexity)]
+    fn heads<'a>(
+        &self,
+        body: &'a str,
+    ) -> Option<(Vec<(&'a str, &'a str)>, Option<&'a str>, &'a str)> {
+        let (head, term) = body
             .split_once(':')
-            .filter(|(h, _)| h.split_once(" in ").is_some_and(|(v, _)| !v.contains('(')))
-        else {
-            return Ok(None);
-        };
+            .filter(|(h, _)| h.split_once(" in ").is_some_and(|(v, _)| !v.contains('(')))?;
         let (bindings, filter) = head
             .split_once(" where ")
             .map_or((head, None), |(x, y)| (x, Some(y)));
-        let vars = goal::parts(bindings, ',')?
-            .into_iter()
-            .map(|s| {
-                s.split_once(" in ")
-                    .map(|(x, y)| (x.trim(), y.trim()))
-                    .ok_or("expected an index domain")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        // A binding without a domain is an error that the caller reports.
+        let vars = (goal::parts(bindings, ',').ok()?.into_iter()).map(|s| {
+            s.split_once(" in ")
+                .map_or((s.trim(), ""), |(x, y)| (x.trim(), y.trim()))
+        });
+        Some((vars.collect(), filter, term))
+    }
+
+    fn aggregate(&mut self, body: &str, depth: usize) -> Result<Option<Vec<String>>> {
+        let Some((vars, filter, term)) = self.heads(body) else {
+            return Ok(None);
+        };
         if vars.len() > 8 {
             return Err(LIMIT.into());
         }
@@ -1289,40 +1321,51 @@ impl Compiler {
         Ok(Some(terms))
     }
 
+    /// Every choice of indices that passes the filter. A part of the filter
+    /// is asked as soon as its last index is known.
     fn for_indices(
         &mut self,
         vars: &[(&str, &str)],
         filter: Option<&str>,
         apply: &mut impl FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        self.charge(0)?;
-        if let Some(((id, domain), rest)) = vars.split_first() {
-            self.bind(id)?;
-            if let Some(sets) = self.combinations(domain)? {
-                for labels in sets {
-                    self.sets.insert(id.to_string(), labels);
-                    self.for_indices(rest, filter, apply)?;
-                    self.sets.shift_remove(*id);
-                }
+        let mut tests: Vec<Vec<&str>> = vec![vec![]; vars.len() + 1];
+        for item in filter.into_iter().flat_map(|f| f.split('&')) {
+            let names = bindings::identifiers(item).collect::<Vec<_>>();
+            let last = vars.iter().rposition(|v| names.contains(&v.0));
+            tests[last.map_or(0, |i| i + 1)].push(item);
+        }
+        self.over_indices(vars, &tests, apply)
+    }
+
+    fn over_indices(
+        &mut self,
+        vars: &[(&str, &str)],
+        tests: &[Vec<&str>],
+        apply: &mut impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.charge(tests[0].iter().map(|t| t.len()).sum())?;
+        for item in &tests[0] {
+            if !self.test(item)? {
                 return Ok(());
             }
-            for i in self.axis(domain)? {
-                self.indices.insert(id.to_string(), i);
-                self.for_indices(rest, filter, apply)?;
-                self.indices.shift_remove(*id);
+        }
+        let Some(((id, domain), rest)) = vars.split_first() else {
+            return apply(self);
+        };
+        self.bind(id)?;
+        if let Some(sets) = self.combinations(domain)? {
+            for labels in sets {
+                self.sets.insert(id.to_string(), labels);
+                self.over_indices(rest, &tests[1..], apply)?;
+                self.sets.shift_remove(*id);
             }
-        } else {
-            if let Some(filter) = filter {
-                self.charge(filter.len())?;
-                let mut keep = true;
-                for item in filter.split('&') {
-                    keep &= self.test(item)?;
-                }
-                if !keep {
-                    return Ok(());
-                }
-            }
-            apply(self)?;
+            return Ok(());
+        }
+        for i in self.axis(domain)? {
+            self.indices.insert(id.to_string(), i);
+            self.over_indices(rest, &tests[1..], apply)?;
+            self.indices.shift_remove(*id);
         }
         Ok(())
     }
@@ -1520,6 +1563,7 @@ pub(super) fn declaration(
         }
     }
     let mut facts = tests.into_iter().collect::<Vec<_>>();
+    let alike = c.alike(d)?;
     if matches!(d.goal, Goal::Volume(_)) {
         if finite || !c.definitions.is_empty() || !d.definitions.is_empty() {
             return Err("volume requires explicit nonnegative coordinates".into());
@@ -1577,6 +1621,7 @@ pub(super) fn declaration(
             _ => return None,
         };
         if !finite
+            || alike.is_some()
             || facts.iter().any(|f| {
                 f.matches('=').count() != 1 || f.contains([',', '|', '&', '/'])
                     // Adjacent letters name functions, e.g. abs or sqrt,
@@ -1680,6 +1725,7 @@ pub(super) fn declaration(
                 if !facts.is_empty() {
                     rows.push(format!("where {}", facts.join(" & ")))
                 }
+                rows.extend(alike);
                 "Space"
             } else {
                 if !c.auxiliary.is_empty() {
