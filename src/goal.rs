@@ -109,26 +109,12 @@ pub enum ProjectionBound {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
-    Hankel,
-    RankFit {
-        transpose: bool,
-    },
     Linear,
     Contacts,
     Tangent,
     Discriminant,
-    SymmetricVertex,
-    CubicSupport,
-    CenteredTrace,
-    SphericalSelection,
-    KissingBound {
-        dimension: usize,
-    },
     SumOfSquares,
     SimplexSquares,
-    Separation,
-    BalancedProduct,
-    FiniteImage,
     Mediants,
     Support {
         fourth_powers: bool,
@@ -145,15 +131,6 @@ pub enum BoundIdentity {
     PrincipalMinors,
     Critical,
     Constant,
-    Capacity {
-        first: usize,
-    },
-    RatioSum {
-        shapiro: bool,
-    },
-    Spectral {
-        width: usize,
-    },
 }
 
 /// A real algebraic number. If the ends agree, it is that rational number.
@@ -254,20 +231,6 @@ pub enum Answer {
         squared_norm: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         companion: Option<BTreeMap<String, String>>,
-    },
-    /// The ordered real roots of the monic node polynomial carry
-    /// masses numerator(root) / nodes′(root). Coefficients ascend.
-    /// Additional (site, mass) slots have zero mass at the left endpoint.
-    Quadrature {
-        value: String,
-        nodes: Vec<String>,
-        numerator: Vec<String>,
-        slots: Vec<(String, String)>,
-    },
-    /// Normalized inner products in norm-equation order, up to rotation.
-    GramExtremum {
-        value: String,
-        gram: Vec<Vec<String>>,
     },
     /// Every element of the declared field except these sorted rationals.
     Cofinite {
@@ -895,7 +858,7 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         && problem.trim_start().starts_with("Model ")
     {
         if let Ok(p) = input::factored_model(problem.trim()) {
-            if matches!(&p.space, Some(input::Space::Factored(g)) if g.retry_extremum(p.task)) {
+            if p.space.is_some() {
                 let mut next =
                     direct_search(problem, &mut Ok(p), usage.limits.work - result.work, usage);
                 next.work += result.work;
@@ -959,48 +922,21 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             }
         }
     }
-    // A dense relaxation can miss a bounded integer search or the geometry
-    // of a distance objective. Keep the work from both attempts.
+    // A dense relaxation can miss a bounded integer search. Keep the work
+    // from both attempts.
     if result.certificate.is_none()
         && result.work < budget
         && problem.trim_start().starts_with("Model ")
     {
-        let alternative = parsed
-            .as_ref()
-            .ok()
-            .filter(|p| p.space.is_none() && p.objective.is_none())
-            .and_then(|p| match p.task {
-                Goal::Minimum => input::sublevel(problem).ok(),
-                Goal::Maximum if p.real_coordinates && problem.contains("det(") => {
-                    input::factored_model(problem.trim()).ok()
-                }
-                Goal::Maximum
-                    if p.real_coordinates
-                        && p.original.len() >= 2
-                        && p.vars.len() > p.original.len()
-                        && p.target
-                            .as_ref()
-                            .is_some_and(|(x, _, _)| matches!(x, input::Expr::Variable(_))) =>
-                {
-                    input::factored_model(problem.trim()).ok()
-                }
-                _ => None,
-            });
+        let alternative = (parsed.as_ref().ok())
+            .filter(|p| p.space.is_none() && p.objective.is_none() && p.task == Goal::Minimum)
+            .and_then(|_| input::sublevel(problem).ok());
         if let Some(p) = alternative {
-            let minimum = p.task == Goal::Minimum;
             let mut next = direct_search(problem, &mut Ok(p), budget - result.work, usage);
             next.work += result.work;
             result.trials.append(&mut next.trials);
-            if minimum
-                || next
-                    .certificate
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.answer, Answer::GramExtremum { .. }))
-            {
-                next.trials = result.trials;
-                return next;
-            }
-            result.work = next.work;
+            next.trials = result.trials;
+            return next;
         }
     }
     // Constancy plus an example proves both extrema. Only this stronger
@@ -1193,39 +1129,6 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
-    // Preserve the original pairing before dense elimination can
-    // consume the budget on a distance system or a moment sequence.
-    if p.space.is_none()
-        && p.real_coordinates
-        && (p.task == Goal::Maximum || p.task == Goal::Minimum && p.rows.len() >= 2)
-        && p.guards.len() >= 3
-        && problem.trim_start().starts_with("Model ")
-    {
-        if let Ok(q) = input::factored_model(problem.trim()) {
-            if let Some(input::Space::Factored(g)) = &q.space {
-                let proposal = if g.moment_candidate(p.task) {
-                    g.quadrature(&q, &mut left)
-                } else if p.task == Goal::Maximum {
-                    g.projector(p.task, &mut left)
-                } else {
-                    Ok(None)
-                };
-                if let Ok(Some(answer)) = proposal {
-                    result.factorization = Some(g.summary());
-                    result.work = initial - left;
-                    result.certificate = Some(Certificate {
-                        schema: SCHEMA.into(),
-                        problem: problem.into(),
-                        answer,
-                        depth: 0,
-                        projection: None,
-                        composition: None,
-                    });
-                    return result;
-                }
-            }
-        }
-    }
     if p.task == Goal::Observables || roots::applies(p) {
         let attempt = if p.task == Goal::Observables {
             p.observables(&mut left, &mut result.trials, false)
@@ -1269,10 +1172,7 @@ fn direct_search(
         DEPTH + 1
     };
     for depth in 0..rounds {
-        let attempt = match p.eliminate_ratios(problem, &mut left) {
-            Ok(None) => p.at(depth, &mut left, &mut result.trials, usage),
-            other => other,
-        };
+        let attempt = p.at(depth, &mut left, &mut result.trials, usage);
         result.work = initial - left;
         match attempt {
             Ok(Some(answer)) => {
@@ -1620,25 +1520,7 @@ impl Certificate {
             input::sublevel(&self.problem)?
         } else if matches!(
             self.answer,
-            Answer::Quadrature { .. }
-                | Answer::Bound { .. }
-                | Answer::GramExtremum { .. }
-                | Answer::Extremum {
-                    identity: Some(
-                        BoundIdentity::Hankel
-                            | BoundIdentity::RankFit { .. }
-                            | BoundIdentity::Spectral { .. }
-                            | BoundIdentity::CenteredTrace
-                            | BoundIdentity::SphericalSelection
-                            | BoundIdentity::KissingBound { .. }
-                            | BoundIdentity::CubicSupport
-                    ),
-                    ..
-                }
-                | Answer::Extremum {
-                    identity: Some(BoundIdentity::RatioSum { .. }),
-                    ..
-                }
+            Answer::Bound { .. }
         ) {
             input::factored_model(self.problem.trim())?
         } else {
@@ -1740,55 +1622,11 @@ impl Certificate {
                 )?;
                 return Ok(p);
             }
-            if matches!(self.answer, Answer::Quadrature { .. }) {
-                if self.depth != 0 {
-                    return Err("invalid quadrature depth".into());
-                }
-                g.check_quadrature(&p, &self.answer, &mut limit)?;
-                return Ok(p);
-            }
-            if matches!(self.answer, Answer::GramExtremum { .. }) {
-                let expected = match p.task {
-                    Goal::Maximum => g.packing(&mut limit, Some(&self.answer))?,
-                    Goal::Minimum => g.energy(&mut limit)?,
-                    _ => None,
-                };
-                let expected = match expected {
-                    Some(a) => Some(a),
-                    None => g.projector(p.task, &mut limit)?,
-                };
-                if self.depth != 0 || expected.as_ref() != Some(&self.answer) {
-                    return Err("invalid distance bound".into());
-                }
-                return Ok(p);
-            }
             if matches!(self.answer, Answer::Bound { .. }) {
                 if self.depth != 0 {
                     return Err("invalid bound depth".into());
                 }
                 g.check_multipliers(&p, &self.answer, &mut limit)?;
-                return Ok(p);
-            }
-            if let Answer::Extremum {
-                identity:
-                    Some(
-                        id @ (BoundIdentity::Hankel
-                        | BoundIdentity::RankFit { .. }
-                        | BoundIdentity::CenteredTrace
-                        | BoundIdentity::SphericalSelection
-                        | BoundIdentity::KissingBound { .. }
-                        | BoundIdentity::CubicSupport
-                        | BoundIdentity::Capacity { .. }
-                        | BoundIdentity::RatioSum { .. }
-                        | BoundIdentity::Spectral { .. }),
-                    ),
-                ..
-            } = &self.answer
-            {
-                if self.depth != 0 {
-                    return Err("invalid sharp bound depth".into());
-                }
-                g.check_sharp(&p, &self.answer, *id, &mut limit)?;
                 return Ok(p);
             }
             g.check_example(&p, &self.answer)?;
@@ -1942,8 +1780,6 @@ impl Certificate {
             } => return roots::square_proof(&p, center, squares),
             Answer::Extremum { .. }
             | Answer::Bound { .. }
-            | Answer::GramExtremum { .. }
-            | Answer::Quadrature { .. }
             | Answer::AlgebraicExtremum { .. }
             | Answer::NormalizedExtremum { .. } => return Err("unexpected extremum".into()),
             Answer::Derivative { .. } | Answer::Antiderivative { .. } | Answer::Integral { .. } => {

@@ -49,7 +49,7 @@ pub fn study() -> Result<Value> {
                 if let Some(c) = &found.certificate {
                     if c.problem != p
                         || !c.verify()
-                        || !matches!(&c.answer,Answer::GramExtremum{value,..} if Some(value)==expected.as_ref())
+                        || !matches!(&c.answer,Answer::Bound { value, .. } if Some(value) == expected.as_ref())
                     {
                         return Err(format!("invalid distance certificate for {p}"));
                     }

@@ -24,10 +24,15 @@ pub fn study() -> Result<Value> {
             let pairs = n * (n - 1) / 2;
             let expected = Rational::new(pairs.into(), 1.into())
                 * Rational::new(pairs.into(), (n * n * norm2).into()).pow(k);
-            let Answer::GramExtremum { value, gram } = &proof.proof.answer else {
-                return Err("no Gram witness".into());
+            let Answer::Bound { value, points, .. } = &proof.proof.answer else {
+                return Err("no table of products".into());
             };
-            let cosine = Rational::new((-1).into(), (n - 1).into()).to_string();
+            let [table] = points.as_slice() else {
+                return Err("no table of products".into());
+            };
+            let gram = &table.products;
+            let cosine = Rational::new((-norm2).into(), (n - 1).into()).to_string();
+            let norm = norm2.to_string();
             if value != &expected.to_string()
                 || gram.len() != n as usize
                 || gram.iter().enumerate().any(|(i, row)| {
@@ -35,7 +40,7 @@ pub fn study() -> Result<Value> {
                         || row
                             .iter()
                             .enumerate()
-                            .any(|(j, x)| x != if i == j { "1" } else { &cosine })
+                            .any(|(j, x)| x != if i == j { &norm } else { &cosine })
                 })
                 || !proof.verify_against(&input, Some(budget))?
             {
@@ -44,8 +49,8 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"proof":proof,"direct":expected.to_string(),"work":result.result.work}),
             );
-            if let Answer::GramExtremum { gram, .. } = &mut proof.proof.answer {
-                gram[0][1] = "0".into();
+            if let Answer::Bound { points, .. } = &mut proof.proof.answer {
+                points[0].products[0][1] = "0".into();
             }
             if proof.verify_against(&input, Some(budget))? {
                 return Err("changed Gram entry accepted".into());

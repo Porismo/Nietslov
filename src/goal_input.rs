@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 #[path = "goal_factored.rs"]
 mod factored;
-pub(in crate::goal) use factored::cone;
 pub(super) use factored::{algebra, read as factored_model, sublevel};
 pub use factored::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
@@ -766,8 +765,6 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
             if err == "nonconstant divisor" {
                 let guarded = || body.contains("!=").then(|| rational_model(body))?;
                 model::quotient(body).or_else(guarded).ok_or(err)
-            } else if body.contains("trace(") {
-                matrix::trace_model(body).map_err(|_| err)
             } else {
                 Err(err)
             }

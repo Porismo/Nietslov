@@ -2,8 +2,6 @@
 use super::*;
 #[path = "manifest_bindings.rs"]
 mod bindings;
-#[path = "manifest_design.rs"]
-mod design;
 #[path = "manifest_functionals.rs"]
 mod functionals;
 #[path = "manifest_identity.rs"]
@@ -1363,9 +1361,6 @@ pub(super) fn declaration(
     }
     let mut c = Compiler::default();
     c.givens(d)?;
-    if let Some(s) = c.sphere(d) {
-        return s.compile();
-    }
     if !d.definitions.is_empty()
         && d.unknowns.values().any(|u| {
             matches!(

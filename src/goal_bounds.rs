@@ -12,30 +12,22 @@ use crate::{
 use indexmap::IndexSet;
 use num_traits::{One, Signed, Zero};
 
-#[path = "goal_balance.rs"]
-mod balance;
 #[path = "goal_cardinality.rs"]
 mod cardinality;
 #[path = "goal_contacts.rs"]
 mod contacts;
 #[path = "goal_curved.rs"]
 pub(in crate::goal::input) mod curved;
-#[path = "goal_fibre.rs"]
-mod fibre;
 #[path = "goal_ordered.rs"]
 mod ordered;
 #[path = "goal_sections.rs"]
 mod sections;
-#[path = "goal_separation.rs"]
-mod separation;
 #[path = "goal_simplex.rs"]
 mod simplex;
 #[path = "goal_sos.rs"]
 mod sos;
 #[path = "goal_support.rs"]
 mod support;
-#[path = "goal_symmetric.rs"]
-mod symmetric;
 
 const LIMIT: &str = "bound projection limit";
 const INVALID: &str = "invalid observation bound";
@@ -459,9 +451,6 @@ impl Problem {
         trace: &mut Vec<Trial>,
         opposite: Option<&mut Vec<(usize, String)>>,
     ) -> Result<Answer> {
-        if let Some(v) = separation::derive(self, left)? {
-            return Ok(v.answer(self));
-        }
         let f = Frame::new(self, left)?;
         let rows = f.constraints(left)?;
         let n = f.query.len();
@@ -517,15 +506,6 @@ impl Problem {
         if !found {
             if let Some(answer) = f.vertex(left)? {
                 return Ok(answer);
-            }
-            if let Some(v) = fibre::derive(self, left)? {
-                return Ok(v.answer(self));
-            }
-            if let Some(v) = balance::derive(self, left)? {
-                return Ok(v.answer(self));
-            }
-            if let Some(v) = symmetric::vertex(self, left)? {
-                return Ok(v.answer(self));
             }
             if let Some(v) = sos::derive(self, left)? {
                 return Ok(v.answer(self));
@@ -597,23 +577,11 @@ impl Problem {
             BoundIdentity::Contacts => return contacts::check(self, a, left).map(drop),
             BoundIdentity::Constant
             | BoundIdentity::Critical
-            | BoundIdentity::Hankel
-            | BoundIdentity::RankFit { .. }
-            | BoundIdentity::CenteredTrace
-            | BoundIdentity::SphericalSelection
-            | BoundIdentity::KissingBound { .. }
-            | BoundIdentity::CubicSupport
             | BoundIdentity::Linear
             | BoundIdentity::Determinant
-            | BoundIdentity::Sublevel
-            | BoundIdentity::RatioSum { .. }
-            | BoundIdentity::Capacity { .. }
-            | BoundIdentity::Spectral { .. } => return Err(INVALID.into()),
+            | BoundIdentity::Sublevel => return Err(INVALID.into()),
             BoundIdentity::OrderedGaps | BoundIdentity::PrincipalMinors => {
                 ordered::derive(self, left, Some(a))?.ok_or(INVALID)?
-            }
-            BoundIdentity::Separation => {
-                separation::derive(self, left)?.ok_or(INVALID)?.answer(self)
             }
             BoundIdentity::SimplexSquares => {
                 simplex::derive(self, left)?.ok_or(INVALID)?.answer(self)
@@ -623,13 +591,6 @@ impl Problem {
             BoundIdentity::Mediants => cardinality::mediants(self, left)?.ok_or(INVALID)?,
             BoundIdentity::CompleteProjection { .. } => {
                 cardinality::derive(self, left, Some(*id))?.ok_or(INVALID)?
-            }
-            BoundIdentity::FiniteImage => fibre::derive(self, left)?.ok_or(INVALID)?.answer(self),
-            BoundIdentity::BalancedProduct => {
-                balance::derive(self, left)?.ok_or(INVALID)?.answer(self)
-            }
-            BoundIdentity::SymmetricVertex => {
-                symmetric::vertex(self, left)?.ok_or(INVALID)?.answer(self)
             }
             BoundIdentity::Tangent if !weights.is_empty() => {
                 curved::faces(self, left, Some(weights))?.answer(self, left)?
@@ -787,11 +748,6 @@ impl Problem {
         ) {
             return Err("ordered polynomial bound has no Lean export".into());
         }
-        if matches!(identity, Some(BoundIdentity::Separation)) {
-            return Ok(separation::derive(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
-        }
         if matches!(
             identity,
             Some(
@@ -801,19 +757,6 @@ impl Problem {
             )
         ) {
             return Err("integer projection has no Lean export".into());
-        }
-        if matches!(identity, Some(BoundIdentity::FiniteImage)) {
-            return Ok(fibre::derive(self, &mut left)?.ok_or(INVALID)?.proof(self));
-        }
-        if matches!(identity, Some(BoundIdentity::BalancedProduct)) {
-            return Ok(balance::derive(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
-        }
-        if matches!(identity, Some(BoundIdentity::SymmetricVertex)) {
-            return Ok(symmetric::vertex(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
         }
         let (params, mut claim, intro) = self.bound_context();
         let (diff, steps) = self.bound_steps(a, left)?;

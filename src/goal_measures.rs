@@ -11,8 +11,6 @@ pub mod characters;
 pub mod circulant;
 #[path = "goal_cycles.rs"]
 mod cycles;
-#[path = "goal_design.rs"]
-pub(crate) mod design;
 #[path = "goal_enumeration.rs"]
 pub mod enumeration;
 #[path = "goal_graph_fields.rs"]
@@ -195,12 +193,6 @@ impl Meter<'_> {
 }
 
 pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
-    if let Some(p) = problem.strip_prefix(design::MIN) {
-        return Some((Goal::Minimum, p));
-    }
-    if let Some(p) = problem.strip_prefix(design::MAX) {
-        return Some((Goal::Maximum, p));
-    }
     if problem.starts_with(volume::PREFIX)
         || problem.starts_with(circulant::PREFIX)
         || problem.starts_with(transfers::PREFIX)
@@ -226,10 +218,6 @@ pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
 fn evaluate((task, text): (Goal, &str), meter: &mut Meter) -> Result<Answer> {
     if text.len() > 2_097_152 {
         return Err("measure size limit".into());
-    }
-    if matches!(task, Goal::Minimum | Goal::Maximum) {
-        let s: design::Sphere = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        return s.evaluate(task, meter);
     }
     let text = if task == Goal::Measure {
         if let Some(raw) = text.strip_prefix(volume::PREFIX) {

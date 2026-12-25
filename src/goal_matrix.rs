@@ -13,17 +13,12 @@ const SHAPE: &str = "expected a rectangular matrix";
 const SQUARE: &str = "expected a square matrix";
 
 enum Operation {
-    TracePower(Box<traces::Power>),
     Rank,
     Inverse,
     Nullspace,
     Characteristic,
     Eigenvalues,
 }
-
-#[path = "goal_trace.rs"]
-mod traces;
-pub(super) use traces::read as trace_model;
 
 pub(in crate::goal) struct Matrix {
     op: Operation,
@@ -340,9 +335,6 @@ impl Matrix {
         left: &mut usize,
         trials: &mut Vec<Trial>,
     ) -> Result<Answer> {
-        if let Operation::TracePower(power) = &self.op {
-            return power.answer(left, trials);
-        }
         let m = self.entries.len();
         let n = self.entries[0].len();
         let inverse = matches!(self.op, Operation::Inverse);
@@ -449,9 +441,6 @@ fn identity(a: &Rows, b: &Rows) -> String {
 
 impl Matrix {
     pub(in crate::goal) fn proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
-        if let Operation::TracePower(power) = &self.op {
-            return power.proof(p, answer);
-        }
         let a: Rows = self
             .entries
             .iter()

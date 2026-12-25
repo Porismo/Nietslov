@@ -64,7 +64,7 @@ pub fn study() -> Result<Value> {
             let result = discover(&problem, DEFAULT_BUDGET);
             let mut c = result.certificate.ok_or("no quadrature")?;
             if c.problem != problem
-                || !matches!(&c.answer,Answer::Quadrature{value,..} if value==&expected)
+                || !matches!(&c.answer,Answer::Bound { value, .. } if value == &expected)
                 || c.verify_with_resources(Resources::with_work(result.work))
                     .is_err()
             {
@@ -73,11 +73,14 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
             );
-            if let Answer::Quadrature { nodes, .. } = &mut c.answer {
-                nodes.pop();
+            // Without one of its points the example misses a moment.
+            if let Answer::Bound { example, .. } = &mut c.answer {
+                let used = example.iter().find(|(k, x)| k.starts_with('w') && *x != "0");
+                let used = used.ok_or("no points")?.0.clone();
+                example.insert(used, "0".into());
             }
             if c.verify() {
-                return Err("accepted an incomplete node polynomial".into());
+                return Err("accepted an incomplete example".into());
             }
         }
     }

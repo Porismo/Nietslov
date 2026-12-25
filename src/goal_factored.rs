@@ -15,7 +15,6 @@ use std::collections::HashSet;
 
 #[path = "goal_attainment.rs"]
 mod attainment;
-pub(in crate::goal) use attainment::cone;
 #[path = "goal_consequence.rs"]
 mod consequence;
 pub use consequence::{
@@ -105,16 +104,6 @@ impl Graph {
         self.domains
             .iter()
             .all(|d| matches!(d,Domain::Finite(v) if matches!(v.as_slice(),[0,1]|[1,0])))
-    }
-
-    pub(in crate::goal) fn retry_extremum(&self, task: Goal) -> bool {
-        self.geometric_candidate(task)
-            || self.support_candidate()
-            || self.fit_candidate(task)
-            || task == Goal::Maximum
-                && (self.coefficient_candidate()
-                    || self.trace_candidate()
-                    || self.action_candidate())
     }
 
     fn intern(&mut self, e: &Expr, axes: bool) -> Result<Id> {
@@ -467,24 +456,6 @@ impl Graph {
             return Ok(a);
         }
         if let Some(a) = self.linear_answer(p, left, usage)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.projector(p.task, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.quadrature(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.rank_fit(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.cubic_support(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.centered_trace(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.coefficient_bound(p, left)? {
             return Ok(a);
         }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {

@@ -1,6 +1,6 @@
 //! Count bijections of a cycle onto binary words, with unit Hamming
 //! distance along each edge. Every input comparison must be accounted for.
-use super::{Answer, Graph, Node, ResourceUsage, Result, EXHAUSTED};
+use super::{attainment::spend, Answer, Graph, Node, ResourceUsage, Result, EXHAUSTED};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Cycle {
@@ -163,4 +163,117 @@ fn walk(adj: &[u32], at: usize, rest: u32, axis: usize, left: &mut usize) -> Res
         next &= next - 1;
     }
     Ok(count)
+}
+
+type Aligned = (Vec<usize>, Vec<(usize, usize)>);
+struct Coordinates {
+    owner: Vec<usize>,
+    axis: Vec<usize>,
+    dim: usize,
+}
+impl Coordinates {
+    fn new(owner: Vec<usize>, dim: usize) -> Self {
+        Self {
+            axis: (0..owner.len()).collect(),
+            owner,
+            dim,
+        }
+    }
+    fn pair(
+        &mut self,
+        terms: &[(usize, usize)],
+        left: &mut usize,
+    ) -> Result<Option<(usize, usize)>> {
+        if terms.len() != self.dim {
+            return Ok(None);
+        }
+        let mut edge = None;
+        let mut seen = BTreeSet::new();
+        for &(x, y) in terms {
+            let (i, j) = (self.owner[x], self.owner[y]);
+            let p = (i.min(j), i.max(j));
+            if (i == j && x != y)
+                || edge.replace(p).is_some_and(|e| e != p)
+                || !seen.insert(x)
+                || (x != y && !seen.insert(y))
+            {
+                return Ok(None);
+            }
+            let (a, b) = (self.root(x, left)?, self.root(y, left)?);
+            self.axis[a.max(b)] = a.min(b);
+        }
+        Ok(edge)
+    }
+    fn root(&mut self, mut x: usize, left: &mut usize) -> Result<usize> {
+        while self.axis[x] != x {
+            spend(left, 1)?;
+            self.axis[x] = self.axis[self.axis[x]];
+            x = self.axis[x];
+        }
+        Ok(x)
+    }
+    fn coherent(&mut self, left: &mut usize) -> Result<bool> {
+        let mut pairs = BTreeSet::new();
+        for x in 0..self.owner.len() {
+            let axis = self.root(x, left)?;
+            if !pairs.insert((self.owner[x], axis)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+impl Graph {
+    // Coordinates of one point occur in precisely the same rows.
+    // Require a coherent matching of all axes for every pair.
+    fn align_distances(
+        n: usize,
+        d: usize,
+        edges: &[Vec<(usize, usize)>],
+        left: &mut usize,
+    ) -> Result<Option<Aligned>> {
+        let mut incident = vec![vec![]; n * d];
+        for (i, row) in edges.iter().enumerate() {
+            for &(x, y) in row {
+                incident[x].push(i);
+                incident[y].push(i);
+            }
+        }
+        let mut labels = BTreeMap::new();
+        let owner = incident
+            .into_iter()
+            .map(|list| {
+                let next = labels.len();
+                *labels.entry(list).or_insert(next)
+            })
+            .collect();
+        if labels.len() != n {
+            return Ok(None);
+        }
+        let mut c = Coordinates::new(owner, d);
+        let mut pairs = Vec::with_capacity(edges.len());
+        for row in edges {
+            let Some((i, j)) = c.pair(row, left)? else {
+                return Ok(None);
+            };
+            if i == j {
+                return Ok(None);
+            }
+            pairs.push((i, j));
+        }
+        Ok(c.coherent(left)?.then_some((c.owner, pairs)))
+    }
+    fn difference_pair(
+        &self,
+        id: usize,
+    ) -> Option<(usize, usize)> {
+        let Node::Power(delta, 2) = self.nodes[id] else {
+            return None;
+        };
+        let Node::Binary('-', a, b) = self.nodes[delta] else {
+            return None;
+        };
+        let (x, y) = (self.variable(a)?, self.variable(b)?);
+        (x != y).then_some((x.min(y), x.max(y)))
+    }
 }
