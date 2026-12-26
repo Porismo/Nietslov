@@ -3582,9 +3582,19 @@ each step on the original question.
 | `shift` | The origin moves. |
 | `square` | A row grows with the objective. Its square is bounded instead. |
 | `vanish` | A sum of squares, rows and equations is zero everywhere, so each of its squares is zero. That gives new equations. |
+| `sign` | A row says that a product is positive, and one factor is. So the other one is too. That gives a new inequality. |
+| `floor` | Squares, rows and equations prove a first, lower bound. That gives a new inequality, which grows with the objective. |
+| `power` | Like `square`, for a higher power. |
 
-The last step finds equations that the inequalities hide. Of all points of the
+`vanish` finds equations that the inequalities hide. Of all points of the
 circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
+
+The last three serve sums that a product keeps from being small. With positive
+x and y and `x*y>=16` no sum of squares bounds x + y itself. The rows give
+x + y ≥ 0, and then the square has a proof:
+(x + y)² − 64 = (x − y)² + 4(xy − 16). So the least sum is 8. The power is the
+one that makes products of the rows as large as the objective, such as the
+third for `x*y*z>=8`.
 
 **Search.** Three attempts share the work.
 
@@ -3631,16 +3641,17 @@ equations fix the expression. Otherwise the least and the largest value can be
 proved separately, and `projection.identity` holds both proofs.
 
 **Lean.** `lean_source` exports identities with a rational value whose steps
-are `opposite`, `solve`, `express`, `shift`, `slide`, `square` or `vanish`.
+are `opposite`, `solve`, `express`, `shift`, `slide`, `square`, `power`,
+`floor` or `vanish`.
 The theorem states the original question over any ordered field, with the real
 roots that the example needs as a premise. For whole numbers and fractions the
 field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
-that both sides agree. A change of coordinates, sorted unknowns, a common
-multiplier, averages and irrational numbers in the value or the squares give
-`no Lean export` with the reason. So does an example whose rows do not follow
-from the bounds of its roots.
+that both sides agree. A change of coordinates, sorted unknowns, the sign of a
+factor, a common multiplier, averages and irrational numbers in the value or
+the squares give `no Lean export` with the reason. So does an example whose
+rows do not follow from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without

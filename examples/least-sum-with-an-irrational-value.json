@@ -8,6 +8,11 @@
       "change": "5 instead of 3",
       "problem": "Model positive x; minimum 2*x+5/x",
       "expected": "2*sqrt(10)"
+    },
+    {
+      "change": "two numbers with a product of at least one",
+      "problem": "Model positive x,y; x*y>=1; minimum 2*x+3*y",
+      "expected": "2*sqrt(6)"
     }
   ]
 }

@@ -248,15 +248,29 @@ theorem flat {c : Context K} {t : Tree} (h : 0 ≤ (Tree.sub (.num 0) (.mul t t)
   have h4 : t.val c * t.val c = 0 := by grind
   rcases Field.of_mul_eq_zero h4 with e | e <;> exact e
 
-/-- A number that is not negative is at least any number whose square is no larger. -/
-theorem above {c : Context K} {a b : Tree} (ha : 0 ≤ a.val c)
-    (h : 0 ≤ (Tree.sub (.mul a a) (.mul b b)).val c) : 0 ≤ (Tree.sub a b).val c := by
-  have h1 : 0 ≤ a.val c * a.val c - b.val c * b.val c := h
+/-- Powers of numbers that are not negative grow with them. -/
+theorem rises {a b : K} (ha : 0 ≤ a) (h : a < b) : (k : Nat) → 0 ≤ a ^ k ∧ a ^ (k + 1) < b ^ (k + 1)
+  | 0 => by
+      have : (0 : K) < 1 := OrderedRing.zero_lt_one
+      constructor <;> grind
+  | k + 1 => by
+      have ⟨h1, h2⟩ := rises ha h k
+      have h3 : 0 ≤ a ^ (k + 1) := by rw [Semiring.pow_succ]; exact OrderedRing.mul_nonneg h1 ha
+      have h4 := OrderedRing.mul_pos (a := b ^ (k + 1) - a ^ (k + 1)) (b := b) (by grind) (by grind)
+      have h5 := OrderedRing.mul_nonneg h3 (b := b - a) (by grind)
+      refine ⟨h3, ?_⟩
+      rw [Semiring.pow_succ a, Semiring.pow_succ b]
+      grind
+
+/-- A number that is not negative is at least any number whose power is no larger. -/
+theorem above {c : Context K} {a b : Tree} {k : Nat} (ha : 0 ≤ a.val c)
+    (h : 0 ≤ (Tree.sub (.pow a (k + 1)) (.pow b (k + 1))).val c) : 0 ≤ (Tree.sub a b).val c := by
+  have h1 : 0 ≤ a.val c ^ (k + 1) - b.val c ^ (k + 1) := h
   show 0 ≤ a.val c - b.val c
-  by_cases h2 : 0 ≤ a.val c - b.val c
-  · exact h2
-  · have h3 := OrderedRing.mul_pos (a := b.val c - a.val c) (b := b.val c + a.val c) (by grind) (by grind)
+  by_cases h2 : a.val c < b.val c
+  · have := (rises ha h2 k).2
     grind
+  · grind
 
 theorem shift (x a : K) : ∃ w : K, x = w + a := ⟨x - a, by grind⟩
 theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind

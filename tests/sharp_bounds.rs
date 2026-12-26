@@ -117,6 +117,21 @@ fn every_kind_of_row_has_a_lean_proof() {
             "47",
             "roots [",
         ),
+        (
+            "Model positive x,y; x*y>=16; minimum x+4*y",
+            "16",
+            "have h3 : (0 : K) ≤ ",
+        ),
+        (
+            "Model positive x,y,z; x*y*z>=8; minimum x+y+z",
+            "6",
+            ".pow ",
+        ),
+        (
+            "Model real x,y,w; x>=w; y>=w; (x-w)*(y-w)>=16; minimum x+y-2*w",
+            "8",
+            "(at2.drop 2)",
+        ),
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
         assert_eq!(
