@@ -963,6 +963,9 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             .filter(|p| p.space.is_none() && p.objective.is_none())
             .and_then(|p| match p.task {
                 Goal::Minimum => input::sublevel(problem).ok(),
+                Goal::Maximum if p.natural_domain() || !p.real_coordinates => {
+                    input::sublevel(problem).ok()
+                }
                 Goal::Maximum if p.real_coordinates && problem.contains("det(") => {
                     input::factored_model(problem.trim()).ok()
                 }
@@ -979,7 +982,8 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
                 _ => None,
             });
         if let Some(p) = alternative {
-            let minimum = p.task == Goal::Minimum;
+            let minimum = p.task == Goal::Minimum
+                || matches!(&p.space, Some(input::Space::Factored(g)) if g.closed(p.task));
             let mut next = direct_search(problem, &mut Ok(p), budget - result.work, usage);
             next.work += result.work;
             result.trials.append(&mut next.trials);

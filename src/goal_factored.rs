@@ -847,10 +847,16 @@ impl Graph {
     pub(in crate::goal) fn check_example(&self, p: &Problem, a: &Answer) -> Result<()> {
         // An empty optimizer set has no point to check. Replay still
         // recomputes the complete finite result against the declaration.
-        if self.witness && matches!(a, Answer::Empty) {
+        if (self.witness || self.closed(p.task)) && matches!(a, Answer::Empty) {
             return Ok(());
         }
-        let least = self.search.is_some() || self.images.is_some() || self.closed(p.task);
+        let least = matches!(
+            a,
+            Answer::Extremum {
+                identity: Some(crate::goal::BoundIdentity::Sublevel),
+                ..
+            }
+        );
         if !self.witness && !least {
             return Ok(());
         }

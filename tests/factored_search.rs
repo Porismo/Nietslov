@@ -54,11 +54,18 @@ fn joins_preserve_guards_domains_and_output_coordinates() {
         JOIN.replace("a>0", "a>0 | d=0"),
         // Nothing at all is possible, whatever t is.
         JOIN.replace("b>0", "b>0; a=2"),
-        JOIN.replace("p^2", "p^2; p=4"),
         JOIN.replace("c,d", "c,c"),
     ] {
         assert!(discover(&s, DEFAULT_BUDGET).certificate.is_none(), "{s}");
     }
+    // No two positive squares add up to 16, which the ranges alone show.
+    let none = JOIN.replace("p^2", "p^2; p=4");
+    assert!(!(1..4).any(|a: u64| square(16 - a * a)));
+    let mut c = discover(&none, DEFAULT_BUDGET).certificate.unwrap();
+    assert_eq!(c.answer, Answer::Empty);
+    assert!(c.verify());
+    c.problem = c.problem.replace("p=4", "p=5");
+    assert!(!c.verify());
     let ring = |[a, b, c, d]: [u64; 4]| {
         [(a, b), (b, c), (c, d)]
             .iter()
@@ -111,14 +118,8 @@ fn additive_fibres_use_the_original_domain() {
     assert_eq!(value, "3");
     example.insert("v".into(), "0".into());
     assert!(!c.verify());
-    for problem in [
-        // u^2+5*v^2 leaves w free.
-        SUM.replace("3*w^2", "3*v^2"),
-        SUM.replace("natural", "real"),
-    ] {
-        let d = discover(&problem, DEFAULT_BUDGET);
-        assert!(d.factorization.is_none(), "{problem}");
-    }
+    let d = discover(&SUM.replace("natural", "real"), DEFAULT_BUDGET);
+    assert!(d.factorization.is_none());
     let total = |u: u64, v: u64, w: u64| u * u + 2 * v * v + 3 * w * w;
     let least = |sound: &dyn Fn(u64, u64, u64, u64) -> bool| {
         let all = |t: u64, top: u64| {
@@ -137,6 +138,11 @@ fn additive_fibres_use_the_original_domain() {
         (
             SUM.replace("w>0", "w>0; w=u"),
             least(&|t, u, v, w| total(u, v, w) == t * t && w == u),
+        ),
+        // u^2+5*v^2 leaves w free, so any w will do.
+        (
+            SUM.replace("3*w^2", "3*v^2"),
+            least(&|t, u, v, _| u * u + 5 * v * v == t * t),
         ),
     ] {
         let c = discover(&problem, DEFAULT_BUDGET).certificate.unwrap();
