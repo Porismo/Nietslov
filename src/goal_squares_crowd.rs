@@ -1137,7 +1137,7 @@ impl Crowd {
     }
 
     /// Changes of sign that also keep the rows over all elements.
-    fn signs(&self, s: &Statement) -> Vec<u32> {
+    fn signs(&self, s: &Statement) -> Vec<u64> {
         let mut all = s.clone();
         for m in &self.means {
             let mut p = m.constant.clone();
@@ -1263,7 +1263,7 @@ impl Crowd {
         left: &mut usize,
     ) -> Result<Option<Vec<Block>>> {
         let signs = self.signs(s);
-        let odd = |m: Monomial, g: &u32| (m.signs() & g).count_ones() & 1 == 1;
+        let odd = |m: Monomial, g: &u64| (m.signs() & g).count_ones() & 1 == 1;
         let mut out = vec![];
         let mut add = |zone: u32,
                        mean: Option<usize>,

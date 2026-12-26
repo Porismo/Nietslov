@@ -874,6 +874,10 @@ impl Compiler {
                     let mut names = vec![];
                     for (x, d) in pairs {
                         let u = self.fresh_name()?;
+                        // The conditions speak of the same quotient.
+                        for s in self.definitions.iter_mut().chain(&mut *facts) {
+                            *s = s.replace(&format!("({x}/{d})"), &u);
+                        }
                         facts.push(format!("{u}*{d}={x}"));
                         names.push(u);
                     }

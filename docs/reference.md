@@ -1910,11 +1910,12 @@ b = a² − 2, a = b² − 2 and a ≠ b do. A
 polynomial of degree above 12, more than 32 cuts or more than 64 pieces in
 a subdivision give `Lean table limit`.
 
-Only this method accepts an objective that divides by an unknown expression.
-No divisor may vanish under the conditions, even if it cancels. The other
-coordinates must follow from the equations, with up to 16 coordinates in
-all, at most 512 terms and degree 64 after each step and 128 conditions. The
-work grows with the degree and with the length of the coefficients.
+The objective may divide by an unknown expression. No divisor may vanish
+under the conditions, even if it cancels. The other coordinates must follow
+from the equations, with up to 16 coordinates in all, at most 512 terms and
+degree 64 after each step and 128 conditions. The work grows with the degree
+and with the length of the coefficients. Quotients in several free
+coordinates need a [sum of squares](#bounds-by-sums-of-squares).
 
 An open question states the `reason`. The first five are final:
 
@@ -3597,9 +3598,11 @@ nietslov run cubic-moments --output cubics
 
 This is the general method for `minimum` and `maximum` over real unknowns.
 The objective and the rows may use products, powers, `det`, divisors that no
-allowed point makes zero, and a largest value as the whole objective.
-Unknowns with at most eight values, such as `b^2=b`, may take part. The
-certificate is one identity between polynomials. For a minimum it reads
+allowed point makes zero, and a largest value as the whole objective. Signs
+of the parts, a row about the same expression or a sum of linear rows must
+show that a divisor is not zero, as `a+b+c=1` does for `1-a` with positive
+unknowns. Unknowns with at most eight values, such as `b^2=b`, may take part.
+The certificate is one identity between polynomials. For a minimum it reads
 
     objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
@@ -3650,7 +3653,7 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
    points that reach the numerical bound then tell where every square is zero.
    That leaves a problem with an interior, which can be rounded. Symmetries,
    motions, groups of unknowns that share rows and an equation basis keep the
-   programs small. At most 32 unknowns, 1,500 monomials and 1,500 rows per
+   programs small. At most 63 unknowns, 1,500 monomials and 1,500 rows per
    program are tried.
 3. Models with many alike unknowns are treated like
    [points as a whole](#points-as-a-whole).

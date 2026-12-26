@@ -968,7 +968,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(self.nowhere_zero(&divisors, &done, &s).then(|| s.trimmed()))
+        let whole = self.nowhere_zero(&divisors, &done, &s, left)?;
+        Ok(whole.then(|| s.trimmed()))
     }
 }
 

@@ -1,5 +1,6 @@
-//! Sparse polynomials in at most 32 unknowns. Two integers hold a byte for
-//! every exponent, so a product of monomials is two additions.
+//! Sparse polynomials in at most 63 unknowns. Four integers hold a byte for
+//! the degree and one for every exponent, so a product of monomials is four
+//! additions.
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::{
@@ -7,10 +8,11 @@ use std::{
     collections::{btree_map::Entry, BTreeMap},
 };
 
-pub(in crate::goal) const WIDTH: usize = 32;
+pub(in crate::goal) const WIDTH: usize = WORDS * SIDE - 1;
 pub(in crate::goal) const DEGREE: u32 = 60;
 /// The longest polynomial.
 const TERMS: usize = 1 << 18;
+const WORDS: usize = 4;
 const SIDE: usize = 16;
 // Every second byte.
 const LANES: u128 = u128::MAX / 0xffff * 0xff;
@@ -18,27 +20,27 @@ const GUARD: u128 = u128::MAX / 0xffff * 0x100;
 const BAD: &str = "invalid polynomial";
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(in crate::goal) struct Monomial([u128; 2]);
+pub(in crate::goal) struct Monomial([u128; WORDS]);
 
 impl Monomial {
-    pub const ONE: Self = Self([0; 2]);
+    pub const ONE: Self = Self([0; WORDS]);
     pub fn power(i: usize, k: u32) -> Self {
         let mut m = Self::ONE;
-        m.0[i / SIDE] = u128::from(k) << (8 * (i % SIDE));
+        m.0[0] = k.into();
+        m.0[(i + 1) / SIDE] |= u128::from(k) << (8 * ((i + 1) % SIDE));
         m
     }
     pub fn get(self, i: usize) -> u32 {
-        (self.0[i / SIDE] >> (8 * (i % SIDE))) as u32 & 0xff
+        (self.0[(i + 1) / SIDE] >> (8 * ((i + 1) % SIDE))) as u32 & 0xff
     }
     pub fn degree(self) -> u32 {
-        let sum: u128 = self.0.iter().map(|w| (w & LANES) + (w >> 8 & LANES)).sum();
-        (sum.wrapping_mul(GUARD >> 8) >> 112) as u32
+        self.0[0] as u32 & 0xff
     }
     pub fn times(self, o: Self) -> Self {
-        Self([self.0[0] + o.0[0], self.0[1] + o.0[1]])
+        Self(std::array::from_fn(|w| self.0[w] + o.0[w]))
     }
     pub fn over(self, o: Self) -> Self {
-        Self([self.0[0] - o.0[0], self.0[1] - o.0[1]])
+        Self(std::array::from_fn(|w| self.0[w] - o.0[w]))
     }
     pub fn divides(self, o: Self) -> bool {
         // A larger exponent borrows the guard bit above its byte.
@@ -54,17 +56,18 @@ impl Monomial {
         })
     }
     /// The exponents modulo two.
-    pub fn signs(self) -> u32 {
-        self.powers().fold(0, |g, (i, k)| g | (k & 1) << i)
+    pub fn signs(self) -> u64 {
+        self.powers().fold(0, |g, (i, k)| g | u64::from(k & 1) << i)
     }
     pub fn powers(self) -> impl Iterator<Item = (usize, u32)> {
         let mut rest = self.0;
+        rest[0] &= !0xff;
         std::iter::from_fn(move || {
             let w = rest.iter().position(|w| *w != 0)?;
             let i = rest[w].trailing_zeros() as usize / 8;
             let k = (rest[w] >> (8 * i)) as u32 & 0xff;
             rest[w] &= !(0xff << (8 * i));
-            Some((SIDE * w + i, k))
+            Some((SIDE * w + i - 1, k))
         })
     }
     pub fn at(self, x: &[f64]) -> f64 {
@@ -74,7 +77,7 @@ impl Monomial {
 // Graded, so a rewriting rule never raises the degree.
 impl Ord for Monomial {
     fn cmp(&self, o: &Self) -> Ordering {
-        let rest = || (o.0[1], o.0[0]).cmp(&(self.0[1], self.0[0]));
+        let rest = || o.0.iter().rev().cmp(self.0.iter().rev());
         self.degree().cmp(&o.degree()).then_with(rest)
     }
 }
@@ -176,7 +179,7 @@ impl Poly {
         p.combine(o, &-Q::one());
         p
     }
-    /// Only for degrees that the caller has bounded. Every power has a byte.
+    /// Only for degrees that the caller has bounded. A degree has one byte.
     pub fn times(&self, o: &Self) -> Self {
         debug_assert!(self.degree() + o.degree() < 256);
         let mut p = Self::default();
@@ -373,7 +376,7 @@ pub(super) fn read(s: &str, names: &[String]) -> Result<Vec<(Term, Q)>> {
 }
 
 /// What a question can be read into.
-pub(in crate::goal) trait Ring: Clone + Default + Ord {
+pub(in crate::goal) trait Ring: Clone + Default + Ord + Terms {
     /// The number of unknowns that fit.
     const WIDTH: usize;
     fn unknown(i: usize) -> Self;
@@ -450,16 +453,17 @@ mod tests {
     use super::*;
     #[test]
     fn packed_exponents() {
-        let m = Monomial::power(0, 7).times(Monomial::power(31, 53));
+        let last = WIDTH - 1;
+        let m = Monomial::power(0, 7).times(Monomial::power(last, 53));
         assert_eq!(
-            (m.degree(), m.get(0), m.get(31), m.signs()),
-            (60, 7, 53, 1 | 1 << 31)
+            (m.degree(), m.get(0), m.get(last), m.signs()),
+            (60, 7, 53, 1 | 1 << last)
         );
         let (a, b) = (Monomial::power(3, 9), Monomial::power(3, 8));
         assert!(b.divides(a) && !a.divides(b) && !a.divides(m));
         assert_eq!(
             a.join(m).powers().collect::<Vec<_>>(),
-            [(0, 7), (3, 9), (31, 53)]
+            [(0, 7), (3, 9), (last, 53)]
         );
         // The last unknown is the smallest one of its degree.
         assert!(Monomial::power(0, 1) > Monomial::power(1, 1));

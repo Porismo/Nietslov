@@ -234,6 +234,10 @@ same input and checks the zero-budget stop. Six controls in indexed sums
 allow an unknown result. A wrong answer fails even on those controls. Six
 others, on polynomial curves, stayed open until the search compared
 [turning points](#can-ordinary-questions-be-settled-without-a-special-method).
+Eight bounds rest on published inequalities, which their declarations
+state as a condition: Shapiro's inequality for five cyclic sums with seven
+to eleven quotients, and the inequality of Böttcher and Wenzel for three
+commutators. The engine then has to find the point that attains the bound.
 Integer simplices and finite moments keep their additional independent
 checks.
 
@@ -795,9 +799,10 @@ No external solver is required.
 
 At the default work limit the previous release proved one of 13 cases.
 The new release proves nine, preserving the earlier ordered proof.
-The four abstentions cover an irrational endpoint, two unbounded
-objectives and inconsistent equations. The engine makes no claim of
-infeasibility on abstention. See the [derivation and witness format](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces).
+Sums of squares later added the irrational endpoint. On the unit circle
+2(x² + xy) equals 1 + cos 2t + sin 2t, so the least value is (1 − √2)/2.
+The three abstentions cover two unbounded objectives and inconsistent
+equations. The engine makes no claim of infeasibility on abstention. See the [derivation and witness format](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces).
 
 ## Can a few touching constraints prove a global bound?
 
@@ -2943,9 +2948,11 @@ four questions had a certified answer in the preceding release.
 | Minimum sum of five fourth powers given a sum of squares of seven | Cauchy applied to the squares with equality at equal squares | 49/5 |
 | Minimum of (ac)² + (bd)² + (ad)² given ac + bd = 3 | The infimum 9/2 would require ac = bd = 3/2 and ad = 0. Take a = 1, c = 3/2, b increasing and d = 3/(2b) to approach it. | Open |
 
-The experiment also repeats each successful request one unit below its
-measured work. All three must abstain. These proofs use native arithmetic
-and have no Lean exporter.
+A search with less work can take a shorter way. The experiment therefore
+lowers the limit of each successful request until one unit less gives no
+answer. That last request must report an exhausted budget. The first proof
+uses native arithmetic and has no Lean exporter. The two bounds are sums of
+squares, which Lean can check.
 
 ## Can overlapping sums share counts of continuations?
 
@@ -3019,10 +3026,12 @@ external dependencies. It compares symmetric reciprocal counts to direct
 ordered multiplicity calculations, tests the same constant through a
 minimum, and checks rectangular selections and partial matrix objectives
 against explicit attaining values. The shortest ruler with seven marks has
-length 25. Searches that stop early leave bounds with separate replay and
-tamper checks. The remaining controls exercise variation and
-objectives with extra terms. A partial bound never counts as an answer.
-The [reference](../docs/reference.md#bounds-from-a-stopped-search)
+length 25. Two objectives with an extra term stayed open until sums of squares
+proved them. Where the first product counts twice, its first factor vanishes
+and four numbers share the sum. One more than the largest square sum is 73.
+Searches that stop early leave bounds with separate replay and tamper checks.
+Two controls without a determined value stay open. A partial bound never
+counts as an answer. The [reference](../docs/reference.md#bounds-from-a-stopped-search)
 says how a bound is verified.
 
 ## Can discovery and replay reuse independent work?
