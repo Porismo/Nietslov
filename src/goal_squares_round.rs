@@ -486,24 +486,14 @@ impl Relaxation {
         let list = (cuts(&ratios, true).into_iter().map(|c| (&ratios, c)))
             .chain(cuts(&spread, false).into_iter().map(|c| (&spread, c)));
         let mut tried = BTreeSet::new();
-        let mut parts = vec![];
         for (spread, cut) in list {
-            let (kernels, all) = kernels(scalars, &below(spread, cut), &f.scale, left)?;
+            let (kernels, true) = kernels(scalars, &below(spread, cut), &f.scale, left)? else {
+                continue;
+            };
             if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}"))
             {
                 continue;
             }
-            if !all {
-                parts.push(kernels);
-                continue;
-            }
-            let next = f.without(&kernels, left)?;
-            if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
-                return Ok(Some(c));
-            }
-        }
-        // Directions of some blocks can show those of the others.
-        for kernels in parts.into_iter().take(2) {
             let next = f.without(&kernels, left)?;
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
