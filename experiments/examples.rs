@@ -240,7 +240,7 @@ fn solutions(answer: &Value, expected: &[Value]) -> bool {
             let value = &root["value"];
             match x {
                 Value::Object(_) => x.get("polynomial") == value.get("polynomial"),
-                _ => value.get("closed") == Some(x),
+                _ => value == x || value.get("closed") == Some(x),
             }
         })
 }

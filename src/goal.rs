@@ -100,18 +100,73 @@ pub enum BoundIdentity {
     Critical,
 }
 
-/// A real algebraic number. If the ends agree, it is that rational number.
-/// Otherwise it is the only root between them of the integer polynomial,
-/// whose coefficients ascend.
+/// A real algebraic number. If the ends agree, it is that rational number,
+/// written as a fraction. Otherwise it is the only root between them of the
+/// integer polynomial, whose coefficients ascend.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(into = "WrittenNumber", try_from = "WrittenNumber")]
 pub struct AlgebraicNumber {
     /// The same number in radicals, when a square root suffices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
     pub polynomial: Vec<String>,
     pub lower: String,
     pub upper: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum WrittenNumber {
+    Fraction(String),
+    Root {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        closed: Option<String>,
+        polynomial: Vec<String>,
+        lower: String,
+        upper: String,
+    },
+}
+
+impl From<AlgebraicNumber> for WrittenNumber {
+    fn from(x: AlgebraicNumber) -> Self {
+        match x.polynomial.len() {
+            2 => Self::Fraction(x.lower),
+            _ => Self::Root {
+                closed: x.closed,
+                polynomial: x.polynomial,
+                lower: x.lower,
+                upper: x.upper,
+            },
+        }
+    }
+}
+
+impl TryFrom<WrittenNumber> for AlgebraicNumber {
+    type Error = String;
+
+    fn try_from(x: WrittenNumber) -> Result<Self> {
+        Ok(match x {
+            WrittenNumber::Fraction(text) => {
+                let x: Q = text.parse().map_err(|_| "expected a fraction")?;
+                Self {
+                    closed: Some(text.clone()),
+                    polynomial: vec![(-x.numer()).to_string(), x.denom().to_string()],
+                    lower: text.clone(),
+                    upper: text,
+                }
+            }
+            WrittenNumber::Root {
+                closed,
+                polynomial,
+                lower,
+                upper,
+            } => Self {
+                closed,
+                polynomial,
+                lower,
+                upper,
+            },
+        })
+    }
 }
 
 /// A real solution of an equation in one unknown.
