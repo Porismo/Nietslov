@@ -1291,9 +1291,30 @@ knows no family of problems. It has these steps.
    up again under other names, in another order or with its values shifted, and
    still costs nothing. Parts with equal keys have equal answers because the key
    is the part.
-5. **Branch.** Otherwise settle the tightest condition in every possible way. Two
-   rules of choice take turns with growing shares of the work, one follows
-   conditions, the other sweeps the question from one end to the other.
+5. **Branch.** Otherwise settle some unknowns in every possible way and go on
+   with what each choice leaves. No order suits every question, so several rules
+   take turns with growing shares of the work. What one of them finds out about
+   a part stays true for the others.
+   - Two rules settle one condition after the other. One always takes the
+     tightest condition. The other goes through the question from end to end.
+   - *Along a line.* All choices settle the unknowns in the same order. Of each
+     choice only what it leaves of the conditions is kept. Choices that leave
+     the same go on as one. If all unknowns take different labels and only the
+     order of the labels counts, the remaining labels get new numbers after
+     every choice, and more choices leave the same.
+   - *By blocks.* This is for questions that only ask for different labels. The
+     unknowns are cut into blocks. A table says for each block in how many ways
+     the labels can use its places, and the blocks are joined one after the
+     other. Exchanging labels, and trades of unknowns that keep all conditions,
+     make most of the cases on the way equal. A label that some unknowns cannot
+     take counts as one more unknown. Cases that leave a label more uses than
+     there is room for are dropped. A rough estimate picks the cut. It changes the
+     time and never the answer.
+   - *By shares.* This is for best values. Some questions stay the same when
+     their unknowns trade places. Take a few of them. Averaged over all such
+     trades, a choice spends on them exactly the share that their number has in
+     the whole. So some best choice spends at most that share there, and these
+     unknowns can be settled first.
 
 Some general facts shorten this.
 
@@ -1312,8 +1333,8 @@ Some general facts shorten this.
 Every number on the way stays below 2⁵². If a question needs larger ones,
 the search visits all choices and calculates with exact fractions. `work`
 counts parts, listed choices and other steps in like units. `table_bytes`
-limits the memory of step 4, which only saves time. With no memory at all the
-same answer comes later or not at all.
+limits what steps 4 and 5 remember, which only saves time. With no memory at all
+the same answer comes later or not at all.
 
 Native replay repeats the search. An attaining choice is checked first, on the
 original expressions. Lean can check [a table](#checking-a-table-in-lean) or a

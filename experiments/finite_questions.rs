@@ -598,6 +598,131 @@ fn turned(n: usize, k: u64) -> u64 {
     (0..n).map(left_alone).sum::<u64>() / n as u64
 }
 
+/// Cells of an array that share a row, a column or a box.
+fn close(n: usize, boxes: Option<(usize, usize)>) -> Vec<(usize, usize)> {
+    let share = |&(a, b): &(usize, usize)| {
+        let (r, s, c, d) = (a / n, b / n, a % n, b % n);
+        r == s || c == d || boxes.is_some_and(|(h, w)| r / h == s / h && c / w == d / w)
+    };
+    all_pairs(n * n).into_iter().filter(share).collect()
+}
+
+/// Such cells have different labels.
+fn array(n: usize, boxes: Option<(usize, usize)>) -> Case {
+    let labels = (1..=n as i64).collect();
+    let mut c = case("arrays of different labels", n * n, labels, "count");
+    let near = close(n, boxes);
+    let differ = |(a, b): &(usize, usize)| format!("x{a}!=x{b}");
+    c.conditions = near.iter().map(differ).collect();
+    c.holds = Box::new(move |v| near.iter().all(|&(a, b)| v[a] != v[b]));
+    c
+}
+
+/// Fill one cell after the other. One first row stands for all of them.
+fn filled(n: usize, boxes: Option<(usize, usize)>) -> u64 {
+    fn fill(near: &[Vec<usize>], n: usize, v: &mut Vec<usize>) -> u64 {
+        let Some(before) = near.get(v.len()) else {
+            return 1;
+        };
+        let mut ways = 0;
+        for x in 0..n {
+            if before.iter().all(|&i| v[i] != x) {
+                v.push(x);
+                ways += fill(near, n, v);
+                v.pop();
+            }
+        }
+        ways
+    }
+    let mut near = vec![vec![]; n * n];
+    for (a, b) in close(n, boxes) {
+        near[b].push(a);
+    }
+    (1..=n as u64).product::<u64>() * fill(&near, n, &mut (0..n).collect())
+}
+
+/// Orders of 1 to n in which no four numbers are ordered like 1, 3, 2, 4.
+fn without_pattern(n: usize) -> Case {
+    let mut c = case(
+        "orders without a pattern",
+        n,
+        (1..=n as i64).collect(),
+        "count",
+    );
+    c.draw = true;
+    let mut fours = vec![];
+    for (i, j) in all_pairs(n) {
+        fours.extend((j + 1..n).flat_map(|k| (k + 1..n).map(move |l| [i, j, k, l])));
+    }
+    let free = |[i, j, k, l]: &[usize; 4]| format!("(x{i}>x{k} | x{k}>x{j} | x{j}>x{l})");
+    c.conditions = fours.iter().map(free).collect();
+    c.holds = Box::new(move |v| {
+        let like = |&[i, j, k, l]: &[usize; 4]| v[i] < v[k] && v[k] < v[j] && v[j] < v[l];
+        !fours.iter().any(like)
+    });
+    c
+}
+
+/// Put the largest number into each order of the others. It is the last of
+/// four, so no three before it are ordered like 1, 3, 2.
+fn grown(n: usize) -> u64 {
+    fn grow(v: &mut Vec<usize>, n: usize) -> u64 {
+        let k = v.len();
+        if k == n {
+            return 1;
+        }
+        let mut ways = 0;
+        for at in 0..=k {
+            let last = at.wrapping_sub(1);
+            let like = |(i, j): (usize, usize)| v[i] < v[last] && v[last] < v[j];
+            if at > 2 && all_pairs(last).into_iter().any(like) {
+                break;
+            }
+            v.insert(at, k);
+            ways += grow(v, n);
+            v.remove(at);
+        }
+        ways
+    }
+    grow(&mut vec![], n)
+}
+
+/// Orders of 1 to n in which no number has the mean of an earlier and a
+/// later one.
+fn without_mean(n: usize) -> Case {
+    let mut c = case(
+        "orders without a mean between",
+        n,
+        (1..=n as i64).collect(),
+        "count",
+    );
+    c.draw = true;
+    let rows = all_pairs(n).into_iter();
+    let rows: Vec<_> = rows
+        .flat_map(|(i, j)| (j + 1..n).map(move |k| [i, j, k]))
+        .collect();
+    let free = |[i, j, k]: &[usize; 3]| format!("x{i}+x{k}!=2*x{j}");
+    c.conditions = rows.iter().map(free).collect();
+    c.holds = Box::new(move |v| rows.iter().all(|&[i, j, k]| v[i] + v[k] != 2 * v[j]));
+    c
+}
+
+fn put(n: usize, before: &mut Vec<usize>) -> u64 {
+    if before.len() == n {
+        return 1;
+    }
+    let mut ways = 0;
+    for x in 1..=n {
+        let mean = |(i, j): (usize, usize)| before[i] + x == 2 * before[j];
+        if !before.contains(&x) && !all_pairs(before.len()).into_iter().any(mean) {
+            before.push(x);
+            ways += put(n, before);
+            before.pop();
+        }
+    }
+    ways
+}
+
 /// Maps of n points that a rule describes, with the unknown as an index.
 fn maps(out: &mut Vec<Value>) -> Result<()> {
     type Rule = (&'static str, fn(&[usize], usize) -> bool);
@@ -671,6 +796,11 @@ pub fn study() -> Result<Value> {
         equal_squares(9),
         beads(5, 3),
         beads(6, 2),
+        array(3, None),
+        without_pattern(5),
+        without_pattern(6),
+        without_mean(5),
+        without_mean(6),
     ];
     let power = |a: u32, n: u32| Nat::from(a).pow(n);
     let lucas = (0..80).fold((2u64, 1), |(a, b), _| (b, a + b)).0;
@@ -700,6 +830,12 @@ pub fn study() -> Result<Value> {
         (orders(5), "listed".into()),
         (equal_squares(60), by_total(60).to_string()),
         (beads(12, 4), turned(12, 4).to_string()),
+        (array(5, None), filled(5, None).to_string()),
+        (array(6, Some((2, 3))), filled(6, Some((2, 3))).to_string()),
+        // Published by Felgenhauer and Jarvis.
+        (array(9, Some((3, 3))), "6670903752021072936960".into()),
+        (without_pattern(10), grown(10).to_string()),
+        (without_mean(12), put(12, &mut vec![]).to_string()),
     ];
     let mut mix = Mix(1);
     let mut out = vec![];
