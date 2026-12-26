@@ -225,3 +225,136 @@ fn share<W: Weight>(p: &State<W>, step: &[u32], last: u32, root: &[u32]) -> Opti
     });
     Some(Row::new(Op::AtMost, false, 0, terms.collect()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{name::SHARE, Cost};
+    use super::*;
+    use crate::goal::{ResourceUsage, Resources};
+
+    /// Unknowns with that many values each. The number of the upper ones is
+    /// limited in each set, and a choice of value p costs `cost[p]`.
+    struct Question {
+        count: usize,
+        cost: Vec<i64>,
+        sets: Vec<(Vec<u32>, i64)>,
+    }
+
+    impl Question {
+        fn listed(&self) -> i64 {
+            let base = self.cost.len();
+            let digit = |n: usize, v: u32| n / base.pow(v) % base;
+            (0..base.pow(self.count as u32))
+                .filter(|&n| {
+                    let sum = |s: &[u32]| s.iter().map(|&v| digit(n, v) as i64).sum::<i64>();
+                    self.sets.iter().all(|(s, most)| sum(s) <= *most)
+                })
+                .map(|n| (0..self.count as u32).map(|v| self.cost[digit(n, v)]).sum())
+                .min()
+                .unwrap()
+        }
+
+        fn state(&self) -> State<Cost> {
+            let place: List = (0..self.cost.len() as i64).collect();
+            let row = |(s, most): &(Vec<u32>, i64)| {
+                let terms = s.iter().map(|&v| (v, place.clone())).collect();
+                Con::Row(Rc::new(Row::new(Op::AtMost, false, *most, terms)))
+            };
+            let cost = Rc::new(self.cost.iter().map(|&c| Cost(Some(c))).collect());
+            State {
+                vars: (0..self.count as u32).collect(),
+                dom: vec![(1 << self.cost.len()) - 1; self.count],
+                gain: vec![Some(cost); self.count],
+                cons: self.sets.iter().map(row).collect(),
+                pairs: vec![],
+            }
+        }
+
+        /// The least cost with the shares, if they apply.
+        fn shared(&self) -> Option<i64> {
+            let (mut left, mut usage) = (usize::MAX, ResourceUsage::new(Resources::default()));
+            let mut s = Solver::new(self.count, &mut left, &mut usage);
+            let st = s.shared(&self.state()).unwrap()?;
+            s.way = SHARE;
+            s.solve(st, None, None).unwrap().0
+        }
+    }
+
+    fn roll(seed: &mut u64, n: u64) -> u64 {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (*seed >> 33) % n
+    }
+
+    #[test]
+    fn shares_leave_the_least_cost_as_it_is() {
+        let mut seed = 5;
+        let mut used = [0; 2];
+        for turn in 0..400 {
+            let kind = turn % 2;
+            let mut sets = vec![];
+            // Either all shifts of a few sets of places on a circle, or all
+            // copies of a few drawings among the pairs of six points.
+            let count = if kind == 0 {
+                let n = 6 + roll(&mut seed, 6);
+                for _ in 0..1 + roll(&mut seed, 2) {
+                    let size = 3 + roll(&mut seed, 2);
+                    let most = 1 + roll(&mut seed, size - 1) as i64;
+                    let set: Vec<u64> = (0..size).map(|_| roll(&mut seed, n)).collect();
+                    for by in 0..n {
+                        let mut s: Vec<u32> = set.iter().map(|x| ((x + by) % n) as u32).collect();
+                        s.sort_unstable();
+                        s.dedup();
+                        sets.push((s, most));
+                    }
+                }
+                n as usize
+            } else {
+                let points = 5 + (turn as usize / 2) % 2;
+                let mut index = vec![vec![0; points]; points];
+                let mut count = 0;
+                for a in 0..points {
+                    for b in 0..a {
+                        (index[a][b], index[b][a]) = (count, count);
+                        count += 1;
+                    }
+                }
+                for _ in 0..1 + roll(&mut seed, 2) {
+                    let size = 3 + roll(&mut seed, 2) as usize;
+                    let mut pairs = vec![];
+                    for a in 0..size {
+                        pairs.extend((0..a).filter(|_| roll(&mut seed, 4) > 0).map(|b| (a, b)));
+                    }
+                    let most = roll(&mut seed, pairs.len().max(1) as u64) as i64;
+                    for n in 0..points.pow(size as u32) {
+                        let at: Vec<_> = (0..size as u32)
+                            .map(|k| n / points.pow(k) % points)
+                            .collect();
+                        if (0..size).all(|i| !at[..i].contains(&at[i])) {
+                            let pair = |&(a, b): &(usize, usize)| index[at[a]][at[b]];
+                            let mut s: Vec<u32> = pairs.iter().map(pair).collect();
+                            s.sort_unstable();
+                            sets.push((s, most));
+                        }
+                    }
+                }
+                count as usize
+            };
+            sets.sort();
+            sets.dedup();
+            let values = if count < 10 {
+                2 + roll(&mut seed, 2)
+            } else {
+                2
+            };
+            let cost = (0..values)
+                .map(|p| -(p as i64) * roll(&mut seed, 3) as i64)
+                .collect();
+            let q = Question { count, cost, sets };
+            if let Some(found) = q.shared() {
+                assert_eq!(found, q.listed(), "{:?} {:?}", q.cost, q.sets);
+                used[kind] += 1;
+            }
+        }
+        assert!(used.iter().all(|&n| n > 40), "{used:?}");
+    }
+}

@@ -499,6 +499,80 @@ fn renaming_reordering_and_empty_conditions_change_no_answer() {
     }
 }
 
+/// Take as many of `n` things as possible, but no set as a whole. The
+/// numbers are the greatest total alone, with one thing taken, without it and
+/// where it counts twice.
+fn four_ways(n: usize, sets: &[Vec<usize>], one: usize, dice: &mut Dice) -> [String; 4] {
+    let mut names = named("v", n);
+    dice.shuffle(&mut names);
+    let sum = |s: &[usize]| s.iter().map(|&i| &*names[i]).collect::<Vec<_>>().join("+");
+    let all = sum(&(0..n).collect::<Vec<_>>());
+    let ask = |more: Option<u8>, goal: &str| {
+        let mut rules: Vec<_> = (sets.iter())
+            .map(|s| format!("{}<{}", sum(s), s.len()))
+            .collect();
+        rules.extend(more.map(|x| format!("{}={x}", names[one])));
+        let names = named("v", n).join(",");
+        let rules = rules.join(" & ");
+        let text = format!("Space {names} in 0..1; where {rules}; maximum {goal}");
+        let found = discover_with_resources(&text, limits());
+        let mut c = found.certificate.unwrap();
+        let exact = Resources::with_work(found.work);
+        assert_eq!(c.verify_with_resources(exact), Ok(true));
+        let short = Resources::with_work(found.work - 1);
+        assert!(discover_with_resources(&text, short).certificate.is_none());
+        let Answer::Value { value } = c.answer.clone() else {
+            panic!("{:?}", c.answer)
+        };
+        c.answer = Answer::Value {
+            value: (value.parse::<i64>().unwrap() + 1).to_string(),
+        };
+        assert_eq!(c.verify_with_resources(limits()), Ok(false));
+        value
+    };
+    let double = format!("{all}+{}", names[one]);
+    [
+        ask(None, &all),
+        ask(Some(1), &all),
+        ask(Some(0), &all),
+        ask(None, &double),
+    ]
+}
+
+#[test]
+fn trades_of_the_unknowns_tell_how_the_best_values_belong_together() {
+    // Every thing can trade places with every other one. So some best choice
+    // takes a given thing, some best choice leaves it, and a thing that
+    // counts twice adds one.
+    let mut dice = Dice(4);
+    let mut check = |n: usize, sets: &[Vec<usize>], most: usize| {
+        let one = dice.roll(n);
+        let found = four_ways(n, sets, one, &mut dice);
+        let most = most.to_string();
+        let more = (most.parse::<usize>().unwrap() + 1).to_string();
+        assert_eq!(found, [most.clone(), most.clone(), most, more]);
+    };
+    // Cells of a square, but no four corners of a rectangle.
+    let mut corners = vec![];
+    for (a, b) in (0..6).flat_map(|b| (0..b).map(move |a| (a, b))) {
+        for (c, d) in (0..6).flat_map(|d| (0..d).map(move |c| (c, d))) {
+            corners.push(vec![6 * a + c, 6 * a + d, 6 * b + c, 6 * b + d]);
+        }
+    }
+    check(36, &corners, 16);
+    // Pairs of eight points, but no closed loop of four pairs.
+    let pair = |a: usize, b: usize| a.max(b) * (a.max(b) - 1) / 2 + a.min(b);
+    let mut loops = vec![];
+    for k in 0..8usize.pow(4) {
+        let p = [k % 8, k / 8 % 8, k / 64 % 8, k / 512];
+        if p[0] < p[1].min(p[2]).min(p[3]) && p[1] < p[3] && p[2] != p[1] && p[2] != p[3] {
+            loops.push((0..4).map(|i| pair(p[i], p[(i + 1) % 4])).collect());
+        }
+    }
+    assert_eq!(loops.len(), 210);
+    check(28, &loops, 11);
+}
+
 #[test]
 fn an_unknown_can_choose_the_entry() {
     let table = json!({"indices":["n"],"rules":[
