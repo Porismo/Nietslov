@@ -42,6 +42,9 @@ pub struct AverageTable {
     pub gram: Vec<Vec<String>>,
 }
 
+/// The highest degree of a proof.
+const TOP: u32 = 24;
+
 /// A best value with points that reach it.
 pub(super) struct Known {
     pub value: Poly,
@@ -65,16 +68,37 @@ pub(super) fn symmetric(lower: &[Vec<String>], n: usize, names: &[String]) -> Re
 }
 
 impl Crowd {
-    /// Raise the degree until the bound meets a configuration.
-    pub fn best(&self, left: &mut usize) -> Result<Option<Known>> {
+    /// The number of pairs of the first kind.
+    pub fn amount(&self) -> usize {
+        self.kinds[0].size * (self.kinds[0].size - 1) / 2
+    }
+
+    /// Find the best points first. Then raise the degree until the bound
+    /// meets them. A product asks for terms that are all alike.
+    pub fn best(&self, alike: bool, left: &mut usize) -> Result<Option<Known>> {
         let mut dice = Dice::new(1);
         let samples = Finder::new(&self.s).samples(&mut dice);
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
         self.show(&plain);
-        let own = self.s.objective.degree().max(2);
-        let mut seeker: Option<Seeker> = None;
-        let mut last = f64::NEG_INFINITY;
-        for degree in own..DEGREE {
+        let start = std::time::Instant::now();
+        let Some(mut seeker) = Seeker::new(self) else { return Ok(None) };
+        let mut own = *left / 2;
+        let all = own;
+        let placed = seeker.best(&mut own);
+        *left -= all - own;
+        let Some(placed) = placed? else { return Ok(None) };
+        let value = self.average_of(&placed.field, &placed.points, left)?;
+        let goal = placed.field.float(&value);
+        trace!("  placed {goal} {:?} {:?}", placed.points.iter().map(|x| (x.0.iter().map(|x| placed.field.write(x)).collect::<Vec<_>>(), x.1)).collect::<Vec<_>>(), start.elapsed());
+        if alike {
+            for (x, _) in &placed.points {
+                if placed.field.value(&self.s.objective, x, left)? != value {
+                    return Ok(None);
+                }
+            }
+        }
+        let lowest = self.s.objective.degree().max(2);
+        for degree in lowest..=TOP {
             for level in 1..=2 {
                 let start = std::time::Instant::now();
                 let Some(r) = self.relax(degree, level, left)? else { continue };
@@ -91,21 +115,9 @@ impl Crowd {
                     }
                 }
                 trace!("  bound {} other {} miss {:.1e} slack {:.1e} gap {:.1e} size {size:.2?} converged {} {:?}", n.bound, n.other, n.outcome.miss, n.outcome.slack, n.outcome.gap, n.converged, start.elapsed());
-                // A larger relaxation that says no more is not worth a search.
-                if !n.converged || n.bound < last + 1e-7 * last.abs().max(1.0) && last.is_finite() {
+                if !n.converged || n.bound < goal - 1e-5 * goal.abs().max(1.0) {
                     continue;
                 }
-                last = n.bound;
-                let globals: Vec<f64> = (self.globals.iter())
-                    .map(|g| n.moments.get(&Monomial::power(*g, 1)).copied().unwrap_or(0.0))
-                    .collect();
-                if seeker.is_none() || !globals.is_empty() {
-                    seeker = Seeker::new(self, globals);
-                }
-                let Some(seeker) = &mut seeker else { return Ok(None) };
-                let Some(placed) = seeker.reach(n.bound, left)? else { continue };
-                trace!("  placed {:?} {:?}", placed.points.iter().map(|x| (x.0.iter().map(|x| placed.field.write(x)).collect::<Vec<_>>(), x.1)).collect::<Vec<_>>(), start.elapsed());
-                let value = self.average_of(&placed.field, &placed.points, left)?;
                 let proof = self.prove(&r, &n, &size, degree, &placed, &value, left)?;
                 trace!("  certificate {} {:?}", proof.is_some(), start.elapsed());
                 let Some(proof) = proof else { continue };
@@ -346,7 +358,8 @@ impl Crowd {
 
     /// Declared unknowns by name, and the table of dot products.
     pub fn example(&self, placed: &Placed) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
-        let (w, field) = (&self.whole, &placed.field);
+        let field = &placed.field;
+        let Some(w) = &self.whole else { return self.table_of(placed) };
         let mut values: BTreeMap<usize, &Poly> = BTreeMap::new();
         for g in &self.globals {
             let id = w.s.names.iter().position(|n| *n == self.s.names[*g]);
@@ -389,7 +402,124 @@ impl Crowd {
         (example, hidden, tables)
     }
 
-    /// Whether recorded numbers meet every row, and the objective there.
+    /// The same if the question names only the points: the shared numbers,
+    /// then the numbers of every new pair of the table.
+    fn table_of(&self, placed: &Placed) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
+        let field = &placed.field;
+        let n = self.kinds[0].size;
+        let (dot, open) = &self.dots[&(0, 0)];
+        let length = self.kinds[0].norm[0].clone().unwrap_or_default();
+        let place = |i: usize, j: usize| placed.pairs[i.max(j) * (i.max(j) - 1) / 2 + i.min(j)];
+        let at = |k: usize, x: usize| field.write(&placed.points[k].0[x]);
+        let mut hidden: Vec<String> = self.globals.iter().map(|g| at(0, *g)).collect();
+        let mut seen = vec![false; placed.points.len()];
+        for j in 0..n {
+            for k in (0..j).map(|i| place(i, j)) {
+                if !std::mem::replace(&mut seen[k], true) {
+                    hidden.extend(open.iter().map(|x| at(k, *x)));
+                }
+            }
+        }
+        let dots: Vec<String> = (0..placed.points.len()).map(|k| at(k, dot.unwrap_or(0))).collect();
+        let length = field.write(&length);
+        let entry = |i: usize, j: usize| if i == j { length.clone() } else { dots[place(i, j)].clone() };
+        let products = (0..n).map(|i| (0..n).map(|j| entry(i, j)).collect()).collect();
+        let table = PointTable {
+            coordinates: vec![],
+            products,
+        };
+        (BTreeMap::new(), hidden, vec![table])
+    }
+
+    /// The table of dot products as exact numbers, if there are such points.
+    fn read_table(&self, field: &mut Field, t: &PointTable, n: usize, left: &mut usize) -> Result<Option<Vec<Vec<Poly>>>> {
+        if t.products.len() != n || t.products.iter().any(|r| r.len() != n) {
+            return Ok(None);
+        }
+        let mut known: HashMap<&String, Poly> = HashMap::new();
+        let mut table: Vec<Vec<Poly>> = vec![];
+        for r in &t.products {
+            let mut row = vec![];
+            for v in r {
+                spend(left, 1)?;
+                if !known.contains_key(v) {
+                    known.insert(v, field.read(v)?);
+                }
+                row.push(known[v].clone());
+            }
+            table.push(row);
+        }
+        if (0..n).any(|i| (0..i).any(|j| table[i][j] != table[j][i])) {
+            return Ok(None);
+        }
+        let real = spans(field, &|i, j| table[i][j].clone(), n, self.dimension, left)?;
+        Ok(real.then_some(table))
+    }
+
+    /// The same if the question names only the points.
+    fn table_attains(
+        &self,
+        field: &mut Field,
+        hidden: &[String],
+        tables: &[PointTable],
+        left: &mut usize,
+    ) -> Result<Option<(Poly, bool)>> {
+        let [t] = tables else { return Ok(None) };
+        let n = self.kinds[0].size;
+        let (Some(dot), open) = &self.dots[&(0, 0)] else { return Ok(None) };
+        let mut rest = vec![];
+        for v in hidden {
+            rest.push(field.read(v)?);
+        }
+        let mut rest = rest.into_iter();
+        let Some(table) = self.read_table(field, t, n, left)? else { return Ok(None) };
+        if !t.coordinates.is_empty() {
+            return Ok(None);
+        }
+        let mut start = vec![Poly::default(); self.s.names.len()];
+        for g in &self.globals {
+            start[*g] = rest.next().ok_or(BAD)?;
+        }
+        let norms: Vec<Poly> = self.kinds[0].norm.iter().flatten().cloned().collect();
+        let [a, b] = &norms[..] else { return Ok(None) };
+        let mut seen: Vec<([&Poly; 3], usize, Poly)> = vec![];
+        for j in 0..n {
+            for i in 0..j {
+                spend(left, 1)?;
+                let key = [&table[i][i], &table[j][j], &table[i][j]];
+                if let Some(k) = seen.iter_mut().find(|x| x.0 == key) {
+                    k.1 += 1;
+                    continue;
+                }
+                if seen.len() > 64 {
+                    return Ok(None);
+                }
+                let mut x = start.clone();
+                // The lengths are unknowns or known numbers.
+                (x[0], x[1], x[*dot]) = (key[0].clone(), key[1].clone(), key[2].clone());
+                for k in open {
+                    x[*k] = rest.next().ok_or(BAD)?;
+                }
+                let fits = field.value(a, &x, left)? == x[0] && field.value(b, &x, left)? == x[1];
+                if !fits || !self.s.attained(field, &x, left)? {
+                    return Ok(None);
+                }
+                seen.push((key, 1, field.value(&self.s.objective, &x, left)?));
+            }
+        }
+        if rest.next().is_some() {
+            return Ok(None);
+        }
+        let mut sum = Poly::default();
+        for (_, k, v) in &seen {
+            sum.combine(v, &Q::new((*k).into(), self.amount().into()));
+        }
+        let alike = seen.iter().all(|x| x.2 == seen[0].2);
+        Ok(Some((sum, alike)))
+    }
+
+    /// Whether recorded numbers meet every row. Then the objective there, and
+    /// whether every pair has the same.
     pub fn attains(
         &self,
         field: &mut Field,
@@ -397,8 +527,10 @@ impl Crowd {
         hidden: &[String],
         tables: &[PointTable],
         left: &mut usize,
-    ) -> Result<Option<Poly>> {
-        let w = &self.whole;
+    ) -> Result<Option<(Poly, bool)>> {
+        let Some(w) = &self.whole else {
+            return if example.is_empty() { self.table_attains(field, hidden, tables, left) } else { Ok(None) };
+        };
         let base = w.s.names.len();
         let mut at: HashMap<usize, Poly> = HashMap::new();
         let place: HashMap<&String, usize> = w.s.names.iter().enumerate().map(|(i, n)| (n, i)).collect();
@@ -422,34 +554,14 @@ impl Crowd {
             let names = |k: usize| p.0.iter().map(move |p| &w.s.names[p[k]]);
             let same = t.coordinates.len() == self.dimension
                 && (t.coordinates.iter().enumerate()).all(|(k, c)| c.iter().eq(names(k)));
-            if !same || t.products.len() != n || t.products.iter().any(|r| r.len() != n) {
-                return Ok(None);
-            }
-            let mut known: HashMap<&String, Poly> = HashMap::new();
-            let mut table: Vec<Vec<Poly>> = vec![];
-            for r in &t.products {
-                let mut row = vec![];
-                for v in r {
-                    spend(left, 1)?;
-                    if !known.contains_key(v) {
-                        known.insert(v, field.read(v)?);
-                    }
-                    row.push(known[v].clone());
-                }
-                table.push(row);
-            }
-            if (0..n).any(|i| (0..i).any(|j| table[i][j] != table[j][i])) {
-                return Ok(None);
-            }
-            if !spans(field, &|i, j| table[i][j].clone(), n, self.dimension, left)? {
-                return Ok(None);
-            }
+            let table = if same { self.read_table(field, t, n, left)? } else { None };
+            let Some(table) = table else { return Ok(None) };
             for (j, row) in table.into_iter().enumerate() {
                 for (i, v) in row.into_iter().enumerate().take(j + 1) {
                     at.insert(base + super::wide::pair(i, j), v);
                 }
             }
         }
-        w.value(field, &at, left)
+        Ok(w.value(field, &at, left)?.map(|v| (v, false)))
     }
 }

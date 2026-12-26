@@ -59,7 +59,8 @@ pub(super) struct Crowd {
     /// Dot product and numbers of the first two elements of two kinds.
     pub dots: BTreeMap<(usize, usize), (Option<usize>, Vec<usize>)>,
     pub means: Vec<Mean>,
-    pub whole: Whole,
+    /// Only if the question writes out all elements.
+    pub whole: Option<Whole>,
 }
 
 /// Where an unknown belongs: to no element, to one or to a pair.
@@ -517,7 +518,7 @@ impl Whole {
             globals: (0..globals.len()).collect(),
             dots,
             means,
-            whole: self,
+            whole: Some(self),
         };
         out.s.objective = out.total(&objective);
         // Rows with unknowns that no typical pair holds together say nothing.
@@ -596,7 +597,45 @@ pub(super) fn zonal(k: u32, dimension: usize, r: &Poly, s: &Poly, t: &Poly) -> P
     now
 }
 
+/// Whether r, s and t occur as in the squared length of a combination of two
+/// points: r and s are their squared lengths and t is their dot product.
+fn square(p: &Poly, [r, s, t]: [usize; 3]) -> bool {
+    let at = |i: usize| p.get(Monomial::power(i, 1));
+    let zero = Q::zero();
+    let known = [r, s, t].iter().filter(|i| !at(**i).is_zero()).count();
+    known == p.0.len() && at(r) >= zero && at(s) >= zero && Q::from_integer(4.into()) * at(r) * at(s) >= at(t) * at(t)
+}
+
 impl Crowd {
+    /// Points of one kind from a model of one pair. Its unknowns are both
+    /// squared lengths, the dot product, shared numbers and numbers of pairs.
+    pub fn one_kind(size: usize, dimension: usize, s: Statement, shared: usize, left: &mut usize) -> Result<Self> {
+        let kind = Kind {
+            size,
+            own: [vec![], vec![]],
+            norm: [Some(Poly::unknown(0)), Some(Poly::unknown(1))],
+        };
+        let open = (3 + shared..s.names.len()).collect();
+        let mut out = Self {
+            dimension,
+            kinds: vec![kind],
+            s,
+            globals: (3..3 + shared).collect(),
+            dots: BTreeMap::from([((0, 0), (Some(2), open))]),
+            means: vec![],
+            whole: None,
+        };
+        out.facts(left)?;
+        Ok(out)
+    }
+
+    /// Whether a polynomial in such a pair is a declared row or a squared
+    /// length.
+    pub fn nonnegative(s: &Statement, p: &Poly) -> bool {
+        let same = |q: &Poly| q.primitive() == p.primitive();
+        p.0.is_empty() || s.least.iter().any(same) || square(p, [0, 1, 2])
+    }
+
     fn number(n: usize) -> Q {
         Q::from_integer(n.into())
     }
@@ -665,7 +704,11 @@ impl Crowd {
         }
         // Rows between numbers are settled now.
         self.s.equal.retain(|p| !p.is_zero());
-        let keep: Vec<bool> = self.s.least.iter().map(|p| p.degree() > 0).collect();
+        let met = |(p, strict): (&Poly, &bool)| {
+            let c = p.get(Monomial::ONE);
+            p.degree() == 0 && (c > Q::zero() || c.is_zero() && !strict)
+        };
+        let keep: Vec<bool> = self.s.least.iter().zip(&self.s.strict).map(|x| !met(x)).collect();
         let mut at = keep.iter();
         self.s.least.retain(|_| *at.next().unwrap());
         let mut at = keep.iter();
@@ -705,10 +748,9 @@ impl Crowd {
             let (Some(r), Some(s), Some(t)) = (self.length(&self.kinds[a], 0), self.length(&self.kinds[b], usize::from(a == b)), *t) else {
                 continue;
             };
-            let at = |i: usize| rest.get(Monomial::power(x, 1).times(Monomial::power(i, 1)));
-            let known = [r, s, t].iter().filter(|i| !at(**i).is_zero()).count();
-            let square = at(r) >= Q::zero() && at(s) >= Q::zero() && Q::from_integer(4.into()) * at(r) * at(s) >= at(t) * at(t);
-            if known == rest.0.len() && square {
+            let mut inside = Poly::default();
+            rest.0.iter().for_each(|(m, c)| inside.add(m.over(Monomial::power(x, 1)), c.clone()));
+            if square(&inside, [r, s, t]) {
                 return Some(x);
             }
         }
@@ -927,7 +969,7 @@ impl Crowd {
     fn tables(&self, s: &Statement, ideal: &Ideal, degree: u32, left: &mut usize) -> Result<Option<Vec<Block>>> {
         let live = s.live();
         let signs = super::search::sign_changes(s, &live);
-        let odd = |m: Monomial, g: &u128| (m.signs() & g).count_ones() & 1 == 1;
+        let odd = |m: Monomial, g: &u32| (m.signs() & g).count_ones() & 1 == 1;
         let mut out = vec![];
         let mut add = |zone: u32, mean: Option<usize>, labels: Vec<(usize, Monomial)>, left: &mut usize| -> Result<()> {
             let mut parts: BTreeMap<Vec<bool>, Vec<(usize, Monomial)>> = BTreeMap::new();

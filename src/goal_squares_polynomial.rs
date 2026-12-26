@@ -1,5 +1,5 @@
-//! Sparse polynomials in at most 32 unknowns and of degree at most 15. All
-//! exponents share one integer, so a product of monomials is one addition.
+//! Sparse polynomials in at most 32 unknowns. Two integers hold a byte for
+//! every exponent, so a product of monomials is two additions.
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::{
@@ -8,58 +8,56 @@ use std::{
 };
 
 pub(in crate::goal) const WIDTH: usize = 32;
-pub(in crate::goal) const DEGREE: u32 = 15;
-const BYTES: u128 = u128::MAX / 0xff;
-const HALVES: u128 = BYTES * 0x0f;
-const SIGNS: u128 = u128::MAX / 0x0f;
+pub(in crate::goal) const DEGREE: u32 = 60;
+const SIDE: usize = 16;
+// Every second byte.
+const LANES: u128 = u128::MAX / 0xffff * 0xff;
+const GUARD: u128 = u128::MAX / 0xffff * 0x100;
 const BAD: &str = "invalid polynomial";
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(in crate::goal) struct Monomial(u128);
+pub(in crate::goal) struct Monomial([u128; 2]);
 
 impl Monomial {
-    pub const ONE: Self = Self(0);
+    pub const ONE: Self = Self([0; 2]);
     pub fn power(i: usize, k: u32) -> Self {
-        Self(u128::from(k) << (4 * i))
+        let mut m = Self::ONE;
+        m.0[i / SIDE] = u128::from(k) << (8 * (i % SIDE));
+        m
     }
     pub fn get(self, i: usize) -> u32 {
-        (self.0 >> (4 * i)) as u32 & 15
+        (self.0[i / SIDE] >> (8 * (i % SIDE))) as u32 & 0xff
     }
     pub fn degree(self) -> u32 {
-        let pairs = (self.0 & HALVES) + (self.0 >> 4 & HALVES);
-        (pairs.wrapping_mul(BYTES) >> 120) as u32
+        let sum: u128 = self.0.iter().map(|w| (w & LANES) + (w >> 8 & LANES)).sum();
+        (sum.wrapping_mul(GUARD >> 8) >> 112) as u32
     }
     pub fn times(self, o: Self) -> Self {
-        Self(self.0 + o.0)
+        Self([self.0[0] + o.0[0], self.0[1] + o.0[1]])
     }
     pub fn over(self, o: Self) -> Self {
-        Self(self.0 - o.0)
+        Self([self.0[0] - o.0[0], self.0[1] - o.0[1]])
     }
     pub fn divides(self, o: Self) -> bool {
-        // A larger exponent borrows the guard bit above its half byte.
-        let guard = BYTES << 4;
-        [0, 4].into_iter().all(|s| {
-            ((o.0 >> s & HALVES | guard) - (self.0 >> s & HALVES)) & guard == guard
-        })
+        // A larger exponent borrows the guard bit above its byte.
+        let fits = |a: u128, b: u128| ((b & LANES | GUARD) - (a & LANES)) & GUARD == GUARD;
+        self.0.iter().zip(&o.0).all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
     }
     pub fn join(self, o: Self) -> Self {
-        o.powers().fold(self, |m, (i, k)| {
-            Self(m.0 + (u128::from(k.saturating_sub(m.get(i))) << (4 * i)))
-        })
+        o.powers().fold(self, |m, (i, k)| m.times(Self::power(i, k.saturating_sub(m.get(i)))))
     }
     /// The exponents modulo two.
-    pub fn signs(self) -> u128 {
-        self.0 & SIGNS
+    pub fn signs(self) -> u32 {
+        self.powers().fold(0, |g, (i, k)| g | (k & 1) << i)
     }
     pub fn powers(self) -> impl Iterator<Item = (usize, u32)> {
         let mut rest = self.0;
         std::iter::from_fn(move || {
-            (rest != 0).then(|| {
-                let i = rest.trailing_zeros() as usize / 4;
-                let k = (rest >> (4 * i)) as u32 & 15;
-                rest &= !(15 << (4 * i));
-                (i, k)
-            })
+            let w = rest.iter().position(|w| *w != 0)?;
+            let i = rest[w].trailing_zeros() as usize / 8;
+            let k = (rest[w] >> (8 * i)) as u32 & 0xff;
+            rest[w] &= !(0xff << (8 * i));
+            Some((SIDE * w + i, k))
         })
     }
     pub fn at(self, x: &[f64]) -> f64 {
@@ -69,7 +67,8 @@ impl Monomial {
 // Graded, so a rewriting rule never raises the degree.
 impl Ord for Monomial {
     fn cmp(&self, o: &Self) -> Ordering {
-        (self.degree().cmp(&o.degree())).then_with(|| o.0.cmp(&self.0))
+        let rest = || (o.0[1], o.0[0]).cmp(&(self.0[1], self.0[0]));
+        self.degree().cmp(&o.degree()).then_with(rest)
     }
 }
 impl PartialOrd for Monomial {
@@ -317,11 +316,11 @@ mod tests {
     use super::*;
     #[test]
     fn packed_exponents() {
-        let m = Monomial::power(0, 7).times(Monomial::power(31, 8));
-        assert_eq!((m.degree(), m.get(0), m.get(31)), (15, 7, 8));
+        let m = Monomial::power(0, 7).times(Monomial::power(31, 53));
+        assert_eq!((m.degree(), m.get(0), m.get(31), m.signs()), (60, 7, 53, 1 | 1 << 31));
         let (a, b) = (Monomial::power(3, 9), Monomial::power(3, 8));
         assert!(b.divides(a) && !a.divides(b) && !a.divides(m));
-        assert_eq!(a.join(m).powers().collect::<Vec<_>>(), [(0, 7), (3, 9), (31, 8)]);
+        assert_eq!(a.join(m).powers().collect::<Vec<_>>(), [(0, 7), (3, 9), (31, 53)]);
         // The last unknown is the smallest one of its degree.
         assert!(Monomial::power(0, 1) > Monomial::power(1, 1));
         assert!(Monomial::power(1, 2) > Monomial::power(0, 1));
@@ -331,7 +330,7 @@ mod tests {
         let names = ["x".to_string(), "y1".to_string()];
         let p = Poly::read("-3/2 + x*y1^2 + 5*x^3", &names).unwrap();
         assert_eq!(p.write(&names), "-3/2 + x*y1^2 + 5*x^3");
-        for bad in ["", "z", "x*x", "x^0", "0*x", "x + x", "1/0", "x^16", "2*3"] {
+        for bad in ["", "z", "x*x", "x^0", "0*x", "x + x", "1/0", "x^61", "2*3"] {
             assert!(Poly::read(bad, &names).is_err(), "{bad}");
         }
     }

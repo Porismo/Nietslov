@@ -372,7 +372,7 @@ fn express(m: Monomial, base: &[Monomial]) -> Option<Monomial> {
     }
     base.iter().enumerate().find_map(|(j, b)| {
         let rest = express(m.over(b.divides(m).then_some(*b)?), base)?;
-        (rest.get(j) < 15).then(|| rest.times(Monomial::power(j, 1)))
+        (rest.get(j) < super::DEGREE).then(|| rest.times(Monomial::power(j, 1)))
     })
 }
 

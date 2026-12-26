@@ -358,7 +358,11 @@ pub(super) fn spans(
     Ok(true)
 }
 
-/// Search for points on one sphere. What was found stays for later bounds.
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-7 * b.abs().max(1.0)
+}
+
+/// Search for points on one sphere with the lowest value.
 pub(super) struct Seeker<'a> {
     crowd: &'a Crowd,
     dot: usize,
@@ -366,7 +370,6 @@ pub(super) struct Seeker<'a> {
     /// Values of the shared numbers.
     globals: Vec<f64>,
     soft: Vec<Pull>,
-    hard: Option<Pull>,
     dice: Dice,
     tries: usize,
     /// Totals with all dot products.
@@ -376,15 +379,15 @@ pub(super) struct Seeker<'a> {
 const TRIES: usize = 48;
 
 impl<'a> Seeker<'a> {
-    pub fn new(crowd: &'a Crowd, globals: Vec<f64>) -> Option<Self> {
+    pub fn new(crowd: &'a Crowd) -> Option<Self> {
         let (dot, radius) = crowd.sphere()?;
+        let globals = vec![0.0; crowd.globals.len()];
         let mut out = Self {
             crowd,
             dot,
             radius,
             globals,
             soft: vec![],
-            hard: None,
             dice: Dice::new(1),
             tries: 0,
             found: vec![],
@@ -397,16 +400,17 @@ impl<'a> Seeker<'a> {
             out.soft.extend(Pull::new(radius, energy));
             return (!out.soft.is_empty()).then_some(out);
         }
-        // Rows with shared numbers push softly, and then none may be broken.
-        let rows = s.least.iter().filter(|p| crowd.globals.iter().any(|g| p.uses(*g)));
+        // Rows with the shared number push softly.
+        if crowd.globals.len() != 1 {
+            return None;
+        }
+        let rows = s.least.iter().filter(|p| p.uses(crowd.globals[0]));
         let active: Vec<&Poly> = rows.collect();
         for sharp in [5.0, 20.0, 2.0] {
             let own = |x: &[f64]| active.iter().map(|p| (-sharp * p.at(x) / radius).min(40.0).exp()).sum();
             out.soft.extend(Pull::new(radius, |v| out.whole(v).map(|x| own(&x))));
         }
-        let miss = |x: &[f64]| active.iter().map(|p| (p.at(x) / radius).min(0.0).powi(2)).sum();
-        out.hard = Pull::new(radius, |v| out.whole(v).map(|x| miss(&x)));
-        (!out.soft.is_empty() && out.hard.is_some()).then_some(out)
+        (!out.soft.is_empty()).then_some(out)
     }
 
     /// Whether only shared numbers occur in the objective.
@@ -423,35 +427,63 @@ impl<'a> Seeker<'a> {
     /// All numbers of a pair with this dot product.
     fn whole(&self, v: f64) -> Option<Vec<f64>> {
         let mut x = vec![0.0; self.crowd.s.names.len()];
-        x[..self.globals.len()].copy_from_slice(&self.globals);
+        self.crowd.globals.iter().zip(&self.globals).for_each(|(g, v)| x[*g] = *v);
         x[self.dot] = v;
         self.crowd.solve(&mut x, &self.crowd.dots[&(0, 0)].1)?;
         Some(x)
     }
 
-    /// Exact points whose value is the bound.
-    pub fn reach(&mut self, bound: f64, left: &mut usize) -> Result<Option<Placed>> {
-        let near = |total: f64| (total - bound).abs() < 1e-6 * bound.abs().max(1.0);
-        let mut at = 0;
-        loop {
-            while at < self.found.len() {
-                let (total, dots) = &self.found[at];
-                at += 1;
-                if near(*total) {
-                    let out = self.crowd.exact_place(dots, &self.globals, bound, self.dot, left)?;
-                    if out.is_some() {
-                        return Ok(out);
-                    }
-                }
-            }
-            // The same lowest value again and again will not change.
-            let low = self.found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min);
-            let same = self.found.iter().filter(|x| (x.0 - low).abs() < 1e-7 * low.abs().max(1.0)).count();
-            if self.tries >= TRIES || self.tries >= 12 && same >= 8 && !near(low) {
-                return Ok(None);
+    /// Exact points with the lowest value found.
+    pub fn best(&mut self, left: &mut usize) -> Result<Option<Placed>> {
+        // The same lowest value again and again will not change.
+        while self.tries < TRIES {
+            let same = self.found.iter().filter(|x| near(x.0, self.low())).count();
+            if self.tries >= 12 && same >= 6 {
+                break;
             }
             self.search(left)?;
         }
+        let low = self.low();
+        let list: Vec<_> = self.found.iter().filter(|x| near(x.0, low)).take(6).collect();
+        for (total, dots) in list {
+            let mut globals = vec![];
+            if self.shared() {
+                globals.push(self.stop(dots).unwrap_or(0.0));
+            }
+            let out = self.crowd.exact_place(dots, &globals, *total, self.dot, left)?;
+            if out.is_some() {
+                return Ok(out);
+            }
+        }
+        Ok(None)
+    }
+
+    fn low(&self) -> f64 {
+        self.found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min)
+    }
+
+    /// The best value of the only shared number for these dot products.
+    fn stop(&self, dots: &[f64]) -> Option<f64> {
+        let [g] = self.crowd.globals[..] else { return None };
+        let s = &self.crowd.s;
+        let rise = s.objective.derivative(g).at(&vec![0.0; s.names.len()]);
+        let mut best: Option<f64> = None;
+        for v in dots {
+            let mut x = self.whole(*v)?;
+            for p in s.least.iter().filter(|p| p.uses(g)) {
+                x[g] = 1.0;
+                let one = p.at(&x);
+                x[g] = 0.0;
+                let zero = p.at(&x);
+                let at = zero / (zero - one);
+                // The row bounds the number from the side it wants to go.
+                if (one - zero) * rise > 0.0 {
+                    let better = if rise > 0.0 { f64::max } else { f64::min };
+                    best = Some(best.map_or(at, |b| better(b, at)));
+                }
+            }
+        }
+        best
     }
 
     fn search(&mut self, left: &mut usize) -> Result<()> {
@@ -459,9 +491,6 @@ impl<'a> Seeker<'a> {
         let x = start(n, d, self.tries, &mut self.dice);
         let mut p = Points { x, d, radius: self.radius };
         p.settle(&self.soft[self.tries % self.soft.len()], 1500, left)?;
-        if let Some(hard) = &self.hard {
-            p.settle(hard, 300, left)?;
-        }
         self.tries += 1;
         let mut dots: Vec<f64> = vec![];
         for (j, b) in p.x.chunks(d).enumerate() {
@@ -469,6 +498,10 @@ impl<'a> Seeker<'a> {
         }
         let count = self.count();
         let mut total = 0.0;
+        if self.shared() {
+            let Some(g) = self.stop(&dots) else { return Ok(()) };
+            self.globals = vec![g];
+        }
         for v in &dots {
             let Some(x) = self.whole(*v) else { return Ok(()) };
             let slack = 1e-6 * self.radius.max(1.0);
@@ -499,12 +532,12 @@ impl Crowd {
             let later = &open[at + 1..];
             let mut found: Option<Vec<f64>> = None;
             for p in self.s.equal.iter().filter(|p| p.uses(i) && !later.iter().any(|j| p.uses(*j))) {
-                let mut c = [0.0; 16];
+                let mut c = [0.0; super::DEGREE as usize + 1];
                 for (m, v) in &p.0 {
                     let k = m.get(i);
                     c[k as usize] += float(v) * m.over(Monomial::power(i, k)).at(x);
                 }
-                let known: Vec<usize> = (0..16).filter(|k| c[*k].abs() > 1e-12).collect();
+                let known: Vec<usize> = (0..c.len()).filter(|k| c[*k].abs() > 1e-12).collect();
                 let roots = match known[..] {
                     [] => continue,
                     [_] => vec![0.0],
@@ -638,7 +671,7 @@ impl Crowd {
             Ok(out)
         };
         // A shared number is where the first row stops it.
-        for (g, &near) in globals.iter().enumerate() {
+        for (&g, &near) in self.globals.iter().zip(globals) {
             let mut best: Option<(f64, Poly)> = None;
             for p in self.s.least.iter().chain(&self.s.equal).filter(|p| p.uses(g) && !open.iter().any(|i| p.uses(*i))) {
                 for (x, _) in points.iter() {

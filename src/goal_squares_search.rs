@@ -63,8 +63,8 @@ pub(super) struct Numeric {
 
 /// Vectors over the integers modulo two that leave every row unchanged when
 /// the marked unknowns change sign. An equation may change sign as a whole.
-pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
-    let mut rows: Vec<u128> = vec![];
+pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u32> {
+    let mut rows: Vec<u32> = vec![];
     for p in s.least.iter().chain([&s.objective]) {
         rows.extend(p.0.keys().map(|m| m.signs()));
     }
@@ -74,7 +74,7 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
             rows.extend(keys.map(|k| k ^ first));
         }
     }
-    let mut pivots: Vec<(u32, u128)> = vec![];
+    let mut pivots: Vec<(u32, u32)> = vec![];
     for mut r in rows {
         for (bit, q) in &pivots {
             if r >> bit & 1 == 1 {
@@ -82,7 +82,7 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
             }
         }
         if r != 0 {
-            let bit = 127 - r.leading_zeros();
+            let bit = r.ilog2();
             for (_, q) in &mut pivots {
                 if *q >> bit & 1 == 1 {
                     *q ^= r;
@@ -92,11 +92,11 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u128> {
         }
     }
     live.iter()
-        .map(|i| 4 * *i as u32)
+        .map(|i| *i as u32)
         .filter(|b| pivots.iter().all(|(p, _)| p != b))
         .map(|b| {
             let tied = pivots.iter().filter(|(_, q)| q >> b & 1 == 1);
-            tied.fold(1u128 << b, |g, (p, _)| g | 1 << p)
+            tied.fold(1 << b, |g, (p, _)| g | 1 << p)
         })
         .collect()
 }
@@ -200,7 +200,7 @@ impl Relaxation {
                 }
                 let mut parts: BTreeMap<u32, Vec<Monomial>> = BTreeMap::new();
                 for m in all {
-                    let sign = |(k, g): (usize, &u128)| ((m.signs() & g).count_ones() & 1) << k;
+                    let sign = |(k, g): (usize, &u32)| ((m.signs() & g).count_ones() & 1) << k;
                     parts
                         .entry(group.iter().enumerate().map(sign).sum())
                         .or_default()
