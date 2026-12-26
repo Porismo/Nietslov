@@ -5,10 +5,13 @@
 //! 3. Remember each part by its shape, whatever its labels are.
 use super::ResourceUsage;
 use crate::{Int, Nat, Result};
+use bound::Floor;
 use num_integer::Integer;
 use num_traits::{One, Zero};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
+#[path = "goal_parts_bound.rs"]
+mod bound;
 #[path = "goal_parts_form.rs"]
 mod form;
 #[path = "goal_parts_links.rs"]
@@ -31,6 +34,10 @@ pub(super) type Mask = u128;
 pub(super) type List = Arc<[i64]>;
 /// Every number met on the way stays below this, so sums cannot overflow.
 pub(super) const BOUND: i64 = 1 << 52;
+/// The first turn of a rule of choice.
+const SLICE: usize = 1 << 12;
+/// So often the prices of conditions are improved.
+const ROUNDS: usize = 24;
 const EXHAUSTED: &str = "budget exhausted";
 /// Not an error: the next rule of choice takes over.
 const TURN: &str = "turn";
@@ -250,6 +257,9 @@ pub(super) struct Row {
     implied: bool,
     rhs: i64,
     terms: Vec<(u32, List)>,
+    /// What breaking it by one costs when a floor is looked for. It proves
+    /// nothing, a good start only saves time.
+    price: Cell<i64>,
 }
 /// The allowed positions of `b` for each position of `a`.
 #[derive(Clone, PartialEq)]
@@ -372,6 +382,17 @@ fn ends(xs: &[i64], m: Mask) -> (i64, i64) {
 }
 
 impl Row {
+    fn new(op: Op, implied: bool, rhs: i64, terms: Vec<(u32, List)>) -> Self {
+        let price = Cell::new(0);
+        Self {
+            op,
+            implied,
+            rhs,
+            terms,
+            price,
+        }
+    }
+
     fn revise(self: &Rc<Self>, f: &mut Field, out: &mut Out) -> bool {
         let mut rhs = self.rhs;
         let (mut lo, mut hi) = (0, 0);
@@ -451,6 +472,7 @@ impl Row {
                         implied: self.implied,
                         rhs,
                         terms: open.iter().map(|o| self.terms[o.0].clone()).collect(),
+                        price: self.price.clone(),
                     })
                 }));
                 true
@@ -942,6 +964,8 @@ pub(super) struct Solver<'a, W> {
     /// Which rule of choice is on, and until when.
     way: u8,
     stop: usize,
+    /// Work that is still to be charged.
+    toil: usize,
 }
 
 impl<'a, W: Weight> Solver<'a, W> {
@@ -957,6 +981,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             hits: 0,
             way: 0,
             stop: usize::MAX,
+            toil: 0,
         }
     }
 
@@ -970,8 +995,8 @@ impl<'a, W: Weight> Solver<'a, W> {
     }
 
     /// Apply every condition until none removes a value any more. False if
-    /// nothing is possible. Settled unknowns leave through `total`.
-    fn tidy(&mut self, st: &mut State<W>, total: &mut W, cap: Option<i64>) -> bool {
+    /// nothing is possible.
+    fn tidy(&mut self, st: &mut State<W>, cap: Option<i64>) -> bool {
         for (i, &v) in st.vars.iter().enumerate() {
             self.place[v as usize] = i as u32;
         }
@@ -989,7 +1014,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             };
             let mut out = Out::default();
             loop {
-                if W::LEAST && !Self::afford(&st.gain, &st.vars, &mut f, total, cap) {
+                if W::LEAST && !Self::afford(&st.gain, &st.vars, &mut f, cap) {
                     return false;
                 }
                 let mut idle = true;
@@ -1047,8 +1072,26 @@ impl<'a, W: Weight> Solver<'a, W> {
             clock = f.clock;
             match self.reduce(st, &mut old, &mut pairs, &mut when, &mut clock) {
                 None => return false,
-                Some(true) => {}
-                Some(false) => break,
+                Some(true) => continue,
+                Some(false) => {}
+            }
+            let mut f = Field {
+                place: &self.place,
+                dom: &mut st.dom,
+                when: &mut when,
+                clock,
+            };
+            let floor = match cap {
+                Some(cap) => Self::floor(&st.vars, &st.gain, &old, &pairs, &mut f, cap),
+                None => Some((false, 0)),
+            };
+            clock = f.clock;
+            let Some((less, toil)) = floor else {
+                return false;
+            };
+            self.toil += toil;
+            if !less {
+                break;
             }
         }
         st.cons = old.into_iter().map(|c| c.0).collect();
@@ -1057,14 +1100,8 @@ impl<'a, W: Weight> Solver<'a, W> {
     }
 
     /// Values that alone exceed what may still be spent.
-    fn afford(
-        gain: &[Option<Rc<Vec<W>>>],
-        vars: &[u32],
-        f: &mut Field,
-        total: &W,
-        cap: Option<i64>,
-    ) -> bool {
-        let (Some(cap), Some(base)) = (cap, total.cost()) else {
+    fn afford(gain: &[Option<Rc<Vec<W>>>], vars: &[u32], f: &mut Field, cap: Option<i64>) -> bool {
+        let Some(cap) = cap else {
             return true;
         };
         let price = |i: usize, p: usize| {
@@ -1072,7 +1109,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             g[p].cost().unwrap_or(BOUND)
         };
         loop {
-            let mut spare = cap - 1 - base;
+            let mut spare = cap - 1;
             let mut low = vec![0; vars.len()];
             for i in 0..vars.len() {
                 if gain[i].is_some() {
@@ -1097,6 +1134,27 @@ impl<'a, W: Weight> Solver<'a, W> {
                 return true;
             }
         }
+    }
+
+    /// The same with all conditions priced. None: nothing is cheap enough.
+    fn floor(
+        vars: &[u32],
+        gain: &[Option<Rc<Vec<W>>>],
+        cons: &[(Con, u32)],
+        pairs: &[(Rc<Pair>, u32)],
+        f: &mut Field,
+        cap: i64,
+    ) -> Option<(bool, usize)> {
+        let (place, cons) = (f.place, || cons.iter().map(|c| &c.0));
+        let at = |v: u32| place[v as usize] as usize;
+        let Some(mut b) = Floor::new(f.dom, gain, cons(), pairs.iter().map(|p| &p.0), at) else {
+            return Some((false, 0));
+        };
+        let goal = b.goal(cap - 1);
+        let (low, rounds) = b.climb(goal, ROUNDS);
+        b.keep(cons());
+        let toil = b.size() * rounds >> 14;
+        (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
     }
 
     /// Rewrite without losing or adding a choice: an unknown tied to one
@@ -1255,7 +1313,14 @@ impl<'a, W: Weight> Solver<'a, W> {
                             add(&mut terms, *v, xs.clone());
                         }
                     }
-                    Con::Row(Rc::new(Row { terms, ..**r }))
+                    {
+                        let price = r.price.clone();
+                        Con::Row(Rc::new(Row {
+                            terms,
+                            price,
+                            ..**r
+                        }))
+                    }
                 }
                 Con::Group(g) => {
                     let mut terms = g.terms.clone();
@@ -1376,8 +1441,7 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Tidy a whole question once and look at its shape before the search.
     fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
-        let mut total = W::unit();
-        if !self.tidy(&mut st, &mut total, cap) {
+        if !self.tidy(&mut st, cap) {
             return Ok(W::none());
         }
         for p in self.split(st.clone(), &mut W::unit()) {
@@ -1391,13 +1455,70 @@ impl<'a, W: Weight> Solver<'a, W> {
                 new.for_each(|(r, n)| *r = (*r).min(n));
             }
         }
-        self.turns(st, cap)
+        if W::LEAST && cap.is_none() {
+            self.cheapest(st)
+        } else {
+            self.turns(st, cap)
+        }
+    }
+
+    /// Nothing in this part costs less.
+    fn low(&mut self, p: &State<W>, rounds: usize) -> i64 {
+        for (i, &v) in p.vars.iter().enumerate() {
+            self.place[v as usize] = i as u32;
+        }
+        let at = |v: u32| self.place[v as usize] as usize;
+        let least = || (0..p.vars.len()).filter_map(|i| p.weigh(i, p.dom[i]).cost());
+        match Floor::new(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at) {
+            None => least().sum(),
+            Some(mut b) => {
+                let (low, rounds) = b.climb(b.goal(b.top), rounds);
+                b.keep(p.cons.iter());
+                self.toil += b.size() * rounds >> 14;
+                b.up(low)
+            }
+        }
+    }
+
+    /// Look for something that hardly costs more than the floor, then for
+    /// more and more. Knowing how much may be spent rules out a lot.
+    fn cheapest(&mut self, st: State<W>) -> Result<W> {
+        let mut low = self.low(&st, 8 * ROUNDS);
+        let worst = |(i, m): (usize, &Mask)| {
+            let g = st.gain[i].as_ref()?;
+            bits(*m).filter_map(|p| g[p].cost()).max()
+        };
+        let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
+        let (mut gap, mut slice) = (1, SLICE);
+        loop {
+            for way in 0..name::WAYS {
+                self.way = way;
+                for free in [false, true] {
+                    self.stop = self.steps + slice;
+                    let result = loop {
+                        let cap = Some(low + gap).filter(|_| !free);
+                        match self.solve(st.clone(), cap) {
+                            Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
+                                low += gap;
+                                gap *= 2;
+                            }
+                            result => break result,
+                        }
+                    };
+                    if !result.as_ref().is_err_and(|e| e == TURN) {
+                        self.stop = usize::MAX;
+                        return result;
+                    }
+                }
+            }
+            slice *= 2;
+        }
     }
 
     /// No rule of choice suits every question. They take turns, each longer
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
-        let mut slice = 1 << 12;
+        let mut slice = SLICE;
         loop {
             for way in 0..name::WAYS {
                 self.way = way;
@@ -1417,14 +1538,23 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
         let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
         self.spend(1 + size / 256)?;
-        let mut total = W::unit();
-        if !self.tidy(&mut st, &mut total, cap) {
+        let sound = self.tidy(&mut st, cap);
+        let toil = std::mem::take(&mut self.toil);
+        self.spend(toil)?;
+        if !sound {
             return Ok(W::none());
         }
+        let mut total = W::unit();
         let mut parts = self.split(st, &mut total);
         parts.sort_by_key(|p| p.vars.len());
-        for p in parts {
-            let room = cap.zip(total.cost()).map(|(c, t)| c - t);
+        let lows: Vec<i64> = match cap {
+            Some(_) if parts.len() > 1 => parts.iter().map(|p| self.low(p, 1)).collect(),
+            _ => vec![0; parts.len()],
+        };
+        let mut later: i64 = lows.iter().sum();
+        for (p, low) in parts.into_iter().zip(lows) {
+            later -= low;
+            let room = cap.zip(total.cost()).map(|(c, t)| c - t - later);
             if room.is_some_and(|r| r <= 0) {
                 return Ok(W::none());
             }

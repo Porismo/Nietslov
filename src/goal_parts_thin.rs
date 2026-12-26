@@ -95,17 +95,12 @@ impl Equation {
         // Of the two signs, the one that makes most weights positive.
         let sum: i64 = self.terms.values().sum();
         let sign = if sum < 0 { -1 } else { 1 };
-        Row {
-            op: Op::Equal,
-            implied,
-            rhs: sign * self.rhs,
-            terms: (self.terms.iter())
-                .map(|(&t, k)| {
-                    let (v, b) = &names.all[t as usize];
-                    (*v, b.iter().map(|x| sign * k * x).collect())
-                })
-                .collect(),
-        }
+        let term = |(&t, k): (&u32, &i64)| {
+            let (v, b) = &names.all[t as usize];
+            (*v, b.iter().map(|x| sign * k * x).collect())
+        };
+        let terms = self.terms.iter().map(term).collect();
+        Row::new(Op::Equal, implied, sign * self.rhs, terms)
     }
 }
 
@@ -165,16 +160,7 @@ fn sums(rows: &[Equation], cons: &[Con], names: &mut Names) -> Vec<Equation> {
                 .map(|(u, ls)| (*u, ls.iter().map(|&l| worth[l as usize]).collect()))
                 .collect();
             let rhs = worth.iter().sum();
-            let (op, implied) = (Op::Equal, true);
-            out.push(Equation::new(
-                &Row {
-                    op,
-                    implied,
-                    rhs,
-                    terms,
-                },
-                names,
-            ));
+            out.push(Equation::new(&Row::new(Op::Equal, true, rhs, terms), names));
             seen.push(worth);
         }
     }

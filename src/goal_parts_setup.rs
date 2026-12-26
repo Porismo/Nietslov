@@ -146,12 +146,7 @@ impl Setup {
                 values.sort_unstable();
                 let new = self.unknown(&values);
                 terms.push((new.0, new.1.iter().map(|x| -x).collect()));
-                self.rows.push(Row {
-                    op: Op::Equal,
-                    implied: false,
-                    rhs: -c,
-                    terms,
-                });
+                self.rows.push(Row::new(Op::Equal, false, -c, terms));
                 Some(new)
             }
             s => {
@@ -249,12 +244,8 @@ impl Setup {
             };
             super::add(&mut terms, v, xs.iter().map(|x| k * x).collect());
         }
-        self.rows.push(Row {
-            op: form.op,
-            implied: false,
-            rhs: form.rhs - c,
-            terms,
-        });
+        self.rows
+            .push(Row::new(form.op, false, form.rhs - c, terms));
         None
     }
 }
@@ -277,13 +268,7 @@ impl Setup {
         if let [(a, xs), (b, ys)] = &reads[..] {
             let down = |ys: &List| ys.iter().map(|y| -y).collect();
             let terms = vec![(*a, xs.clone()), (*b, down(ys))];
-            let (op, implied, rhs) = (Op::Differ, false, 0);
-            self.rows.push(Row {
-                op,
-                implied,
-                rhs,
-                terms,
-            });
+            self.rows.push(Row::new(Op::Differ, false, 0, terms));
             return vec![];
         }
         let mut names: Vec<i64> = reads.iter().flat_map(|r| r.1.iter().copied()).collect();

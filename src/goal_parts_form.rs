@@ -253,14 +253,7 @@ impl Form {
 
     /// Terms of the sum on the left, if every one reads one unknown only.
     pub(super) fn linear(&self) -> Option<Row> {
-        let row = |rhs, terms| {
-            Some(Row {
-                op: self.op,
-                implied: false,
-                rhs,
-                terms,
-            })
-        };
+        let row = |rhs, terms| Some(Row::new(self.op, false, rhs, terms));
         match self.steps.last().unwrap() {
             Step::Read(v, xs) => row(self.rhs, vec![(*v, xs.clone())]),
             Step::Sum(c, ts) => {
