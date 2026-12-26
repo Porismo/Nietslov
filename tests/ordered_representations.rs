@@ -66,11 +66,14 @@ fn storage_is_reused_and_interrupted_search_never_claims_minimality() {
     let mut limits = Resources::default();
     let d = discover_with_resources(q, limits);
     assert_eq!(d.factorization.unwrap().variables, 4);
-    // The search keeps tables only where they fit and finds the same.
+    // The search keeps tables only where they fit and finds the same without.
     limits.table_bytes = 0;
-    limits.work = d.work;
+    let bare = discover_with_resources(q, limits);
+    limits.work = bare.work;
     let c = discover_with_resources(q, limits).certificate.unwrap();
-    assert_eq!(json!(&c), json!(d.certificate.as_ref().unwrap()));
+    for c in [&c, bare.certificate.as_ref().unwrap()] {
+        assert_eq!(json!(c), json!(d.certificate.as_ref().unwrap()));
+    }
     assert!(c.verify_with_resources(limits).unwrap());
     limits.work -= 1;
     let short = discover_with_resources(q, limits);
