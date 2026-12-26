@@ -29,6 +29,13 @@ fn bind_objective_rank_and_work() {
     }
 }
 
+fn value(p: &str) -> String {
+    match discover(p, DEFAULT_BUDGET).certificate.unwrap().answer {
+        Answer::Bound { value, .. } => value,
+        _ => panic!("{p}"),
+    }
+}
+
 #[test]
 fn inconsistent_or_incomplete_systems_need_their_own_proof() {
     let [frame, edge, pairs] = [FRAME, EDGE, PAIRS].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
@@ -41,12 +48,12 @@ fn inconsistent_or_incomplete_systems_need_their_own_proof() {
         (&edge, EDGE.replace("maximum", "a>2; maximum")),
         (&pairs, PAIRS.replace("(c-d)^2<=2", "(a-d)^2<=2")),
         (&pairs, PAIRS.replace("(d-a)^2", "(b-a)^2")),
-        (&pairs, PAIRS.replace("<=2; maximum", "<2; maximum")),
     ] {
         assert_ne!(c.problem, p);
         let mut changed = c.clone();
         changed.problem = p.clone();
-        // Two points are at each end, c and d at the same one.
-        assert_eq!(changed.verify(), p.contains("(c-d)^2<2"), "{p}");
+        assert!(!changed.verify(), "{p}");
     }
+    // Two of the four points can share each end.
+    assert_eq!(value(&PAIRS.replace("<=2; maximum", "<2; maximum")), "8");
 }

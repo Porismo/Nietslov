@@ -11,6 +11,8 @@ use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
 
 const BITS: u64 = 480;
+/// Steps in floating point for one operation on exact coefficients.
+const FAST: usize = 128;
 
 /// The same polynomial with floating-point coefficients.
 struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
@@ -27,6 +29,10 @@ impl Fast {
             m.iter().fold(*c, |v, &(i, k)| v * x[i].powi(k))
         };
         self.0.iter().map(term).sum()
+    }
+    /// Steps of one evaluation.
+    fn price(&self) -> usize {
+        self.0.iter().map(|t| 8 * t.1.len() + 1).sum()
     }
 }
 
@@ -83,6 +89,12 @@ impl System {
         }
     }
 
+    /// Steps of one evaluation with all slopes.
+    fn price(&self) -> usize {
+        let part = |p: &Part| p.fast.price() + p.slopes.iter().map(|s| s.1.price()).sum::<usize>();
+        self.rows.iter().flatten().map(part).sum()
+    }
+
     fn at(&self, z: &[f64]) -> Vec<f64> {
         let part = |p: &Part| p.fast.at(z) * p.by.map_or(1.0, |k| z[self.width + k]);
         self.rows.iter().map(|r| r.iter().map(part).sum()).collect()
@@ -136,14 +148,15 @@ fn size(v: &[f64]) -> f64 {
     v.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
-/// Reduce the residuals by damped least squares steps.
+/// Reduce the residuals by damped least squares steps. `price` is the effort
+/// of one evaluation.
 fn descend(
     mut x: Vec<f64>,
-    rounds: usize,
-    goal: f64,
+    (rounds, goal, price): (usize, f64, usize),
     residual: impl Fn(&[f64]) -> Vec<f64>,
     slope: impl Fn(&[f64]) -> Vec<Vec<f64>>,
-) -> (Vec<f64>, f64) {
+    left: &mut usize,
+) -> Result<(Vec<f64>, f64)> {
     let n = x.len();
     let mut damp = 1e-2;
     let mut r = residual(&x);
@@ -153,6 +166,7 @@ fn descend(
             break;
         }
         let j = slope(&x);
+        spend(left, (price + (j.len() + n) * n * n) / FAST + 1)?;
         let mut a = vec![0.0; n * n];
         let mut b = vec![0.0; n];
         for (row, v) in j.iter().zip(&r) {
@@ -188,7 +202,7 @@ fn descend(
             break;
         }
     }
-    (x, best)
+    Ok((x, best))
 }
 
 fn triangular(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
@@ -251,6 +265,7 @@ pub(super) struct Finder<'a> {
     s: &'a Statement,
     equal: Vec<Poly>,
     rows: Vec<System>,
+    price: usize,
 }
 
 impl<'a> Finder<'a> {
@@ -261,20 +276,19 @@ impl<'a> Finder<'a> {
             height: 0,
             rows: vec![vec![System::part(n, None, p.clone())]],
         };
+        let equal = s.equal.iter().filter(|p| !p.is_zero());
+        let rows: Vec<_> = (equal.clone().chain(&s.least).chain([&s.objective])).map(one).collect();
         Self {
             s,
-            equal: s.equal.iter().filter(|p| !p.is_zero()).cloned().collect(),
-            rows: (s.equal.iter().filter(|p| !p.is_zero()))
-                .chain(&s.least)
-                .chain([&s.objective])
-                .map(one)
-                .collect(),
+            equal: equal.cloned().collect(),
+            price: rows.iter().map(System::price).sum(),
+            rows,
         }
     }
 
     /// Walk to a point that meets all rows and gives the objective a value
     /// close to the bound.
-    pub fn approach(&self, start: Vec<f64>, bound: f64) -> Option<Vec<f64>> {
+    pub fn approach(&self, start: Vec<f64>, bound: f64, left: &mut usize) -> Result<Option<Vec<f64>>> {
         let (equal, count) = (self.equal.len(), self.rows.len());
         let scale = bound.abs().max(1.0);
         let shape = |k: usize, v: f64| {
@@ -302,8 +316,8 @@ impl<'a> Finder<'a> {
             };
             self.rows.iter().enumerate().map(row).collect()
         };
-        let (x, miss) = descend(start, 200, 1e-11, residual, slope);
-        (miss < 1e-5).then_some(x)
+        let (x, miss) = descend(start, (200, 1e-11, self.price), residual, slope, left)?;
+        Ok((miss < 1e-5).then_some(x))
     }
 
     pub fn width(&self) -> usize {
@@ -311,7 +325,7 @@ impl<'a> Finder<'a> {
     }
 
     /// Walk to a point that meets all rows.
-    pub fn meet(&self, start: Vec<f64>) -> Option<Vec<f64>> {
+    pub fn meet(&self, start: Vec<f64>, left: &mut usize) -> Result<Option<Vec<f64>>> {
         let own = &self.rows[..self.rows.len() - 1];
         let equal = self.equal.len();
         let shape = |k: usize, v: f64| if k < equal { v } else { v.min(0.0) };
@@ -328,12 +342,25 @@ impl<'a> Finder<'a> {
             };
             own.iter().enumerate().map(row).collect()
         };
-        let (x, miss) = descend(start, 100, 1e-9, residual, slope);
-        (miss < 1e-5).then_some(x)
+        let (x, miss) = descend(start, (100, 1e-9, self.price), residual, slope, left)?;
+        Ok((miss < 1e-5).then_some(x))
     }
 
     fn feasible(&self, x: &[f64], slack: f64) -> bool {
         self.s.least.iter().all(|p| p.at(x) > -slack)
+    }
+
+    /// Whether a point meets the rows and the bound up to rounding errors.
+    fn close(&self, x: &[f64], bound: f64) -> bool {
+        let large = x.iter().fold(1.0f64, |a, v| a.max(v.abs()));
+        let slack = |p: &Fast| 1e-9 * p.0.iter().map(|t| t.0.abs() * large.powi(t.1.iter().map(|x| x.1).sum())).sum::<f64>();
+        let (last, rows) = self.rows.split_last().unwrap();
+        let near = (last.at(x)[0] - bound).abs() < 1e-5 * bound.abs().max(1.0);
+        let holds = |(k, r): (usize, &System)| {
+            let (p, v) = (&r.rows[0][0].fast, r.at(x)[0]);
+            v > -slack(p) && (k >= self.equal.len() || v < slack(p))
+        };
+        near && rows.iter().enumerate().all(holds)
     }
 
     /// Exact coordinates near a point that is almost optimal.
@@ -343,6 +370,10 @@ impl<'a> Finder<'a> {
         for t in [1e-7, 1e-5, 1e-3] {
             let near = |v: &f64| simplest(v - t, v + t).filter(|q| q.denom() < &Int::from(5000));
             if let Some(x) = x.iter().map(near).collect::<Option<Vec<_>>>() {
+                spend(left, self.price / FAST + 1)?;
+                if !self.close(&x.iter().map(float).collect::<Vec<_>>(), bound) {
+                    continue;
+                }
                 let x: Vec<Poly> = x.into_iter().map(Poly::constant).collect();
                 let field = Field::default();
                 // Any fraction near the optimum has almost the same value.
@@ -361,11 +392,11 @@ impl<'a> Finder<'a> {
             let mut system = System::stationary(s, &active, bound);
             let mut z = x.to_vec();
             z.extend(multipliers(&system, x));
-            let Some(mut z) = self.polish(&system, z, bound) else {
+            let Some(mut z) = self.polish(&system, z, bound, left)? else {
                 continue;
             };
-            self.pin(&mut system, &mut z, bound);
-            let Some(z) = refine(&system, &z) else {
+            self.pin(&mut system, &mut z, bound, left)?;
+            let Some(z) = refine(&system, &z, left)? else {
                 continue;
             };
             let z = &z[..s.names.len()];
@@ -395,18 +426,20 @@ impl<'a> Finder<'a> {
         Ok(near && self.s.attained(field, x, left)?)
     }
 
-    fn polish(&self, system: &System, z: Vec<f64>, bound: f64) -> Option<Vec<f64>> {
+    fn polish(&self, system: &System, z: Vec<f64>, bound: f64, left: &mut usize) -> Result<Option<Vec<f64>>> {
         let n = self.s.names.len();
-        let (z, miss) = descend(z, 100, 1e-14, |z| system.at(z), |z| system.slope(z));
+        let limits = (100, 1e-14, system.price());
+        let (z, miss) = descend(z, limits, |z| system.at(z), |z| system.slope(z), left)?;
         let value = self.s.objective.at(&z);
         let near = (value - bound).abs() < 1e-4 * bound.abs().max(1.0);
-        (miss < 1e-9 && near && self.feasible(&z[..n], 1e-9)).then_some(z)
+        Ok((miss < 1e-9 && near && self.feasible(&z[..n], 1e-9)).then_some(z))
     }
 
     /// Give simple values to coordinates that can still move.
-    fn pin(&self, system: &mut System, z: &mut Vec<f64>, bound: f64) {
+    fn pin(&self, system: &mut System, z: &mut Vec<f64>, bound: f64, left: &mut usize) -> Result<()> {
         let n = self.s.names.len();
         for i in 0..n {
+            spend(left, 32 * z.len().pow(3) / FAST + 1)?;
             let all = directions(&system.slope(z), z.len());
             let top = all.last().map_or(1.0, |x| x.0).max(1e-300);
             let free = all.iter().filter(|x| x.0 < 1e-13 * top);
@@ -433,13 +466,14 @@ impl<'a> Finder<'a> {
                 for k in 1..=steps {
                     start[i] = v + (c - v) * f64::from(k) / f64::from(steps);
                 }
-                if let Some(next) = self.polish(system, start, bound) {
+                if let Some(next) = self.polish(system, start, bound, left)? {
                     *z = next;
                     break;
                 }
                 system.rows.pop();
             }
         }
+        Ok(())
     }
 }
 
@@ -466,11 +500,11 @@ fn multipliers(system: &System, x: &[f64]) -> Vec<f64> {
 }
 
 /// Repeat steps with one approximate inverse. Each adds several digits.
-fn refine(system: &System, z: &[f64]) -> Option<Vec<Int>> {
+fn refine(system: &System, z: &[f64], left: &mut usize) -> Result<Option<Vec<Int>>> {
     let n = z.len();
     let j = system.slope(z);
     let all = directions(&j, n);
-    let top = all.last()?.0;
+    let top = all.last().map_or(0.0, |x| x.0);
     // The generalised inverse times 2^60.
     let mut inverse = vec![vec![0.0; j.len()]; n];
     for (w, v) in all.iter().filter(|x| x.0 > 1e-13 * top) {
@@ -485,25 +519,30 @@ fn refine(system: &System, z: &[f64]) -> Option<Vec<Int>> {
     let inverse: Option<Vec<Vec<Int>>> = (inverse.iter())
         .map(|r| r.iter().map(|v| Int::from_f64((v * unit).round())).collect())
         .collect();
-    let inverse = inverse?;
     let start = |v: &f64| Some(Int::from_f64((v * unit).round())? << (BITS - 60));
-    let mut z: Vec<Int> = z.iter().map(start).collect::<Option<_>>()?;
+    let start: Option<Vec<Int>> = z.iter().map(start).collect();
+    let (Some(inverse), Some(mut z)) = (inverse, start) else {
+        return Ok(None);
+    };
+    let terms = system.rows.iter().flatten().flat_map(|p| p.exact.0.keys());
+    let price = terms.map(|m| m.degree() as usize + 1).sum::<usize>() + n * j.len();
     let mut before = u64::MAX;
     for _ in 0..80 {
+        spend(left, price)?;
         let r = system.precise(&z);
         let miss = r.iter().map(Int::bits).max().unwrap_or(0);
         if miss < 40 {
-            return Some(z);
+            return Ok(Some(z));
         }
         if miss + 2 > before {
-            return None;
+            break;
         }
         before = miss;
         for (v, row) in z.iter_mut().zip(&inverse) {
             *v -= row.iter().zip(&r).map(|(a, b)| a * b).sum::<Int>() >> 60;
         }
     }
-    None
+    Ok(None)
 }
 
 /// Read a number with BITS binary digits as an exact one.

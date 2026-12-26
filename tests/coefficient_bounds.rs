@@ -48,13 +48,18 @@ fn attainment_and_a_positive_semidefinite_slack_are_both_required() {
     }
 }
 
+fn value(p: &str) -> String {
+    match discover(p, DEFAULT_BUDGET).certificate.unwrap().answer {
+        Answer::Bound { value, .. } => value,
+        _ => panic!("{p}"),
+    }
+}
+
 #[test]
 fn missing_or_repeated_terms_need_their_own_proof() {
     let c = discover(Q, DEFAULT_BUDGET).certificate.unwrap();
     for p in [
         Q.replace("g*e", "e*c"),
-        Q.replace("b*c+c*b", "b*c+b*c+b*c"),
-        Q.replace("d*a", "b*c"),
         Q.replace("b^2+f^2", "b^2+g^2"),
         Q.replace("maximum", "c>100; maximum"),
         Q.replace("c*d+d*c+g*h+h*g=0; ", ""),
@@ -63,9 +68,10 @@ fn missing_or_repeated_terms_need_their_own_proof() {
         assert_ne!(p, Q);
         let mut changed = c.clone();
         changed.problem = p.clone();
-        // This row stays true at the best point, where b*c and f*g are 0,
-        // and the proof does not use it.
-        let same = p.contains("b*c+b*c+b*c");
-        assert_eq!(changed.verify(), same, "{p}");
+        assert!(!changed.verify(), "{p}");
+    }
+    // Every product in this row is 0 at a best point.
+    for p in [Q.replace("b*c+c*b", "b*c+b*c+b*c"), Q.replace("d*a", "b*c")] {
+        assert_eq!(value(&p), "36", "{p}");
     }
 }

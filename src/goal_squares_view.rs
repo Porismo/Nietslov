@@ -453,7 +453,7 @@ pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (
 impl Finder<'_> {
     /// Points that meet all rows. Later rounds start around the middle of
     /// the earlier points, so that no side of the domain is preferred.
-    pub fn samples(&self, dice: &mut super::point::Dice) -> Vec<Vec<f64>> {
+    pub fn samples(&self, dice: &mut super::point::Dice, left: &mut usize) -> Result<Vec<Vec<f64>>> {
         let n = self.width();
         let mut all: Vec<Vec<f64>> = vec![];
         for round in 0..3 {
@@ -462,15 +462,15 @@ impl Finder<'_> {
             let square = |x: &Vec<f64>| x.iter().zip(&middle).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
             let total = all.iter().map(square).sum::<f64>() / count / n.max(1) as f64;
             let spread = if round == 0 { 1.0 } else { total.sqrt().clamp(0.1, 100.0) };
-            let next = (0..20).filter_map(|k| {
+            let mut next = vec![];
+            for k in 0..20 {
                 let far = [0.5, 1.0, 2.0, 4.0][k % 4] * spread;
-                self.meet(middle.iter().map(|m| m + far * dice.normal()).collect())
-            });
-            let next: Vec<_> = next.collect();
+                next.extend(self.meet(middle.iter().map(|m| m + far * dice.normal()).collect(), left)?);
+            }
             if next.len() > 4 {
                 all = next;
             }
         }
-        all
+        Ok(all)
     }
 }

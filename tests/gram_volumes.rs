@@ -37,6 +37,13 @@ fn replay_requires_both_the_bound_and_attainment() {
     }
 }
 
+fn value(p: &str) -> String {
+    match discover(p, DEFAULT_BUDGET).certificate.unwrap().answer {
+        Answer::Bound { value, .. } => value,
+        _ => panic!("{p}"),
+    }
+}
+
 #[test]
 fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
     let [gram, triangle] = [GRAM, TRIANGLE].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
@@ -49,7 +56,6 @@ fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
         (&gram, GRAM.replace("maximum", "a>2; maximum")),
         (&triangle, TRIANGLE.replace("c-e,d-f", "c-e,c-f")),
         (&triangle, TRIANGLE.replace("c-e,d-f", "c-e,d-e")),
-        (&triangle, TRIANGLE.replace("c-e,d-f", "c-a,d-b")),
         (&triangle, TRIANGLE.replace("/4", "/0")),
         (&triangle, TRIANGLE.replace("/4", "/a")),
         (&triangle, TRIANGLE.replace("/4", "/4+1")),
@@ -58,7 +64,8 @@ fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
         assert_ne!(c.problem, problem);
         let mut changed = c.clone();
         changed.problem = problem.clone();
-        // These rows are two other sides of the same triangle.
-        assert_eq!(changed.verify(), problem.contains("c-a,d-b"), "{problem}");
+        assert!(!changed.verify(), "{problem}");
     }
+    // Two other sides of the same triangle.
+    assert_eq!(value(&TRIANGLE.replace("c-e,d-f", "c-a,d-b")), value(TRIANGLE));
 }

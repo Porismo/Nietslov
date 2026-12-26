@@ -46,13 +46,17 @@ fn endpoint_and_irrational_witnesses() {
     }
 }
 
+fn value(p: &str) -> String {
+    match discover(p, DEFAULT_BUDGET).certificate.unwrap().answer {
+        Answer::Bound { value, .. } => value,
+        _ => panic!("{p}"),
+    }
+}
+
 #[test]
 fn all_moments_and_both_nodes_are_required() {
     let c = discover(FOUR, DEFAULT_BUDGET).certificate.unwrap();
     for p in [
-        FOUR.replace("y<=3", "y<3"),
-        FOUR.replace("x>=-3", "x>=-1"),
-        FOUR.replace("u*x^3", "v*x^3"),
         FOUR.replace("=2;", "=-1;"),
         FOUR.replace("=2;", "=0;"),
         FOUR.replace("=2;", "=12;"),
@@ -63,8 +67,10 @@ fn all_moments_and_both_nodes_are_required() {
         assert_ne!(p, FOUR);
         let mut changed = c.clone();
         changed.problem = p.clone();
-        // The nodes 2^(1/2) and -2^(1/2) with equal weights meet these too.
-        let same = ["y<3", "x>=-1", "v*x^3"].iter().any(|s| p.contains(s));
-        assert_eq!(changed.verify(), same, "{p}");
+        assert!(!changed.verify(), "{p}");
+    }
+    // Opposite nodes of equal weight meet these conditions too.
+    for (a, b) in [("y<=3", "y<3"), ("x>=-3", "x>=-1"), ("u*x^3", "v*x^3")] {
+        assert_eq!(value(&FOUR.replace(a, b)), "4", "{b}");
     }
 }

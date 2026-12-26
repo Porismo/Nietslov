@@ -77,7 +77,7 @@ impl Crowd {
     /// meets them. A product asks for terms that are all alike.
     pub fn best(&self, alike: bool, left: &mut usize) -> Result<Option<Known>> {
         let mut dice = Dice::new(1);
-        let samples = Finder::new(&self.s).samples(&mut dice);
+        let samples = Finder::new(&self.s).samples(&mut dice, left)?;
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
         self.show(&plain);
         let start = std::time::Instant::now();

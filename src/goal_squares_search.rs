@@ -4,11 +4,14 @@ use super::{
     ideal::Ideal,
     numeric::{Aim, Entry, Outcome, Program},
     polynomial::{float, Monomial, Poly},
-    Statement,
+    spend, Statement,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
+};
 
 /// Rows and products of the largest program that is still tried.
 const ROWS: usize = 1500;
@@ -224,6 +227,7 @@ impl Relaxation {
             for j in 0..b.basis.len() {
                 for i in 0..=j {
                     let m = b.basis[i].times(b.basis[j]);
+                    spend(left, 2 * b.factor.0.len())?;
                     let mut p = Poly::default();
                     p.shifted(&b.factor, m, &Q::one());
                     let p = ideal.reduce(&p, left)?;
@@ -390,6 +394,16 @@ impl Relaxation {
             outcome: o,
             scale,
         }))
+    }
+
+    /// A number that tells programs apart.
+    pub fn print(&self) -> u64 {
+        let mut h = std::hash::DefaultHasher::new();
+        for b in &self.blocks {
+            (&b.rows, &b.basis, &b.products).hash(&mut h);
+        }
+        (&self.claim, &self.unit).hash(&mut h);
+        h.finish()
     }
 
     pub fn sizes(&self) -> Vec<usize> {

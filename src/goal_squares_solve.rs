@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{Rational as Q, Result};
 use num_traits::Zero;
+use std::{collections::BTreeSet, rc::Rc};
 
 /// A proved value. Without a point it is only a bound.
 pub(in crate::goal) struct Found {
@@ -29,20 +30,12 @@ impl Statement {
         if !stage.express(left)? {
             return Ok(None);
         }
-        let mut climb = Climb {
-            question: self,
-            group: vec![],
-            dice: Dice::new(1),
-        };
+        let mut climb = Climb::new(self, vec![]);
         climb.constant(&stage, left)
     }
 
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
-        let mut climb = Climb {
-            question: self,
-            group: self.symmetries(left)?,
-            dice: Dice::new(1),
-        };
+        let mut climb = Climb::new(self, self.symmetries(left)?);
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
         let groups = cliques(&stage.s);
@@ -59,7 +52,10 @@ impl Statement {
         stage.scale(left)?;
         stage.settle(false, left)?;
         let live = stage.s.live();
-        climb.run(&stage, vec![live], left)
+        if let Some(f) = climb.run(&stage, vec![live], left)? {
+            return Ok(Some(f));
+        }
+        climb.finish(left)
     }
 }
 
@@ -69,16 +65,38 @@ struct Climb<'a> {
     /// Permutations that keep the question.
     group: Vec<Permutation>,
     dice: Dice,
+    /// The programs that were solved without success.
+    done: BTreeSet<u64>,
+    /// The last bound in each view, with points that meet its rows.
+    last: Vec<(Rc<View>, Reach, Rc<Vec<Vec<f64>>>)>,
 }
 
-impl Climb<'_> {
+/// How long to look for a point that meets a bound.
+#[derive(Clone, Copy, PartialEq)]
+enum Effort {
+    /// As long as it took to find the bound.
+    Even,
+    All,
+}
+
+impl<'a> Climb<'a> {
+    fn new(question: &'a Statement, group: Vec<Permutation>) -> Self {
+        Self {
+            question,
+            group,
+            dice: Dice::new(1),
+            done: BTreeSet::new(),
+            last: vec![],
+        }
+    }
+
     fn run(&mut self, stage: &Stage, groups: Vec<Vec<usize>>, left: &mut usize) -> Result<Option<Found>> {
         let s = &stage.s;
         stage.show();
         if s.objective.degree() == 0 {
             return self.constant(stage, left);
         }
-        let samples = Finder::new(s).samples(&mut self.dice);
+        let samples = Finder::new(s).samples(&mut self.dice, left)?;
         let (centre, plain, inner) = layout(&samples, s.names.len(), &s.symmetries(left)?);
         trace!("centre {} size {plain:.1?} {inner:.1?}", centre.iter().map(Q::to_string).collect::<Vec<_>>().join(" "));
         let mut views = vec![];
@@ -89,14 +107,38 @@ impl Climb<'_> {
         if !centre.iter().all(Q::is_zero) {
             views.push(View::shifted(stage.clone(), groups, centre, inner, left)?);
         }
-        let reaches: Vec<Vec<Reach>> = views.iter().map(View::reaches).collect();
-        for step in 0..reaches.iter().map(Vec::len).max().unwrap_or(0) {
-            for (v, reaches) in views.iter().zip(&reaches) {
-                if let Some(reach) = reaches.get(step) {
-                    if let Some(f) = self.attempt(v, *reach, &samples, left)? {
-                        return Ok(Some(f));
+        let views: Vec<(Rc<View>, Vec<Reach>)> = views.into_iter().map(|v| (v.reaches(), Rc::new(v))).map(|(r, v)| (v, r)).collect();
+        let samples = Rc::new(samples);
+        let steps = views.iter().map(|v| v.1.len()).max().unwrap_or(0);
+        for step in 0..steps {
+            for (v, reaches) in &views {
+                let Some(&reach) = reaches.get(step) else { continue };
+                // A program that needs more than half of the work leaves the
+                // rest to a longer look at the bounds before it.
+                let share = *left / 2;
+                let mut own = share;
+                let found = self.attempt(v, reach, Effort::Even, &samples, &mut own);
+                *left -= share - own;
+                match found {
+                    Ok((Some(f), _)) => return Ok(Some(f)),
+                    Ok((None, true)) => {
+                        self.last.retain(|x| !Rc::ptr_eq(&x.0, v));
+                        self.last.push((v.clone(), reach, samples.clone()));
                     }
+                    Ok((None, false)) => {}
+                    Err(_) => return Ok(None),
                 }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Look longer for points that meet the best bounds.
+    fn finish(&mut self, left: &mut usize) -> Result<Option<Found>> {
+        self.done.clear();
+        while let Some((v, reach, samples)) = self.last.pop() {
+            if let (Some(f), _) = self.attempt(&v, reach, Effort::All, &samples, left)? {
+                return Ok(Some(f));
             }
         }
         Ok(None)
@@ -112,8 +154,10 @@ impl Climb<'_> {
             bound: float(&value),
             around: Region::even(stage.s.names.len()),
             tries: 20,
+            known: vec![],
+            again: 0,
         };
-        let point = hunt.first(&mut self.dice, left)?;
+        let point = hunt.first(usize::MAX, &mut self.dice, left)?;
         Ok(point.map(|(field, _, x)| Found {
             value: Poly::constant(value),
             field,
@@ -125,17 +169,29 @@ impl Climb<'_> {
         }))
     }
 
-    fn attempt(&mut self, v: &View, reach: Reach, samples: &[Vec<f64>], left: &mut usize) -> Result<Option<Found>> {
+    /// The answer, if this program proves it, and whether it gave a bound.
+    fn attempt(
+        &mut self,
+        v: &View,
+        reach: Reach,
+        effort: Effort,
+        samples: &[Vec<f64>],
+        left: &mut usize,
+    ) -> Result<(Option<Found>, bool)> {
         let Reach { degree, level, power } = reach;
         let start = std::time::Instant::now();
+        let before = *left;
         let mut ideal = v.ideal(degree, left)?;
         let Some(r) = v.relax(reach, &mut ideal, left)? else {
-            return Ok(None);
+            return Ok((None, false));
         };
+        if !self.done.insert(r.print()) {
+            return Ok((None, false));
+        }
         trace!("degree {degree} level {level} power {power}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), start.elapsed());
         let mut size = v.size.clone();
         let Some(mut n) = r.numeric(&size, left)? else {
-            return Ok(None);
+            return Ok((None, false));
         };
         trace!("  bound {} other {} converged {} {:?}", n.bound, n.other, n.converged, start.elapsed());
         let better = n.typical(&size);
@@ -148,7 +204,7 @@ impl Climb<'_> {
             }
         }
         if !n.converged {
-            return Ok(None);
+            return Ok((None, false));
         }
         // A point whose value meets the bound shows that the bound is tight.
         let mut hunt = Hunt {
@@ -158,10 +214,13 @@ impl Climb<'_> {
             bound: n.bound,
             around: v.region(&n.moments, samples, &mut ideal, left)?,
             tries: 0,
+            known: vec![],
+            again: 0,
         };
-        let Some((field, x, point)) = hunt.first(&mut self.dice, left)? else {
-            trace!("  point None {:?}", start.elapsed());
-            return Ok(None);
+        let share = if effort == Effort::All { usize::MAX } else { before - *left };
+        let Some((field, x, point)) = hunt.first(share, &mut self.dice, left)? else {
+            trace!("  point None after {} tries {:?}", hunt.tries, start.elapsed());
+            return Ok((None, true));
         };
         let value = field.value(&v.stage.s.objective, &x, left)?;
         trace!("  point {:?} value {} {:?}", point.iter().map(|x| field.write(x)).collect::<Vec<_>>(), field.write(&value), start.elapsed());
@@ -195,11 +254,11 @@ impl Climb<'_> {
             }
         };
         trace!("  certificate {} {:?}", proof.is_some(), start.elapsed());
-        let Some(proof) = proof else { return Ok(None) };
+        let Some(proof) = proof else { return Ok((None, true)) };
         let ok = self.question.proves(field.clone(), &value, &proof, left)?;
         trace!("  proved {ok} {:?}", start.elapsed());
         let point = Some(point);
-        Ok(ok.then_some(Found { value, field, point, proof }))
+        Ok((ok.then_some(Found { value, field, point, proof }), true))
     }
 
     /// Every square vanishes at every optimal point. Together they give the
@@ -234,6 +293,7 @@ impl Climb<'_> {
                 }
                 while let Some(full) = open.pop() {
                     let x = v.inward(&field, &full, left)?;
+                    hunt.note(&field, &full);
                     if v.meets(&field, &x, left)? && r.touch(scalars, &mut faces, &field, &x, left)? {
                         idle = 0;
                         for g in &self.group {
@@ -261,6 +321,9 @@ struct Hunt<'a> {
     bound: f64,
     around: Region,
     tries: u32,
+    /// Points that need no second look, and how often they came up again.
+    known: Vec<Vec<f64>>,
+    again: u32,
 }
 
 impl Hunt<'_> {
@@ -273,10 +336,21 @@ impl Hunt<'_> {
             self.around.apart((0.05 * f64::from(self.tries)).min(1.0), dice)
         };
         self.tries += 1;
-        let Some(x) = self.finder.approach(start, self.bound) else {
+        let Some(x) = self.finder.approach(start, self.bound, left)? else {
             return Ok(None);
         };
+        let live = self.stage.s.live();
+        let same = |k: &&Vec<f64>| live.iter().all(|&i| (k[i] - x[i]).abs() < 1e-4 * x[i].abs().max(1.0));
+        if self.known.iter().any(|k| same(&k)) {
+            self.again += 1;
+            return Ok(None);
+        }
         self.finder.exact(&x, self.bound, left)
+    }
+
+    /// Take note of a point, given with all unknowns of the stage.
+    fn note(&mut self, field: &Field, x: &[Poly]) {
+        self.known.push(x.iter().map(|v| field.float(v)).collect());
     }
 
     /// All unknowns of the stage, also those that were solved for.
@@ -286,11 +360,17 @@ impl Hunt<'_> {
         Ok(x)
     }
 
-    /// The first point, and all of its declared unknowns.
-    fn first(&mut self, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>, Vec<Poly>)>> {
-        for _ in 0..60 {
+    /// The first point, and all of its declared unknowns. A few tries are
+    /// always made, more only up to the given work.
+    fn first(&mut self, share: usize, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>, Vec<Poly>)>> {
+        let start = *left;
+        for k in 0..60 {
+            if k >= 6 && start - *left > share || self.again > 4 {
+                break;
+            }
             if let Some((field, x)) = self.next(dice, left)? {
                 let mut full = self.whole(&field, &x, left)?;
+                self.note(&field, &full);
                 full.truncate(self.question.names.len());
                 if self.question.attained(&field, &full, left)? {
                     return Ok(Some((field, x, full)));

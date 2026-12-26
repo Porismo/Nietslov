@@ -77,7 +77,7 @@ impl PartialOrd for Monomial {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(in crate::goal) struct Poly(pub BTreeMap<Monomial, Q>);
 
 pub(in crate::goal) fn float(q: &Q) -> f64 {
