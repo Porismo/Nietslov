@@ -965,6 +965,13 @@ impl Graph {
                     s.least.push(x);
                     s.strict.push(*d == Domain::Positive);
                 }
+                Domain::Natural | Domain::Integer if may(Rule::Relaxation) => {
+                    if *d == Domain::Natural {
+                        s.least.push(x);
+                        s.strict.push(false);
+                    }
+                    s.exact.push((i, true));
+                }
                 _ => return Ok(None),
             }
         }

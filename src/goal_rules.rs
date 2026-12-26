@@ -31,6 +31,7 @@ rules! {
     Split "split" "Bound a sum part by part, with multipliers for the rows that join the parts.";
     Powers "powers" "Balance a sum of powers against the powers in its rows.";
     Inner "inner" "Ask about one inner expression first, then about the rest.";
+    Relaxation "relaxation" "Prove a bound for all real numbers, and reach it with whole ones or fractions.";
     TurningPoint "turning-point" "Compare the values where every derivative is zero.";
     Sublevel "sublevel" "Bound the best value over whole numbers more and more loosely until a point meets the bound.";
     Join "join" "List whole solutions row by row, and join rows by the unknowns they share.";

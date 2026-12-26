@@ -1,0 +1,18 @@
+{
+  "title": "Shortest project whose tasks wait for each other",
+  "source": "Worked out by hand: the longest chain from the start to the end.",
+  "problem": "Model integer s,a,b,c,e; a-s>=2; b-s>=3; c-a>=4; c-b>=2; e-b>=6; e-c>=1; minimum e-s",
+  "expected": "9",
+  "changed": [
+    {
+      "change": "the last task but one is shorter",
+      "problem": "Model integer s,a,b,c,e; a-s>=2; b-s>=3; c-a>=4; c-b>=2; e-b>=3; e-c>=1; minimum e-s",
+      "expected": "7"
+    },
+    {
+      "change": "the latest start for a given end",
+      "problem": "Model integer s,a,b,c,e; a-s>=2; b-s>=3; c-a>=4; c-b>=2; e-b>=6; e-c>=1; e<=20; maximum s",
+      "expected": "11"
+    }
+  ]
+}

@@ -463,6 +463,7 @@ impl Levels {
             apart: all(&self.s.apart)?,
             objective: write(&self.s.objective)?,
             open: vec![],
+            exact: vec![],
         };
         let mut first = 0;
         for g in &self.groups {

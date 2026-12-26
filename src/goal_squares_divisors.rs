@@ -40,6 +40,7 @@ impl Statement {
             apart: self.apart.iter().filter(plain).cloned().collect(),
             objective,
             open: vec![],
+            exact: vec![],
         }
     }
 

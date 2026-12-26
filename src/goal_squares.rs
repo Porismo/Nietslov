@@ -8,7 +8,7 @@ use super::{
     Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection,
 };
 use crate::{Int, Rational as Q, Result};
-use num_traits::{One, Signed, Zero};
+use num_traits::{FromPrimitive, One, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -153,6 +153,9 @@ pub(in crate::goal) struct Statement<P = Poly> {
     /// Divisors that still need a proof that they are never zero. Until then
     /// nothing can be proved.
     pub open: Vec<P>,
+    /// Unknowns that have to be fractions, or whole numbers if marked. Bounds
+    /// hold for all real numbers, only a point has to obey this.
+    pub exact: Vec<(usize, bool)>,
 }
 
 impl<P: Ring> Statement<P> {
@@ -204,18 +207,24 @@ fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
     Ok(p.statement().filter(|_| real).map(|s| (p, s)))
 }
 
-/// Whether a question has such a reading, before any search.
-pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> bool {
+/// Whether a question has such a reading, before any search. If so, whether
+/// all of its unknowns are any real numbers.
+pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> Option<bool> {
+    if !text.trim_start().starts_with("Model ") {
+        return None;
+    }
     let all = left.saturating_mul(GRAIN);
     let mut own = all;
-    let short = |left: &mut usize| match draft(text, left) {
-        Ok(Some((_, s))) => matches!(s.sides(left), Ok(Some(_))),
-        _ => false,
+    let short = |left: &mut usize| {
+        let (_, s) = draft(text, left).ok()??;
+        matches!(s.sides(left), Ok(Some(_))).then_some(s.exact.is_empty())
     };
-    let yes = text.trim_start().starts_with("Model ")
-        && (matches!(long(text, &mut own), Ok(Some(_))) || short(&mut own));
+    let found = match long(text, &mut own) {
+        Ok(Some((_, s))) => Some(s.exact.is_empty()),
+        _ => short(&mut own),
+    };
     *left -= (all - own) / GRAIN;
-    yes
+    found
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -240,7 +249,7 @@ pub(in crate::goal) fn discover(
         }
         // Lean checks a direct proof, so a small question looks for one first.
         let mut again = true;
-        if input::algebra(text.trim()).is_ok_and(|p| p.vars.len() <= SMALL) {
+        if small(text) {
             let (all, share) = (*left, part(*left, 2));
             if let Ok(Some(c)) = lend(left, 2, |left| direct(text, partial, left)) {
                 return Ok(Some(c));
@@ -275,6 +284,12 @@ pub(in crate::goal) fn discover(
     })
 }
 
+/// Whether a question has so few unknowns that a direct proof is no great
+/// effort.
+pub(in crate::goal) fn small(text: &str) -> bool {
+    input::algebra(text.trim()).is_ok_and(|p| p.vars.len() <= SMALL)
+}
+
 /// A short search for a proof that Lean may check, by rows or by squares.
 pub(in crate::goal) fn plain(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
@@ -305,6 +320,7 @@ fn direct(
         return Ok(None);
     };
     let fixed = p.task == Goal::Determine;
+    let exact = std::mem::take(&mut s.exact);
     let mut found = if fixed {
         s.determine(left)?
     } else {
@@ -316,6 +332,8 @@ fn direct(
     }
     if let Some(f) = &mut found {
         f.proof.divisors = divisors;
+        s.exact = exact;
+        s.keep(f, left)?;
     }
     match found {
         Some(f) if f.point.is_none() => {
@@ -427,12 +445,15 @@ fn long(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide:
 }
 
 fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>> {
-    let Some((p, s)) = long(text, left)? else {
+    let Some((p, mut s)) = long(text, left)? else {
         return Ok(None);
     };
-    let Some(f) = s.added(left)? else {
+    let exact = std::mem::take(&mut s.exact);
+    let Some(mut f) = s.added(left)? else {
         return Ok(None);
     };
+    s.exact = exact;
+    s.keep(&mut f, left)?;
     let fits = p.task != Goal::Determine || f.proof.squares.is_empty();
     Ok(fits.then_some((p, f)))
 }
@@ -552,7 +573,7 @@ fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Optio
             return Ok(Some(q));
         }
     }
-    let Some((problem, mut s)) = long(text, left)? else {
+    let Some((problem, mut s)) = long(text, left)?.filter(|x| x.1.exact.is_empty()) else {
         return Ok(None);
     };
     // A row that every real point meets tells nothing about the elements.
@@ -753,7 +774,8 @@ fn bound(
 }
 
 fn fit(text: &str, left: &mut usize) -> Result<Option<(Problem, rank::Fit)>> {
-    let Some((p, s)) = long(text, left)?.filter(|x| x.0.task != Goal::Determine) else {
+    let fits = |x: &(Problem, Statement<_>)| x.0.task != Goal::Determine && x.1.exact.is_empty();
+    let Some((p, s)) = long(text, left)?.filter(fits) else {
         return Ok(None);
     };
     Ok(rank::Fit::read(&s, left)?.map(|fit| (p, fit)))
@@ -1016,8 +1038,52 @@ impl<P: Terms> Statement<P> {
         Ok(self.meets(field, x, left)? == Some(true))
     }
 
+    /// Leave out the point of an answer for all real numbers if it is not one
+    /// of the question. The nearest whole numbers may do as well.
+    fn keep(&self, f: &mut solve::Found, left: &mut usize) -> Result<()> {
+        let Some(x) = f.point.take_if(|_| !self.exact.is_empty()) else {
+            return Ok(());
+        };
+        let mut near = x.clone();
+        for (i, _) in self.exact.iter().filter(|e| e.1) {
+            if let Some(v) = Int::from_f64(f.field.float(&x[*i]).round()) {
+                near[*i] = Poly::constant(Q::from_integer(v));
+            }
+        }
+        self.complete(&f.field, &mut near, left)?;
+        for x in [x, near] {
+            if self.attained(&f.field, &x, left)?
+                && f.field.value(&self.objective, &x, left)? == f.value
+            {
+                f.point = Some(x);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Give the unknowns that stand for inverses the values that their rows
+    /// demand.
+    fn complete(&self, field: &Field, x: &mut [Poly], left: &mut usize) -> Result<()> {
+        for i in (0..x.len()).filter(|i| self.names[*i].starts_with('~')) {
+            let last = |p: &&P| p.terms().flat_map(|t| t.0).map(|u| u.0).max() == Some(i);
+            let Some(row) = self.equal.iter().find(last) else {
+                continue;
+            };
+            x[i] = Poly::default();
+            let none = field.value(row, x, left)?;
+            x[i] = Poly::constant(Q::one());
+            let by = none.minus(&field.value(row, x, left)?);
+            if let Some(by) = rational(&by).filter(|q| !q.is_zero()) {
+                x[i] = none.scaled(&by.recip());
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a point meets every row. It is `Some(false)` if it only lies on
-    /// the edge that a strict row excludes.
+    /// the edge that a strict row excludes, or is not made of whole numbers or
+    /// fractions where it has to be.
     fn meets(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<Option<bool>> {
         let mut inside = true;
         for p in &self.equal {
@@ -1037,6 +1103,9 @@ impl<P: Terms> Statement<P> {
                 None => return Ok(None),
                 Some(sign) => inside &= sign.is_ne(),
             }
+        }
+        for (i, whole) in &self.exact {
+            inside &= rational(&x[*i]).is_some_and(|q| !whole || q.is_integer());
         }
         Ok(Some(inside))
     }

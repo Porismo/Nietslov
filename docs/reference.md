@@ -3610,6 +3610,17 @@ largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
 `1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³
 between 1 and 2.
 
+**Whole numbers and fractions.** A bound for all real numbers also holds for
+whole numbers and for fractions. So `integer`, `natural` and `rational`
+unknowns may take part, but the `example` has to consist of such numbers.
+
+```sh
+nietslov construct '{"problem":"Model integer x,y,z; x+y+z=9; maximum x*y+y*z+z*x"}'
+```
+
+The answer is 27, at 3, 3 and 3. If only other real points reach the bound, as
+for `x+y+z=10`, the values have to be listed, or the bound is no answer.
+
 **Without a point.** A value that is only approached, or whose point was not
 found, is no answer. The proved bound then stands in
 [`partial`](#bounds-from-a-stopped-search).
@@ -3621,7 +3632,8 @@ proved separately, and `projection.identity` holds both proofs.
 **Lean.** `lean_source` exports identities with a rational value whose steps
 are `opposite`, `solve`, `express`, `shift`, `slide`, `square` or `vanish`.
 The theorem states the original question over any ordered field, with the real
-roots that the example needs as a premise. The export contains the
+roots that the example needs as a premise. For whole numbers and fractions the
+field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
 that both sides agree. A change of coordinates, sorted unknowns, a common
