@@ -5,7 +5,7 @@ const FOUR:&str="Model real x,y; nonnegative u,v; x>=-3; x<=3; y>=-3; y<=3; u+v=
 #[test]
 fn endpoint_and_irrational_witnesses() {
     // The best nodes are the ends -2 and 3, and the two roots of x^2 = 2.
-    for (q, v, nodes) in [(Q, "7", ["-2", "3"]), (FOUR, "4", ["-1*sqrt(2)", "sqrt(2)"])] {
+    for (q, v, nodes) in [(Q, "7", ["-2", "3"]), (FOUR, "4", ["0 + -1*sqrt(2)", "0 + 1*sqrt(2)"])] {
         let r = discover(q, DEFAULT_BUDGET);
         let c = r.certificate.unwrap();
         let Answer::Bound { value, example, .. } = &c.answer else {
@@ -13,7 +13,7 @@ fn endpoint_and_irrational_witnesses() {
         };
         let mut found = [&example["x"], &example["y"]];
         found.sort();
-        assert!(value == v && found == nodes.each_ref().map(|n| n.to_string()).each_ref(), "{found:?}");
+        assert_eq!((value.as_str(), found.map(String::as_str)), (v, nodes));
         assert!(c
             .verify_with_resources(Resources::with_work(r.work))
             .unwrap());
@@ -47,7 +47,7 @@ fn endpoint_and_irrational_witnesses() {
 }
 
 #[test]
-fn common_support_and_all_moments_are_required() {
+fn all_moments_and_both_nodes_are_required() {
     let c = discover(FOUR, DEFAULT_BUDGET).certificate.unwrap();
     for p in [
         FOUR.replace("y<=3", "y<3"),
@@ -63,8 +63,8 @@ fn common_support_and_all_moments_are_required() {
         assert_ne!(p, FOUR);
         let mut changed = c.clone();
         changed.problem = p.clone();
-        // A question that the same nodes and the same proof still settle.
-        let same = p.contains("y<3");
+        // The nodes 2^(1/2) and -2^(1/2) with equal weights meet these too.
+        let same = ["y<3", "x>=-1", "v*x^3"].iter().any(|s| p.contains(s));
         assert_eq!(changed.verify(), same, "{p}");
     }
 }

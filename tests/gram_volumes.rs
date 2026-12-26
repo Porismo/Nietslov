@@ -58,6 +58,7 @@ fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
         assert_ne!(c.problem, problem);
         let mut changed = c.clone();
         changed.problem = problem.clone();
-        assert!(!changed.verify(), "{problem}");
+        // These rows are two other sides of the same triangle.
+        assert_eq!(changed.verify(), problem.contains("c-a,d-b"), "{problem}");
     }
 }

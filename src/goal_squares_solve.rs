@@ -1,7 +1,7 @@
 //! Try relaxations of growing size until one of them proves a value.
 use super::{
     number::{rational, Field},
-    point::{Dice, Finder},
+    point::{Dice, Finder, Region},
     polynomial::{float, Monomial, Poly},
     round::Certificate,
     scalar::{Extension, Rationals, Scalars},
@@ -110,7 +110,7 @@ impl Climb<'_> {
             stage,
             finder: Finder::new(&stage.s),
             bound: float(&value),
-            around: vec![(0.0, 1.0); stage.s.names.len()],
+            around: Region::even(stage.s.names.len()),
             tries: 20,
         };
         let point = hunt.first(&mut self.dice, left)?;
@@ -156,7 +156,7 @@ impl Climb<'_> {
             stage: &v.stage,
             finder: Finder::new(&v.stage.s),
             bound: n.bound,
-            around: v.starts(&n.moments, samples),
+            around: v.region(&n.moments, samples, &mut ideal, left)?,
             tries: 0,
         };
         let Some((field, x, point)) = hunt.first(&mut self.dice, left)? else {
@@ -259,17 +259,21 @@ struct Hunt<'a> {
     stage: &'a Stage,
     finder: Finder<'a>,
     bound: f64,
-    around: Vec<(f64, f64)>,
+    around: Region,
     tries: u32,
 }
 
 impl Hunt<'_> {
-    /// Start near the moments, later farther away.
+    /// Start near the middle, later farther away, and in every second round
+    /// where the unknowns fit together.
     fn next(&mut self, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
-        let spread = (0.05 * f64::from(self.tries)).min(1.0);
+        let start = if self.tries % 2 == 1 {
+            self.around.together(dice)
+        } else {
+            self.around.apart((0.05 * f64::from(self.tries)).min(1.0), dice)
+        };
         self.tries += 1;
-        let start = self.around.iter().map(|(m, d)| m + spread * (d + 0.02) * dice.normal());
-        let Some(x) = self.finder.approach(start.collect(), self.bound) else {
+        let Some(x) = self.finder.approach(start, self.bound) else {
             return Ok(None);
         };
         self.finder.exact(&x, self.bound, left)

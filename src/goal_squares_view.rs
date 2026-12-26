@@ -4,7 +4,7 @@
 use super::{
     ideal::Ideal,
     number::Field,
-    point::Finder,
+    point::{Finder, Region},
     polynomial::{float, simplest, Monomial, Poly},
     round::{Certificate, Piece},
     search::Relaxation,
@@ -199,22 +199,44 @@ impl View {
     }
 
     /// Where optimal points may lie, in the coordinates of the stage.
-    pub fn starts(&self, moments: &std::collections::BTreeMap<Monomial, f64>, samples: &[Vec<f64>]) -> Vec<(f64, f64)> {
-        match &self.map {
-            Map::Shift(centre) => {
-                let own = self.s.starts(moments).into_iter().zip(centre);
-                own.map(|((m, d), c)| (m + float(c), d)).collect()
+    pub fn region(
+        &self,
+        moments: &std::collections::BTreeMap<Monomial, f64>,
+        samples: &[Vec<f64>],
+        ideal: &mut Ideal,
+        left: &mut usize,
+    ) -> Result<Region> {
+        let n = self.stage.s.names.len();
+        let mut joint = vec![0.0; n * n];
+        let Map::Shift(centre) = &self.map else {
+            let mean = |f: &dyn Fn(&Vec<f64>) -> f64| samples.iter().map(f).sum::<f64>() / samples.len().max(1) as f64;
+            let middle: Vec<f64> = (0..n).map(|i| mean(&|x| x[i])).collect();
+            for i in 0..n {
+                for k in 0..n {
+                    joint[i * n + k] = mean(&|x| (x[i] - middle[i]) * (x[k] - middle[k]));
+                }
             }
-            Map::Merge(..) => {
-                let count = samples.len().max(1) as f64;
-                let one = |i: usize| {
-                    let m = samples.iter().map(|x| x[i]).sum::<f64>() / count;
-                    let d = samples.iter().map(|x| (x[i] - m).powi(2)).sum::<f64>() / count;
-                    (m, d.sqrt())
-                };
-                (0..self.stage.s.names.len()).map(one).collect()
+            return Ok(Region::new(middle, &joint));
+        };
+        // The equations may have replaced a product by other ones.
+        let mut of = |m: Monomial, left: &mut usize| -> Result<Option<f64>> {
+            let p = ideal.form(m, left)?;
+            Ok(p.0.iter().map(|(m, c)| Some(float(c) * moments.get(m)?)).sum())
+        };
+        let mut own = vec![];
+        for i in 0..n {
+            own.push(of(Monomial::power(i, 1), left)?.unwrap_or(0.0));
+        }
+        for i in 0..n {
+            for k in 0..=i {
+                let m = Monomial::power(i, 1).times(Monomial::power(k, 1));
+                let v = of(m, left)?.map_or(f64::from(u8::from(i == k)), |v| v - own[i] * own[k]);
+                joint[i * n + k] = v;
+                joint[k * n + i] = v;
             }
         }
+        let middle = own.iter().zip(centre).map(|(m, c)| m + float(c)).collect();
+        Ok(Region::new(middle, &joint))
     }
 
     /// Whether a point satisfies the equations.

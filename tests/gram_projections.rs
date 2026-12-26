@@ -46,6 +46,7 @@ fn inconsistent_or_incomplete_systems_need_their_own_proof() {
         assert_ne!(c.problem, p);
         let mut changed = c.clone();
         changed.problem = p.clone();
-        assert!(!changed.verify(), "{p}");
+        // Two points are at each end, c and d at the same one.
+        assert_eq!(changed.verify(), p.contains("(c-d)^2<2"), "{p}");
     }
 }

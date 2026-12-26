@@ -672,17 +672,50 @@ pub(super) fn reduce(b: &mut [Vec<Int>]) {
     }
 }
 
-impl Statement {
-    /// Sizes and centre of the unknowns from the moments of a relaxation.
-    pub(super) fn starts(&self, moments: &std::collections::BTreeMap<Monomial, f64>) -> Vec<(f64, f64)> {
-        (0..self.names.len())
-            .map(|i| {
-                let mean = moments.get(&Monomial::power(i, 1)).copied().unwrap_or(0.0);
-                let second = moments.get(&Monomial::power(i, 2)).copied();
-                let spread = second.map_or(1.0, |s| (s - mean * mean).max(0.0).sqrt());
-                (mean, spread)
-            })
-            .collect()
+/// Where optimal points may lie: their middle, the spread of each unknown
+/// alone, and the axes along which they spread jointly.
+pub(super) struct Region {
+    middle: Vec<f64>,
+    spread: Vec<f64>,
+    axes: Vec<Vec<f64>>,
+}
+
+impl Region {
+    /// `joint` holds the second moments around the middle.
+    pub fn new(middle: Vec<f64>, joint: &[f64]) -> Self {
+        let n = middle.len();
+        let all = spectrum(joint, n);
+        let top = all.last().map_or(0.0, |x| x.0);
+        let axes = all.into_iter().filter(|(w, _)| *w > 1e-6 * top && *w > 1e-12);
+        Self {
+            spread: (0..n).map(|i| joint[i * n + i].max(0.0).sqrt()).collect(),
+            axes: axes.map(|(w, v)| v.iter().map(|x| x * w.sqrt()).collect()).collect(),
+            middle,
+        }
+    }
+    /// The same range for each of n unknowns.
+    pub fn even(n: usize) -> Self {
+        Self {
+            middle: vec![0.0; n],
+            spread: vec![1.0; n],
+            axes: vec![],
+        }
+    }
+    /// Each unknown on its own.
+    pub fn apart(&self, by: f64, dice: &mut Dice) -> Vec<f64> {
+        let all = self.middle.iter().zip(&self.spread);
+        all.map(|(m, d)| m + by * (d + 0.02) * dice.normal()).collect()
+    }
+    /// All unknowns together. This meets a pair of opposite points and a
+    /// circle of points exactly.
+    pub fn together(&self, dice: &mut Dice) -> Vec<f64> {
+        let z: Vec<f64> = self.axes.iter().map(|_| dice.normal()).collect();
+        let by = (z.len() as f64).sqrt() / size(&z).max(1e-9);
+        let mut x = self.middle.clone();
+        for (v, z) in self.axes.iter().zip(z) {
+            x.iter_mut().zip(v).for_each(|(x, v)| *x += by * z * v);
+        }
+        x
     }
 }
 
