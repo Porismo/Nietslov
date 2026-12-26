@@ -165,6 +165,10 @@ pub enum BoundProof {
     /// Squares and multiples of the rows add up to the objective less its
     /// value.
     Squares(Box<squares::Squares>),
+    /// The question is how close a product of two thin tables comes to a given
+    /// one. The example keeps every direction whose squared width is above
+    /// this number, and none below it.
+    Rank { cut: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1488,25 +1492,18 @@ impl Certificate {
             return Err("invalid goal witness".into());
         }
         let squares = match (&self.answer, &self.projection) {
-            (
-                Answer::Bound {
-                    value,
-                    example,
-                    points,
-                    proof: BoundProof::Squares(proof),
-                },
-                None,
-            ) => Some((value, example, &points[..], &**proof)),
+            (Answer::Bound { .. }, None) => squares::check_bound(&self.answer, &self.problem, limits),
             (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
-                Some((value, example, &[][..], proof.sole().ok_or("invalid identity")?))
+                let proof = proof.sole().ok_or("invalid identity")?;
+                Some(squares::check(&self.problem, value, example, &[], proof, limits))
             }
             _ => None,
         };
-        if let Some((value, example, points, proof)) = squares {
+        if let Some(checked) = squares {
             if self.depth != 0 || self.composition.is_some() {
                 return Err("invalid sum of squares".into());
             }
-            return squares::check(&self.problem, value, example, points, proof, limits);
+            return checked;
         }
         let mut p = if matches!(
             self.answer,

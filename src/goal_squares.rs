@@ -27,6 +27,8 @@ mod point;
 mod points;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
+#[path = "goal_squares_rank.rs"]
+mod rank;
 #[path = "goal_squares_round.rs"]
 mod round;
 #[path = "goal_squares_scalar.rs"]
@@ -39,6 +41,8 @@ mod solve;
 mod steps;
 #[path = "goal_squares_symmetry.rs"]
 mod symmetry;
+#[path = "goal_squares_table.rs"]
+mod table;
 #[path = "goal_squares_typical.rs"]
 mod typical;
 #[path = "goal_squares_view.rs"]
@@ -125,7 +129,9 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
 pub(in crate::goal) fn reads(text: &str) -> bool {
     let left = &mut REPLAY.clone();
     text.trim_start().starts_with("Model ")
-        && (matches!(read(text, left), Ok(Some(_))) || matches!(many(text, left), Ok(Some(_))))
+        && (matches!(read(text, left), Ok(Some(_)))
+            || matches!(many(text, left), Ok(Some(_)))
+            || matches!(fit(text, left), Ok(Some(_))))
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -141,12 +147,14 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 /// the expression has one value.
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
-        let mut own = *left / 2;
-        let all = own;
-        let crowd = typical_answer(text, &mut own);
-        *left -= all - own;
-        if let Ok(Some(c)) = crowd {
-            return Ok(Some(c));
+        for method in [fitted_answer, typical_answer] {
+            let mut own = *left / 2;
+            let all = own;
+            let found = method(text, &mut own);
+            *left -= all - own;
+            if let Ok(Some(c)) = found {
+                return Ok(Some(c));
+            }
         }
         let Some((p, s)) = read(text, left)? else {
             return Ok(None);
@@ -210,17 +218,56 @@ fn many(text: &str, left: &mut usize) -> Result<Option<Many>> {
     if let Some(q) = points::read(text, left)? {
         return Ok(Some(q));
     }
+    let Some((problem, s)) = wide(text, left)? else {
+        return Ok(None);
+    };
+    let crowd = crowd::Crowd::read(s, left)?;
+    Ok(crowd.map(|crowd| Many { problem, crowd, product: None }))
+}
+
+/// Read a model with any number of unknowns.
+fn wide(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide::Wide>)>> {
     let Ok(problem) = input::algebra(text.trim()) else {
         return Ok(None);
     };
     let Some(input::Space::Factored(g)) = &problem.space else {
         return Ok(None);
     };
-    let Some(s) = g.statement::<wide::Wide>(&problem, left)? else {
-        return Ok(None);
-    };
-    let crowd = crowd::Crowd::read(s, left)?;
-    Ok(crowd.map(|crowd| Many { problem, crowd, product: None }))
+    let s = g.statement::<wide::Wide>(&problem, left)?;
+    Ok(s.map(|s| (problem, s)))
+}
+
+fn fit(text: &str, left: &mut usize) -> Result<Option<(Problem, rank::Fit)>> {
+    let Some((p, s)) = wide(text, left)? else { return Ok(None) };
+    let fit = if p.task == Goal::Determine { None } else { rank::Fit::read(&s, left)? };
+    Ok(fit.map(|fit| (p, fit)))
+}
+
+fn fitted_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, fit)) = fit(text, left)? else { return Ok(None) };
+    let mut field = Field::default();
+    let Some((x, cut)) = fit.find(&mut field, left)? else { return Ok(None) };
+    let Some(value) = fit.best(&field, &x, &cut, left)? else { return Ok(None) };
+    let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), field.write(x))).collect();
+    let cut = field.write(&cut);
+    Ok(Some(bound(text, field.write(&value.scaled(&sign(p.task))), example, vec![], BoundProof::Rank { cut })))
+}
+
+fn bound(
+    text: &str,
+    value: String,
+    example: BTreeMap<String, String>,
+    points: Vec<super::PointTable>,
+    proof: BoundProof,
+) -> Certificate {
+    Certificate {
+        schema: SCHEMA.into(),
+        problem: text.into(),
+        depth: 0,
+        answer: Answer::Bound { value, example, points, proof },
+        projection: None,
+        composition: None,
+    }
 }
 
 fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
@@ -235,19 +282,33 @@ fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let Some(value) = q.value(&k.value) else { return Ok(None) };
     let (example, hidden, points) = c.example(&k.placed);
     let proof = Squares { hidden, ..k.proof };
-    Ok(Some(Certificate {
-        schema: SCHEMA.into(),
-        problem: text.into(),
-        depth: 0,
-        answer: Answer::Bound {
-            value: k.placed.field.write(&value),
-            example,
-            points,
-            proof: BoundProof::Squares(Box::new(proof)),
-        },
-        projection: None,
-        composition: None,
-    }))
+    Ok(Some(bound(text, k.placed.field.write(&value), example, points, BoundProof::Squares(Box::new(proof)))))
+}
+
+/// Check a recorded bound, or None if another method proves it.
+pub(super) fn check_bound(answer: &Answer, text: &str, limits: Option<Resources>) -> Option<Result<Problem>> {
+    let Answer::Bound { value, example, points, proof } = answer else {
+        return None;
+    };
+    match proof {
+        BoundProof::Squares(proof) => Some(check(text, value, example, points, proof, limits)),
+        BoundProof::Rank { cut } if points.is_empty() => {
+            let mut left = limits.map_or(REPLAY, |l| l.work);
+            Some(metered(&mut left, |left| {
+                let (p, fit) = fit(text, left)?.ok_or(BAD)?;
+                let mut field = Field::default();
+                let mut read = |t: &String| field.read(t);
+                let cut = read(cut)?;
+                let value = read(value)?.scaled(&sign(p.task));
+                let x: Option<Vec<_>> = p.vars.iter().map(|n| example.get(n)).collect();
+                let x = x.ok_or(BAD)?.into_iter().map(&mut read).collect::<Result<Vec<_>>>()?;
+                let valid = example.len() == x.len() && fit.best(&field, &x, &cut, left)? == Some(value);
+                valid.then_some(p).ok_or_else(|| BAD.into())
+            }))
+        }
+        BoundProof::Rank { .. } => Some(Err(BAD.into())),
+        BoundProof::Split { .. } | BoundProof::Powers => None,
+    }
 }
 
 /// Expand a recorded proof and evaluate its example.
