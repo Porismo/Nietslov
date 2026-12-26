@@ -285,7 +285,8 @@ pub(super) fn solve(
 ) -> Result<Answer> {
     // Independent powers share many residuals in the original graph.
     // Use quadratic sections for coupled coordinates when they fit.
-    if let Some(f) = slice::prepare(p, domain).filter(|f| f.coupled(*left)) {
+    let slice = slice::prepare(p, domain).filter(|f| f.coupled(*left));
+    if let Some(f) = slice.filter(|_| may(Rule::Slices)) {
         return f.count(p, left, trials);
     }
     if let Some(s) = fraction_sum(p, domain) {

@@ -6,7 +6,11 @@ use super::{
     Answer, Goal, Int, Problem, Terms, Test, Q,
 };
 use crate::{
-    goal::{coordinate, projection, BoundIdentity, Trial},
+    goal::{
+        coordinate, projection,
+        rules::{may, Rule},
+        BoundIdentity, Trial,
+    },
     linear, Result,
 };
 use indexmap::IndexSet;
@@ -369,14 +373,14 @@ impl Problem {
             .target
             .as_ref()
             .is_some_and(|(_, t, _)| t.iter().all(|(m, _)| m.iter().sum::<usize>() == 2));
-        if quadratic {
+        if quadratic && may(Rule::Sections) {
             if let Some(a) = sections::derive(self, left)? {
                 return Ok(a);
             }
         }
         match self.endpoint(left, trace, None) {
             Err(e) if e != "budget exhausted" => {
-                if !quadratic {
+                if !quadratic && may(Rule::Sections) {
                     if let Some(a) = sections::derive(self, left)? {
                         return Ok(a);
                     }

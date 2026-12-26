@@ -1480,7 +1480,11 @@ fn direct_search(
                 usage,
             )
             .map(|answer| (answer, None)),
-            Err(reason) if p.task == Goal::Image && reason == projection::UNKNOWN => {
+            Err(reason)
+                if p.task == Goal::Image
+                    && reason == projection::UNKNOWN
+                    && may(Rule::Cofinite) =>
+            {
                 projection::cofinite::image(p, &mut left).map(|answer| (answer, None))
             }
             Err(reason) => Err(reason),
