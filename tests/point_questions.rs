@@ -64,6 +64,13 @@ fn best_values_replay_and_no_altered_copy_does() {
             sphere(3, 2, "maximum 2*product(i<j: distance2(v(i),v(j)))"),
             "54",
         ),
+        // Bounds where the objective is no worse than at the placed points.
+        (sphere(6, 3, "maximum min(i<j: distance2(v(i),v(j)))"), "2"),
+        // Each distance pulls by its logarithm, so the distances are alike.
+        (
+            sphere(5, 4, "maximum product(i<j: distance2(v(i),v(j)))"),
+            "9765625/1024",
+        ),
         (
             sphere(
                 6,
@@ -96,6 +103,49 @@ fn best_values_replay_and_no_altered_copy_does() {
             assert!(!verifies(&c), "{problem}: {}", c["answer"]);
         }
     }
+}
+
+/// Four points of squared length 2 in four dimensions whose sum has squared
+/// length 4, with names for their dot products.
+fn spread() -> String {
+    let p = |i: usize, k: usize| format!("p{i}x{k}");
+    let line = |f: &dyn Fn(usize) -> String| (0..4).map(f).collect::<Vec<_>>().join("+");
+    let mut rows: Vec<String> = (0..4)
+        .map(|i| format!("{}=2", line(&|k| format!("{}^2", p(i, k)))))
+        .collect();
+    rows.push(format!(
+        "{}=4",
+        line(&|k| format!("({})^2", line(&|i| p(i, k))))
+    ));
+    let mut terms = vec![];
+    for i in 0..4 {
+        for j in i..4 {
+            let dot = line(&|k| format!("{}*{}", p(i, k), p(j, k)));
+            rows.push(format!("let part{i}_{j}={dot}"));
+            terms.push(format!("({})*part{i}_{j}", if i == j { 4 } else { 2 }));
+        }
+    }
+    let all: Vec<String> = (0..4).flat_map(|i| (0..4).map(move |k| p(i, k))).collect();
+    format!(
+        "Model real {}; {}; maximum {}",
+        all.join(","),
+        rows.join("; "),
+        terms.join("+")
+    )
+}
+
+#[test]
+fn rows_over_all_points_bind_the_search() {
+    // Equal points would give 56, but their sum allows only 28.
+    let q = spread();
+    let c = discover(&q, WORK)
+        .certificate
+        .unwrap_or_else(|| panic!("{q}"));
+    let Answer::Bound { value, .. } = &c.answer else {
+        panic!("{q}: {:?}", c.answer)
+    };
+    assert_eq!(value, "28");
+    assert!(c.verify());
 }
 
 #[test]
