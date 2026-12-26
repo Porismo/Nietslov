@@ -30,14 +30,20 @@ jobs:
       fail-fast: false
       matrix:
         # equivalence makes 1,284 Lean checks and takes longer than the other
-        # Lean studies together, so it runs on a runner of its own.
-        studies: [base, lean --skip equivalence, equivalence]
+        # Lean studies together, so it runs on a runner of its own. So do the
+        # examples, which are asked in disguise and without each rule, and the
+        # questions of the replaced methods.
+        studies:
+          - base --skip examples --skip replaced-methods
+          - examples replaced-methods
+          - lean --skip equivalence
+          - equivalence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned Lean
-        if: matrix.studies != 'base'
+        if: contains(matrix.studies, 'lean') || matrix.studies == 'equivalence'
         uses: ./.github/actions/lean
       - name: Install the CLI
         run: cargo install --locked --path .

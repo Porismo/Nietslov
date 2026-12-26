@@ -1408,13 +1408,20 @@ Some general facts shorten this.
   choice costs less than that sum. The prices are whole numbers, so the bound is
   exact. The search looks just above this bound first, then further and further
   (`raise`).
+- A sum over all choices is the sum of its parts, and so is an average
+  (`products`). The target is taken apart into products of expressions that each
+  read one unknown. Every factor goes along with its unknown. So a product needs
+  no unknown of its own, and what independent parts add up to multiplies. If the
+  target has several products, this way takes turns with carrying the target as
+  one number.
 - The size of a determinant is the product of the distances of each row from
   the span of the rows before it (`volume`). This bounds what the free rows can
   add, and some free row has at least the average share. Exchanging or negating
   rows and columns changes no size, so one of each kind is enough.
 
-Every number on the way stays below 2⁵². If a question needs larger ones,
-the search visits all choices and calculates with exact fractions. `work`
+Every number on the way stays below 2⁵². Counts, totals and the products of a
+sum have no limit. If a question needs other larger numbers, the search visits
+all choices and calculates with exact fractions. `work`
 counts parts, listed choices and other steps in like units. `table_bytes`
 limits what steps 4 and 5 remember, which only saves time. With no memory at all
 the same answer comes later or not at all.
@@ -3706,7 +3713,12 @@ dimension allows, checks all rows and evaluates the goal. The goal pulls the
 points of the search. If none of the points it finds meets the rows of a pair,
 as when no dot product may be positive, those rows push too, harder and harder,
 where they break. Many bounds are known to be sharp only for arrangements with
-much symmetry. The search for them can
+much symmetry. Some starts are therefore orbits of a group that moves the
+coordinates, k to u k + s modulo the dimension, with the multipliers u from
+one subgroup of the units. No points lie below a bound, so the search stops
+once it meets the bound of the lowest degree in floating point, such as 1/25
+for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
+The search for such arrangements can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
 

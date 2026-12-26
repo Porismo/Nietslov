@@ -120,7 +120,8 @@ impl Case {
         }
         match self.goal.split(' ').next() {
             Some("count") => Some(met.to_string()),
-            Some("probability") => {
+            Some("sum") => Some(sum.to_string()),
+            Some("probability" | "expectation") => {
                 (met > 0).then(|| Rational::new(sum.into(), met.into()).to_string())
             }
             _ => best.map(|b| b.to_string()),
@@ -182,6 +183,33 @@ fn separate(n: usize, goal: &str) -> Case {
     c.conditions = (0..n).map(|i| format!("x{i}*x{}=0", (i + 1) % n)).collect();
     c.holds = Box::new(move |v| (0..n).all(|i| v[i] * v[(i + 1) % n] == 0));
     c.measure = Box::new(|v| v.iter().sum());
+    c
+}
+
+/// The squares of the products of all sets of numbers from 1 to n without
+/// two neighbours. Their total is the factorial of n + 1.
+fn squares(n: usize) -> Case {
+    let worth = |i: usize| (i as i64 + 1).pow(2);
+    let factors: Vec<_> = (0..n)
+        .map(|i| format!("(1+{}*x{i})", worth(i) - 1))
+        .collect();
+    let goal = format!("sum {}", factors.join("*"));
+    let mut c = case("products of a set", n, vec![0, 1], goal);
+    c.conditions = (1..n).map(|i| format!("x{}+x{i}<=1", i - 1)).collect();
+    c.holds = Box::new(move |v| v.windows(2).all(|w| w[0] + w[1] <= 1));
+    c.measure = Box::new(move |v| (0..v.len()).filter(|&i| v[i] == 1).map(worth).product());
+    c
+}
+
+/// The numbers from 1 to n in random order around a ring. On average all
+/// products of neighbours have the same value.
+fn mixed(n: usize) -> Case {
+    let next = move |i: usize| (i + 1) % n;
+    let terms: Vec<_> = (0..n).map(|i| format!("x{i}*x{}", next(i))).collect();
+    let goal = format!("expectation {}", terms.join("+"));
+    let mut c = case("products of neighbours", n, (1..=n as i64).collect(), goal);
+    c.draw = true;
+    c.measure = Box::new(move |v| (0..n).map(|i| v[i] * v[next(i)]).sum());
     c
 }
 
@@ -766,6 +794,10 @@ pub fn study() -> Result<Value> {
         ring(6, 4),
         separate(10, "count"),
         separate(11, "maximum size"),
+        squares(8),
+        squares(11),
+        mixed(5),
+        mixed(6),
         dominoes(3, 4),
         dominoes(4, 3),
         trees("trees on named points", 4, all_pairs(4)),
@@ -809,6 +841,12 @@ pub fn study() -> Result<Value> {
         (ring(60, 7), (power(6, 60) + 6u8).to_string()),
         (separate(80, "count"), lucas.to_string()),
         (separate(81, "maximum size"), "40".into()),
+        (
+            squares(60),
+            (1..=61u8).map(Nat::from).product::<Nat>().to_string(),
+        ),
+        // Both (1+…+14)² and 1²+…+14² are known, and a number has 13 others.
+        (mixed(14), ((105 * 105 - 1015) / 13).to_string()),
         (dominoes(8, 8), fillings(8, 8).to_string()),
         (dominoes(6, 11), fillings(6, 11).to_string()),
         // Cayley: n^(n-2) trees on n named points.

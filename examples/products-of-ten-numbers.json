@@ -1,0 +1,16 @@
+{
+  "title": "The products of all sets of ten numbers up to 20, added up",
+  "source": "The unsigned Stirling number of the first kind c(21,11).",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 20, "size": 10, "N": "1..n"},
+    "unknowns": {"take": {"type": "function", "from": "N", "to": "0..1"}},
+    "constraints": ["sum(i in N: take(i))=size"],
+    "goal": {"sum": "product(i in N: 1+(i-1)*take(i))"}
+  },
+  "expected": "1307535010540395",
+  "changed": [
+    {"change": "nine numbers", "set": {"size": 9}, "expected": "135585182899530"},
+    {"change": "eleven numbers", "set": {"size": 11}, "expected": "10142299865511450"}
+  ]
+}

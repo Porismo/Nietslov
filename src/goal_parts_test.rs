@@ -4,7 +4,7 @@ use super::{
         form::{compact, Form, Look},
         links::Link,
         name::{CASES, LINE},
-        setup::Question,
+        setup::{Factor, Question},
         Cost, Total,
     },
     *,
@@ -214,9 +214,8 @@ fn linked(l: &Links, at: &[usize]) -> bool {
     }
 }
 
-/// How many choices there are, what they add up to, and the least.
-fn listed(q: &Question) -> (Total, Cost) {
-    let (mut all, mut least) = (Total(Nat::from(0u8), Int::from(0)), Cost(None));
+/// See the positions of every allowed choice.
+fn allowed(q: &Question, mut see: impl FnMut(&[usize])) {
     for mut k in 0..q.sizes.iter().product() {
         let digit = |s: &usize| {
             let p = k % s;
@@ -236,12 +235,21 @@ fn listed(q: &Question) -> (Total, Cost) {
             && q.distinct.iter().all(differ)
             && q.links.iter().all(|l| linked(l, &at))
         {
-            let x = value(&q.target);
-            all.0 += 1u8;
-            all.1 += x;
-            least = Cost(Some(least.0.map_or(x, |y: i64| y.min(x))));
+            see(&at);
         }
     }
+}
+
+/// How many choices there are, what they add up to, and the least.
+fn listed(q: &Question) -> (Total, Cost) {
+    let (mut all, mut least) = (Total(Nat::from(0u8), Int::from(0)), Cost(None));
+    let target = Form::new(Op::Equal, 0, q.target.clone());
+    allowed(q, |at| {
+        let x = target.run(|v| at[v as usize], &mut vec![]);
+        all.0 += 1u8;
+        all.1 += x;
+        least = Cost(Some(least.0.map_or(x, |y: i64| y.min(x))));
+    });
     (all, least)
 }
 
@@ -328,6 +336,32 @@ fn every_rule_gives_what_a_list_has() {
         used.iter().all(|&n| n > 90) && stops.iter().all(|&n| n > 100),
         "{used:?} {stops:?}"
     );
+}
+
+/// Factors of either sign, some of them zero, several for one unknown.
+#[test]
+fn products_add_up_to_what_a_list_has() {
+    let mut d = Dice(5);
+    for turn in 0..400 {
+        let q = d.question(turn % 5);
+        let mut factor = |_| {
+            let v = d.roll(q.sizes.len());
+            let list = (0..q.sizes[v]).map(|_| d.roll(9) as i64 - 3).collect();
+            (v as u32, list, 1 + d.roll(3) as u32)
+        };
+        let mut lists: Vec<Vec<Factor>> = vec![vec![]];
+        lists.extend((1..6).map(|k| (0..k).map(&mut factor).collect()));
+        let mut real = vec![Int::from(0); lists.len()];
+        allowed(&q, |at| {
+            for (sum, of) in real.iter_mut().zip(&lists) {
+                let one = |f: &Factor| Int::from(f.1[at[f.0 as usize]]).pow(f.2);
+                *sum += of.iter().map(one).product::<Int>();
+            }
+        });
+        let (mut left, mut usage) = (usize::MAX, ResourceUsage::new(Resources::default()));
+        let found = q.products(&lists, &mut left, &mut usage);
+        assert_eq!(found, Some(Ok(real)), "{turn} {:?} {:?}", q.sizes, q.forms);
+    }
 }
 
 /// Together with the labels, the sum of one group says what the other adds up

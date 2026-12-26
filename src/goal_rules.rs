@@ -57,6 +57,7 @@ rules! {
     Halves "halves" "List the sums of both halves of an equation and let them meet.";
     Spare "spare" "Set aside conditions that others imply.";
     Volume "volume" "Choose a determinant row by row, within the volume that is still possible.";
+    Products "products" "Take a sum over choices apart into products, and give each factor to its own unknown.";
     Repeat "repeat" "Cut a long range into pieces that repeat themselves.";
     Cases "cases" "Take an unknown divisor of a long range value by value.";
 }

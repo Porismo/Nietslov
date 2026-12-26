@@ -470,6 +470,8 @@ pub(super) struct Seeker<'a> {
     plain: usize,
     /// Whether the search has turned to them.
     pushing: bool,
+    /// Whether the last search stopped at the floor that it was given.
+    early: bool,
     dice: Dice,
     tries: usize,
     /// Totals with all dot products, the points and the pull that placed
@@ -500,6 +502,7 @@ impl<'a> Seeker<'a> {
             soft: vec![],
             plain: 0,
             pushing: false,
+            early: false,
             dice: Dice::new(1),
             tries: 0,
             found: vec![],
@@ -589,13 +592,38 @@ impl<'a> Seeker<'a> {
         Some(x)
     }
 
-    /// Exact points with the lowest value found that `fits` accepts.
+    /// Exact points with the lowest value found that `fits` accepts. No
+    /// points are below `floor`, so the search may stop once it is reached.
     pub fn best(
+        &mut self,
+        floor: Option<f64>,
+        left: &mut usize,
+        fits: &mut dyn FnMut(&mut Placed, &mut usize) -> Result<bool>,
+    ) -> Result<Option<Placed>> {
+        if let Some(f) = floor {
+            if self.until(f + 1e-7 * f.abs().max(1.0), left)? {
+                if let Some(out) = self.read(left, fits)? {
+                    self.early = true;
+                    return Ok(Some(out));
+                }
+            }
+        }
+        self.early = false;
+        self.until(f64::NEG_INFINITY, left)?;
+        self.read(left, fits)
+    }
+
+    /// Whether the last search stopped at its floor.
+    pub fn stopped(&self) -> bool {
+        self.early
+    }
+
+    /// Exact points among the lowest found ones that `fits` accepts.
+    fn read(
         &mut self,
         left: &mut usize,
         fits: &mut dyn FnMut(&mut Placed, &mut usize) -> Result<bool>,
     ) -> Result<Option<Placed>> {
-        self.until(f64::NEG_INFINITY, left)?;
         let low = self.low();
         let list: Vec<usize> = (0..self.found.len())
             .filter(|k| near(self.found[*k].total, low))

@@ -150,22 +150,66 @@ impl Crowd {
     ) -> Result<Option<Known>> {
         let mut dice = Dice::new(1);
         let plain = self.sizes(&mut dice, left)?;
-        let placed = match known {
-            Some(p) => p,
-            None => {
-                let Some(mut seeker) = Seeker::new(self, alike) else {
-                    return Ok(None);
-                };
-                let mut own = *left / 2;
-                let all = own;
-                let placed = seeker.best(&mut own, &mut |p, left| self.fits(p, left));
-                *left -= all - own;
-                let Some(placed) = placed? else {
-                    return Ok(None);
-                };
-                placed
-            }
+        let lowest = self.s.objective.degree().max(2);
+        if let Some(placed) = known {
+            return self.proven(alike, placed, &plain, lowest, &mut dice, left);
+        }
+        let Some(mut seeker) = Seeker::new(self, alike) else {
+            return Ok(None);
         };
+        // No points are better than the bound of the lowest degree. Once the
+        // search reaches it in floating point it stops, and if no exact
+        // bound holds there, it goes on.
+        let mut floor = match alike {
+            false => self.floor(lowest, &plain, left)?,
+            true => None,
+        };
+        let mut own = *left / 2;
+        loop {
+            own = own.min(*left);
+            let all = own;
+            let placed = seeker.best(floor, &mut own, &mut |p, left| self.fits(p, left));
+            *left -= all - own;
+            let Some(placed) = placed? else {
+                return Ok(None);
+            };
+            let early = floor.is_some() && seeker.stopped();
+            let known = self.proven(alike, placed, &plain, lowest, &mut dice, left)?;
+            if known.is_some() || !early {
+                return Ok(known);
+            }
+            floor = None;
+        }
+    }
+
+    /// The bound of the program of this degree in floating point, if it has
+    /// one. Points below it do not exist.
+    pub(super) fn floor(
+        &self,
+        degree: u32,
+        plain: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<f64>> {
+        let program =
+            |left: &mut usize| self.program((degree, 1), plain, f64::NEG_INFINITY, &[], left);
+        match super::lend(left, 8, program) {
+            Ok(Some(p)) => Ok((p.n.converged && p.n.bound.is_finite()).then_some(p.n.bound)),
+            Ok(None) => Ok(None),
+            Err(e) if e == super::SPENT => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The exact bound that these points meet, from degree `lowest` on.
+    fn proven(
+        &self,
+        alike: bool,
+        placed: Placed,
+        plain: &[f64],
+        lowest: u32,
+        dice: &mut Dice,
+        left: &mut usize,
+    ) -> Result<Option<Known>> {
         let value = self.average_of(&placed.field, &placed.points, left)?;
         if alike {
             for (x, _) in &placed.points {
@@ -174,8 +218,7 @@ impl Crowd {
                 }
             }
         }
-        let mut tied = Tied::new(self, &placed, &mut dice, left)?;
-        let lowest = self.s.objective.degree().max(2);
+        let mut tied = Tied::new(self, &placed, dice, left)?;
         // The row that the objective is no worse than at the points steadies
         // the bound. A value that needs roots asks for zero once they are
         // numbers that all pairs share and the value is taken away.
@@ -200,7 +243,7 @@ impl Crowd {
             let holds = self.proves(placed.field.clone(), &value, &proof, left)?;
             Ok(holds.then_some(proof))
         };
-        let found = aim.bound(lowest, &plain, at, &mark, &mut settle, left)?;
+        let found = aim.bound(lowest, plain, at, &mark, &mut settle, left)?;
         Ok(found.map(|proof| Known {
             value,
             placed,

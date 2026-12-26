@@ -1,15 +1,15 @@
 //! Bring a question into the form the search works on: sums over lists of
 //! weights, small tables and labels that all differ.
 use super::{
-    small, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Rc, Result, Row, Solver,
-    State, Step, Table, Total, Weight,
+    small, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Product, Rc, Result, Row,
+    Solver, State, Step, Table, Total, Weight,
 };
 use crate::{
     goal::{
         rules::{may, Rule},
         ResourceUsage,
     },
-    Nat,
+    Int, Nat,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -26,6 +26,9 @@ pub(crate) struct Question {
     /// So many of the last unknowns follow from the others.
     pub helpers: usize,
 }
+
+/// A function of one unknown, to a power.
+pub(crate) type Factor = (u32, List, u32);
 
 /// Tables with more entries or more values stay expressions.
 const ENTRIES: usize = 1 << 14;
@@ -954,6 +957,37 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<Total>> {
         self.run(None, left, usage)
+    }
+    /// For each list of factors, what their product adds up to.
+    pub(crate) fn products(
+        &self,
+        lists: &[Vec<Factor>],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Vec<Int>>> {
+        self.within(|| {
+            let set = self.state::<Product>()?;
+            let priced = |st: &State<Product>, of: &[Factor]| {
+                let mut st = st.clone();
+                for (v, xs, k) in of {
+                    let d = &set.digits[*v as usize];
+                    let (all, at) = (st.dom[d.of as usize], &mut st.gain[d.of as usize]);
+                    let old = at.take();
+                    let gain = (0..128 - all.leading_zeros() as usize).map(|p| {
+                        let one = Product(Int::from(xs[d.at(p)]).pow(*k));
+                        old.as_ref().map_or(one.clone(), |g| g[p].times(&one))
+                    });
+                    *at = Some(Rc::new(gain.collect()));
+                }
+                st
+            };
+            let mut s = Solver::new(set.count, left, usage);
+            let sums = lists.iter().map(|of| {
+                s.whole = set.whole.as_ref().map(|st| priced(st, of));
+                s.start(priced(&set.state, of), None).map(|w| w.0)
+            });
+            Some(sums.collect())
+        })
     }
     pub(crate) fn least(
         &self,
