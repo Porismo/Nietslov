@@ -737,8 +737,25 @@ fn arrays_of_different_labels() {
         count(&mut dice, &x, labels, &rules, 100_000),
         "8782774272000"
     );
-    let found = count(&mut dice, &y, "# in 1..9", &whole, 400_000);
-    assert_eq!(found, "6670903752021072936960");
+    let labels = "# in 1..9";
+    let all = "6670903752021072936960";
+    assert_eq!(count(&mut dice, &y, labels, &whole, 60_000), all);
+    // What the other conditions imply is no reason for more work.
+    let sum = |cells: &[usize]| {
+        let names: Vec<_> = cells.iter().map(|&i| y[i].as_str()).collect();
+        names.join("+")
+    };
+    let row: Vec<_> = (0..9).map(|i| 9 * 4 + i).collect();
+    rules = whole.clone();
+    rules.extend([
+        whole[dice.roll(whole.len())].clone(),
+        format!("{}>=6", sum(&[0, 9, 18])),
+        format!("{}<=24", sum(&[10, 13, 16])),
+        format!("{}=45", sum(&row)),
+        format!("{}*{}>=2", y[3], y[5]),
+        format!("{}<=9", y[80]),
+    ]);
+    assert_eq!(count(&mut dice, &y, labels, &rules, 60_000), all);
 }
 
 #[test]

@@ -50,8 +50,7 @@ fn all_three_transitive_conclusions_are_needed() {
 #[test]
 fn working_tables_and_interruption_are_checked_on_replay() {
     let p = problem(7);
-    let limits = Resources::with_work(100_000);
-    let d = discover_with_resources(&p, limits);
+    let d = discover(&p, DEFAULT_BUDGET);
     let c = d.certificate.unwrap();
     let short = Resources::with_work(d.work - 1);
     assert!(discover_with_resources(&p, short).certificate.is_none());
@@ -59,7 +58,7 @@ fn working_tables_and_interruption_are_checked_on_replay() {
     // A table only saves work. A small one leaves the same answer or none.
     let small = Resources {
         table_bytes: 32,
-        ..limits
+        ..Resources::default()
     };
     if let Some(same) = discover_with_resources(&p, small).certificate {
         assert_eq!(same.answer, c.answer);

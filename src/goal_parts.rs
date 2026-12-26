@@ -36,6 +36,8 @@ use map::Map;
 mod setup;
 #[path = "goal_parts_share.rs"]
 mod share;
+#[path = "goal_parts_spare.rs"]
+mod spare;
 #[path = "goal_parts_thin.rs"]
 mod thin;
 pub(super) use det::{reach, value};
@@ -1551,7 +1553,7 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Tidy a whole question once and look at its shape before the search.
     fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
-        if !self.tidy(&mut st, cap, None) {
+        if !self.tidy(&mut st, cap, None) || self.spare(&mut st) && !self.tidy(&mut st, cap, None) {
             return Ok(W::none());
         }
         for p in self.split(st.clone(), &mut W::unit()) {

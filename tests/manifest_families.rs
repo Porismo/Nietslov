@@ -11,7 +11,7 @@ fn an_unknown_can_be_the_index_of_another() {
         "constraints":[{"forall":{"i":"-2..0"},"require":"alpha(beta(i))=beta(alpha(i))"}],
         "goal":{"count":"all"}});
     let m = Manifest::from_value(&input).unwrap();
-    let c = m.discover(1_000_000).unwrap().certificate().unwrap();
+    let c = m.discover(DEFAULT_BUDGET).unwrap().certificate().unwrap();
     assert!(matches!(&c.proof.answer,Answer::Count{count}if count=="18"));
     assert!(c.verify_against(&m, None).unwrap());
     for (k, v) in [("from", "1..3"), ("to", "1..3")] {

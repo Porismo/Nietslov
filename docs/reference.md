@@ -1284,7 +1284,9 @@ knows no family of problems. It has these steps.
    Values that all have to differ are labels in one group. Unknowns with the
    same conditions can become one.
 2. **Remove.** Take away positions that no allowed choice can use and
-   conditions that always hold. Unknowns whose part is settled leave a factor.
+   conditions that always hold. A condition that others imply is set aside. It
+   still shortens lists and has no part in the choice of the next step.
+   Unknowns whose part is settled leave a factor.
 3. **Split.** Parts that share no condition are independent. Counts multiply,
    totals combine, best values add.
 4. **Remember.** Write each part down in an order that depends on its shape
