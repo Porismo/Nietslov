@@ -939,7 +939,7 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+        Ok(self.nowhere_zero(&divisors, &done, &s, left)?.then_some(s))
     }
 }
 

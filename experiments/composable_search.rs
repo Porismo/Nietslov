@@ -142,9 +142,16 @@ pub fn study() -> Result<Value> {
         let control = x * y.pow(n as i32 - 1) * crate::Int::from(n);
         exact(rectangular(n), control.to_string())?;
     }
+    // The first product counts twice, so its first factor vanishes and the
+    // other four numbers share the sum: 2*4*(1/2)*(3/2)^3.
+    exact(rectangular(5) + "+a0*b1*b2*b3*b4", "27/2".into())?;
     for n in [4, 5] {
         exact(diagonal(n), (2 * 4 * 9).to_string())?;
     }
+    exact(
+        diagonal(4).replace("maximum ", "maximum 1+"),
+        (1 + 2 * 4 * 9).to_string(),
+    )?;
     let mut deductions = vec![];
     for (problem, budget, expected) in [
         (SIGNS, 128, 1),
@@ -164,13 +171,8 @@ pub fn study() -> Result<Value> {
         deductions.push(json!({"problem":problem,"budget":budget,"result":d}));
     }
     let mut open = vec![];
-    for problem in [
-        WIDE.to_owned(),
-        VARIABLE.to_owned(),
-        rectangular(5) + "+a0*b1*b2*b3*b4",
-        diagonal(4).replace("maximum ", "maximum 1+"),
-    ] {
-        let d = discover(&problem, budget);
+    for problem in [WIDE, VARIABLE] {
+        let d = discover(problem, budget);
         if d.certificate.is_some() {
             return Err("inconclusive control answered".into());
         }

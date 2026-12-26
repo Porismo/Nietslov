@@ -70,8 +70,8 @@ pub(super) struct Numeric {
 
 /// Vectors over the integers modulo two that leave every row unchanged when
 /// the marked unknowns change sign. An equation may change sign as a whole.
-pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u32> {
-    let mut rows: Vec<u32> = vec![];
+pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u64> {
+    let mut rows: Vec<u64> = vec![];
     for p in s.least.iter().chain([&s.objective]) {
         rows.extend(p.0.keys().map(|m| m.signs()));
     }
@@ -81,7 +81,7 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u32> {
             rows.extend(keys.map(|k| k ^ first));
         }
     }
-    let mut pivots: Vec<(u32, u32)> = vec![];
+    let mut pivots: Vec<(u32, u64)> = vec![];
     for mut r in rows {
         for (bit, q) in &pivots {
             if r >> bit & 1 == 1 {
@@ -213,9 +213,10 @@ impl Relaxation {
                 if free {
                     all = polytope(all, &s.objective.times(&weight));
                 }
-                let mut parts: BTreeMap<u32, Vec<Monomial>> = BTreeMap::new();
+                let mut parts: BTreeMap<u64, Vec<Monomial>> = BTreeMap::new();
                 for m in all {
-                    let sign = |(k, g): (usize, &u32)| ((m.signs() & g).count_ones() & 1) << k;
+                    let odd = |g: &u64| u64::from((m.signs() & g).count_ones() & 1);
+                    let sign = |(k, g): (usize, &u64)| odd(g) << k;
                     parts
                         .entry(group.iter().enumerate().map(sign).sum())
                         .or_default()

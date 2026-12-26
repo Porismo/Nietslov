@@ -4,7 +4,7 @@ use super::{
     ideal::Ideal,
     number::{rational, Field},
     part,
-    point::{Dice, Finder, Region},
+    point::{Dice, Finder, Region, Tie},
     polynomial::{float, simplest, Monomial, Poly},
     round::Certificate,
     scalar::{Extension, Rationals, Scalars},
@@ -268,12 +268,13 @@ impl<'a> Climb<'a> {
     /// Any point is optimal if the equations fix the objective.
     fn constant(&mut self, stage: &Stage, left: &mut usize) -> Result<Option<Found>> {
         let value = stage.s.objective.get(Monomial::ONE);
+        let ties = Tie::all(&stage.s, &[], left)?;
         let mut hunt = Hunt {
             question: self.question,
             stage,
             finder: Finder::plain(&stage.s),
             bound: float(&value),
-            around: Region::even(stage.s.names.len()),
+            around: Region::even(stage.s.names.len(), ties),
             guide: None,
             tries: 20,
             known: vec![],
@@ -387,8 +388,8 @@ impl<'a> Climb<'a> {
             }
             return Ok((None, true));
         };
-        // Only the proof is missing now. It may use most of the spare work.
-        let more = *spare - *spare / 4;
+        // Only the proof is missing now. It may use half of the spare work too.
+        let more = *spare / 2;
         *spare -= more;
         *left += more;
         let value = field.value(&v.stage.s.objective, &x, left)?;

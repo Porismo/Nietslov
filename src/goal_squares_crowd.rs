@@ -1204,7 +1204,7 @@ impl Crowd {
     ) -> Result<Option<Vec<Block>>> {
         let live = s.live();
         let signs = super::search::sign_changes(s, &live);
-        let odd = |m: Monomial, g: &u32| (m.signs() & g).count_ones() & 1 == 1;
+        let odd = |m: Monomial, g: &u64| (m.signs() & g).count_ones() & 1 == 1;
         let mut out = vec![];
         let mut add = |zone: u32,
                        mean: Option<usize>,
