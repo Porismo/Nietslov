@@ -1,7 +1,7 @@
 //! Weight the constraints so that the objective falls apart into pieces that
 //! share no unknown, and prove every piece alone. Floating point only proposes
 //! the point and the weights. The bound is checked over the rationals.
-use super::{Domain, Graph, Id, Node, EXHAUSTED};
+use super::{spend, Domain, Graph, Id, Node};
 use crate::{
     goal::{
         rules::{may, Rule},
@@ -27,11 +27,6 @@ pub(super) type Monomial = Vec<(usize, u32)>;
 pub(super) type Poly = BTreeMap<Monomial, Surd>;
 const TERMS: usize = 20_000;
 const BAD: &str = "invalid multiplier bound";
-
-fn spend(left: &mut usize, n: usize) -> Result<()> {
-    *left = left.checked_sub(n).ok_or(EXHAUSTED)?;
-    Ok(())
-}
 
 pub(super) fn constant(q: Surd) -> Poly {
     let mut p = Poly::new();

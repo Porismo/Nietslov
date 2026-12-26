@@ -13,8 +13,6 @@ use crate::{
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
-#[path = "goal_bounds.rs"]
-pub(super) mod bounds;
 #[path = "goal_critical.rs"]
 mod critical;
 #[path = "goal_equation.rs"]
@@ -606,6 +604,19 @@ impl Problem {
             .map(|g| g.claim().replace("Rat", "K"))
             .collect::<Vec<_>>()
             .join(" ∧ ")
+    }
+
+    pub(in crate::goal) fn order_claim(&self) -> String {
+        let mut guards = self
+            .guards
+            .iter()
+            .filter(|g| !matches!(g.test, Test::Integer))
+            .map(|g| g.claim().replace("Rat", "K"))
+            .collect::<Vec<_>>();
+        if guards.is_empty() {
+            guards.push("True".into())
+        }
+        guards.join(" ∧ ")
     }
 
     pub(in crate::goal) fn admissible(&self, point: &[Q], left: &mut usize) -> Result<bool> {

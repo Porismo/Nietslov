@@ -58,7 +58,6 @@ impl Graph {
             Answer::Extremum { value, example, .. } => Answer::Extremum {
                 value,
                 example,
-                weights: vec![],
                 identity: Some(BoundIdentity::Sublevel),
             },
             a => a,

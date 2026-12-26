@@ -378,14 +378,6 @@ impl Form {
             }
         }
     }
-
-    pub(super) fn reads(&self, mut see: impl FnMut(u32, &List)) {
-        for s in &self.steps {
-            if let Step::Read(v, xs) = s {
-                see(*v, xs);
-            }
-        }
-    }
 }
 
 /// The steps with everything known put in, or the number that they come to.

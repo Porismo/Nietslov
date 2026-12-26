@@ -224,7 +224,6 @@ fn altered_answers_are_refused() {
     c.answer = Answer::Extremum {
         value: "998007".into(),
         example: [("x".to_string(), "998007".to_string())].into(),
-        weights: vec![],
         identity: None,
     };
     assert!(!c.verify());

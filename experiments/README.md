@@ -862,10 +862,9 @@ requests both second-moment extrema and an affine observation. The
 independent controls use the chord joining neighboring sites for the
 minimum and the chord joining the two endpoints for the maximum.
 
-At the default allowance the previous release proved six observations
-and no extrema. All 36 requests now have matching answers and native
-replays. The original six retain their dense proofs. See the
-[dual checks and limitations](../docs/reference.md#proving-affine-bounds-by-duality).
+All 36 requests have matching answers and native replays at the default
+allowance. See how the [weights of the rows](../docs/reference.md#proving-affine-bounds-by-duality)
+are found and checked.
 
 ## Can a finite distribution attain the next moment bound?
 

@@ -292,7 +292,7 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     use BoundIdentity::*;
     let solved = discover("Model positive x; minimum 4*x+9/x", DEFAULT_BUDGET);
     let certificate = solved.certificate.unwrap();
-    let identities = [None, Some(Linear), Some(Sublevel), Some(Critical)];
+    let identities = [None, Some(Sublevel), Some(Critical)];
     // The least value 12 at x = 3/2, and the value 13 at x = 1.
     for (bound, x) in [("12", "3/2"), ("13", "1")] {
         for identity in identities {

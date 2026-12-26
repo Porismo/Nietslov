@@ -490,7 +490,6 @@ impl Graph {
                 example: (p.vars.iter().cloned())
                     .zip(x.iter().map(i128::to_string))
                     .collect(),
-                weights: vec![],
                 identity: None,
             },
             None => Answer::Empty,

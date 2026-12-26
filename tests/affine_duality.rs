@@ -1,89 +1,52 @@
 use nietslov::goal::{
-    discover, discover_with_resources, Answer, BoundIdentity, Discovery, Resources, Rule, Rules,
-    DEFAULT_BUDGET,
+    discover, discover_with_resources, Answer, Certificate, Resources, Rule, Rules, DEFAULT_BUDGET,
 };
+use serde_json::json;
 
 #[path = "common/worked.rs"]
 mod worked;
-
-/// The linear program, without the methods that answer before it.
-const ALONE: Rules = (Rules::NONE.with(Rule::Squares))
-    .with(Rule::Rows)
-    .with(Rule::Split);
 
 fn grid() -> String {
     worked::question("least-mean-square-of-a-number")
 }
 
-fn alone(q: &str, limits: Resources) -> Discovery {
-    let without = ALONE;
-    discover_with_resources(q, Resources { without, ..limits })
-}
-
 #[test]
 fn attainment_and_dual_both_bind_the_original_problem() {
     let q = grid();
-    let r = alone(&q, Resources::default());
+    let r = discover(&q, DEFAULT_BUDGET);
     let c = r.certificate.unwrap();
-    assert!(
-        matches!(&c.answer,Answer::Extremum{value,identity:Some(BoundIdentity::Linear),..} if value=="41/2")
-    );
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "41/2"));
     assert!(c
-        .verify_with_resources(Resources::with_work(r.work - 1))
+        .verify_with_resources(Resources::with_work(r.work))
         .unwrap());
-    assert!(c.lean_source().is_err());
-    for edit in 0..10 {
-        let mut bad = c.clone();
-        let Answer::Extremum {
-            value,
-            example,
-            weights,
-            identity,
-        } = &mut bad.answer
-        else {
-            unreachable!()
-        };
-        match edit {
-            0 => *value = "21".into(),
-            1 => {
-                example.insert("e".into(), "0".into());
-            }
-            2 => weights[0].1 = "0".into(),
-            3 => weights[0].0 = usize::MAX,
-            4 => weights.push(weights[0].clone()),
-            5 => weights[1].1 = "1".into(),
-            6 => bad.problem = q.replace("121*l", "0*l"),
-            7 => bad.problem = q.replace("minimum", "maximum"),
-            8 => bad.depth = 1,
-            _ => *identity = None,
-        }
-        assert!(!bad.verify(), "edit {edit}");
+    assert!(c.lean_source().is_ok());
+    let squares = "/answer/proof/squares/squares";
+    let first = json!(c).pointer(squares).unwrap()[0].clone();
+    for (field, v) in [
+        ("/answer/value".to_string(), json!("21")),
+        ("/answer/example/e".to_string(), json!("0")),
+        (format!("{squares}/0/gram"), json!([["0"]])),
+        (format!("{squares}/0/rows"), json!([usize::MAX])),
+        (format!("{squares}/1"), first),
+        (format!("{squares}/1/gram"), json!([["5"]])),
+        ("/problem".to_string(), json!(q.replace("121*l", "0*l"))),
+        (
+            "/problem".to_string(),
+            json!(q.replace("minimum", "maximum")),
+        ),
+        ("/depth".to_string(), json!(1)),
+    ] {
+        let mut bad = json!(c);
+        *bad.pointer_mut(&field).unwrap() = v;
+        let bad: Certificate = serde_json::from_value(bad).unwrap();
+        assert!(!bad.verify(), "{field}");
     }
 }
 
 #[test]
 fn exhaustion_never_certifies_an_exclusion() {
     let q = grid();
-    let result = alone(&q, Resources::default());
-    let bytes = result.resources.unwrap().peak_table_bytes;
-    assert!(bytes > 0);
-    let c = result.certificate.unwrap();
-    let small = Resources {
-        table_bytes: bytes - 1,
-        ..Resources::default()
-    };
-    assert!(c.verify_with_resources(small).unwrap());
-    // The table does not fit.
-    let stop = alone(&q, small);
-    assert!(stop.partial.is_none() && stop.certificate.is_none());
-    let usage = stop.resources.unwrap();
-    assert_eq!(usage.required_table_bytes, Some(bytes));
-    assert_eq!(usage.excluded_through, None);
-    // Another method needs no table for a proof of the same value.
-    let other = discover_with_resources(&q, small).certificate.unwrap();
-    assert!(matches!(&other.answer, Answer::Bound { value, .. } if value == "41/2"));
-    assert!(other.verify_with_resources(small).unwrap());
-    // A short run may find that proof, but never another value.
+    // A short run may find the value, but never another one.
     for work in [0, 1, 20, 200] {
         let short = discover(&q, work);
         assert!(short.work <= work);
@@ -96,13 +59,8 @@ fn exhaustion_never_certifies_an_exclusion() {
             assert!(b.verify(DEFAULT_BUDGET).unwrap());
         }
     }
+    let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    assert!(c
-        .verify_with_resources(Resources {
-            table_bytes: 0,
-            ..small
-        })
-        .is_err());
 }
 
 #[test]
@@ -115,7 +73,7 @@ fn free_variables_slacks_duplicate_rows_and_signed_costs() {
             ("minimum 2-x", "3/2"),
             ("find 7*u+1", "8"),
         ] {
-            for without in [ALONE, Rules::NONE] {
+            for without in [Rules::NONE.with(Rule::Rows), Rules::NONE] {
                 let limits = Resources::default();
                 let r =
                     discover_with_resources(&format!("{p}{task}"), Resources { without, ..limits });

@@ -14,11 +14,11 @@ use num_traits::{One, ToPrimitive, Zero};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
 
+#[path = "goal_affine_program.rs"]
+mod affine_program;
 #[path = "goal_alike.rs"]
 mod alike;
-#[path = "goal_attainment.rs"]
-mod attainment;
-pub(in crate::goal) use attainment::cheapest;
+pub(in crate::goal) use affine_program::cheapest;
 #[path = "goal_box.rs"]
 mod boxes;
 #[path = "goal_choices.rs"]
@@ -27,6 +27,8 @@ mod choices;
 pub(in crate::goal) mod inner;
 #[path = "goal_listing.rs"]
 mod listing;
+#[path = "goal_multipliers.rs"]
+mod multipliers;
 #[path = "goal_partial.rs"]
 mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
@@ -606,11 +608,15 @@ impl Graph {
             self.check_example(p, &answer)?;
             return Ok(answer);
         }
-        if let Some(a) = self.search_sharp(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.linear_answer(p, left, usage)? {
-            return Ok(a);
+        // Leave most of the work for the other methods if this one fails.
+        let share = *left / 4;
+        let mut own = share;
+        let found = squares::metered(&mut own, |own| self.multipliers(p, None, own));
+        spend(left, share - own)?;
+        match found {
+            Ok(None) => {}
+            Err(e) if e == EXHAUSTED => {}
+            found => return Ok(found?.unwrap()),
         }
         if may(Rule::Sublevel) {
             if let Some(a) = self.boxed(p, left, usage)? {
@@ -799,7 +805,7 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
                 }
                 "minimum" => Goal::Minimum,
                 "maximum" => Goal::Maximum,
-                "find" if !finite && (algebra || g.linear_candidate()) => Goal::Determine,
+                "find" if algebra => Goal::Determine,
                 "sum" | "expectation" | "find" if finite => {
                     g.measure = Some(match op {
                         "sum" => Measure::Sum,
@@ -834,6 +840,11 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
 
 pub(super) const OVERFLOW: &str = "integer evaluation limit";
 const EXHAUSTED: &str = "budget exhausted";
+
+fn spend(left: &mut usize, n: usize) -> Result<()> {
+    *left = left.checked_sub(n).ok_or(EXHAUSTED)?;
+    Ok(())
+}
 
 impl Node {
     fn args(&self, mut see: impl FnMut(Id)) {
@@ -1160,7 +1171,6 @@ fn assignment(
             .cloned()
             .zip(x.iter().map(i128::to_string))
             .collect(),
-        weights: vec![],
         identity,
     }
 }
@@ -1192,14 +1202,13 @@ impl Graph {
         let Answer::Extremum {
             value,
             example,
-            weights,
             identity,
         } = a
         else {
             return Err(bad.into());
         };
         let expected = (!self.witness).then_some(crate::goal::BoundIdentity::Sublevel);
-        if *identity != expected || !weights.is_empty() || example.len() != p.vars.len() {
+        if *identity != expected || example.len() != p.vars.len() {
             return Err(bad.into());
         }
         let x = p

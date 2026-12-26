@@ -95,7 +95,6 @@ pub enum Goal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
-    Linear,
     Sublevel,
     Critical,
 }
@@ -258,7 +257,6 @@ pub enum Answer {
     Extremum {
         value: String,
         example: BTreeMap<String, String>,
-        weights: Vec<(usize, String)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<BoundIdentity>,
     },
@@ -806,7 +804,12 @@ impl Problem {
             return space.solve(self, left, trace, usage).map(Some);
         }
         if matches!(self.task, Goal::Minimum | Goal::Maximum) {
-            return self.extremum(left, trace).map(Some);
+            let found = if may(Rule::TurningPoint) {
+                self.turning_point(left)?
+            } else {
+                None
+            };
+            return Ok(Some(found.ok_or("no certified attainable bound")?));
         }
         if self.task == Goal::Count {
             return self.count(left).map(Some);
@@ -1088,9 +1091,6 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     if !matches!(result.goal, Some(Goal::Minimum | Goal::Maximum)) {
         return result;
     }
-    if result.certificate.is_none() && result.work < usage.limits.work && may(Rule::TurningPoint) {
-        turning_point(problem, &mut result, usage.limits.work);
-    }
     // Keep existing dense proofs. An unresolved small model may have
     // lost its pair structure when the polynomial reader expanded it.
     if result.certificate.is_none()
@@ -1113,37 +1113,6 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         }
     }
     result
-}
-
-// The proofs of the dense reader come first.
-fn turning_point(problem: &str, result: &mut Discovery, budget: usize) {
-    let Ok(p) = input::parse(problem) else { return };
-    if p.space.is_some() || p.objective.is_some() {
-        return;
-    }
-    let mut left = budget - result.work;
-    match p.turning_point(&mut left) {
-        Ok(None) => {}
-        Ok(Some(answer)) => {
-            result.reason = None;
-            result.certificate = Some(Certificate {
-                schema: SCHEMA.into(),
-                problem: problem.into(),
-                depth: 0,
-                answer,
-                projection: None,
-                composition: None,
-                assumptions: vec![],
-            });
-        }
-        // An interrupted attempt does not hide the limit that stopped an
-        // earlier one.
-        Err(e)
-            if e == "budget exhausted"
-                && (result.reason.as_ref()).is_some_and(|r| r.ends_with(&e)) => {}
-        Err(e) => result.reason = Some(e),
-    }
-    result.work = budget - left;
 }
 
 fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
@@ -1783,7 +1752,7 @@ impl Certificate {
             if self.depth != 0 {
                 return Err("invalid bound depth".into());
             }
-            p.check_bound(&self.answer, &mut limit)?;
+            p.check_turning_point(&self.answer, &mut limit)?;
             return Ok(p);
         }
         if let Some(op) = &p.calculus {
@@ -1808,24 +1777,6 @@ impl Certificate {
             if export {
                 // Give the reason for a refusal before a long replay.
                 space.proof(&self.problem, &p, &self.answer, 0)?;
-            }
-            if matches!(
-                self.answer,
-                Answer::Extremum {
-                    identity: Some(BoundIdentity::Linear),
-                    ..
-                }
-            ) {
-                if self.depth != 0 {
-                    return Err("invalid affine depth".into());
-                }
-                g.check_linear(
-                    &p,
-                    &self.answer,
-                    &mut limit,
-                    &mut ResourceUsage::new(limits),
-                )?;
-                return Ok(p);
             }
             g.check_example(&p, &self.answer)?;
         }
@@ -1921,7 +1872,7 @@ impl Certificate {
             return proof.lean(&p, &self.answer);
         }
         if p.space.is_none() && matches!(p.task, Goal::Minimum | Goal::Maximum) {
-            return p.bound_lean(&self.answer, work);
+            return p.turning_point_lean(&self.answer, &mut { work });
         }
         if let Some(periodic) = &p.periodic {
             return periodic.proof(&self.answer);

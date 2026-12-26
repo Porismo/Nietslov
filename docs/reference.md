@@ -1875,31 +1875,26 @@ echo '{"operation":"construct","problem":"Model real x; x>=-2; minimum x/3+7"}' 
 
 End a `Model` with at least one unknown with `minimum EXPR` or
 `maximum EXPR`. The same requests work through `goal::discover`.
-The result has goal `minimum` or `maximum`. An `extremum` answer contains
-the rational `value`, one attaining assignment in `example` and sparse
-`weights`. The first example returns 39 at (6, 5). Multiplying the two
-upper bounds by 9/5 and 2/5 gives exactly the desired upper bound.
+The result has goal `minimum` or `maximum`. The answer contains the exact
+`value`, one attaining assignment in `example` and a proof that no allowed
+assignment does better. It has one of three kinds.
 
-Each weight is a pair of a zero-based source index and a rational string.
-The sources in order are the nonzero equality residuals, then the
-positive and nonnegative conditions written with zero on the right.
-When the objective or a source contains products or higher powers,
-append each nonzero affine equality residual multiplied by each scalar
-variable, in equation order then variable order. Use the model's
-expanded declarations and internal variable order. Equality residuals
-use left minus right. Inequality weights must be nonnegative.
+* `bound` carries a [sum of squares and rows](#bounds-by-sums-of-squares).
+  This is the usual kind. The first example returns 39 at (6, 5).
+  Multiplying the two upper bounds by 9/5 and 2/5 gives exactly this value,
+  and the proof says so with
+  `{"rows":[2],"basis":["1"],"gram":[["9/5"]]}` and
+  `{"rows":[3],"basis":["1"],"gram":[["2/5"]]}`.
+* `extremum` names an `identity`. That is `critical` for
+  [one free coordinate](#one-free-coordinate) and `sublevel` for
+  [whole numbers](#integer-domains).
+* `algebraic_extremum` gives an irrational best value for one free
+  coordinate.
 
-The weighted sum equals objective minus value for a minimum and value
-minus objective for a maximum. Native verification checks this polynomial
-identity and evaluates every premise and the objective at the witness.
-Lean proves the inequality over an ordered field and checks an exact
-rational assignment including any integer or disequality conditions.
-
-An `extremum` can name an `identity` in place of the weights, such as
-`critical` for [one free coordinate](#one-free-coordinate). Each one is
-described with its method. All other polynomial questions go to
-[sums of squares](#bounds-by-sums-of-squares). Their answers have kind
-`bound` instead of `extremum`.
+Native verification checks the identity and evaluates every premise and the
+objective at the example. Lean proves the inequality over an ordered field
+and checks an exact rational assignment including any integer or
+disequality conditions.
 
 The rows may leave an unknown only a few values. In `Model real s,t;
 t=s^3+2*s; (t-4)*(t+1)*t=0; t!=0; minimum 2*t+3` t is −1 or 4. The minimum is
@@ -1909,15 +1904,11 @@ gives as an exact number `root([1, 2, 0, 1], lower, upper)`.
 For extrema on integer coordinates (including naturals) the reader rounds a
 one-variable affine inequality inward to its equivalent closed integer bound.
 For example, `n<6` and `2*n<=11` both yield `n<=5`. This step precedes the
-weighted proof.
+proof.
 
-The search treats distinct monomials as independent coordinates when
-deriving bounds. A relaxed endpoint must be attainable in the original
-model. Open endpoints, loose bounds, missing witnesses, unbounded
-objectives and exhausted resources can all give `unknown`. At most 128
-monomial coordinates and 256 bound pairs per elimination step are used
-within the shared budget. The solver spends work on coefficient entries,
-specializations, root searches and verification.
+The value must be attained at an allowed point. Open endpoints, missing
+witnesses, unbounded objectives and exhausted resources can all give
+`unknown`.
 
 #### One free coordinate
 
@@ -1941,11 +1932,10 @@ a rational coordinate is a fraction of degree one in it. An irrational cut
 then counts only as a limit. `Model rational x; (x^2-2)^2*(x-5)>=0; minimum
 x^2` has the minimum 25 at x = 5, because x = √2 is excluded.
 
-A rational optimum has kind `extremum`, the identity `critical` and no
-`weights`. Replay does not repeat the search. It evaluates the objective at
-the example and proves that the difference from the value keeps one sign
-under the conditions. Any other optimum has kind `algebraic_extremum`. The
-last minimum is 2√6 at x = √6/2. Its `value` and every entry of `example`
+A rational optimum has kind `extremum` and the identity `critical`. Replay
+does not repeat the search. It evaluates the objective at the example and
+proves that the difference from the value keeps one sign under the
+conditions. Any other optimum has kind `algebraic_extremum`. The last minimum is 2√6 at x = √6/2. Its `value` and every entry of `example`
 are exact numbers. A fraction is text, such as `"3/2"`. Any other number has
 these fields:
 
@@ -3317,10 +3307,6 @@ best-turn-of-a-frame`. The answer gives an exact value and an attaining assignme
 Native replay reconstructs the reduction. Lean checks the original bound and
 existence. A finite search for a point never proves a global bound on its own.
 
-For affine problems with many inequalities an active basis can supply the
-same weighted identity as direct elimination. Strict inequalities and every
-other domain restriction still hold at the returned point.
-
 ### Determining a value from matching bounds
 
 ```sh
@@ -3530,39 +3516,18 @@ The example minimizes a second moment at mean 9/2 on the sites 0 to 11.
 Equal mass at 4 and 5 gives 41/2. Every integer site satisfies
 `i² ≥ 9i − 20`, so the same number is a lower bound.
 
-For an affine `Model` outside the dense reader, use the same
-`goal::discover_with_resources` API with a `minimum`, `maximum` or `find`
-query. The factored graph accepts real, positive and nonnegative
-coordinates, shared expressions, addition, subtraction and multiplication
-by integer literals. The affine search supports equalities and ordered
-comparisons. It splits each free real into a difference of two nonnegative
-coordinates. Subtract the right expression from the left, add a nonnegative
-slack for ≤ or subtract one for ≥, move the constant to the right, and
-negate rows with negative right sides. This gives `Ax = b, x ≥ 0`.
-Strict constraints are relaxed only for bounding.
+If the objective and all rows are affine, one linear program gives the value,
+a point that reaches it and the weight of every row. The search walks from
+corner to corner in floating point. Then it solves the last corner in whole
+numbers and checks that no other one is better. If that check fails, a second
+walk takes every step exactly. The answer is a `bound` whose squares are the
+weights of the rows, so Lean can check it. Models may use real, positive and
+nonnegative coordinates and shared expressions. Strict rows only count at the
+example, which has to meet them.
 
-A best value is first proved as a [sum of rows](#bounds-by-sums-of-squares),
-which Lean can check. Where that finds nothing in a short time, an exact
-two-phase simplex searches for a feasible point and a bound. For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
-An extremum with `identity: "linear"` carries a rational example and sparse
-`weights` in increasing, zero-based source row order. Native replay
-reconstructs the normalized rows and checks
-`Aᵀw ≥ s c` and `b·w = s (value − d)` directly. Multiplying the first
-inequality by the nonnegative coordinates proves the required bound.
-Substitution into the original graph checks attainment including every
-strict constraint. This check is independent of the simplex pivots.
-
-For `find`, the engine reuses the feasible basis to optimize the opposite
-direction. A `determined` certificate requires matching bounds and a legal
-example. Native replay recomputes both bounds. Neither path exports Lean.
-An unattained boundary point, unsupported expression or exhausted budget
-can leave a goal open even if a different witness exists.
-
-The work allowance covers row construction, matrix cells, scans, pivot
-updates, substitution and dual checks. The table allowance covers retained
-rational cells in the normalized system and, during optimization, the
-dictionary. Variable-length integer payloads and temporary storage are
-outside this figure. Replaying a linear extremum needs only the system.
+The same program handles rows with products as far as it can. It takes every
+product for an unknown of its own. A `find` over affine rows needs no such
+program. See [values that the rows fix together](#values-that-the-rows-fix-together).
 
 ### Bounds by sums of squares
 
@@ -3807,8 +3772,9 @@ a(b + c) = 18. Neither b nor c has an individual value. In Rust, use
   inequalities. An inconsistent model, an unsupported domain or a missing
   proof yields `unknown`. An empty basis on a feasible model is a result.
 
-The `observables` plan proves containment by equality elimination and
-certified zero upper bounds on nonnegative expressions. The independent
+The `observables` plan first looks for a point that keeps every inequality
+above zero that can be. If one is zero there, weights of the other conditions
+prove that it is zero everywhere, and it counts as an equation. The independent
 feasible displacements prove that no linear relation is missing. Native
 replay reconstructs the basis and witnesses. Lean checks the equalities
 and the witnesses against the original constraints.

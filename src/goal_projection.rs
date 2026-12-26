@@ -636,29 +636,6 @@ pub(super) fn apart(p: &Problem, left: &mut usize) -> Option<Counterexample> {
     found
 }
 
-// A projected optimum can lie outside the original variety. Try to lift
-// its value by triangular reduction. Only a checked point proves attainment.
-pub(super) fn attain(p: &Problem, value: &Q, left: &mut usize) -> Result<Point> {
-    let mut basis = vec![];
-    for f in generators(p)? {
-        let mut row = Row { f, weights: vec![] };
-        row.reduce(&basis, left)?;
-        if !row.f.is_empty() {
-            basis.push(row)
-        }
-    }
-    let mut point = vec![None; p.vars.len()];
-    point.push(Some(value.clone()));
-    if !witness(p, &basis, &mut point, left)? {
-        return Err(MISSING.into());
-    }
-    Ok(p.vars
-        .iter()
-        .cloned()
-        .zip(point.into_iter().map(|x| x.unwrap().to_string()))
-        .collect())
-}
-
 type Located = (Point, Option<QuadraticWitness>);
 
 // A point where the observation has the given value.
@@ -711,10 +688,8 @@ fn propose(
     let mut excluded = vec![];
     let mut possible = vec![];
     let mut powers = vec![];
-    let range = (p.task == super::Goal::Determine
-        && roots.iter().filter(|x| !p.excluded(x)).take(2).count() == 2)
-        .then(|| p.range_filter(left))
-        .transpose()?;
+    let several = p.task == super::Goal::Determine
+        && roots.iter().filter(|x| !p.excluded(x)).take(2).count() == 2;
     for x in &roots {
         let mut power = 0;
         while residual.len() > 1 {
@@ -725,7 +700,7 @@ fn propose(
             residual = d;
             power += 1;
         }
-        if p.excluded(x) || range.as_ref().is_some_and(|reject| reject(x)) {
+        if p.excluded(x) || several && p.unreachable(x, left)? {
             excluded.push((x.to_string(), power))
         } else {
             powers.push(power);
@@ -966,14 +941,10 @@ impl Projection {
             }
         }
         let mut last = None;
-        let mut range = None;
         for (r, _) in &self.excluded {
             let x = number(r)?;
-            if !p.excluded(&x) && range.is_none() {
-                range = Some(p.range_filter(left)?);
-            }
             if last.as_ref().is_some_and(|q| q >= &x)
-                || !(p.excluded(&x) || range.as_ref().is_some_and(|reject| reject(&x)))
+                || !(p.excluded(&x) || p.unreachable(&x, left)?)
             {
                 return Err("invalid excluded factor".into());
             }

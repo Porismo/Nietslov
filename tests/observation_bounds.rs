@@ -13,9 +13,9 @@ fn solved(q: &str, expected: &str) -> Certificate {
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q} {:?}", d.reason));
-    assert!(
-        matches!(&c.answer,Answer::Determined{value,..}|Answer::Extremum{value,..} if value==expected)
-    );
+    assert!(matches!(&c.answer, Answer::Determined { value, .. }
+        | Answer::Extremum { value, .. }
+        | Answer::Bound { value, .. } if value == expected));
     assert!(c.verify());
     assert_eq!(c.problem, q);
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
@@ -81,11 +81,11 @@ fn replay_checks_the_original_objective_point_and_dual_identity() {
     let c = solved(req["problem"].as_str().unwrap(), "39");
     assert_eq!(result["certificate"], json!(c));
     for (field, v) in [
-        ("/answer/weights/0/1", json!("-9/5")),
-        ("/answer/weights/0/1", json!("1/0")),
-        ("/answer/weights/0/0", json!(999)),
-        ("/answer/weights/1/0", json!(2)),
-        ("/answer/weights", json!([])),
+        ("/answer/proof/squares/squares/0/gram", json!([["-9/5"]])),
+        ("/answer/proof/squares/squares/0/gram", json!([["1/0"]])),
+        ("/answer/proof/squares/squares/0/rows", json!([999])),
+        ("/answer/proof/squares/squares/1/rows", json!([2])),
+        ("/answer/proof/squares/squares", json!([])),
         ("/answer/value", json!("38")),
         ("/answer/example/u", json!("5")),
         ("/answer/example/v", json!("4")),
@@ -102,11 +102,11 @@ fn replay_checks_the_original_objective_point_and_dual_identity() {
     }
     let mut false_bound = solved("Model real x; x>=2; minimum x", "2");
     false_bound.problem = false_bound.problem.replace("minimum", "maximum");
-    let Answer::Extremum { weights, .. } = &mut false_bound.answer else {
-        unreachable!()
-    };
-    weights[0].1 = "-1".into();
     assert!(!false_bound.verify());
+    let mut turned = json!(false_bound);
+    turned["answer"]["proof"]["squares"]["squares"][0]["gram"] = json!([["-1"]]);
+    let turned: Certificate = serde_json::from_value(turned).unwrap();
+    assert!(!turned.verify());
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn a_lifted_equality_can_control_a_nonlinear_objective() {
         "Model real a,b; a+b=10; a*b<=16; minimum 3*a^2+3*b^2+1",
         "205",
     );
-    let Answer::Extremum { example, .. } = &mut c.answer else {
+    let (Answer::Extremum { example, .. } | Answer::Bound { example, .. }) = &mut c.answer else {
         unreachable!()
     };
     // Satisfies every premise but fails to attain the claimed endpoint.

@@ -888,7 +888,7 @@ impl System {
                 false
             })?;
         }
-        let mut none = |left: &mut usize| -> Result<bool> {
+        let none = |left: &mut usize| -> Result<bool> {
             Ok(n.is_zero()
                 && may(Rule::Residues)
                 && self.modulus(0, CLASSES * SHARE, left)?.is_some())
