@@ -1873,9 +1873,8 @@ Lean proves the inequality over an ordered field and checks an exact
 rational assignment including any integer or disequality conditions.
 
 An `extremum` can name an `identity` in place of the weights, such as
-`critical` for [one free coordinate](#one-free-coordinate) or `constant` for
-an objective that the rows fix. Each one is described with its method. All
-other polynomial questions go to
+`critical` for [one free coordinate](#one-free-coordinate). Each one is
+described with its method. All other polynomial questions go to
 [sums of squares](#bounds-by-sums-of-squares). Their answers have kind
 `bound` instead of `extremum`.
 
@@ -2161,7 +2160,7 @@ tests every link and reconstructs the complete image and final witnesses.
 For the finite plan the steps are empty and replay rebuilds the index.
 Omitting a case or supplying an extra step invalidates the certificate.
 
-Three real reductions also use an empty `steps` array. The `moments`
+One real reduction also uses an empty `steps` array. The `moments`
 plan takes the first n power sums of n variables for 2 ≤ n ≤ 4.
 For a sum of the same rational function of each variable, the power
 sums fix the multiset. The witness supplies every root including repeats.
@@ -2169,22 +2168,6 @@ Lean checks the annihilating polynomial and interpolates the function
 on its distinct roots, checking every denominator. A pole, an incomplete
 set of powers or failure to split the polynomial over the rationals
 prevents this reduction.
-
-For homogeneous quadratic forms set equal to constants, `square_forms`
-looks for independent signed sums of the coordinates whose squares follow
-from the equations and earlier products. This applies to two through four
-unrestricted real variables and polynomial targets of degree above two.
-Each step retains both signs of a positive rational square, takes zero
-once and excludes a negative square by order. Every admissible leaf must
-give the same answer and at least one must exist. Native replay reconstructs
-the basis and all branches. Lean proves the cases in the original variables.
-
-The `products` plan handles even powers with up to eight real variables.
-It recovers entries of the matrix M = xxᵀ by linear projection, then
-uses Mᵢⱼ Mₖₖ = Mᵢₖ Mⱼₖ at positive diagonal entries to determine more
-products. A consistent assignment with one square root per connected
-group must satisfy every original equation. Independent changes of sign
-within this construction preserve the reported even powers.
 
 Lean proves the original conclusion, including an assignment for each
 reported value. Polynomial covers use characteristic-zero fields. Targets
@@ -3326,89 +3309,39 @@ Here the equations alone leave x free. The first inequality gives x ≥ 5.
 The sum and the second inequality give x ≤ 5. The assignment (5, 5)
 satisfies the full model. The answer has kind `determined` and value 5.
 
-After an unresolved projection, a polynomial observation with a non-strict
-inequality can use the remaining search budget to prove both bounds.
-Weighted identities and [sums of squares](#bounds-by-sums-of-squares) can
-participate. The two values must agree exactly and be attained. A missing
-bound, unequal values or an infeasible witness leaves the request open.
-The `bounds` composition plan has empty `steps`. Native replay reconstructs
-both bounds from the original question. Lean proves equality and checks
-an admissible assignment. Use `strategy: "direct"` to skip this fallback.
+The default search proves both bounds as
+[sums of squares](#bounds-by-sums-of-squares). The two values must agree
+exactly and be attained. A missing bound, unequal values or an infeasible
+witness leaves the request open. The certificate holds both proofs, and Lean
+checks the equality and an admissible assignment.
+`strategy: "direct"` only eliminates unknowns and leaves this question open.
 
-### Proving intermediate observations
+### Values that the rows fix together
 
 ```sh
 nietslov construct '{"problem":"Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3"}'
 nietslov run target-reductions --output reductions
 nietslov verify --verifier lean - < reductions/certificate0.json
+nietslov run backward-questions --output backward
 ```
 
-Here (3, 2) and (4, 3/2) are feasible. Their difference suggests x + 2y.
-Its square is 49. Since xy = 6 and x > 0, the other factor is positive.
-Only 7 survives, and the original cubic sum is 91.
+Here (3, 2) and (4, 3/2) are the only points. No single row fixes the asked
+expression, but together they leave only 91. The search proves the least and
+the largest value at once, or eliminates the other unknowns and excludes the
+roots that a condition rules out.
 
-After the existing methods leave a guarded polynomial target unresolved,
-`goal::discover` can ask intermediate questions and use proved equalities
-until no further progress is possible within the caller's work allowance.
-It follows variables through equations and comparisons connected to the
-target, even when a useful comparison mentions none of the requested
-variables. Candidates include expressions from those comparisons, combinations
-of linear or quadratic monomials suggested by exact feasible differences,
-and simple pairs of target coordinates. It skips shifts and rescalings of
-the same question. A constant nonzero product can transfer a sign between
-its factors, including through newly proved equations. Every attempt
-shares the original work budget. `strategy: "direct"` skips composition.
-
-`reduction_search` reports sample and candidate counts and how many proposed
-constants varied. A `counterexample` gives two feasible points and their
-different target values. When present, `same_on` gives an expression that
-cannot distinguish them. Disagreement rules out a constant target.
-It can coexist with a proved minimum or maximum. A failed search for
-disagreement establishes nothing.
-
-A certificate with plan `reductions` lists intermediate questions in
-`composition.reductions`. Each term is an exponent vector in declaration
-order paired with a rational coefficient string. Each question includes
-its value and either a projection identity or, when omitted, a requirement
-to reproduce matching attained bounds. Replay works forward using only
-earlier equalities. It derives signs from the model and checks the final
-projection or weighted bound and rational witness against all rows. A sign alone can suffice,
-in which case the list is omitted. Lean proves the answer under the original
-hypotheses and checks the example. Neither verifier uses sampled points.
-
-Guarded real `find` requests can use all 16 positions of the dense
-coordinate mask. The bounded integer and rational-function paths keep
-their own semantics. The search reserves half the remaining work for
-proofs and uses an integer slice radius equal to the integer square root
-of the sampling allowance. Candidate directions use all target axes.
-Each successful direction leaves the queue permanently. The engine
-stops on proof, disagreement for a fixed-value request, exhaustion or
-a pass without a new fact.
-The shared compiler and projection verifier still enforce their arithmetic
-and encoding limits. Equation order can affect how much work remains.
-
-For a guarded minimum or maximum left unresolved by the usual bounds,
-a proof that the expression is constant, together with a feasible point,
-proves either extremum. Both native and Lean replay the stronger equality.
+If the value stays open, `counterexample` may give two points that satisfy
+all rows, with the different `values` of the expression there. Then there is
+no single value to find. No `counterexample` proves nothing.
 
 ```sh
 nietslov construct '{"problem":"Model real x,y; x^2+y^2=25; x>=5; find y"}'
 nietslov construct '{"problem":"Model real x,y,z; x*y>=3; x*y<=3; z>=-1; z<=2; minimum x^2*y^2+z"}'
-nietslov run backward-questions --output backward
 ```
 
-The first query asks for y. Proving x = 5 first forces y = 0. In the
-second query the target varies. For a target T and a comparison G ≥ 0,
-the engine can cancel a shared term and ask whether T − λG is constant.
-Positive λ suggests a lower bound and negative λ an upper bound. Here
-G = z + 1 and λ = 1. Proving xy = 3 gives T − G = 8. The engine verifies
-the lower bound and checks attainment at (3, 1, −1). Replacing z ≥ −1
-with z > −1 makes 8 unattainable and leaves this minimum open.
-
-A weighted endpoint after reductions has no final `projection`. Its
-`answer.weights` refer to the same bounds calculation after the proved
-equalities have been added. Replay checks each equality before adding it.
-Lean derives these steps locally from the original assumptions.
+The first query asks for y. Only (5, 0) satisfies both rows, so y = 0. In the
+second query xy = 3 and the least z give 8, attained at (3, 1, −1). Replacing
+z ≥ −1 with z > −1 makes 8 unattainable and leaves this minimum open.
 
 ### Whole numbers and published theorems
 
@@ -3527,38 +3460,16 @@ The example maximizes `(3*b*c)^2` subject to `a+b=0` and
 summands have product at most one, attained when both equal one.
 The optimum is 9/2.
 
-For explicitly real variables, `goal::discover` can project a homogeneous
-quadratic objective and a single quadratic normalization onto the kernel
-of homogeneous linear equations. It searches for rational endpoints of
-the resulting matrix pencil. In the free coordinates, write the objective
-as xᵀAx and the normalization as xᵀBx = 1. For a minimum λ, native replay
-checks A − λB is positive semidefinite by exact square completion. A
-maximum reverses the sign. A zero pivot requires the entire remaining
-row to vanish. A rational direction with positive B norm must attain
-equality. Replay reconstructs every coordinate from the submitted free
-coordinates and checks the full witness. It never needs the candidate
-search or an assumption that all eigenvalues are rational.
-
-For the maximum of a squared form with B positive definite, Cauchy's
-inequality gives (xᵀAx)² ≤ xᵀAB⁻¹Ax. In this case the upper bound checks
-λB − AB⁻¹A. With T = B⁻¹A, equality on a direction v gives T²v = λv.
-For λ positive, choose w = ±Tv so vᵀBw ≥ 0. Then v + w/√λ is nonzero
-and is an eigenvector of T with eigenvalue ±√λ. Normalizing this
-vector attains λ in the **original** squared objective.
-
-The `normalized_extremum` answer contains exact rational strings for
-`value`, `direction` and `squared_norm` (the quadratic normalization
-evaluated on the direction). Vectors use the original variable names.
-Without `companion`, divide the direction by √squared_norm. With
-`companion`, add `companion / sqrt(value)` to the direction first and
-normalize the resulting vector using the original quadratic equation.
-These certificates support native replay. Lean export is unavailable.
+The [sum of squares](#bounds-by-sums-of-squares) starts with the same
+substitution, the step `solve`. What remains compares two quadratic forms. If
+the objective is xᵀAx and the row says xᵀBx = 1, then λ is the least value
+exactly when A − λB is positive semidefinite, and the certificate writes that
+matrix as squares. The square of a form needs degree four. The example of an
+irrational optimum names its roots, and Lean checks a rational value there.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
-For affine equalities and a definite quadratic objective, one sum of squares
-is enough, including its Lean export. Budget exhaustion leaves the question
-open.
+Budget exhaustion leaves the question open.
 
 ### Proving bounds from touching quadratic constraints
 
@@ -3637,8 +3548,9 @@ nietslov run cubic-moments --output cubics
 ```
 
 This is the general method for `minimum` and `maximum` over real unknowns.
-The objective and the rows may use products, powers, `det`, divisors that no
-allowed point makes zero, and a largest value as the whole objective.
+The objective and the rows may use products, powers, `det` and divisors that
+no allowed point makes zero. The whole objective may also be `minimum max(…)`,
+`maximum min(…)` or `minimum abs(…)`.
 Unknowns with at most eight values, such as `b^2=b`, may take part. The
 certificate is one identity between polynomials. For a minimum it reads
 
@@ -3709,7 +3621,7 @@ between 1 and 2.
 
 **Without a point.** A value that is only approached, or whose point was not
 found, is no answer. The proved bound then stands in
-[`partial`](#composing-exact-searches-and-one-sided-deductions).
+[`partial`](#bounds-from-a-stopped-search).
 
 **Finding a value.** `find` accepts the same proof without squares when the
 equations fix the expression. Otherwise the least and the largest value can be
@@ -3856,12 +3768,6 @@ certified zero upper bounds on nonnegative expressions. The independent
 feasible displacements prove that no linear relation is missing. Native
 replay reconstructs the basis and witnesses. Lean checks the equalities
 and the witnesses against the original constraints.
-
-For a polynomial `find` left open after matching bounds, the default search
-can use the same elimination in the remaining budget. It substitutes the
-dependent coordinates into the polynomial and requires an exact constant
-with an admissible assignment. It never extrapolates from sample values.
-The direct strategy skips this fallback.
 
 ### Large families of vectors
 
