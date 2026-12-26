@@ -432,10 +432,30 @@ impl Relaxation {
                 o = other;
             }
         }
+        super::typical::trace!("round depth {depth} sizes {:?} rows {} miss {:.2e} left {left}", program.sizes, program.rows.len(), o.miss);
         if o.miss > 1e-4 {
             return Ok(None);
         }
         let spread = o.sizes(&program.sizes);
+        if std::env::var_os("SQUARES_TRACE").is_some() {
+            for (k, s) in spread.iter().enumerate() {
+                let b = &self.blocks[k];
+                eprintln!("  block {k} rows {:?} table {:?} {}", b.rows, b.table.as_ref().map(|t| (t.zone, t.mean)), s.iter().map(|x| format!("{:.1e}", x.0)).collect::<Vec<_>>().join(" "));
+                if depth < 2 {
+                    for (w, v) in s.iter().filter(|x| x.0 < 1e-5) {
+                        let mut sum: BTreeMap<String, f64> = BTreeMap::new();
+                        for ((c, row), h) in v.iter().zip(&bases[k]).zip(&scale[k]) {
+                            for (i, q) in row {
+                                let name = b.basis[*i].powers().map(|(x, e)| format!("~{x}^{e}")).collect::<Vec<_>>().join("*");
+                                *sum.entry(name).or_default() += c / h * scalars.float(q);
+                            }
+                        }
+                        let top = sum.values().fold(0.0f64, |a, x| a.max(x.abs()));
+                        eprintln!("    {w:.1e}: {}", sum.iter().filter(|x| x.1.abs() > 1e-4 * top).map(|(n, c)| format!("{:.5} {n}", c / top)).collect::<Vec<_>>().join(", "));
+                    }
+                }
+            }
+        }
         let lowest = spread
             .iter()
             .flatten()

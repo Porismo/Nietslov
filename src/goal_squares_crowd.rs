@@ -13,7 +13,7 @@ use super::{
     Statement, WIDTH,
 };
 use crate::{Rational as Q, Result};
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{Hash, Hasher},
@@ -218,6 +218,20 @@ impl Crowd {
     }
 }
 
+impl Wide {
+    /// The same row for every way to scale it and for every order of its
+    /// unknowns. Only an equation may change sign, and the objective stays.
+    fn levelled(&self, tag: u8) -> Self {
+        let size: Q = self.0.values().map(Q::abs).sum();
+        if tag > 3 || size.is_zero() {
+            return self.clone();
+        }
+        let turned = matches!(tag, 0 | 3) && self.0.values().sum::<Q>().is_negative();
+        let by = if turned { -size.recip() } else { size.recip() };
+        Self(self.0.iter().map(|(m, v)| (m.clone(), v * &by)).collect())
+    }
+}
+
 impl Statement<Wide> {
     /// Find the elements that each number belongs to: those that all of its
     /// rows share. In a long sum every term counts as a row.
@@ -285,7 +299,12 @@ impl Statement<Wide> {
                 .flat_map(|x| home[&x.0].iter().copied())
                 .collect::<BTreeSet<_>>()
         };
-        for (k, p) in self.all().enumerate() {
+        let rows: Vec<Wide> = self
+            .all()
+            .enumerate()
+            .map(|(k, p)| p.levelled(tag(k)))
+            .collect();
+        for (k, p) in rows.iter().enumerate() {
             let own: BTreeSet<usize> = p.0.keys().flat_map(elements).collect();
             if own.len() < 3 && tag(k) < 4 {
                 items.push((tag(k), p.0.iter().collect(), own));
