@@ -382,7 +382,9 @@ impl Program {
                 })
                 .collect();
             let mean = x.iter().zip(&z).map(|(a, b)| dot(a, b)).sum::<f64>() / total;
-            let (primal, dual) = (inner(&self.cost, &x, sizes), dot(&self.right, &y));
+            // The value of X as if it met the rows exactly.
+            let dual = dot(&self.right, &y);
+            let primal = inner(&self.cost, &x, sizes) + dot(&rest, &y);
             let miss = largest(&rest) / right;
             let slack = largest(open.iter().flatten()) / scale;
             let gap = (primal - dual).abs() / (1.0 + primal.abs() + dual.abs());

@@ -71,16 +71,17 @@ impl Crowd {
         let samples = Finder::new(&self.s).samples(&mut dice);
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
         self.show(&plain);
-        let own = self.s.objective.degree().next_multiple_of(2).max(2);
+        let own = self.s.objective.degree().max(2);
         let mut seeker: Option<Seeker> = None;
         let mut last = f64::NEG_INFINITY;
-        for degree in (own..=DEGREE - 1).step_by(2) {
+        for degree in own..DEGREE {
             for level in 1..=2 {
                 let start = std::time::Instant::now();
                 let Some(r) = self.relax(degree, level, left)? else { continue };
                 trace!("typical degree {degree} level {level}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), start.elapsed());
                 let mut size = plain.clone();
                 let Some(mut n) = r.numeric(&size, left)? else { continue };
+                trace!("  first bound {} other {} miss {:.1e} slack {:.1e} gap {:.1e} converged {}", n.bound, n.other, n.outcome.miss, n.outcome.slack, n.outcome.gap, n.converged);
                 let better = n.typical(&size);
                 if better.iter().zip(&size).any(|(a, b)| !(0.4..2.5).contains(&(a / b))) {
                     if let Some(m) = r.numeric(&better, left)? {
@@ -89,7 +90,7 @@ impl Crowd {
                         }
                     }
                 }
-                trace!("  bound {} other {} converged {} {:?}", n.bound, n.other, n.converged, start.elapsed());
+                trace!("  bound {} other {} miss {:.1e} slack {:.1e} gap {:.1e} size {size:.2?} converged {} {:?}", n.bound, n.other, n.outcome.miss, n.outcome.slack, n.outcome.gap, n.converged, start.elapsed());
                 // A larger relaxation that says no more is not worth a search.
                 if !n.converged || n.bound < last + 1e-7 * last.abs().max(1.0) && last.is_finite() {
                     continue;
