@@ -828,17 +828,18 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             ..Discovery::default()
         };
     }
-    if budget == 0 || !squares::reads(problem) {
-        return other_methods(problem, usage);
-    }
+    let mut left = budget;
+    let able = budget > 0 && squares::reads(problem, &mut left);
+    let read = budget - left;
     // Sums of squares are the strongest method for real polynomials and
     // the slowest one. Give the others a short run before them, and what
     // is left of the budget after them.
     // Their share does not depend on a small budget, so the work that they
     // report finds the same answer again.
-    let first = budget.min(DEFAULT_BUDGET - DEFAULT_BUDGET / 4);
+    let first = left.min(if able { DEFAULT_BUDGET - DEFAULT_BUDGET / 4 } else { left });
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
+    result.work += read;
     // A turning point with a rational value may have a plainer proof, one
     // that Lean can check.
     let plain = |c: &Certificate| match &c.answer {
@@ -849,7 +850,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         } => c.lean_source().is_ok(),
         _ => true,
     };
-    if !result.certificate.as_ref().is_some_and(plain) {
+    if able && !result.certificate.as_ref().is_some_and(plain) {
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;

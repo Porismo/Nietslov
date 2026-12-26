@@ -8,6 +8,7 @@ use crate::{
 use num_traits::Zero;
 #[path = "goal_affine_program.rs"]
 mod affine_program;
+pub(in crate::goal) use affine_program::cheapest;
 #[path = "goal_multipliers.rs"]
 mod multipliers;
 

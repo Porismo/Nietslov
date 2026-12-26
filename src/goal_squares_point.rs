@@ -5,7 +5,7 @@ use super::{
     guide::Guide,
     number::Field,
     numeric::{cholesky, spectrum},
-    polynomial::{float, simplest, Monomial, Poly},
+    polynomial::{float, simplest, Poly, Sum, Terms},
     spend, Statement,
 };
 use crate::{Int, Rational as Q, Result};
@@ -19,11 +19,8 @@ const FAST: usize = 128;
 struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
 
 impl Fast {
-    fn new(p: &Poly) -> Self {
-        let term = |(m, c): (&Monomial, &Q)| {
-            (float(c), m.powers().map(|(i, k)| (i, k as i32)).collect())
-        };
-        Self(p.0.iter().map(term).collect())
+    fn new(p: &Sum) -> Self {
+        Self(p.terms().map(|(m, c)| (float(c), m.map(|(i, k)| (i, k as i32)).collect())).collect())
     }
     fn at(&self, x: &[f64]) -> f64 {
         let term = |(c, m): &(f64, Vec<(usize, i32)>)| {
@@ -47,14 +44,14 @@ impl Fast {
 /// A polynomial, its derivatives and the multiplier in front of it.
 pub(super) struct Part {
     by: Option<usize>,
-    exact: Poly,
+    exact: Sum,
     fast: Fast,
     slopes: Vec<(usize, Fast)>,
 }
 
 impl Part {
-    pub fn new(width: usize, p: Poly) -> Self {
-        System::part(width, None, p)
+    pub fn new(width: usize, p: &impl Terms) -> Self {
+        System::part(width, None, Sum::of(p))
     }
     pub fn at(&self, x: &[f64]) -> f64 {
         self.fast.at(x)
@@ -72,7 +69,7 @@ struct System {
 }
 
 impl System {
-    fn part(width: usize, by: Option<usize>, p: Poly) -> Part {
+    fn part(width: usize, by: Option<usize>, p: Sum) -> Part {
         let slopes = (0..width).filter(|&i| p.uses(i));
         Part {
             by,
@@ -85,7 +82,7 @@ impl System {
     /// The point is stationary: the slope of the objective is a combination
     /// of the slopes of the rows that are zero there. `value` is a typical
     /// value of the objective.
-    fn stationary(s: &Statement, active: &[&Poly], value: f64) -> Self {
+    fn stationary(s: &Statement<Sum>, active: &[&Sum], value: f64) -> Self {
         let width = s.names.len();
         let mut rows = vec![];
         let large = value.abs().max(1.0).log2().min(500.0) as u32;
@@ -157,11 +154,11 @@ impl System {
     }
 }
 
-fn precise(p: &Poly, x: &[Int]) -> Int {
+fn precise(p: &Sum, x: &[Int]) -> Int {
     let mut sum = Int::zero();
-    for (m, c) in &p.0 {
+    for (m, c) in p.terms() {
         let mut v = (c.numer() << BITS) / c.denom();
-        for (i, k) in m.powers() {
+        for (i, k) in m {
             for _ in 0..k {
                 v = (v * &x[i]) >> BITS;
             }
@@ -276,8 +273,8 @@ impl Dice {
 }
 
 pub(super) struct Finder {
-    s: Statement,
-    equal: Vec<Poly>,
+    s: Statement<Sum>,
+    equal: Vec<Sum>,
     rows: Vec<System>,
     price: usize,
 }
@@ -285,17 +282,26 @@ pub(super) struct Finder {
 impl Finder {
     /// `size` holds typical sizes of the unknowns. Each row is divided by
     /// its own typical size, so that no row outweighs the others.
-    pub fn new(s: &Statement, size: &[f64]) -> Self {
-        let mut s = s.clone();
+    pub fn new<P: Terms>(s: &Statement<P>, size: &[f64]) -> Self {
         let n = s.names.len();
-        for p in s.equal.iter_mut().chain(&mut s.least) {
-            let typical = p.0.iter().map(|(m, c)| float(c).abs() * m.at(size)).sum::<f64>();
+        let even = |p: &P| {
+            let p = Sum::of(p);
+            let typical = Fast::new(&p).weight(size);
             if typical > 0.0 && typical.is_finite() {
                 let k = typical.log2().round() as i32;
-                *p = p.scaled(&Q::from_integer(2.into()).pow(-k));
+                return p.scaled(&Q::from_integer(2.into()).pow(-k));
             }
-        }
-        let one = |p: &Poly| System {
+            p
+        };
+        let s = Statement {
+            names: s.names.clone(),
+            equal: s.equal.iter().map(even).collect(),
+            least: s.least.iter().map(even).collect(),
+            strict: s.strict.clone(),
+            apart: s.apart.iter().map(Sum::of).collect(),
+            objective: Sum::of(&s.objective),
+        };
+        let one = |p: &Sum| System {
             width: n,
             height: 0,
             rows: vec![vec![System::part(n, None, p.clone())]],
@@ -361,7 +367,7 @@ impl Finder {
     }
 
     /// Without an idea of the sizes.
-    pub fn plain(s: &Statement) -> Self {
+    pub fn plain<P: Terms>(s: &Statement<P>) -> Self {
         Self::new(s, &vec![1.0; s.names.len()])
     }
 
@@ -408,10 +414,9 @@ impl Finder {
         near && rows.iter().enumerate().all(holds)
     }
 
-    /// Exact coordinates near a point that is almost optimal.
-    pub fn exact(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+    /// The point, if short fractions near its coordinates are optimal.
+    fn fractions(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
         let s = &self.s;
-        // Most points are short fractions already.
         for t in [1e-7, 1e-5, 1e-3] {
             let near = |v: &f64| simplest(v - t, v + t).filter(|q| q.denom() < &Int::from(5000));
             if let Some(x) = x.iter().map(near).collect::<Option<Vec<_>>>() {
@@ -430,9 +435,22 @@ impl Finder {
                 }
             }
         }
+        Ok(None)
+    }
+
+    /// Exact coordinates near a point that is almost optimal.
+    pub fn exact(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+        let s = &self.s;
+        // Most points are short fractions already.
+        if let Some(found) = self.fractions(x, bound, left)? {
+            return Ok(Some(found));
+        }
         for tolerance in [1e-5, 1e-3] {
-            let active: Vec<&Poly> = (self.equal.iter())
-                .chain(s.least.iter().filter(|p| p.at(x).abs() < tolerance))
+            // An inequality without a slope here holds nearby in any case.
+            let least = &self.rows[self.equal.len()..self.rows.len() - 1];
+            let holds = |r: &System| r.at(x)[0].abs() < tolerance && size(&r.slope(x)[0]) > 1e-4;
+            let active: Vec<&Sum> = (self.equal.iter())
+                .chain(s.least.iter().zip(least).filter(|p| holds(p.1)).map(|p| p.0))
                 .collect();
             let mut system = System::stationary(s, &active, bound);
             let mut z = x.to_vec();
@@ -441,6 +459,10 @@ impl Finder {
                 continue;
             };
             self.pin(&mut system, &mut z, bound, left)?;
+            trace!("        pinned {z:.6?}");
+            if let Some(found) = self.fractions(&z[..s.names.len()], bound, left)? {
+                return Ok(Some(found));
+            }
             let Some(z) = refine(&system, &z, left)? else {
                 trace!("        not refined");
                 continue;
@@ -504,15 +526,10 @@ impl Finder {
                 -1.0,
             ];
             for c in choices {
-                let mut p = Poly::unknown(i);
-                p.add(Monomial::ONE, -Q::from_f64(c).unwrap());
+                let p = Sum::from(i, Q::from_f64(c).unwrap());
                 system.rows.push(vec![System::part(n, None, p)]);
                 let mut start = z.clone();
-                // Go there in steps, so that the point stays on its branch.
-                let steps = 8;
-                for k in 1..=steps {
-                    start[i] = v + (c - v) * f64::from(k) / f64::from(steps);
-                }
+                start[i] = c;
                 if let Some(next) = self.polish(system, start, bound, left)? {
                     *z = next;
                     break;
@@ -578,13 +595,24 @@ fn inverse(mut a: Vec<Vec<f64>>, n: usize, cut: f64) -> Vec<Vec<f64>> {
     out
 }
 
-/// Repeat steps with one approximate inverse. Each adds several digits.
+/// Digits for a solution that is known roughly. Its errors can look like
+/// weak directions, so a coarser cut may be needed.
 fn refine(system: &System, z: &[f64], left: &mut usize) -> Result<Option<Vec<Int>>> {
+    for cut in [1e-8, 1e-5, 1e-3] {
+        if let Some(z) = refined(system, z, cut, left)? {
+            return Ok(Some(z));
+        }
+    }
+    Ok(None)
+}
+
+/// Repeat steps with one approximate inverse. Each adds several digits.
+fn refined(system: &System, z: &[f64], cut: f64, left: &mut usize) -> Result<Option<Vec<Int>>> {
     let n = z.len();
     let j = system.slope(z);
     let height = j.len();
     let unit = 60f64.exp2();
-    let inverse: Option<Vec<Vec<Int>>> = (inverse(j, n, 1e-8).iter())
+    let inverse: Option<Vec<Vec<Int>>> = (inverse(j, n, cut).iter())
         .map(|r| r.iter().map(|v| Int::from_f64((v * unit).round())).collect())
         .collect();
     let start = |v: &f64| Some(Int::from_f64((v * unit).round())? << (BITS - 60));
@@ -592,8 +620,8 @@ fn refine(system: &System, z: &[f64], left: &mut usize) -> Result<Option<Vec<Int
     let (Some(inverse), Some(mut z)) = (inverse, start) else {
         return Ok(None);
     };
-    let terms = system.rows.iter().flatten().flat_map(|p| p.exact.0.keys());
-    let price = terms.map(|m| m.degree() as usize + 1).sum::<usize>() + n * height;
+    let terms = system.rows.iter().flatten().flat_map(|p| p.exact.terms());
+    let price = terms.map(|(m, _)| m.map(|x| x.1 as usize).sum::<usize>() + 1).sum::<usize>() + n * height;
     let mut before = u64::MAX;
     for _ in 0..80 {
         spend(left, long(price, BITS))?;
@@ -851,7 +879,7 @@ impl Region {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::polynomial::Monomial, *};
     fn digits(field: &mut Field, text: &str) -> Int {
         let p = field.read(text).unwrap();
         field.digits(&p, BITS).unwrap()

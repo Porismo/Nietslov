@@ -43,7 +43,7 @@ impl Guide {
             }
             let rows = rows.into_iter().map(|r| r.into_iter().map(|v| v / typical).collect()).collect();
             groups.push(Group {
-                factor: Part::new(places.len(), b.factor.clone()),
+                factor: Part::new(places.len(), &b.factor),
                 basis: b.basis.clone(),
                 rows,
             });
@@ -51,7 +51,7 @@ impl Guide {
         let price = |g: &Group| 2 * g.basis.len() * (g.rows.len() + 8) + g.rows.len() * width;
         Self {
             price: groups.iter().map(price).sum::<usize>() + places.len() * width,
-            places: places.iter().map(|p| Part::new(width, p.clone())).collect(),
+            places: places.iter().map(|p| Part::new(width, p)).collect(),
             groups,
         }
     }

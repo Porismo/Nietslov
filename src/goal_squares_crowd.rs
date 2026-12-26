@@ -6,10 +6,10 @@
 //! semidefinite.
 use super::{
     ideal::Ideal,
-    polynomial::{Monomial, Poly},
+    polynomial::{Monomial, Poly, Term},
     search::{Block, Relaxation, Table},
     spend,
-    wide::{pair, Term, Wide},
+    wide::{pair, Wide},
     Statement, WIDTH,
 };
 use crate::{Rational as Q, Result};

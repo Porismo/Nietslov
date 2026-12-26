@@ -1,7 +1,7 @@
 //! Real numbers made from rational ones by square roots and by roots of
 //! polynomials. A number is a polynomial in the roots it needs, reduced by
 //! their equations, so equality is exact. Signs come from outward rounding.
-use super::polynomial::{Monomial, Poly};
+use super::polynomial::{Monomial, Poly, Terms};
 use crate::{Int, Rational as Q, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::cmp::Ordering;
@@ -175,12 +175,12 @@ impl Field {
     }
 
     /// The value of a polynomial at a point.
-    pub fn value(&self, p: &Poly, x: &[Poly], left: &mut usize) -> Result<Poly> {
+    pub fn value(&self, p: &impl Terms, x: &[Poly], left: &mut usize) -> Result<Poly> {
         let mut sum = Poly::default();
-        for (m, c) in &p.0 {
+        for (m, c) in p.terms() {
             super::spend(left, 16)?;
             let mut y = Poly::constant(c.clone());
-            for (i, k) in m.powers() {
+            for (i, k) in m {
                 y = self.times(&y, &self.power(&x[i], k));
             }
             sum.combine(&y, &Q::one());

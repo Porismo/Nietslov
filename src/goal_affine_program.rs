@@ -402,29 +402,17 @@ impl Graph {
     }
 }
 
-// Phase one for an exact system Ax=b, x>=0. Every output is checked
-// in the original rows before use by the calling bound.
-pub(in crate::goal) fn cone(rows: &[Vec<Q>], left: &mut usize) -> Result<Option<Vec<Q>>> {
-    let n = rows
-        .first()
-        .and_then(|row| row.len().checked_sub(1))
-        .ok_or(INVALID)?;
-    if rows.iter().any(|a| a.len() != n + 1 || a[n].is_negative()) {
-        return Err(INVALID.into());
+/// A point x >= 0 with Ax = b and the least cost, if there is one. Every row
+/// ends with its right side, and `cost` with a zero.
+pub(in crate::goal) fn cheapest(
+    mut rows: Vec<Vec<Q>>,
+    cost: Vec<Q>,
+    left: &mut usize,
+) -> Result<Option<Vec<Q>>> {
+    for r in rows.iter_mut().filter(|r| r.last().is_some_and(Signed::is_negative)) {
+        r.iter_mut().for_each(|x| *x = -std::mem::take(x));
     }
-    spend(left, (rows.len() + 2) * (n + 1))?;
-    let mut d = Dictionary::new(rows.to_vec(), vec![Q::zero(); n + 1]);
-    if !d.improve(rows.len(), left)? || !d.rows[rows.len()][n].is_zero() {
-        return Ok(None);
-    }
-    let point = d.point();
-    spend(left, rows.len() * (n + 1))?;
-    if point.iter().any(Signed::is_negative)
-        || rows
-            .iter()
-            .any(|r| r.iter().zip(&point).map(|(x, y)| x * y).sum::<Q>() != r[n])
-    {
-        return Err(INVALID.into());
-    }
-    Ok(Some(point))
+    spend(left, (rows.len() + 2) * cost.len())?;
+    let mut d = Dictionary::new(rows, cost);
+    Ok(d.optimize(left)?.then(|| d.point()))
 }

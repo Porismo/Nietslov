@@ -190,51 +190,16 @@ impl Poly {
         self.0.iter().map(|(m, c)| float(c) * m.at(x)).sum()
     }
     pub fn write(&self, names: &[String]) -> String {
-        if self.is_zero() {
-            return "0".into();
-        }
-        let term = |(m, c): (&Monomial, &Q)| {
-            let mut factors = vec![];
-            if m.degree() == 0 || !c.is_one() {
-                factors.push(c.to_string());
-            }
-            for (i, k) in m.powers() {
-                factors.push(match k {
-                    1 => names[i].clone(),
-                    _ => format!("{}^{k}", names[i]),
-                });
-            }
-            factors.join("*")
-        };
-        self.0.iter().map(term).collect::<Vec<_>>().join(" + ")
+        write(self, names)
     }
     /// Only the spelling of `write` is accepted.
     pub fn read(s: &str, names: &[String]) -> Result<Self> {
         let mut p = Self::default();
-        if s == "0" {
-            return Ok(p);
-        }
-        for term in s.split(" + ") {
-            let (mut c, mut m) = (Q::one(), Monomial::ONE);
-            for (at, factor) in term.split('*').enumerate() {
-                if at == 0 && factor.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
-                    c = crate::goal::projection::number(factor)?;
-                    continue;
-                }
-                let (name, k) = match factor.split_once('^') {
-                    Some((name, k)) => (name, k.parse::<u32>().map_err(|_| BAD)?),
-                    None => (factor, 1),
-                };
-                let i = names.iter().position(|n| n == name).ok_or(BAD)?;
-                if k == 0 || m.get(i) > 0 || m.degree() + k > DEGREE {
-                    return Err(BAD.into());
-                }
-                m = m.times(Monomial::power(i, k));
-            }
-            if c.is_zero() || p.0.contains_key(&m) {
+        for (m, c) in read(s, names)? {
+            let m = m.into_iter().fold(Monomial::ONE, |m, (i, k)| m.times(Monomial::power(i, k)));
+            if p.0.insert(m, c).is_some() {
                 return Err(BAD.into());
             }
-            p.add(m, c);
         }
         Ok(p)
     }
@@ -245,6 +210,116 @@ impl Poly {
             None => Self::default(),
         }
     }
+}
+
+/// Unknowns in ascending order with their powers.
+pub(super) type Term = Vec<(usize, u32)>;
+
+/// A sum of products of powers.
+pub(in crate::goal) trait Terms {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)>;
+}
+
+impl Terms for Poly {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)> {
+        self.0.iter().map(|(m, c)| (m.powers(), c))
+    }
+}
+
+/// A plain list of terms, for any number of unknowns.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sum(Vec<(Term, Q)>);
+
+impl Terms for Sum {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)> {
+        self.0.iter().map(|(m, c)| (m.iter().copied(), c))
+    }
+}
+
+impl Sum {
+    pub fn of(p: &impl Terms) -> Self {
+        Self(p.terms().map(|(m, c)| (m.collect(), c.clone())).collect())
+    }
+    /// Unknown i minus a number.
+    pub fn from(i: usize, c: Q) -> Self {
+        Self(vec![(vec![(i, 1)], Q::one()), (vec![], -c)])
+    }
+    pub fn is_zero(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn scaled(mut self, by: &Q) -> Self {
+        self.0.iter_mut().for_each(|t| t.1 *= by);
+        self
+    }
+    pub fn uses(&self, i: usize) -> bool {
+        self.0.iter().any(|t| t.0.iter().any(|x| x.0 == i))
+    }
+    pub fn derivative(&self, i: usize) -> Self {
+        let one = |(m, c): &(Term, Q)| {
+            let k = m.iter().find(|x| x.0 == i)?.1;
+            let lower = m.iter().map(|&(j, l)| (j, if j == i { l - 1 } else { l }));
+            Some((lower.filter(|x| x.1 > 0).collect(), c * Q::from_integer(k.into())))
+        };
+        Self(self.0.iter().filter_map(one).collect())
+    }
+    pub fn at(&self, x: &[f64]) -> f64 {
+        let term = |(m, c): &(Term, Q)| m.iter().fold(float(c), |v, &(i, k)| v * x[i].powi(k as i32));
+        self.0.iter().map(term).sum()
+    }
+}
+
+pub(super) fn write(p: &impl Terms, names: &[String]) -> String {
+    let mut out = String::new();
+    for (m, c) in p.terms() {
+        let mut factors = vec![];
+        for (i, k) in m {
+            factors.push(match k {
+                1 => names[i].clone(),
+                _ => format!("{}^{k}", names[i]),
+            });
+        }
+        if factors.is_empty() || !c.is_one() {
+            factors.insert(0, c.to_string());
+        }
+        if !out.is_empty() {
+            out += " + ";
+        }
+        out += &factors.join("*");
+    }
+    if out.is_empty() {
+        out += "0";
+    }
+    out
+}
+
+/// Only the spelling of `write` is accepted. A term may still occur twice.
+pub(super) fn read(s: &str, names: &[String]) -> Result<Vec<(Term, Q)>> {
+    let mut out = vec![];
+    if s == "0" {
+        return Ok(out);
+    }
+    for term in s.split(" + ") {
+        let (mut c, mut m) = (Q::one(), BTreeMap::new());
+        for (at, factor) in term.split('*').enumerate() {
+            if at == 0 && factor.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+                c = crate::goal::projection::number(factor)?;
+                continue;
+            }
+            let (name, k) = match factor.split_once('^') {
+                Some((name, k)) => (name, k.parse::<u32>().map_err(|_| BAD)?),
+                None => (factor, 1),
+            };
+            let i = names.iter().position(|n| n == name).ok_or(BAD)?;
+            if k == 0 || k > DEGREE || m.insert(i, k).is_some() || m.values().sum::<u32>() > DEGREE {
+                return Err(BAD.into());
+            }
+        }
+        if c.is_zero() {
+            return Err(BAD.into());
+        }
+        out.push((m.into_iter().collect(), c));
+    }
+    Ok(out)
 }
 
 /// What a question can be read into.

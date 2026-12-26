@@ -1,17 +1,17 @@
 //! Polynomials in any number of unknowns, and the points among the unknowns:
 //! coordinates that matter only through dot products.
-use super::{polynomial::Ring, spend, Statement};
+use super::{
+    polynomial::{Ring, Term, Terms},
+    spend, Statement,
+};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Unknowns in ascending order with their powers.
-pub(super) type Term = Vec<(usize, u32)>;
-
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(in crate::goal) struct Wide(pub BTreeMap<Term, Q>);
 
-fn join(a: &Term, b: &Term) -> Term {
+pub(super) fn join(a: &Term, b: &Term) -> Term {
     let mut out: BTreeMap<usize, u32> = a.iter().copied().collect();
     b.iter().for_each(|(i, k)| *out.entry(*i).or_default() += k);
     out.into_iter().collect()
@@ -45,6 +45,12 @@ impl Wide {
         };
         let c = if equation || *c > Q::zero() { c.recip() } else { -c.recip() };
         Self(self.0.iter().map(|(m, v)| (m.clone(), v * &c)).collect())
+    }
+}
+
+impl Terms for Wide {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)> {
+        self.0.iter().map(|(m, c)| (m.iter().copied(), c))
     }
 }
 

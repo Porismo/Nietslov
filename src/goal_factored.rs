@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 #[path = "goal_attainment.rs"]
 mod attainment;
+pub(in crate::goal) use attainment::cheapest;
 #[path = "goal_consequence.rs"]
 mod consequence;
 pub use consequence::{
@@ -196,34 +197,53 @@ impl Graph {
     }
 
     fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
-        let result = self.summand(s, symbols);
-        // A long outer sum need not create a deeply nested syntax tree.
-        // Each summand keeps the normal depth and atom limits.
-        if result.as_ref().is_err_and(|e| e == LIMIT) && !s.contains(['{', '}']) {
-            let parts = space::parts(s, '+')?;
-            // Indexed aggregates enclose the sum as a whole. Splitting
-            // the interior still checks that every term is balanced.
-            let group = (parts.len() == 1)
-                .then(|| s.trim().strip_prefix('('))
-                .flatten();
-            let square = group.and_then(|t| t.strip_suffix(")^2"));
-            let parts = match square.or_else(|| group?.strip_suffix(')')) {
-                Some(inner) => space::parts(inner, '+')?,
-                None => parts,
-            };
+        self.pieces(s, symbols, 0)
+    }
+
+    // A long text need not create a deeply nested syntax tree. It is taken
+    // apart at its outermost operations, and each piece keeps the normal
+    // depth and atom limits.
+    fn pieces(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Id> {
+        let whole = self.summand(s, symbols);
+        if !whole.as_ref().is_err_and(|e| e == LIMIT) || s.contains(['{', '}']) || depth > 32 {
+            return whole;
+        }
+        self.apart(s.trim(), symbols, depth + 1)?.map_or(whole, Ok)
+    }
+
+    fn apart(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Option<Id>> {
+        for ops in [['+', '-'], ['*', '/']] {
+            let parts = outermost(s, ops);
+            if parts.iter().any(|p| p.0 == '/') && !self.algebra {
+                return Ok(None);
+            }
             if parts.len() > 1 {
-                let mut sum = self.summand(parts[0], symbols)?;
-                for term in &parts[1..] {
-                    let x = self.summand(term, symbols)?;
-                    sum = self.nodes.insert_full(Node::Binary('+', sum, x)).0;
+                let mut all = self.pieces(parts[0].1, symbols, depth)?;
+                for (op, part) in &parts[1..] {
+                    let next = self.pieces(part, symbols, depth)?;
+                    all = self.nodes.insert_full(Node::Binary(*op, all, next)).0;
                 }
-                if square.is_some() {
-                    sum = self.nodes.insert_full(Node::Power(sum, 2)).0;
-                }
-                return Ok(sum);
+                return Ok(Some(all));
             }
         }
-        result
+        if let Some(rest) = s.strip_prefix('-') {
+            let zero = self.nodes.insert_full(Node::Num(0)).0;
+            let rest = self.pieces(rest, symbols, depth)?;
+            return Ok(Some(self.nodes.insert_full(Node::Binary('-', zero, rest)).0));
+        }
+        let (base, power) = match outermost(s, ['^', '^'])[..] {
+            [(_, a)] => (a, None),
+            [(_, a), (_, k)] => match k.trim().parse::<u32>() {
+                Ok(k) if k <= 32 => (a, Some(k)),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(inner) = base.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')')) else {
+            return Ok(None);
+        };
+        let inner = self.pieces(inner, symbols, depth)?;
+        Ok(Some(power.map_or(inner, |k| self.nodes.insert_full(Node::Power(inner, k)).0)))
     }
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
@@ -888,6 +908,30 @@ impl Graph {
         }
         Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
     }
+}
+
+// The parts between two-sided operations outside all brackets, each with the
+// operation before it.
+fn outermost(s: &str, ops: [char; 2]) -> Vec<(char, &str)> {
+    let mut out = vec![];
+    let (mut from, mut op, mut depth, mut last) = (0, ' ', 0i32, None);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            // A sign after another operation belongs to its number.
+            _ if depth == 0 && ops.contains(&c) && last.is_some_and(|l| !"+-*/^,".contains(l)) => {
+                out.push((op, &s[from..i]));
+                (from, op) = (i + 1, c);
+            }
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            last = Some(c);
+        }
+    }
+    out.push((op, &s[from..]));
+    out
 }
 
 // A value that is too large is left out. Without work nothing is known.
