@@ -275,13 +275,12 @@ is the sum of the largest weights that fit.
 
 The numbers 12 and 24 are published theorems for
 [three](https://arxiv.org/abs/math/0410324) and
-[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensions. The two
-questions that need them bring them along as an
-[assumption](../docs/reference.md#assumptions), and stay open without it.
-The search does not find the 24 directions yet, so that question may stay
-open. Every certificate must replay within the work used for discovery, and a
-changed value must be refused. See
-[points as a whole](../docs/reference.md#points-as-a-whole).
+[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensions. The
+engine knows no such number. The two questions that need one state it with
+[`assume`](../docs/reference.md#assumptions), and the study checks that both
+stay open without it. Every certificate must replay and a changed value must
+be refused. With one unit of work neither the search nor the check succeeds.
+See [points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can one method answer finite questions of every kind?
 
@@ -980,14 +979,11 @@ nietslov run spherical-distances --output distances
 [The study](spherical_distances.rs) uses the installed engine alone.
 In dimensions 2 through 6 it compares the results with centered simplices
 and signed coordinate vectors. A regular hexagon and an icosahedron
-supply two further chord-length controls. All twelve must be answered.
-
-Every model has a second version with one strict comparison. In a simplex all
-pairs have the least distance. None can be farther apart, so the strict
-version has no greatest value and must stay open. Every other arrangement has
-a pair that is farther apart, and the value stays the same. The engine finds
-it for four points on a circle. The others stay open, because the strict row
-singles out one pair, and the study counts them. Any other value is an error.
+supply two further chord-length controls. Every model has a second
+version with one strict comparison. In a simplex all pairs have the
+least distance. None can be farther apart, so the strict version has no
+greatest value and must stay open. Every other arrangement has a pair
+that is farther apart, and the value stays the same.
 
 The engine proves the bound for one typical pair of points and then
 looks for an arrangement that reaches it. See

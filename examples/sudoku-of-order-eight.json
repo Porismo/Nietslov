@@ -1,6 +1,7 @@
 {
   "title": "8 by 8 squares with every number once per row, column and block of two rows and four columns",
   "source": "Known count of 2 by 4 sudoku squares.",
+  "budget": 65536,
   "manifest": {
     "version": 1,
     "given": {"n": 8, "N": "1..n", "A": "0..3", "B": "0..1"},
@@ -25,8 +26,7 @@
     {
       "change": "the first row is given",
       "add": [{"forall": {"c": "N"}, "require": "cell(1,c)=c"}],
-      "expected": "722631131136",
-      "open": "With a given row the numbers are no longer alike, and no order of the cells found so far leaves few choices to remember."
+      "expected": "722631131136"
     }
   ]
 }

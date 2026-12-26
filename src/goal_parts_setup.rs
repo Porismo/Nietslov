@@ -906,6 +906,15 @@ impl Question {
                     return Ok(None);
                 };
                 s.least = Some(v);
+                // Nothing costs less, so a choice that cannot cost this much
+                // has no way to go on.
+                let reach = |st: &State<Cost>| -> i64 {
+                    let most = |(i, m): (usize, &Mask)| {
+                        let g = st.gain[i].as_ref()?;
+                        super::bits(*m).filter_map(|p| g[p].cost()).max()
+                    };
+                    st.dom.iter().enumerate().filter_map(most).sum()
+                };
                 let mut at = vec![0; self.sizes.len()];
                 for i in (0..at.len() - self.helpers).rev() {
                     let (d, all) = (&digits[i], self.sizes[i]);
@@ -917,7 +926,9 @@ impl Question {
                         if let Some(w) = &mut s.whole {
                             w.dom[of] &= d.mask(128, p);
                         }
-                        if p + 1 == all || s.start(next.clone(), Some(v + 1))?.0.is_some() {
+                        if p + 1 == all
+                            || reach(&next) >= v && s.start(next.clone(), Some(v + 1))?.0.is_some()
+                        {
                             state = next;
                             whole = s.whole.take();
                             at[i] = p;

@@ -125,19 +125,20 @@ impl Blocks {
         toil: &mut usize,
     ) -> (Option<Self>, bool) {
         let ask = Labels::new(p, |v| place[v as usize] as usize);
-        let Some(mut ask) = ask.filter(|_| may(Rule::Blocks)) else {
+        let Some(ask) = ask.filter(|_| may(Rule::Blocks)) else {
             return (None, false);
         };
-        let mut best = u64::MAX;
-        let (mut blocks, mut more) = ask.blocks(&mut best, cap, toil);
-        if let Some(same) = ask.alike().filter(|_| best > 0) {
-            let (b, m) = same.blocks(&mut best, 2 * cap, toil);
+        // Labels that are all alike leave fewer choices.
+        let (mut best, mut more, mut found) = (u64::MAX, false, None);
+        for ask in ask.alike().into_iter().chain([ask]) {
+            let (blocks, m) = ask.blocks(&mut best, cap, toil);
             more |= m;
-            if b.is_some() {
-                (ask, blocks) = (same, b);
+            found = blocks.map(|b| (ask, b)).or(found);
+            if best == 0 {
+                break;
             }
         }
-        let Some((blocks, path)) = blocks else {
+        let Some((ask, (blocks, path))) = found else {
             return (None, more);
         };
         let start = pack(&mut ask.kinds.clone());

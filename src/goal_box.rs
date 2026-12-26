@@ -77,7 +77,7 @@ impl Graph {
         usage: &mut ResourceUsage,
     ) -> Result<Option<Answer>> {
         let max = p.task == Goal::Maximum;
-        let Some(all) = self.spans(nodes, &rows, &[], left)? else {
+        let Some(all) = metered(left, |left| self.spans(nodes, &rows, &[], left))? else {
             return Ok(Some(Answer::Empty));
         };
         if self.bounded(&all) {
@@ -106,7 +106,7 @@ impl Graph {
             let end = nodes.insert_full(Node::Num(cap)).0;
             let mut capped = rows.clone();
             capped.push((self.target, op, end));
-            match self.spans(nodes, &capped, &[], left) {
+            match metered(left, |left| self.spans(nodes, &capped, &[], left)) {
                 Ok(Some(s)) if !self.bounded(&s) => {
                     free = free_factor(nodes, &s).map(|f| (f, s[f]));
                     stuck = Some(reach);
@@ -140,7 +140,7 @@ impl Graph {
                 let clip: Vec<_> = (self.unknowns(nodes).iter())
                     .map(|&i| (i, around(all[i], reach)))
                     .collect();
-                if let Some(s) = self.spans(nodes, &fixed, &clip, left)? {
+                if let Some(s) = metered(left, |left| self.spans(nodes, &fixed, &clip, left))? {
                     if !self.bounded(&s) {
                         break;
                     }
@@ -342,7 +342,7 @@ impl Graph {
     }
 
     /// The range of every node under the rows and the given ranges, or None
-    /// if they rule out every point.
+    /// if they rule out every point. It counts single operations.
     fn spans(
         &self,
         nodes: &IndexSet<Node>,
