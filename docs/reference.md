@@ -1197,9 +1197,10 @@ Rust callers use `goal::Resources`, `discover_with_resources` and
 The corresponding `verify_with_resources`, `lean_source_with_resources`
 and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
-in `verify` or `lean_source`. With no replay request the original defaults
-apply, 16,384 units for ordinary goals and up to 100 billion for finite
-spaces and factored graphs. Explicit limits override both defaults. An
+in `verify` or `lean_source`. With no replay request the defaults are
+16,384 units for ordinary goals, 4,194,304 for finite questions and 100
+billion for sums of reciprocals, whose units are much smaller. So even a
+false claim ends within minutes. Explicit limits override all of them. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
@@ -1446,6 +1447,9 @@ One period stands for the whole piece.
 - For a best value the target has to rise or fall along the steps. Then the
   first or the last period is enough. The engine skips pieces that cannot hold a
   better value than the one it already has.
+
+If an unknown divides the long one, its values together can have a common
+period too long to list. Then that unknown is taken value by value.
 
 A comparison of two long unknowns, such as `x<y`, changes along a line. The
 short pieces beside it are listed, so the work grows with the length of the

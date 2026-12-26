@@ -1,4 +1,4 @@
-use nietslov::goal::{discover, Answer, DEFAULT_BUDGET};
+use nietslov::goal::{discover, Answer, Resources, DEFAULT_BUDGET};
 
 fn check(p: &str, expected: u32) {
     let r = discover(p, DEFAULT_BUDGET);
@@ -40,6 +40,7 @@ fn every_generator_must_be_mandatory() {
     ] {
         let mut fake = c.clone();
         fake.problem = changed;
-        assert!(!fake.verify());
+        let limit = Resources::with_work(DEFAULT_BUDGET);
+        assert_ne!(fake.verify_with_resources(limit), Ok(true));
     }
 }
