@@ -1004,16 +1004,22 @@ impl<'a, W: Weight> Solver<'a, W> {
     }
 
     /// Apply every condition until none removes a value any more. False if
-    /// nothing is possible.
-    fn tidy(&mut self, st: &mut State<W>, cap: Option<i64>) -> bool {
+    /// nothing is possible. If only one unknown has changed since the last
+    /// time, only its conditions have to look again.
+    fn tidy(&mut self, st: &mut State<W>, cap: Option<i64>, changed: Option<usize>) -> bool {
         for (i, &v) in st.vars.iter().enumerate() {
             self.place[v as usize] = i as u32;
         }
         let n = st.vars.len();
         let mut when = vec![0u32; n];
         let mut clock = 1;
-        let mut old: Vec<(Con, u32)> = st.cons.drain(..).map(|c| (c, 0)).collect();
-        let mut pairs: Vec<(Rc<Pair>, u32)> = st.pairs.drain(..).map(|p| (p, 0)).collect();
+        let done = u32::from(changed.is_some());
+        if let Some(i) = changed {
+            clock = 2;
+            when[i] = 2;
+        }
+        let mut old: Vec<(Con, u32)> = st.cons.drain(..).map(|c| (c, done)).collect();
+        let mut pairs: Vec<(Rc<Pair>, u32)> = st.pairs.drain(..).map(|p| (p, done)).collect();
         loop {
             let mut f = Field {
                 place: &self.place,
@@ -1450,7 +1456,7 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Tidy a whole question once and look at its shape before the search.
     fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
-        if !self.tidy(&mut st, cap) {
+        if !self.tidy(&mut st, cap, None) {
             return Ok(W::none());
         }
         for p in self.split(st.clone(), &mut W::unit()) {
@@ -1507,7 +1513,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                     self.stop = self.steps + slice;
                     let result = loop {
                         let cap = Some(low + gap).filter(|_| !free);
-                        match self.solve(st.clone(), cap) {
+                        match self.solve(st.clone(), cap, None) {
                             Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
                                 low += gap;
                                 gap *= 2;
@@ -1534,7 +1540,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             for way in 0..name::WAYS {
                 self.way = way;
                 self.stop = self.steps + slice;
-                match self.solve(st.clone(), cap) {
+                match self.solve(st.clone(), cap, None) {
                     Err(e) if e == TURN => {}
                     result => {
                         self.stop = usize::MAX;
@@ -1546,10 +1552,10 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
     }
 
-    fn solve(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
+    fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
         let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
         self.spend(1 + size / 256)?;
-        let sound = self.tidy(&mut st, cap);
+        let sound = self.tidy(&mut st, cap, changed);
         let toil = std::mem::take(&mut self.toil);
         self.spend(toil)?;
         if !sound {
@@ -1735,7 +1741,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         for &(i, m, n) in &kinds {
             let mut next = st.clone();
             next.dom[i as usize] &= m;
-            let w = self.solve(next, room)?;
+            let w = self.solve(next, room, Some(i as usize))?;
             total.add(&if n > 1 { w.repeat(n) } else { w });
             if W::LEAST {
                 if let Some(v) = total.cost() {
