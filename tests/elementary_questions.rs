@@ -211,7 +211,9 @@ fn a_rational_coordinate_skips_irrational_points() {
     // For a real x the least value is 2, at x = -sqrt(2).
     let real = ask("Model real x; (x^2-2)^2*(x-5)>=0; minimum x^2");
     assert_eq!(real["answer"]["kind"], "algebraic_extremum");
-    assert_eq!(real["answer"]["value"]["closed"], "2");
+    // A fraction is written as one, though the point is irrational.
+    assert_eq!(real["answer"]["value"], "2");
+    assert_eq!(real["answer"]["example"]["x"]["closed"], "-sqrt(2)");
     assert!(replays(&real["certificate"]));
     for (problem, value) in [
         ("Model rational x; (x^2-2)^2*(x-5)>=0; minimum x^2", "25"),

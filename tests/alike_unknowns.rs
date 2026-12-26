@@ -8,8 +8,8 @@ use nietslov::goal::{
     DEFAULT_BUDGET,
 };
 
-/// A sum of squares proves most of these as well.
-const NO_SQUARES: Rules = Rules::NONE.with(Rule::Squares);
+/// A sum of squares or a split sum proves most of these as well.
+const ALONE: Rules = Rules::NONE.with(Rule::Squares).with(Rule::Split);
 
 fn names(n: usize) -> Vec<String> {
     (1..=n).map(|i| format!("x{i}")).collect()
@@ -22,14 +22,14 @@ fn powers(n: usize, k: u32) -> String {
 
 fn discover(problem: &str) -> Option<Certificate> {
     let limits = Resources {
-        without: NO_SQUARES,
+        without: ALONE,
         ..Resources::with_work(DEFAULT_BUDGET)
     };
     discover_with_resources(problem, limits).certificate
 }
 
 fn open_cases(problem: &str) -> (String, usize) {
-    match sound_without(NO_SQUARES, problem) {
+    match sound_without(ALONE, problem) {
         (value, BoundProof::Levels { cases }) => (value, cases.len()),
         (_, proof) => panic!("{problem}: {proof:?}"),
     }

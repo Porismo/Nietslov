@@ -1,11 +1,13 @@
-//! Independent cardinality controls for weighted selections at different radii.
-//! Where only a published contact theorem gives the number, it is assumed.
+//! Which points on a sphere are chosen if chosen ones keep a distance and each
+//! has its own weight? The controls are known numbers of points that fit. Where
+//! only a published theorem gives the number, it is assumed.
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
 
+/// `most` is a published limit on how many points fit, with its source.
 fn model(d: usize, n: usize, r: usize, c: usize, most: Option<(&str, usize)>) -> String {
     let names = (0..(d + 1) * n)
         .map(|i| format!("z{i}"))
@@ -58,11 +60,11 @@ pub fn study() -> Result<Value> {
     let four = Some(("Musin 2008", 24));
     let mut cases = vec![];
     for (d, n, r, c, k, most) in [
-        // Contact bounds in two, three and four dimensions.
+        // Directions 60 degrees apart in two, three and four dimensions.
         (2, 8, 2, 2, 6, None),
         (3, 14, 3, 3, 12, three),
         (4, 25, 5, 5, 24, four),
-        // All sites, then three orthoplexes.
+        // All points, then three orthoplexes.
         (5, 12, 4, 4, 12, None),
         (3, 8, 1, 2, 6, None),
         (4, 11, 1, 2, 8, None),
@@ -81,7 +83,7 @@ pub fn study() -> Result<Value> {
         let sources: Vec<_> = certificate.assumptions.iter().map(|a| &a.name).collect();
         if certificate.problem != problem
             || !matches!(&certificate.answer, Answer::Bound { value, .. } if *value == expected.to_string())
-            || !certificate.verify_with_resources(Resources::default())?
+            || !certificate.verify_with_resources(Resources::with_work(found.work))?
             || sources != most.iter().map(|m| m.0).collect::<Vec<_>>()
         {
             return Err(format!("incorrect weighted selection {:?}", (d, n, r, c)));

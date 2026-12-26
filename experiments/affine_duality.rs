@@ -37,7 +37,7 @@ pub fn study() -> Result<Value> {
                     .certificate
                     .as_ref()
                     .ok_or_else(|| format!("inconclusive grid size {n} for {query}"))?;
-                if !matches!(&proof.answer,Answer::Extremum{value,..}|Answer::Determined{value,..} if *value==expected)
+                if !matches!(&proof.answer,Answer::Extremum{value,..}|Answer::Bound{value,..}|Answer::Determined{value,..} if *value==expected)
                     || proof.problem != problem
                     || !proof.verify_with_resources(Resources::with_work(result.work))?
                 {

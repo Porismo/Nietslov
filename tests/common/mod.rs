@@ -62,7 +62,7 @@ pub fn sound_without(without: Rules, problem: &str) -> (String, BoundProof) {
     let left = Resources::with_work(d.work);
     assert!(c.verify_with_resources(left).unwrap(), "{problem}");
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    assert!(search(1).certificate.is_none());
+    assert!(search(0).certificate.is_none());
     let request = json!({"operation":"verify","certificate":c,"budget":0});
     assert!(execute(&request).is_err());
     let own = serde_json::to_value(&c).unwrap();

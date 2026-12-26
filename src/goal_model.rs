@@ -620,6 +620,33 @@ impl Problem {
             .all(|g| g.holds(&(Self::evaluate_terms(&g.terms, point) / &g.den))))
     }
 
+    /// Whether a condition fails as soon as unknown `j` has its value, the
+    /// last one that the condition waits for.
+    pub(in crate::goal) fn breaks(
+        &self,
+        point: &[Option<Q>],
+        j: usize,
+        left: &mut usize,
+    ) -> Result<bool> {
+        for g in &self.guards {
+            let powers = || g.terms.iter().map(|(m, _)| m);
+            let known = |m: &Vec<usize>| m.iter().zip(point).all(|(k, x)| *k == 0 || x.is_some());
+            if powers().all(|m| m.get(j).is_none_or(|k| *k == 0)) || !powers().all(known) {
+                continue;
+            }
+            *left = left
+                .checked_sub(g.terms.len() + 1)
+                .ok_or("budget exhausted")?;
+            let x: Vec<Q> = (point.iter().take(self.vars.len()))
+                .map(|x| x.clone().unwrap_or_default())
+                .collect();
+            if !g.holds(&(Self::evaluate_terms(&g.terms, &x) / &g.den)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(in crate::goal) fn admits_optional(
         &self,
         point: &[Option<Q>],

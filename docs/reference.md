@@ -1946,13 +1946,14 @@ A rational optimum has kind `extremum`, the identity `critical` and no
 the example and proves that the difference from the value keeps one sign
 under the conditions. Any other optimum has kind `algebraic_extremum`. The
 last minimum is 2√6 at x = √6/2. Its `value` and every entry of `example`
-are exact numbers:
+are exact numbers. A fraction is text, such as `"3/2"`. Any other number has
+these fields:
 
 | Field | Contents |
 |---|---|
 | `closed` | A formula with a square root, or null. |
 | `polynomial` | Integer coefficients in ascending order. |
-| `lower`, `upper` | Rational ends. Exactly one root of the polynomial lies between them. Equal ends are the number itself. |
+| `lower`, `upper` | Rational ends. Exactly one root of the polynomial lies between them. |
 
 Replay derives an algebraic optimum again.
 
@@ -2464,11 +2465,11 @@ is zero, so such a point is no solution even if the divisor cancels.
 
 The answer has `kind: real_roots`, the `variable` and its solutions in
 increasing order in `roots`. An empty list says that there are none. Each
-`value` is the only root of its `polynomial`, with coefficients from the
-constant upwards, between the rationals `lower` and `upper`. `closed`
-writes it with numbers and square roots where that is possible, such as
-`-2+sqrt(10)`. One polynomial equation alone also has the `multiplicity`
-of each root. The optional `for w` must name the only unknown.
+`value` is a fraction as text, or the only root of its `polynomial`, with
+coefficients from the constant upwards, between the rationals `lower` and
+`upper`. `closed` writes such a root with numbers and square roots where that
+is possible, such as `-2+sqrt(10)`. One polynomial equation alone also has the
+`multiplicity` of each root. The optional `for w` must name the only unknown.
 
 Without a domain the complex numbers count as well, so all roots have to
 be real. Solutions that fill an interval give the reason `infinitely many
@@ -3540,8 +3541,9 @@ slack for ≤ or subtract one for ≥, move the constant to the right, and
 negate rows with negative right sides. This gives `Ax = b, x ≥ 0`.
 Strict constraints are relaxed only for bounding.
 
-An exact two-phase simplex searches for a feasible point and a bound.
-For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
+A best value is first proved as a [sum of rows](#bounds-by-sums-of-squares),
+which Lean can check. Where that finds nothing in a short time, an exact
+two-phase simplex searches for a feasible point and a bound. For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
 An extremum with `identity: "linear"` carries a rational example and sparse
 `weights` in increasing, zero-based source row order. Native replay
 reconstructs the normalized rows and checks
@@ -3665,7 +3667,8 @@ Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. An equation first
 shortens the other rows where it saves the most terms. `powers` balances the
-logarithmic slopes of a sum of powers.
+logarithmic slopes of a sum of powers. Lean checks neither, so a short search
+for squares comes before them.
 
 ### Points as a whole
 

@@ -63,6 +63,8 @@ pub(crate) fn readable(text: &str) -> Result<()> {
 
 pub const SCHEMA: &str = "nietslov/goal/v1";
 pub const DEFAULT_BUDGET: usize = 16_384;
+/// Work for a proof that Lean can check, before the methods without one.
+const SHORT: usize = 128;
 /// Largest representable explicit work request.
 pub const MAX_EXTENDED_BUDGET: usize = usize::MAX;
 const DEPTH: usize = 2;
@@ -98,18 +100,73 @@ pub enum BoundIdentity {
     Critical,
 }
 
-/// A real algebraic number. If the ends agree, it is that rational number.
-/// Otherwise it is the only root between them of the integer polynomial,
-/// whose coefficients ascend.
+/// A real algebraic number. If the ends agree, it is that rational number,
+/// written as a fraction. Otherwise it is the only root between them of the
+/// integer polynomial, whose coefficients ascend.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(into = "WrittenNumber", try_from = "WrittenNumber")]
 pub struct AlgebraicNumber {
     /// The same number in radicals, when a square root suffices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
     pub polynomial: Vec<String>,
     pub lower: String,
     pub upper: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum WrittenNumber {
+    Fraction(String),
+    Root {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        closed: Option<String>,
+        polynomial: Vec<String>,
+        lower: String,
+        upper: String,
+    },
+}
+
+impl From<AlgebraicNumber> for WrittenNumber {
+    fn from(x: AlgebraicNumber) -> Self {
+        match x.polynomial.len() {
+            2 => Self::Fraction(x.lower),
+            _ => Self::Root {
+                closed: x.closed,
+                polynomial: x.polynomial,
+                lower: x.lower,
+                upper: x.upper,
+            },
+        }
+    }
+}
+
+impl TryFrom<WrittenNumber> for AlgebraicNumber {
+    type Error = String;
+
+    fn try_from(x: WrittenNumber) -> Result<Self> {
+        Ok(match x {
+            WrittenNumber::Fraction(text) => {
+                let x: Q = text.parse().map_err(|_| "expected a fraction")?;
+                Self {
+                    closed: Some(text.clone()),
+                    polynomial: vec![(-x.numer()).to_string(), x.denom().to_string()],
+                    lower: text.clone(),
+                    upper: text,
+                }
+            }
+            WrittenNumber::Root {
+                closed,
+                polynomial,
+                lower,
+                upper,
+            } => Self {
+                closed,
+                polynomial,
+                lower,
+                upper,
+            },
+        })
+    }
 }
 
 /// A real solution of an equation in one unknown.
@@ -966,11 +1023,7 @@ fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discover
         let mut partial = None;
         let found = real(problem, inner, &mut partial, &mut left);
         result.work += share - left;
-        let short = found
-            .as_ref()
-            .err()
-            .filter(|e| *e == squares::SPENT)
-            .cloned();
+        let short = found.as_ref().is_err_and(|e| e == squares::SPENT);
         if let Ok(Some(c)) = found {
             result.settle(c);
         } else if result.certificate.is_none() && budget - result.work > first {
@@ -989,7 +1042,10 @@ fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discover
         }
         if result.certificate.is_none() {
             result.partial = result.partial.or(partial);
-            result.reason = short.or(result.reason);
+            // A method that lacks work uses up all that it has.
+            if short || result.work == budget {
+                result.reason = Some(squares::SPENT.into());
+            }
         }
     }
     usage.limits.work = budget;
@@ -1273,6 +1329,19 @@ fn direct_search(
             Err(reason) => result.reason = Some(reason),
         }
         return result;
+    }
+    // Lean checks sums of squares, but no other proof about real numbers in
+    // this form. So a short search for one comes first.
+    if matches!(&p.space, Some(input::Space::Factored(g)) if !g.finite_axes()) {
+        let share = SHORT.min(left);
+        let mut own = share;
+        let found = squares::plain(problem, &mut own);
+        left -= share - own;
+        result.work = initial - left;
+        if let Ok(Some(c)) = found {
+            result.certificate = Some(c);
+            return result;
+        }
     }
     // A nonlinear observation may have a finite image even when no
     // hidden coordinate is fixed. Keep the unlifted fast path, then
@@ -1645,20 +1714,23 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
-        if let Some((value, example, points, proof)) = self.squares()? {
-            if self.depth != 0 || self.composition.is_some() {
-                return Err("invalid sum of squares".into());
-            }
-            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
-            return squares::check(&self.problem, value, example, points, proof, &mut left);
-        }
-        if matches!(self.answer, Answer::Bound { .. }) {
-            let alone = self.projection.is_none() && self.composition.is_none();
-            if self.depth != 0 || !alone {
+        let squares = self.squares()?;
+        let bound = matches!(self.answer, Answer::Bound { .. });
+        if bound || squares.is_some() {
+            let alone = !bound || self.projection.is_none();
+            if self.depth != 0 || !alone || self.composition.is_some() {
                 return Err("invalid bound depth".into());
             }
             let mut left = limits.map_or(squares::REPLAY, |l| l.work);
-            return check_bound(&self.problem, &self.answer, &mut left);
+            let p = match squares {
+                Some((value, example, points, proof)) => {
+                    squares::check(&self.problem, value, example, points, proof, &mut left)?
+                }
+                None => check_bound(&self.problem, &self.answer, &mut left)?,
+            };
+            // The only value and the best one answer different questions.
+            let fits = bound != (p.task == Goal::Determine);
+            return fits.then_some(p).ok_or_else(|| "another question".into());
         }
         let mut p = if matches!(
             self.answer,

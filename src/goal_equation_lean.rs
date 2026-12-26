@@ -815,9 +815,9 @@ pub(in crate::goal) fn no_integer(
         if !gaps.is_empty() {
             pieces.push(format!("({})", bounds("v0", "Int").join(" ∧ ")));
         }
-        if lo.is_some() && lo == hi {
+        if let Some(only) = lo.as_ref().filter(|_| lo == hi) {
             // A single integer between two roots.
-            let one = format!("obtain rfl : v0 = {} := by omega", lo.unwrap());
+            let one = format!("obtain rfl : v0 = {only} := by omega");
             proofs.push(vec![one, "revert z; decide".into()]);
             continue;
         }

@@ -185,6 +185,21 @@ impl Graph {
                 let ids = xs.iter().map(|x| self.intern(x, axes));
                 Node::Call(op.clone(), ids.collect::<Result<_>>()?)
             }
+            // For n numbers: n times the sum of the squares, less the square of
+            // the sum, divided by n * n or by n * (n - 1).
+            Expr::Variance { values, sample } if axes || self.algebra => {
+                let ids = values.iter().map(|x| self.intern(x, axes));
+                let ids = ids.collect::<Result<Vec<_>>>()?;
+                let n = ids.len() as i128;
+                let squares: Vec<_> = ids.iter().map(|x| self.put(Node::Power(*x, 2))).collect();
+                let squares = self.sum(squares).ok_or(SYNTAX)?;
+                let all = self.sum(ids).ok_or(SYNTAX)?;
+                let count = self.put(Node::Num(n));
+                let squares = self.put(Node::Binary('*', count, squares));
+                let all = self.put(Node::Power(all, 2));
+                let by = self.put(Node::Num(n * (n - i128::from(*sample))));
+                Node::Binary('/', self.put(Node::Binary('-', squares, all)), by)
+            }
             _ => return Err(SYNTAX.into()),
         };
         Ok(self.nodes.insert_full(n).0)
@@ -222,16 +237,20 @@ impl Graph {
         }
     }
 
-    fn finite_axes(&self) -> bool {
+    pub(in crate::goal) fn finite_axes(&self) -> bool {
         matches!(
             self.domains.first(),
             Some(Domain::Finite(_) | Domain::Long(..))
         )
     }
 
+    fn put(&mut self, node: Node) -> Id {
+        self.nodes.insert_full(node).0
+    }
+
     fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
         ids.into_iter()
-            .reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
+            .reduce(|a, b| self.put(Node::Binary('+', a, b)))
     }
 
     /// The trace of a power of a square matrix, from products of its lower

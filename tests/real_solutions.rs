@@ -153,7 +153,7 @@ fn declarations_ask_the_same() {
         let r = execute(&json!({"operation": "manifest", "manifest": m})).unwrap();
         let roots = r["answer"]["roots"].as_array().unwrap().iter();
         json!(roots
-            .map(|r| r["value"]["closed"].clone())
+            .map(|r| r["value"].get("closed").unwrap_or(&r["value"]))
             .collect::<Vec<_>>())
     };
     assert_eq!(

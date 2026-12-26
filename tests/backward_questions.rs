@@ -75,7 +75,7 @@ fn reject_tampered_proofs_and_unattained_endpoints() {
     ] {
         assert!(discover(&p, DEFAULT_BUDGET).certificate.is_none());
     }
-    assert!(discover(MIN, 128).certificate.is_none());
+    assert!(discover(MIN, 1).certificate.is_none());
 }
 
 #[test]

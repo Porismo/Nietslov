@@ -26,13 +26,16 @@ fn solved(q: &str) -> Certificate {
     c
 }
 
-/// The solutions in square roots, each with its multiplicity.
+/// The solutions as fractions or in square roots, each with its multiplicity.
 fn roots(c: &Certificate) -> serde_json::Value {
     let answer = json!(c.answer);
     assert_eq!(answer["kind"], "real_roots");
     let roots = answer["roots"].as_array().unwrap().iter();
     json!(roots
-        .map(|r| json!([r["value"]["closed"], r["multiplicity"]]))
+        .map(|r| {
+            let value = r["value"].get("closed").unwrap_or(&r["value"]);
+            json!([value, r["multiplicity"]])
+        })
         .collect::<Vec<_>>())
 }
 
@@ -69,6 +72,9 @@ fn product_proves_both_signs_and_multiplicities() {
             "roots",
             changed(&|r| r[1]["value"]["closed"] = json!("-sqrt(5)")),
         ),
+        ("roots", changed(&|r| r[0]["value"] = json!("-4"))),
+        ("roots", changed(&|r| r[0]["value"] = json!("-6/2"))),
+        ("roots", changed(&|r| r[1]["value"] = json!("-1"))),
         ("roots", changed(&|r| r[1]["value"]["lower"] = json!("-2"))),
         ("roots", changed(&|r| r[1]["value"]["upper"] = json!("1/0"))),
         (

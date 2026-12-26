@@ -274,6 +274,20 @@ pub(in crate::goal) fn discover(
     })
 }
 
+/// A short search for a proof that Lean may check, by rows or by squares.
+pub(in crate::goal) fn plain(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    metered(left, |left| {
+        if may(Rule::Rows) {
+            if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
+                if f.point.is_some() {
+                    return Ok(certificate(text, &p, f, None));
+                }
+            }
+        }
+        direct(text, &mut None, left)
+    })
+}
+
 /// Look for squares that add up to the distance from the best value.
 fn direct(
     text: &str,

@@ -123,7 +123,8 @@ fn unrestricted_projections_keep_their_budget() {
     let ambiguous = discover("Determine x given x^2=4", DEFAULT_BUDGET);
     assert!(ambiguous.certificate.is_none());
     assert_eq!(ambiguous.reason.as_deref(), Some("unresolved observation"));
-    assert_eq!(ambiguous.work, 26);
+    assert_eq!(ambiguous.counterexample.unwrap().values, ["2", "-2"]);
+    assert_eq!(ambiguous.work, 43);
 }
 
 #[test]

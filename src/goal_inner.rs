@@ -37,6 +37,8 @@ enum Step {
 /// Least and greatest value, as far as they are known.
 type Ends = [Option<Poly>; 2];
 type Rows = Vec<Vec<Q>>;
+/// An expression of degree two at most. A term lists its unknowns.
+type Form = BTreeMap<Vec<usize>, Q>;
 
 fn spend(left: &mut usize, n: usize) -> Result<()> {
     *left = left.checked_sub(n).ok_or("budget exhausted")?;
@@ -718,20 +720,9 @@ impl Graph {
         })
     }
 
-    /// Whether a point of exact numbers meets every row and has this value.
-    pub(in crate::goal) fn reaches(
-        &self,
-        p: &Problem,
-        example: &BTreeMap<String, String>,
-        value: &str,
-        left: &mut usize,
-    ) -> Result<bool> {
-        squares::metered(left, |left| self.valued(p, example, value, left))
-    }
-
-    /// The same for a point that may be given by dot products. Then it has to
-    /// be the one of an inner certificate, which checks it, and the objective
-    /// follows from the inner value there.
+    /// The same for a point that dot products may give. Then it has to be the
+    /// one of an inner certificate, which checks it, and the objective follows
+    /// from the inner value there.
     fn carried(
         &self,
         p: &Problem,
@@ -742,7 +733,7 @@ impl Graph {
         left: &mut usize,
     ) -> Result<bool> {
         if points.is_empty() {
-            return self.valued(p, example, value, left);
+            return self.reaches(p, example, value, left);
         }
         let (inner, steps) = self.wrapped();
         if matches!(self.nodes[inner], Node::Det(_)) {
@@ -769,7 +760,8 @@ impl Graph {
         Ok(false)
     }
 
-    fn valued(
+    /// Whether a point of exact numbers meets every row and has this value.
+    pub(in crate::goal) fn reaches(
         &self,
         p: &Problem,
         example: &BTreeMap<String, String>,
@@ -788,13 +780,8 @@ impl Graph {
             && found.is_some_and(|v| field.reduce(v.minus(&value)).is_zero()))
     }
 
-    /// Expand expressions of degree two at most. A term lists its unknowns.
-    fn quadratic(
-        &self,
-        ids: &[Id],
-        left: &mut usize,
-    ) -> Result<Option<Vec<BTreeMap<Vec<usize>, Q>>>> {
-        type Form = BTreeMap<Vec<usize>, Q>;
+    /// Expand expressions of degree two at most.
+    fn quadratic(&self, ids: &[Id], left: &mut usize) -> Result<Option<Vec<Form>>> {
         let mut need = vec![false; self.nodes.len()];
         ids.iter().for_each(|&i| need[i] = true);
         self.reach(&mut need);
@@ -917,7 +904,7 @@ impl Graph {
             };
             let mut lines: Vec<BTreeMap<usize, Q>> = vec![];
             let mut table = vec![vec![Q::zero(); m]; m];
-            for i in 0..m {
+            for (i, entries) in table.iter_mut().enumerate() {
                 let square = own(i, i);
                 let Some((t, c)) = square.iter().find(|(t, _)| t[0] == t[1]) else {
                     if !square.is_empty() {
@@ -937,7 +924,7 @@ impl Graph {
                 if product(&line, &line, c) != square {
                     return Ok(false);
                 }
-                table[i][i] = c.clone();
+                entries[i] = c.clone();
                 lines.push(line);
             }
             for (i, j) in (0..m).flat_map(|i| (0..i).map(move |j| (i, j))) {

@@ -271,7 +271,7 @@ fn objects(body: &str, dice: &mut Dice) -> (String, Names) {
         p.split_once(':')
             .is_some_and(|(n, _)| n.chars().all(letter))
     };
-    let last = parts.iter().rposition(|p| is_object(&p));
+    let last = parts.iter().rposition(is_object);
     let mut rows = parts.split_off(last.map_or(0, |i| i + 1));
     let own = parts.iter().filter(|p| is_object(p));
     let own = own.filter_map(|p| Some(p.split_once(':')?.0.to_owned()));

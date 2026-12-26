@@ -21,7 +21,7 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Determine u/(u*u) given u^2=u over the reals",None),
     ("Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z=3; find x^3+z^3",None),
     ("Model positive a,b,c; a+b+c=3; a*b+a*c+b*c=-2; minimum (a*b*c+4)^2",None),
-    ("Solve (t^4-6*t^2+7)*(t^4+8*t^2+13)=0 over the reals",None),
+    ("Solve (t^4-6*t^2+7)*(t^4+8*t^2+13)=0 over the reals",Some("-sqrt(3+sqrt(2)),-sqrt(3-sqrt(2)),sqrt(3-sqrt(2)),sqrt(3+sqrt(2))")),
     ("Model real x,y; x^2+4*x*y+y^2=9; maximum x",None),
     ("Count 1/a+1/b+1/a=1/2 over positive integers",None),
     ("Count i^2+i*j=0 over nonnegative integers",None),

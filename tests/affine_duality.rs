@@ -1,18 +1,29 @@
 use nietslov::goal::{
-    discover, discover_with_resources, Answer, BoundIdentity, Resources, DEFAULT_BUDGET,
+    discover, discover_with_resources, Answer, BoundIdentity, Discovery, Resources, Rule, Rules,
+    DEFAULT_BUDGET,
 };
 
 #[path = "common/worked.rs"]
 mod worked;
 
+/// The linear program, without the methods that answer before it.
+const ALONE: Rules = (Rules::NONE.with(Rule::Squares))
+    .with(Rule::Rows)
+    .with(Rule::Split);
+
 fn grid() -> String {
     worked::question("least-mean-square-of-a-number")
+}
+
+fn alone(q: &str, limits: Resources) -> Discovery {
+    let without = ALONE;
+    discover_with_resources(q, Resources { without, ..limits })
 }
 
 #[test]
 fn attainment_and_dual_both_bind_the_original_problem() {
     let q = grid();
-    let r = discover(&q, DEFAULT_BUDGET);
+    let r = alone(&q, Resources::default());
     let c = r.certificate.unwrap();
     assert!(
         matches!(&c.answer,Answer::Extremum{value,identity:Some(BoundIdentity::Linear),..} if value=="41/2")
@@ -53,7 +64,7 @@ fn attainment_and_dual_both_bind_the_original_problem() {
 #[test]
 fn exhaustion_never_certifies_an_exclusion() {
     let q = grid();
-    let result = discover_with_resources(&q, Resources::default());
+    let result = alone(&q, Resources::default());
     let bytes = result.resources.unwrap().peak_table_bytes;
     assert!(bytes > 0);
     let c = result.certificate.unwrap();
@@ -62,16 +73,17 @@ fn exhaustion_never_certifies_an_exclusion() {
         ..Resources::default()
     };
     assert!(c.verify_with_resources(small).unwrap());
-    // The table does not fit. Another proof of the same value may remain.
-    let stop = discover_with_resources(&q, small);
-    assert!(stop.partial.is_none());
-    let other = stop.certificate.unwrap();
-    assert!(matches!(&other.answer, Answer::Bound { value, .. } if value == "41/2"));
-    assert!(other.verify_with_resources(small).unwrap());
+    // The table does not fit.
+    let stop = alone(&q, small);
+    assert!(stop.partial.is_none() && stop.certificate.is_none());
     let usage = stop.resources.unwrap();
     assert_eq!(usage.required_table_bytes, Some(bytes));
     assert_eq!(usage.excluded_through, None);
-    // A short run may find a shorter proof, but never another value.
+    // Another method needs no table for a proof of the same value.
+    let other = discover_with_resources(&q, small).certificate.unwrap();
+    assert!(matches!(&other.answer, Answer::Bound { value, .. } if value == "41/2"));
+    assert!(other.verify_with_resources(small).unwrap());
+    // A short run may find that proof, but never another value.
     for work in [0, 1, 20, 200] {
         let short = discover(&q, work);
         assert!(short.work <= work);
@@ -103,18 +115,24 @@ fn free_variables_slacks_duplicate_rows_and_signed_costs() {
             ("minimum 2-x", "3/2"),
             ("find 7*u+1", "8"),
         ] {
-            let r = discover(&format!("{p}{task}"), DEFAULT_BUDGET);
-            let mut c = r
-                .certificate
-                .unwrap_or_else(|| panic!("{task} {:?}", r.reason));
-            assert!(c.verify());
-            let (Answer::Extremum { value, .. } | Answer::Determined { value, .. }) = &mut c.answer
-            else {
-                panic!()
-            };
-            assert_eq!(value, expected);
-            *value = "0".into();
-            assert!(!c.verify());
+            for without in [ALONE, Rules::NONE] {
+                let limits = Resources::default();
+                let r =
+                    discover_with_resources(&format!("{p}{task}"), Resources { without, ..limits });
+                let mut c = r
+                    .certificate
+                    .unwrap_or_else(|| panic!("{task} {:?}", r.reason));
+                assert!(c.verify());
+                let (Answer::Extremum { value, .. }
+                | Answer::Bound { value, .. }
+                | Answer::Determined { value, .. }) = &mut c.answer
+                else {
+                    panic!()
+                };
+                assert_eq!(value, expected);
+                *value = "0".into();
+                assert!(!c.verify());
+            }
         }
     }
 }
