@@ -53,7 +53,6 @@ fn respect_original_coordinates_and_guards() {
 }
 
 #[test]
-#[ignore = "the search for points does not find this arrangement yet"]
 fn sign_witness_replays_without_search() {
     // Scale and permute the terms independently of their declarations.
     let mut p = "Model nonnegative t; real ".to_string();

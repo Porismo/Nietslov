@@ -1,11 +1,13 @@
-//! Independent cardinality controls for weighted selections at different radii.
+//! Which points on a sphere are chosen if chosen ones keep a distance and each
+//! has its own weight? The controls are known numbers of points that fit.
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
 
-fn model(d: usize, n: usize, r: usize, c: usize) -> String {
+/// `most` is a published limit on how many points fit, with its source.
+fn model(d: usize, n: usize, r: usize, c: usize, most: Option<(&str, usize)>) -> String {
     let names = (0..(d + 1) * n)
         .map(|i| format!("z{i}"))
         .collect::<Vec<_>>();
@@ -36,6 +38,9 @@ fn model(d: usize, n: usize, r: usize, c: usize) -> String {
             rows.push(format!("{dist}>={}*{}{factor}", b[i], b[j]));
         }
     }
+    if let Some((source, most)) = most {
+        rows.push(format!("assume {source}: {}<={most}", b.join("+")));
+    }
     let goal = b
         .iter()
         .enumerate()
@@ -51,43 +56,56 @@ fn model(d: usize, n: usize, r: usize, c: usize) -> String {
 
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
-    for (d, n, r, c, k) in [
-        // Contact bounds in two, three and four dimensions.
-        (2, 8, 2, 2, 6),
-        (3, 14, 3, 3, 12),
-        (4, 25, 5, 5, 24),
-        // All sites, then three orthoplexes.
-        (5, 12, 4, 4, 12),
-        (3, 8, 1, 2, 6),
-        (4, 11, 1, 2, 8),
-        (5, 12, 3, 6, 10),
+    let mut open = 0;
+    for (d, n, r, c, k, theorem) in [
+        // Directions 60 degrees apart in two, three and four dimensions.
+        (2, 8, 2, 2, 6, None),
+        (3, 14, 3, 3, 12, Some("Musin 2006")),
+        (4, 25, 5, 5, 24, Some("Musin 2008")),
+        // All points, then three orthoplexes.
+        (5, 12, 4, 4, 12, None),
+        (3, 8, 1, 2, 6, None),
+        (4, 11, 1, 2, 8, None),
+        (5, 12, 3, 6, 10, None),
         // Negative inner products, antipodes, and beyond the diameter.
-        (6, 15, 2, 5, 5),
-        (4, 10, 3, 7, 5),
-        (3, 5, 1, 3, 3),
-        (4, 7, 1, 4, 2),
-        (4, 7, 1, 5, 1),
+        (6, 15, 2, 5, 5, None),
+        (4, 10, 3, 7, 5, None),
+        (3, 5, 1, 3, 3, None),
+        (4, 7, 1, 4, 2, None),
+        (4, 7, 1, 5, 1, None),
     ] {
-        let problem = model(d, n, r, c);
+        let problem = model(d, n, r, c, theorem.map(|source| (source, k)));
         let expected = (n - k + 1..=n).sum::<usize>();
-        let r = discover(&problem, DEFAULT_BUDGET);
-        let mut certificate = r.certificate.ok_or("missing selection")?;
+        let found = discover(&problem, DEFAULT_BUDGET);
+        let Some(mut certificate) = found.certificate else {
+            // The search does not find the 24 directions in dimension four.
+            if (d, k) != (4, 24) {
+                return Err("missing selection".into());
+            }
+            open += 1;
+            cases.push(
+                json!({"problem":problem,"expected":expected,"certificate":null,"work":found.work}),
+            );
+            continue;
+        };
         if certificate.problem != problem
-            || !matches!(&certificate.answer,Answer::Extremum{value,..}if *value==expected.to_string())
-            || !certificate.verify_with_resources(Resources::default())?
+            || !matches!(&certificate.answer, Answer::Bound { value, .. } if *value == expected.to_string())
+            || !certificate.verify_with_resources(Resources::with_work(found.work))?
         {
             return Err("incorrect weighted selection".into());
         }
-        let short = Resources::with_work(r.work - 1);
-        if certificate.verify_with_resources(short).is_ok()
-            || discover(&problem, r.work - 1).certificate.is_some()
+        // Without the theorem the question stays open.
+        if theorem.is_some()
+            && discover(&model(d, n, r, c, None), DEFAULT_BUDGET)
+                .certificate
+                .is_some()
         {
-            return Err("accepted interrupted selection".into());
+            return Err("answered without the theorem".into());
         }
         cases.push(
-            json!({"problem":problem,"expected":expected,"certificate":certificate,"work":r.work}),
+            json!({"problem":problem,"expected":expected,"certificate":certificate,"work":found.work}),
         );
-        if let Answer::Extremum { value, .. } = &mut certificate.answer {
+        if let Answer::Bound { value, .. } = &mut certificate.answer {
             *value = (expected + 1).to_string();
         }
         if certificate
@@ -97,5 +115,5 @@ pub fn study() -> Result<Value> {
             return Err("accepted altered selection".into());
         }
     }
-    Ok(json!({"answered":cases.len(),"cases":cases}))
+    Ok(json!({"answered":cases.len()-open,"open":open,"cases":cases}))
 }

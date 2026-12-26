@@ -263,27 +263,23 @@ and replay are measured here.
 nietslov run active-sphere --output selections
 ```
 
-No external dependencies. Twelve configurations vary the radius, number
-of sites, separation and dimension. Control cardinalities use the site
-count, simplexes, signed axes, the circle bound and the published
+No external dependencies. In twelve questions each point on a sphere has a
+yes/no unknown and a weight, and chosen points keep a distance. Radius,
+dimension, distance and the number of points vary. The controls are known
+numbers of points that fit: simplices, signed axes, pairs of opposite points
+and directions 60 degrees apart, 6 in the plane, 12 in space and 24 in
+dimension four. The weights go up by one from point to point, so the answer
+is the sum of the largest weights that fit.
+
+The numbers 12 and 24 are published theorems for
 [three](https://arxiv.org/abs/math/0410324) and
-[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensional
-kissing theorems. Rewards increase by one across sites. The study checks
-the sum of the largest feasible rewards, native replay, alteration and
-interruption. The theorem-backed cases test reduction and construction.
-
-Release medians over six alternating pairs against `ca4ff9a`. Additional controls randomize
-weights, radii, names, order and sides of comparisons. Independent exact
-radical arithmetic checks every norm, pair constraint and weighted reward.
-
-| Workload at default work | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 0 → 12 / 12 | 0.0085 → 0.0110 |
-| Varied controls | 0 → 90 / 90 | 0.0422 → 0.0649 |
-
-The additional proofs cost time. All returned answers replayed. Native
-verification rejected all 90 changed answers. Both releases left 50
-damaged configurations unanswered.
+[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensions. The two
+questions that need them bring them along as an
+[assumption](../docs/reference.md#assumptions), and stay open without it.
+The search does not find the 24 directions yet, so that question may stay
+open. Every certificate must replay within the work used for discovery, and a
+changed value must be refused. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can one method answer finite questions of every kind?
 
@@ -940,6 +936,13 @@ and oriented edges of a simplex for signed correlations. Each result
 must pass native replay within the work used for discovery. See
 [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
+On a line and in the plane the diameter bound needs nothing else. In three and
+four dimensions the question brings along Jung's theorem of 1901
+(J. Reine Angew. Math. 123, 241-257) as an
+[assumption](../docs/reference.md#assumptions). Points with all distances at
+most 1 lie in a ball with squared radius d/(2d+2). The bound itself then
+follows from a sum of squares.
+
 ## Can a Gram matrix certify the largest attainable volume?
 
 ```sh
@@ -959,11 +962,12 @@ Run `nietslov run spherical-energy --output energies`. The
 [study](spherical_energy.rs) requests 18 minima using only the public
 API. The first 16 compare even powers with independently computed chord
 lengths of centered simplices and signed axes in dimensions two through
-five. Two reciprocal-distance cases require a global inequality on the
-zero-sum unit sphere. Their controls use the lengths within orthogonal
-regular simplices and between them. The solver receives only the
-coordinate equations and the requested sum. All certificates must
-replay within their reported work. See [points as a whole](../docs/reference.md#points-as-a-whole).
+five. The other two sum reciprocal distances of two points more than the
+dimension. Their controls use the lengths within orthogonal regular simplices
+and between them. The solver receives only the coordinate equations and the
+requested sum. The default budget suffices, and all certificates must replay
+within their reported work. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can distances determine a configuration without choosing coordinates?
 
@@ -974,11 +978,14 @@ nietslov run spherical-distances --output distances
 [The study](spherical_distances.rs) uses the installed engine alone.
 In dimensions 2 through 6 it compares the results with centered simplices
 and signed coordinate vectors. A regular hexagon and an icosahedron
-supply two further chord-length controls. Every model has a second
-version with one strict comparison. In a simplex all pairs have the
-least distance. None can be farther apart, so the strict version has no
-greatest value and must stay open. Every other arrangement has a pair
-that is farther apart, and the value stays the same.
+supply two further chord-length controls. All twelve must be answered.
+
+Every model has a second version with one strict comparison. In a simplex all
+pairs have the least distance. None can be farther apart, so the strict
+version has no greatest value and must stay open. Every other arrangement has
+a pair that is farther apart, and the value stays the same. The engine finds
+it for four points on a circle. The others stay open, because the strict row
+singles out one pair, and the study counts them. Any other value is an error.
 
 The engine proves the bound for one typical pair of points and then
 looks for an arrangement that reaches it. See

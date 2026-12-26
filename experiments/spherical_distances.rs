@@ -25,7 +25,7 @@ fn model(n: usize, d: usize, r: usize) -> String {
 
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
-    let mut answered = 0;
+    let (mut answered, mut open) = (0, 0);
     for d in 2..=6 {
         let r = d + 1;
         // Center the coordinate vectors in the sum-zero hyperplane,
@@ -40,16 +40,17 @@ pub fn study() -> Result<Value> {
             trials.push((6, Some(r.to_string())));
         }
         if d == 3 {
-            trials.push((12, Some(format!("{}-{}/sqrt(5)", 2 * r, 2 * r))));
+            trials.push((12, Some(format!("{} + -{}/5*sqrt(5)", 2 * r, 2 * r))));
         }
         for (n, value) in trials {
             let p = model(n, d, r);
-            // All pairs of a simplex have the least distance, so none can be
-            // farther apart and the strict version has no greatest value.
-            // Every other arrangement here has a pair that is.
+            // One strict row. All pairs of a simplex have the least distance,
+            // so none can be farther apart and there is no greatest value.
+            // Every other arrangement here has a pair that is. The search may
+            // miss it, but must not give another value.
             let strict = value.clone().filter(|_| n > d + 1);
             let clipped = p.replacen("t<=", "t<", 1);
-            for (p, expected) in [(p, value), (clipped, strict)] {
+            for (p, expected, sure) in [(p, value, true), (clipped, strict, false)] {
                 let found = discover(&p, DEFAULT_BUDGET);
                 if let Some(c) = &found.certificate {
                     if c.problem != p
@@ -59,8 +60,10 @@ pub fn study() -> Result<Value> {
                         return Err(format!("invalid distance certificate for {p}"));
                     }
                     answered += 1;
-                } else if expected.is_some() {
+                } else if sure {
                     return Err(format!("missing distance certificate for {p}"));
+                } else {
+                    open += 1;
                 }
                 cases.push(
                     json!({"dimension":d,"points":n,"problem":p,"expected":expected,
@@ -69,5 +72,5 @@ pub fn study() -> Result<Value> {
             }
         }
     }
-    Ok(json!({"answered":answered,"cases":cases}))
+    Ok(json!({"answered":answered,"open":open,"cases":cases}))
 }

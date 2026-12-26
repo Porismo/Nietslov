@@ -1,6 +1,6 @@
 //! Independent regular simplices, signed axes and orthogonal simplex pairs.
 use crate::{
-    goal::{discover, Answer, Resources},
+    goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Rational as Q, Result,
 };
 use serde_json::{json, Value};
@@ -35,7 +35,6 @@ fn question(n: usize, d: usize, r: usize, k: usize) -> String {
     )
 }
 pub fn study() -> Result<Value> {
-    let budget = 20_000_000;
     let mut trials = vec![];
     for d in 2..=5 {
         for k in [2, 4] {
@@ -52,11 +51,11 @@ pub fn study() -> Result<Value> {
     }
     // With squared radius three, each equilateral triangle has side three.
     // Every cross-block pair is at distance sqrt(6).
-    trials.push((question(5, 3, 3, 1), "1+1/sqrt(12)+6/sqrt(6)".into()));
-    trials.push((question(6, 4, 3, 1), "2+9/sqrt(6)".into()));
+    trials.push((question(5, 3, 3, 1), "1 + 1/6*sqrt(3) + 1*sqrt(6)".into()));
+    trials.push((question(6, 4, 3, 1), "2 + 3/2*sqrt(6)".into()));
     let mut cases = Vec::new();
     for (problem, expected) in trials {
-        let r = discover(&problem, budget);
+        let r = discover(&problem, DEFAULT_BUDGET);
         let c = r
             .certificate
             .as_ref()
@@ -69,5 +68,5 @@ pub fn study() -> Result<Value> {
         }
         cases.push(json!({"problem":problem,"expected":expected,"result":r}));
     }
-    Ok(json!({"budget":budget,"cases":cases}))
+    Ok(json!({"budget":DEFAULT_BUDGET,"cases":cases}))
 }
