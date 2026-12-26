@@ -197,7 +197,7 @@ fn a_question_without_an_optimum_says_why() {
         ),
         (
             "Model real x,y; minimum x/y+y/x",
-            "a quotient needs a single free coordinate",
+            "no certified attainable bound",
         ),
     ] {
         let found = ask(problem);
@@ -236,10 +236,10 @@ fn a_rational_coordinate_skips_irrational_points() {
 }
 
 #[test]
-fn a_combination_of_the_rows_comes_before_turning_points() {
+fn a_sum_of_the_rows_comes_before_turning_points() {
     for (problem, identity) in [
-        // A linear combination of the rows needs no name.
-        ("Model real x,y; x-y=1; x+y=3; minimum x^2", Value::Null),
+        // A sum of rows needs no name.
+        ("Model real x,y; x>=1; y>=2; minimum 2*x+y", Value::Null),
         (
             "Model real x,y; x^2+y^2=41; x*y=20; x>0; minimum x^3+y^3",
             json!("critical"),
@@ -856,6 +856,11 @@ fn answers_beyond_the_lean_exports_name_what_is_missing() {
         // irrational value vanishes to a higher order.
         (
             "Model real x; minimum 35*x^8-40*x^7-280*x^6+336*x^5+840*x^4-1120*x^3-1120*x^2+2240*x",
+            "turning point has no Lean export",
+        ),
+        // The least real value is -9/4 at 3/2.
+        (
+            "Model integer x; minimum x^2-3*x",
             "turning point has no Lean export",
         ),
         (

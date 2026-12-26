@@ -899,7 +899,8 @@ struct Setup<'a> {
 
 impl<'a> Setup<'a> {
     fn new(param: &'a Parameter, p: &'a Problem) -> Result<Self> {
-        if param.objective.kind != Kind::Real || p.original.len() != p.rows.len() {
+        // A bound for all real numbers also holds for the whole ones.
+        if param.objective.kind == Kind::Rational || p.original.len() != p.rows.len() {
             return Err(REFUSED.into());
         }
         let objective = match (&p.objective, &p.target) {
@@ -1775,10 +1776,19 @@ impl Parameter {
         left: &mut usize,
     ) -> Result<String> {
         let setup = Setup::new(self, p)?;
-        match answer {
+        let text = match answer {
             Answer::Extremum { value, example, .. } => setup.rational(value, example, left),
             Answer::AlgebraicExtremum { value, example } => setup.algebraic(value, example, left),
             _ => Err(INVALID.into()),
-        }
+        };
+        // A real number between the whole ones may do better than they all.
+        let whole = self.objective.kind == Kind::Integer;
+        text.map_err(|e| {
+            if whole && e == INVALID {
+                REFUSED.into()
+            } else {
+                e
+            }
+        })
     }
 }

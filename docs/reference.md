@@ -1963,8 +1963,9 @@ in t, modulo the polynomial of t. The interval is halved until that
 polynomial, the conditions and the divisors keep one sign on it. Where the difference vanishes faster than (s − t)², as for
 (x² − 2)² at x = √2, the reason is `turning point has no Lean export`. So
 it is where the conditions leave only a few irrational points, as
-b = a² − 2, a = b² − 2 and a ≠ b do. A
-polynomial of degree above 12, more than 32 cuts or more than 64 pieces in
+b = a² − 2, a = b² − 2 and a ≠ b do. A theorem about a whole unknown covers
+all real ones too, so x² − 3x with its best whole x = 1 has no export either.
+A polynomial of degree above 12, more than 32 cuts or more than 64 pieces in
 a subdivision give `Lean table limit`.
 
 The objective may divide by an unknown expression. No divisor may vanish

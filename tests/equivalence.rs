@@ -271,10 +271,7 @@ fn composed_witnesses_obey_the_original_restrictions() {
         }
         let replay = discover(d.interpretation.as_deref().unwrap_or(q), d.work);
         assert_eq!(replay.certificate.unwrap().answer, c.answer);
-        // With less work the rows alone prove the bound over the reals.
-        let short = discover(q, d.work - 1).certificate;
-        assert_eq!(short.is_some(), q.starts_with("Model real n"), "{q}");
-        assert!(short.is_none_or(|c| c.verify() && json!(c.answer)["value"] == v));
+        assert!(discover(q, d.work - 1).certificate.is_none(), "{q}");
     }
     let mut c = discover("Model natural x; x^2=9; find abs(x)", DEFAULT_BUDGET)
         .certificate

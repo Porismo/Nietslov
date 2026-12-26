@@ -100,11 +100,13 @@ fn replay_checks_the_original_objective_point_and_dual_identity() {
         assert!(!fake.verify(), "{field}");
         assert!(fake.lean_source().is_err(), "{field}");
     }
-    let mut false_bound = solved("Model real x; x>=2; minimum x", "2");
+    let mut false_bound = solved("Model real x,y; x>=2; y>=1; minimum x+y", "3");
     false_bound.problem = false_bound.problem.replace("minimum", "maximum");
     assert!(!false_bound.verify());
     let mut turned = json!(false_bound);
-    turned["answer"]["proof"]["squares"]["squares"][0]["gram"] = json!([["-1"]]);
+    for row in [0, 1] {
+        turned["answer"]["proof"]["squares"]["squares"][row]["gram"] = json!([["-1"]]);
+    }
     let turned: Certificate = serde_json::from_value(turned).unwrap();
     assert!(!turned.verify());
 }
@@ -137,6 +139,9 @@ fn lean_rechecks_both_the_bound_and_attainment() {
             "205",
         ),
         ("Model integer x; x>=-3; minimum x/4", "-3/4"),
+        ("Model natural x; 2*x<=7; maximum 3*x+1", "10"),
+        ("Model integer x; x>=1; x!=3; minimum x^2-4*x", "-4"),
+        ("Model integer x,y; x+y=3; x>=1; y>=1; maximum x-y", "1"),
     ] {
         assert!(lean::verify_goal(&solved(q, v)).unwrap());
     }

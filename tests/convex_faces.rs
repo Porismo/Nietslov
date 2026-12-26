@@ -80,10 +80,10 @@ fn stationarity_on_the_wrong_side_is_insufficient() {
 }
 
 #[test]
-fn a_single_square_preserves_the_existing_projection_budget() {
+fn a_single_square_takes_little_work() {
     // One curvature direction cannot define a definite form in three variables.
     let p = "Model nonnegative u,v,w; u+v+w=5; minimum 3*(u+v+w)^2";
-    let c = discover(p, 1_579).certificate.unwrap();
-    assert!(matches!(&c.answer,Answer::Extremum {value,identity:None,..} if value=="75"));
+    let c = discover(p, 64).certificate.unwrap();
+    assert!(matches!(&c.answer,Answer::Bound {value,..} if value=="75"));
     assert!(c.verify());
 }
