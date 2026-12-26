@@ -291,8 +291,8 @@ damaged configurations unanswered.
 nietslov run finite-questions --output finite
 ```
 
-No external dependencies. [The study](finite_questions.rs) asks 141 questions
-of 18 kinds. Small ones are checked by a list of all choices and large
+No external dependencies. [The study](finite_questions.rs) asks 166 questions
+of 21 kinds. Small ones are checked by a list of all choices and large
 ones by a calculation made for their kind. Each question is asked again with
 other names, in another order and with a condition that is always true, and
 the small ones with one value fixed. Every answer must replay with exactly
@@ -300,31 +300,34 @@ its own work. One unit less must stop, and a changed answer must fail.
 
 | Kind | Questions | Most choices | Calculation for large ones | Answer | Work |
 | --- | ---: | ---: | --- | ---: | ---: |
-| Colors of a ring | 8 | 10⁵⁰ | (k − 1)ⁿ + k − 1 for even n | 488736… (47 digits) | 11 |
-| Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 6 |
-| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 910 |
-| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 1,215 |
-| Trees inside a board | 6 | 10³ | List only | 192 | 123 |
-| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 559 |
+| Colors of a ring | 8 | 10⁵⁰ | (k − 1)ⁿ + k − 1 for even n | 488736… (47 digits) | 10 |
+| Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 5 |
+| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 472 |
+| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 704 |
+| Trees inside a board | 6 | 10³ | List only | 192 | 100 |
+| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 346 |
 | Two joined points | 8 | 10¹² | (3/4)ⁿ for n steps with two sides each | 3486784401/1099511627776 | 3 |
-| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 29,089 |
+| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 22,400 |
 | The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 4 |
-| The total of dice | 8 | 10³¹ | Count by total | a fraction | 11,762 |
-| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 154 |
-| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 6 |
+| The total of dice | 8 | 10³¹ | Count by total | a fraction | 4,244 |
+| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 115 |
+| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 5 |
 | The largest determinant | 6 | 10⁴ | List only | 16 | 5 |
-| Partial orders | 8 | 10⁶ | List only | 4,231 | 635 |
+| Partial orders | 8 | 10⁶ | List only | 4,231 | 489 |
 | Squares with equal sums | 6 | 10⁵ | List only | 8 | 11 |
-| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,723 |
+| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,662 |
 | Rings of beads | 6 | 10⁷ | Average over the turns | 1,398,500 | 25 |
+| Arrays of different labels | 9 | 10⁷⁷ | Fill cell by cell, a published number for 9 by 9 | 6,670,903,752,021,072,936,960 | 40,096 |
+| Orders without a pattern | 8 | 10⁶ | Insert the largest number | 591,950 | 4,276 |
+| Orders without a mean between | 8 | 10⁸ | Place number by number | 6,128 | 4,415 |
 | Maps by a rule | 9 | 10³ | List only | 196 | 2 |
 
 On 4c90d09 about thirty solvers each recognised one kind of finite question.
-Together they answered 86 of these 141 questions, 33 of 59 as stated,
-31 of 50 in another order and 22 of 32 with a fixed value. In their place
+Together they answered 100 of these 166 questions, 39 of 69 as stated,
+35 of 60 in another order and 26 of 37 with a fixed value. In their place
 [one method](../docs/reference.md#how-finite-questions-are-answered) knows no
 kind. It splits a question into parts and remembers each part by its shape.
-It answers all 141.
+It answers all 166.
 
 It visits far fewer cases, but each one costs more. The studies of the removed
 solvers ask the same questions as before. The table gives processor seconds
@@ -333,23 +336,22 @@ Apple M1 Max, and the work of all its questions.
 
 | Study | Seconds | Work |
 | --- | ---: | ---: |
-| cycle-seams | 1.08 → 62.80 | 23,159,925 → 1,854,167 |
-| exact-covers | 0.32 → 9.11 | 17,445,318 → 34,919 |
-| conditional-choices | 0.57 → 6.74 | 1,290,627,452 → 1,160,123,466 |
-| sum-streams | 0.08 → 5.22 | 379,458 → 94,676 |
-| binary-selections | 0.13 → 3.13 | 175,618 → 12,744 |
-| determinant-bounds | 1.04 → 2.76 | 8,290,445,148 → 10,500,100,467 |
-| order-relations | 0.09 → 2.60 | 179,451 → 1,062,184 |
-| block-arrays | 0.03 → 2.38 | 35,789 → 41,800 |
-| edge-counts | 0.07 → 2.07 | 147,171 → 36,476 |
-| finite-orders | 0.14 → 0.60 | 74,150 → 444 |
-| cyclic-words | 0.04 → 0.47 | 219,287 → 200,657 |
-| rank-gaps | 0.04 → 0.43 | 641,269 → 6,974 |
-| finite-frontiers | 0.05 → 0.40 | 82,138 → 4,562 |
-| latin-rectangles | 0.04 → 0.19 | 130,777,536 → 130,001,408 |
-| orbit-intervals | 0.04 → 0.16 | 91,336 → 78,974 |
-
-The largest set of 81 points without a line is a loss.
+| cycle-seams | 1.15 → 71.35 | 23,159,925 → 1,212,687 |
+| affine-caps | 1.37 → 19.37 | 466,408,336 → 177,084 |
+| exact-covers | 0.32 → 8.76 | 17,445,318 → 18,548 |
+| binary-selections | 0.12 → 7.02 | 175,618 → 23,648 |
+| conditional-choices | 0.61 → 6.46 | 130,627,452 → 82,766 |
+| sum-streams | 0.07 → 5.24 | 379,458 → 92,262 |
+| determinant-bounds | 1.15 → 2.81 | 290,445,148 → 100,467 |
+| edge-counts | 0.07 → 2.37 | 147,171 → 23,761 |
+| order-relations | 0.09 → 1.47 | 15,611 → 11,143 |
+| block-arrays | 0.03 → 1.06 | 35,789 → 5,336 |
+| cyclic-words | 0.04 → 1.01 | 22,679 → 4,737 |
+| finite-orders | 0.12 → 0.61 | 74,150 → 969 |
+| finite-frontiers | 0.05 → 0.52 | 82,138 → 3,184 |
+| rank-gaps | 0.04 → 0.50 | 641,269 → 5,362 |
+| latin-rectangles | 0.04 → 0.28 | 777,536 → 824 |
+| orbit-intervals | 0.05 → 0.21 | 11,222 → 977 |
 
 ## Can transitivity recover a labeled order?
 
@@ -365,8 +367,8 @@ partial and total orders. Check native replay, changes to the count and
 interruption one work unit short.
 
 The question only lists its conditions, one for each pair and one for each
-triple of labels. The 6,129,859 partial orders of seven labels are more than
-the default work allows and take 56,084 units.
+triple of labels. The 6,129,859 partial orders of seven labels take 6,690
+units, which fits the default work.
 
 ## Can inequalities reveal complete rows and columns?
 
@@ -422,25 +424,30 @@ The [study](affine_caps.rs) combines independent components with free
 choices. Direct subset search supplies the comparison through dimension
 three. For dimension four the control is Pellegrino's published maximum,
 as reported in [Partitions of AG(4,3) into maximal caps](https://www.sciencedirect.com/science/article/pii/S0012365X14003069).
-Only the experiment uses this value. The engine reconstructs the lines,
-finds a selection and rules out larger ones. See the [proof and limits](../docs/reference.md#affine-caps).
+Only the experiment uses this value.
 
-Single paired release batches against `8319e71` including startup.
-Additional controls permute variables, comparisons and summands,
-reverse inequalities, duplicate lines and vary the component sizes.
+A question lists its triples and says nothing of a geometry. The solver finds
+the independent parts on its own. For the 81 points of dimension four it
+settles a few points first and then ever larger sets around them, by
+[average shares](../docs/reference.md#how-finite-questions-are-answered): points
+trade places without changing a condition, so some best choice takes at least the
+average share of such a set. 4c90d09 had a solver that reconstructed the
+coordinates of the lines and knew nothing else. Changed questions rename and
+reorder the unknowns, turn inequalities around, repeat rows and combine other
+parts.
 
-| Workload | Work limit | Answered | Seconds |
-|---|---:|---:|---:|
-| Study | 16,384 | 6 → 16 / 17 | 0.436 → 0.014 |
-| Study | 1 billion | 6 → 17 / 17 | 0.517 → 0.422 |
-| Additional controls | 16,384 | 19 → 72 / 75 | 1.607 → 0.032 |
-| Additional controls | 1 billion | 21 → 75 / 75 | 2.675 → 1.239 |
+| Workload | Work limit | Answered | Work | Processor seconds |
+|---|---:|---:|---:|---:|
+| Study | 16,384 | 16 → 16 / 17 | 67,813 → 23,416 | 0.11 → 1.03 |
+| Study | 1 billion | 17 → 17 / 17 | 466,408,370 → 177,084 | 0.54 → 6.43 |
+| Changed questions | 16,384 | 23 → 23 / 24 | 83,348 → 25,441 | 0.14 → 1.25 |
+| Changed questions | 1 billion | 24 → 24 / 24 | 466,423,922 → 332,441 | 0.62 → 12.31 |
 
-The four largest inputs exceeded default work. The dimension-four
-study case took 466,356,934 units. All 92 answers replayed and
-rejected changed maxima and underfunded checks. Both revisions agreed
-on 80 further changes to the constraints, including 60 that invalidated
-the original optimum. Another 3,663 previous responses were byte-identical.
+The general solver is slower here. The 81 points alone take 6 processor
+seconds instead of half a second. It needs the trades. With one point given it
+takes 375,196 units and 11 seconds, with one point left out 2,482,577 units and
+83 seconds. With one triple left out it gave no answer within a minute. The old
+solver answered none of these three.
 
 ## Can a selection meet coverage and capacity constraints together?
 
@@ -584,6 +591,16 @@ a² + b² + c² = 3abc + 1 (none up to a million) and a² + b² + 2c² = 4abc
 (121 up to a million). Up to 1,500 nine equations, with and without the
 filters `a<=b & b!=c`, matched a count that solves the quadratic in c
 for every pair a, b.
+
+The study also asks x² + y² + z² + c = kxyz with ranges up to 100,000 for 31
+choices of k and c. The control goes through all pairs x ≤ y that a sorted
+solution can have. With k = 1 and x = 2 the square of the distance of the two
+values of z is −4(4 + c) for every y. Bounds on each term do not show that, so
+the search went through every y. It now drops a part of the box where this
+square is negative, or settled and not a square. The default budget answers 31
+of the 31 instead of 9. With c = 0 and k = 1 there are 136 solutions, for 1,212
+units instead of 401,102. Where the square is a square, as with c = −5, every y
+gives a solution, and the count takes work for each of them.
 
 ## Can adjacent fractions bound an unbounded integer search?
 
@@ -750,26 +767,23 @@ the other lengths. See [bounds by sums of squares](../docs/reference.md#bounds-b
 nietslov run determinant-bounds --output volume
 ```
 
-The [installed study](determinant_bounds.rs) searches binary maxima and
-sign minima at orders 4 through 11. It compares with
-[OEIS A003432](https://oeis.org/A003432) after accounting for the border.
-Reference values are confined to the experiment. Native replay verified
-all 16 witnesses under 500 million units per question. Reducing the work
-allowance to one unit below each observed search cost left all 16 open.
+The [installed study](determinant_bounds.rs) asks for binary maxima, sign
+minima at orders 4 through 12 and the largest determinant with entries from 0
+through 9 at orders 4 through 7. It compares with
+[OEIS A003432](https://oeis.org/A003432) after accounting for the border and the
+size of the entries. A determinant is linear in every entry, so the largest one
+with entries from 0 through 9 is reached by entries 0 and 9 alone. Reference
+values are confined to the experiment. Reducing the work allowance to one unit
+below each observed search cost leaves every question open.
 
-Five alternating release batches after warmup compared the same queries
-with `9c1bec8`. Other jobs were running. Times include process startup.
+4c90d09 enumerated Gram matrices and knew entries 0, 1 and −1 only. Now the
+[finite solver](../docs/reference.md#how-finite-questions-are-answered) builds the
+matrix row by row, and a bound on the volume discards what cannot win.
 
-| Orders | Work limit per query | Solved before | Solved after | Total work before → after | Median elapsed before → after |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4–11 | 16,384 | 0/16 | 9/16 | 1,500 → 54,136 | 7.6 → 9.9 ms |
-| 6–11 | 500,000,000 | 0/12 | 12/12 | 1,371 → 290,440,447 | 8.5 → 1,164 ms |
-
-The earlier release rejected these products before enumeration. The
-additional work includes proving that large candidate Gram matrices
-cannot be realized. A separate exact elimination checked the determinants
-of all 16 witnesses. All 1,870 historical replies were unchanged. See
-[the method and limits](../docs/reference.md#certifying-determinant-extrema).
+| Work limit per question | Answered | Total work | Processor seconds |
+| ---: | ---: | ---: | ---: |
+| 16,384 | 9 → 18 / 21 | 54,541 → 56,049 | 0.13 → 0.62 |
+| 500,000,000 | 16 → 21 / 21 | 290,445,553 → 100,467 | 0.66 → 1.05 |
 
 ## Can tight constraints prove a global quadratic bound?
 
