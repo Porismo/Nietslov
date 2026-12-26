@@ -253,7 +253,7 @@ impl Choice {
         }
         // Others are read as they are.
         if placed.is_none() && seeker.low() <= room {
-            placed = seeker.best(left, &mut |p, left| sub.fits(p, left))?;
+            placed = seeker.best(None, left, &mut |p, left| sub.fits(p, left))?;
         }
         let Some(p) = placed else {
             let broken = seeker.low() > room;

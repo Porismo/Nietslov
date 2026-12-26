@@ -1,0 +1,46 @@
+{
+  "title": "The smallest largest squared cosine between 276 lines in 23 dimensions",
+  "source": "Lemmens and Seidel, Equiangular lines (1973): 276 lines in 23 dimensions meet at angles whose cosines are all 1/5 up to sign. For n lines in d dimensions the relative bound keeps the mean squared cosine at least (n - d)/(d(n - 1)), here 1/25. 28 lines in 7 dimensions and 16 lines in 6 dimensions with the cosine 1/3 meet the same bound.",
+  "budget": 2097152,
+  "manifest": {
+    "version": 1,
+    "given": {"L": "1..276"},
+    "unknowns": {"v": {"type": "vectors", "count": 276, "dimension": 23}},
+    "constraints": [
+      {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+      {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))^2<1"}
+    ],
+    "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
+  },
+  "expected": "1/25",
+  "changed": [
+    {
+      "change": "28 lines in 7 dimensions",
+      "manifest": {
+        "version": 1,
+        "given": {"L": "1..28"},
+        "unknowns": {"v": {"type": "vectors", "count": 28, "dimension": 7}},
+        "constraints": [
+          {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+          {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))^2<1"}
+        ],
+        "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
+      },
+      "expected": "1/9"
+    },
+    {
+      "change": "16 lines in 6 dimensions",
+      "manifest": {
+        "version": 1,
+        "given": {"L": "1..16"},
+        "unknowns": {"v": {"type": "vectors", "count": 16, "dimension": 6}},
+        "constraints": [
+          {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+          {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))^2<1"}
+        ],
+        "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
+      },
+      "expected": "1/9"
+    }
+  ]
+}

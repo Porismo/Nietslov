@@ -325,3 +325,27 @@ fn rows_of_a_pair_push_the_search() {
         assert!(!strict.verify(), "{problem}");
     }
 }
+
+#[test]
+fn a_search_stops_once_it_meets_the_bound() {
+    // As many lines at one angle as the bound of the lowest degree allows. A
+    // search that went on after it met the bound would need more work.
+    let goal = "all i<j: dot(v(i),v(j))^2<1; minimum max(i<j: dot(v(i),v(j))^2)";
+    for (count, dimension, expected, work) in [(28, 7, "1/9", 500), (276, 23, "1/25", 2_000_000)] {
+        let problem = sphere(count, dimension, goal);
+        let d = discover(&problem, work);
+        let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));
+        let Answer::Bound { value, .. } = &c.answer else {
+            panic!("{problem}: {:?}", c.answer)
+        };
+        assert_eq!(value, expected, "{problem}");
+        assert!(c.verify(), "{problem}");
+        // Neither another value nor one more line holds.
+        let mut v = serde_json::to_value(&c).unwrap();
+        v["answer"]["value"] = format!("-{expected}").into();
+        assert!(!verifies(&v), "{problem}");
+        let mut more = c.clone();
+        more.problem = sphere(count + 1, dimension, goal);
+        assert!(!more.verify(), "{problem}");
+    }
+}

@@ -1402,6 +1402,27 @@ mod tests {
         assert!(input::algebra(&deep).is_err());
     }
     #[test]
+    fn the_bound_of_the_lowest_degree_is_a_floor() {
+        // 28 lines in 7 dimensions, 5 points in 4 and 6 in 3: the relative
+        // bound, the simplex and the axes.
+        let sphere = |n: usize, d: usize, rest: &str| {
+            format!("Model points v[{n}] in {d}; all i: norm2(v(i))=1; {rest}")
+        };
+        let lines = "all i<j: dot(v(i),v(j))^2<1; minimum max(i<j: dot(v(i),v(j))^2)";
+        let points = "all i<j: dot(v(i),v(j))<1; minimum max(i<j: dot(v(i),v(j)))";
+        for (text, floor) in [
+            (sphere(28, 7, lines), 1.0 / 9.0),
+            (sphere(5, 4, points), -0.25),
+            (sphere(6, 3, points), 0.0),
+        ] {
+            let left = &mut (1 << 24);
+            let q = many(&text, true, false, left).unwrap().unwrap();
+            let plain = q.crowd.sizes(&mut point::Dice::new(1), left).unwrap();
+            let found = q.crowd.floor(2, &plain, left).unwrap().unwrap();
+            assert!((found - floor).abs() < 1e-6, "{text}: {found}");
+        }
+    }
+    #[test]
     fn exact_positivity() {
         for (rows, yes) in [
             (matrix(&[&[2, 1], &[1, 2]]), true),
