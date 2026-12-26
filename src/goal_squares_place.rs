@@ -74,6 +74,29 @@ struct Points {
     radius: f64,
 }
 
+/// A point with rational coordinates on the unit sphere near the direction
+/// of p: the stereographic projection from the pole away from p, read to
+/// `bits` binary digits, and back.
+fn on_sphere(p: &[f64], bits: u32) -> Option<Vec<Q>> {
+    let size = dot(p, p).sqrt();
+    let (&last, rest) = p.split_last()?;
+    (size > 0.0).then_some(())?;
+    let side = if last > 0.0 { 1.0 } else { -1.0 };
+    let unit = Q::new(Int::one(), Int::one() << bits);
+    let mut s = vec![];
+    for x in rest {
+        let v = (x / size / (1.0 + side * last / size) * f64::from(bits).exp2()).round();
+        s.push(Q::from_integer(Int::from_f64(v)?) * &unit);
+    }
+    let norm: Q = s.iter().map(|x| x * x).sum();
+    let (one, two) = (Q::one(), Q::from_integer(2.into()));
+    let below = (&one + &norm).recip();
+    let mut out: Vec<Q> = s.iter().map(|x| x * &two * &below).collect();
+    let pole = (one - norm) * below;
+    out.push(if side > 0.0 { pole } else { -pole });
+    Some(out)
+}
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -610,7 +633,48 @@ impl<'a> Seeker<'a> {
         self.measure(&p, pull)
     }
 
-    fn low(&self) -> f64 {
+    /// Points near the lowest found ones whose directions have rational
+    /// coordinates to `bits` binary digits. Where those points have room to
+    /// spare, so do these. Their exact value too.
+    pub fn rounded(&self, bits: u32, left: &mut usize) -> Result<Option<(Placed, Poly)>> {
+        let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
+        let best = self.found.iter().min_by(|a, b| a.total.total_cmp(&b.total));
+        let length = self.crowd.kinds[0].norm[0].as_ref().and_then(rational);
+        let (Some(best), Some(length)) = (best, length) else {
+            return Ok(None);
+        };
+        if n * n > 1 << 13 {
+            return Ok(None);
+        }
+        spend(left, n * n * d * (bits as usize + 4))?;
+        let unit: Option<Vec<Vec<Q>>> = best.x.chunks(d).map(|p| on_sphere(p, bits)).collect();
+        let Some(unit) = unit else { return Ok(None) };
+        let mut groups: BTreeMap<Q, (usize, usize)> = BTreeMap::new();
+        let mut order = vec![];
+        let mut dots = vec![];
+        for (j, b) in unit.iter().enumerate() {
+            for a in &unit[..j] {
+                let v = a.iter().zip(b).map(|(x, y)| x * y).sum::<Q>() * &length;
+                dots.push(float(&v));
+                let next = groups.len();
+                let g = groups.entry(v).or_insert((next, 0));
+                g.1 += 1;
+                order.push(g.0);
+            }
+        }
+        let mut values = vec![(Poly::default(), 0); groups.len()];
+        for (v, (k, count)) in groups {
+            values[k] = (Poly::constant(v), count);
+        }
+        let mut globals = vec![];
+        if self.shared() {
+            globals.push(self.stop(&dots).unwrap_or(0.0));
+        }
+        self.crowd
+            .assemble(Field::default(), values, order, &globals, self.dot, left)
+    }
+
+    pub fn low(&self) -> f64 {
         self.found
             .iter()
             .map(|x| x.total)
@@ -768,7 +832,6 @@ impl Crowd {
         t: usize,
         left: &mut usize,
     ) -> Result<Option<Placed>> {
-        let open = &self.dots[&(0, 0)].1;
         let mut order: Vec<usize> = (0..dots.len()).collect();
         order.sort_by(|a, b| dots[*a].total_cmp(&dots[*b]));
         let mut pairs = vec![0; dots.len()];
@@ -787,11 +850,35 @@ impl Crowd {
             return Ok(None);
         }
         let mut field = Field::default();
-        let mut points = vec![];
+        let mut values = vec![];
         for (sum, count) in groups {
             let Some(v) = read(&mut field, sum / count as f64) else {
                 return Ok(None);
             };
+            values.push((v, count));
+        }
+        let placed = self.assemble(field, values, pairs, globals, t, left)?;
+        let Some((placed, value)) = placed else {
+            return Ok(None);
+        };
+        let close = (placed.field.float(&value) - bound).abs() <= 1e-6 * bound.abs().max(1.0);
+        Ok(close.then_some(placed))
+    }
+
+    /// Exact points from the different dot products, with the number of
+    /// pairs for each, and which one each pair has. Their value too.
+    fn assemble(
+        &self,
+        mut field: Field,
+        values: Vec<(Poly, usize)>,
+        pairs: Vec<usize>,
+        globals: &[f64],
+        t: usize,
+        left: &mut usize,
+    ) -> Result<Option<(Placed, Poly)>> {
+        let open = &self.dots[&(0, 0)].1;
+        let mut points = vec![];
+        for (v, count) in values {
             let mut x = vec![Poly::default(); self.s.names.len()];
             x[t] = v;
             points.push((x, 2 * count));
@@ -805,9 +892,6 @@ impl Crowd {
             }
         }
         let value = self.average_of(&field, &points, left)?;
-        if (field.float(&value) - bound).abs() > 1e-6 * bound.abs().max(1.0) {
-            return Ok(None);
-        }
         let n = self.kinds[0].size;
         let length = self.kinds[0].norm[0].clone().unwrap_or_default();
         let entry = |i: usize, j: usize| {
@@ -820,11 +904,12 @@ impl Crowd {
         if !spans(&field, &entry, n, self.dimension, left)? {
             return Ok(None);
         }
-        Ok(Some(Placed {
+        let placed = Placed {
             field,
             points,
             pairs,
-        }))
+        };
+        Ok(Some((placed, value)))
     }
 
     /// The objective over all pairs.

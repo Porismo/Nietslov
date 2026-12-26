@@ -27,6 +27,9 @@ pub struct Averages {
     /// numbers of its first element.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<(usize, usize, String)>,
+    /// How many elements a bound on chosen elements lets count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<super::chosen::Choose>,
 }
 
 /// A positive semidefinite combination of zonal polynomials of all pairs, or
@@ -43,7 +46,7 @@ pub struct AverageTable {
 }
 
 /// The highest degree of a proof.
-const TOP: u32 = 24;
+pub(super) const TOP: u32 = 24;
 
 /// A best value with points that reach it.
 pub(super) struct Known {
@@ -147,7 +150,7 @@ impl Crowd {
 
     /// Whether placed points meet every row of the question, rows over all
     /// elements too, with the value that the search found.
-    fn fits(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
+    pub fn fits(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
         let value = placed
             .field
             .float(&self.average_of(&placed.field, &placed.points, left)?);
@@ -241,7 +244,7 @@ impl Crowd {
         r.exact(scalars, value, n, size, false, left)
     }
 
-    fn write(
+    pub fn write(
         &self,
         stage: &Stage,
         value: &Poly,
@@ -382,7 +385,7 @@ impl Crowd {
         }
     }
 
-    fn replays(
+    pub fn replays(
         &self,
         field: Field,
         value: &Poly,

@@ -13,6 +13,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 #[path = "goal_squares_added.rs"]
 mod added;
+#[path = "goal_squares_chosen.rs"]
+mod chosen;
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
 #[path = "goal_squares_guide.rs"]
@@ -53,6 +55,7 @@ mod typical;
 mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
+pub use chosen::Choose;
 pub(in crate::goal) use number::{rational, Field};
 use polynomial::{bounded, price, Terms};
 pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
@@ -332,6 +335,8 @@ struct Many {
     crowd: crowd::Crowd,
     /// Asked for this number times the product of all terms, not their sum.
     product: Option<Q>,
+    /// The weights of chosen elements. The crowd then counts them alike.
+    chosen: Option<chosen::Choice>,
 }
 
 impl Many {
@@ -351,27 +356,73 @@ impl Many {
     }
 }
 
-fn many(text: &str, left: &mut usize) -> Result<Option<Many>> {
+/// Read as chosen elements where the question allows it.
+fn many(text: &str, chosen: bool, left: &mut usize) -> Result<Option<Many>> {
     if let Some(q) = points::read(text, left)? {
         return Ok(Some(q));
     }
     let Some((problem, s)) = long(text, left)? else {
         return Ok(None);
     };
+    if chosen {
+        if let Some((crowd, choice)) = chosen::read(s.clone(), left)? {
+            let chosen = Some(choice);
+            return Ok(Some(Many {
+                problem,
+                crowd,
+                product: None,
+                chosen,
+            }));
+        }
+    }
     let crowd = crowd::Crowd::read(s, left)?;
     Ok(crowd.map(|crowd| Many {
         problem,
         crowd,
         product: None,
+        chosen: None,
+    }))
+}
+
+/// The best weights of as many elements as can be chosen together.
+fn chosen_answer(text: &str, q: &Many, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some(choice) = &q.chosen else {
+        return Ok(None);
+    };
+    let Some(p) = choice.best(&q.crowd, left)? else {
+        return Ok(None);
+    };
+    let value = p.value * sign(q.problem.task);
+    Ok(Some(Certificate {
+        schema: SCHEMA.into(),
+        problem: text.into(),
+        depth: 0,
+        answer: Answer::Bound {
+            value: value.to_string(),
+            example: p.example,
+            points: p.points,
+            proof: BoundProof::Squares(Box::new(p.proof)),
+        },
+        projection: None,
+        composition: None,
     }))
 }
 
 fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some(q) = many(text, left)? else {
+    let Some(mut q) = many(text, true, left)? else {
         return Ok(None);
     };
     if q.problem.task == Goal::Determine {
         return Ok(None);
+    }
+    if q.chosen.is_some() {
+        if let Some(c) = chosen_answer(text, &q, left)? {
+            return Ok(Some(c));
+        }
+        let Some(plain) = many(text, false, left)? else {
+            return Ok(None);
+        };
+        q = plain;
     }
     let c = &q.crowd;
     let Some(k) = c.best(q.product.is_some(), left)? else {
@@ -409,16 +460,32 @@ pub(super) fn check(
     let mut left = limits.map_or(REPLAY, |l| l.work);
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
     metered(&mut left, |left| {
-        if proof.averages.is_some() {
-            let q = many(text, left)?.ok_or(BAD)?;
+        if let Some(a) = &proof.averages {
+            let q = many(text, a.chosen.is_some(), left)?.ok_or(BAD)?;
             let mut field = Field::default();
             let value = field.read(value)?;
+            if let Some(choice) = &q.chosen {
+                let value = rational(&value).ok_or(BAD)? * sign(q.problem.task);
+                let valid = q.problem.task != Goal::Determine
+                    && other.is_empty()
+                    && choice.check(
+                        &q.crowd,
+                        &value,
+                        example,
+                        &proof.hidden,
+                        points,
+                        proof,
+                        left,
+                    )?;
+                return valid.then_some(q.problem).ok_or_else(|| BAD.into());
+            }
             let found = q
                 .crowd
                 .attains(&mut field, example, &proof.hidden, points, left)?;
             let (average, alike) = found.ok_or(BAD)?;
             let valid = q.problem.task != Goal::Determine
                 && other.is_empty()
+                && a.chosen.is_none()
                 && (alike || q.product.is_none())
                 && q.value(&average) == Some(value)
                 && q.crowd.proves(field, &average, proof, left)?;

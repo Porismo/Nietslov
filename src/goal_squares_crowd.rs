@@ -33,10 +33,10 @@ pub(super) struct Kind {
 #[derive(Clone, Debug)]
 pub(super) struct Mean {
     pub equal: bool,
-    constant: Poly,
+    pub constant: Poly,
     /// By kind, in the numbers of its first element.
-    single: Vec<Poly>,
-    double: BTreeMap<(usize, usize), Poly>,
+    pub single: Vec<Poly>,
+    pub double: BTreeMap<(usize, usize), Poly>,
 }
 
 impl Mean {
