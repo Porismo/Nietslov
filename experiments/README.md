@@ -426,13 +426,16 @@ nietslov run integer-support --output support
 ```
 
 The [study](integer_support.rs) compares bounds before and after
-changing coordinates. A finite square scan checks 36 scaled sums
+changing coordinates. The 36 square sums
+[assume](../docs/reference.md#whole-numbers-and-published-theorems) Watson's
+result, and the 24 sums of fourth powers Fermat's descent. The 24
+questions with a zero product need no assumption. A finite square scan checks 36 scaled sums
 on a short interval. It provides no information outside that interval.
 The engine must independently check two positive witnesses in the
 larger coordinate before taking exact preimages. The other 48
 controls exercise exclusions by signs or by fourth powers. All
 answers require attainment and all interrupted searches abstain.
-See [the named mathematical inputs](../docs/reference.md#which-coordinates-can-be-positive)
+See [published theorems as assumptions](../docs/reference.md#whole-numbers-and-published-theorems)
 for the scope of native replay.
 
 Release comparison against `222d741` with default limits. Timings
@@ -449,6 +452,12 @@ All 594 certificates replayed. Verification rejected all 594 altered
 values. Other controls remove a necessary positivity assumption,
 change the coefficient powers, exclude the witness or omit one
 of the intermediate roots.
+
+With the published statements as assumptions and the general search, all
+84 answers are the same. Work rose from 35,352 to 52,783 units in total,
+and the largest question from 560 to 933. Each of the 60 assumed questions
+is refused without its statement, and a certificate whose list of
+assumptions is cleared fails to replay.
 
 ## Does each projected root lift through the entire polynomial?
 
@@ -554,6 +563,12 @@ check found 190 solutions within the first 500 second coordinates.
 All 190 minima matched. A finite scan supplies no exclusion beyond
 that interval.
 
+The fraction search has since given way to the general
+[growing search](../docs/reference.md#factored-search), which bounds the
+value and lets the rows bound each unknown. It answers all 64 questions
+with the same values and examples. Discovery work rose from 22,032 to
+50,865 units in total, and the largest single question from 376 to 2,291.
+
 ## Can remaining requirements determine the count?
 
 ```sh
@@ -622,8 +637,8 @@ The [study](complete_projections.rs) varies polynomial roots, quartic
 coefficients and scaled simultaneous squares. Its five families use
 12 parameters each. All 60 results matched the independent objectives
 and replayed within 256 work units. One unit below each discovery cost
-every search stopped without a certificate. See the [projection rules
-and theorem assumptions](../docs/reference.md#proving-an-integer-projection-is-complete).
+every search stopped without a certificate. See [published theorems as
+assumptions](../docs/reference.md#whole-numbers-and-published-theorems).
 
 After warmup, five alternating release batches compared the same
 default-budget requests against `57e9c5a`. Times include startup while
@@ -639,6 +654,17 @@ and lifts the survivors after simpler bounds failed.
 The tests also reject duplicate roots, a feasible but suboptimal
 witness, changed hypotheses, and a single hit when two are needed.
 The separate 3,567-request regression archive was byte-identical.
+
+The engine now knows none of these theorems. Each quartic and quadruple
+question [assumes](../docs/reference.md#whole-numbers-and-published-theorems)
+the published statement about its equation, with the source as its name:
+Akhtari for N x⁴ = (N−1) y² + 1, Dujella for the quadruple and Togbé and
+Yuan for the last two families. The polynomial roots need no assumption:
+the growing search splits the product that has to be zero. All 60 answers
+are the same and replay with their own work. Discovery work rose from
+33,998 to 44,768 units in total. Each of the 48 assumed questions is
+refused without its statement, and a certificate with the statement
+dropped or renamed fails to replay.
 
 ## Can positive ratios reveal a bound after scaling and permutation?
 
@@ -2744,10 +2770,12 @@ These generated cases measure this inference rule only.
 Run `nietslov run simplex-bounds --output simplex` with Lean 4.37.1.
 The [study](simplex_bounds.rs) varies the objective, the orientation
 and weights of the constraint, and the number of coordinates. It checks
-seven attained bounds natively and in Lean. Four controls exercise a
-better interior point, an excluded optimum, a missing nonnegativity
-assumption and an integral domain. The edge candidate is insufficient
-in each control. Replay with
+seven attained bounds natively and in Lean. Three controls exercise a
+better interior point, an excluded optimum and a missing nonnegativity
+assumption. The edge candidate is insufficient in each control. Over
+whole numbers the face candidate does not apply either. The growing
+search now finds the best of the three unit points, 0, which an
+independent list checks. Replay with
 `nietslov verify --verifier lean - < simplex/certificate0.json`.
 
 Write y for the rescaled nonnegative coordinates and S for their sum,
@@ -2857,6 +2885,13 @@ ten natively. With a larger table the previous search produces the same
 certificates. Each one-unit-short run and each zero-table run must stay
 open without excluding the true minimum. This study needs no Lean
 installation. Sublevel certificates currently have native replay only.
+
+The residue windows have since given way to the general
+[growing search](../docs/reference.md#factored-search). It finds all ten
+minima with 20,113 work units instead of 23,914, the largest question
+taking 5,941 instead of 6,389. It keeps no table, so a run without table
+bytes now finds the same minimum. One unit short of the work still stays
+open without excluding the true minimum.
 
 ## Can search limits change independently?
 
@@ -3016,6 +3051,14 @@ units retained identical answers and certificates. All replayed.
 The 104 available Lean sources matched byte for byte. No case needed
 more work or table space. Labeled diameter 5 now fits default work.
 Labeled diameter 6 still needs 22,932 units.
+
+The study also asks for the least greatest edge of a tetrahedron with whole
+edges, face areas and volume. A join of whole triangles on shared edges
+found 117 with 6,373,705 work units. That join is gone, and the general
+search leaves the question open: its own equation fixes the volume, but
+the range of the volume is too wide to list. The study checks the
+tetrahedron with edges 51, 52, 53, 80, 84 and 117 independently and that
+the engine claims no other diameter.
 
 ### Counting modulo finite actions
 

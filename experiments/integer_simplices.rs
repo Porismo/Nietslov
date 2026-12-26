@@ -88,47 +88,62 @@ pub fn study() -> Result<Value> {
         &json!({"version":1,"unknowns":{"a":"positive_integer","b":"positive_integer","c":"positive_integer","d":"positive_integer","e":"positive_integer","f":"positive_integer","h":"positive_integer","j":"positive_integer","k":"positive_integer","l":"positive_integer","v":"positive_integer","t":"natural"},"constraints":["(a+b+d)*(a+b-d)*(a+d-b)*(b+d-a)=16*h^2","(a+c+e)*(a+c-e)*(a+e-c)*(c+e-a)=16*j^2","(b+c+f)*(b+c-f)*(b+f-c)*(c+f-b)=16*k^2","(d+e+f)*(d+e-f)*(d+f-e)*(e+f-d)=16*l^2","8*a^2*b^2*c^2+2*(a^2+b^2-d^2)*(a^2+c^2-e^2)*(b^2+c^2-f^2)-2*a^2*(b^2+c^2-f^2)^2-2*b^2*(a^2+c^2-e^2)^2-2*c^2*(a^2+b^2-d^2)^2=288*v^2","a<=t","b<=t","c<=t","d<=t","e<=t","f<=t"],"goal":{"minimum":"t"}}),
     )?;
     let result = m.discover(work)?;
-    let c = result.certificate().ok_or("missing diameter proof")?;
-    if !c.verify_against(&m, limits())? || m.discover(0)?.certificate().is_some() {
-        return Err("diameter replay".into());
-    }
-    let answer = json!(c.proof.answer);
-    let read = |id: &str| {
-        answer["example"][id]
-            .as_str()
-            .and_then(|v| v.parse::<i64>().ok())
-            .filter(|&v| v > 0)
-            .ok_or("expected positive integer length")
+    // Whole edges, face areas and volume, with the greatest edge as value.
+    let check = |x: &Value| -> Result<i64> {
+        let read = |id: &str| {
+            x[id]
+                .as_str()
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|&v| v > 0)
+                .ok_or("expected positive integer length")
+        };
+        let [a, b, c, d, e, f] = [
+            read("a")?,
+            read("b")?,
+            read("c")?,
+            read("d")?,
+            read("e")?,
+            read("f")?,
+        ];
+        for (x, y, z, area) in [
+            (a, b, d, "h"),
+            (a, c, e, "j"),
+            (b, c, f, "k"),
+            (d, e, f, "l"),
+        ] {
+            if 4 * x * x * y * y - (x * x + y * y - z * z).pow(2) != 16 * read(area)?.pow(2) {
+                return Err("incorrect area".into());
+            }
+        }
+        let mut mat = vec![vec![0, 1, 1, 1, 1]];
+        for row in [[0, a, b, c], [a, 0, d, e], [b, d, 0, f], [c, e, f, 0]] {
+            let mut v = vec![1];
+            v.extend(row.map(|x| x * x));
+            mat.push(v);
+        }
+        if determinant(&mat) != 288 * read("v")?.pow(2) {
+            return Err("incorrect volume".into());
+        }
+        Ok(*[a, b, c, d, e, f].iter().max().unwrap())
     };
-    let [a, b, c1, d, e, f] = [
-        read("a")?,
-        read("b")?,
-        read("c")?,
-        read("d")?,
-        read("e")?,
-        read("f")?,
-    ];
-    for (x, y, z, area) in [
-        (a, b, d, "h"),
-        (a, c1, e, "j"),
-        (b, c1, f, "k"),
-        (d, e, f, "l"),
-    ] {
-        if 4 * x * x * y * y - (x * x + y * y - z * z).pow(2) != 16 * read(area)?.pow(2) {
-            return Err("incorrect area".into());
+    // The least such tetrahedron has edges 51, 52, 53, 80, 84 and 117.
+    let known = json!({"a":"51","b":"52","c":"84","d":"53","e":"117","f":"80","h":"1170","j":"1890","k":"2016","l":"1800","v":"18144"});
+    if check(&known)? != 117 {
+        return Err("incorrect control".into());
+    }
+    // The join of whole triangles on shared edges that found it is gone.
+    // The general search cannot list the volume, which its own equation
+    // fixes, so the diameter is open. A claimed one must still hold.
+    if let Some(c) = result.certificate() {
+        let answer = json!(c.proof.answer);
+        if !c.verify_against(&m, limits())?
+            || m.discover(0)?.certificate().is_some()
+            || answer["value"] != json!(check(&answer["example"])?.to_string())
+            || answer["value"] != json!("117")
+        {
+            return Err("diameter replay".into());
         }
     }
-    let mut mat = vec![vec![0, 1, 1, 1, 1]];
-    for row in [[0, a, b, c1], [a, 0, d, e], [b, d, 0, f], [c1, e, f, 0]] {
-        let mut v = vec![1];
-        v.extend(row.map(|x| x * x));
-        mat.push(v);
-    }
-    if determinant(&mat) != 288 * read("v")?.pow(2)
-        || answer["value"] != json!([a, b, c1, d, e, f].iter().max().unwrap().to_string())
-    {
-        return Err("incorrect diameter or volume".into());
-    }
-    report["diameter"] = json!({"certificate":c,"work":result.result.work});
+    report["diameter"] = json!({"certificate":result.certificate(),"reason":result.result.reason,"work":result.result.work,"control":known});
     Ok(report)
 }

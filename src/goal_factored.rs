@@ -19,8 +19,6 @@ pub(in crate::goal) use attainment::cone;
 mod boxes;
 #[path = "goal_choices.rs"]
 mod choices;
-#[path = "goal_images.rs"]
-mod images;
 #[path = "goal_listing.rs"]
 mod listing;
 #[path = "goal_partial.rs"]
@@ -28,8 +26,6 @@ mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
 #[path = "goal_paths.rs"]
 mod paths;
-#[path = "goal_sublevel.rs"]
-mod sublevel;
 #[path = "goal_table_lean.rs"]
 mod table;
 
@@ -39,10 +35,6 @@ pub struct Factorization {
     pub nodes: usize,
     pub constraints: usize,
     pub all_different: usize,
-    pub forced: usize,
-    pub additive_terms: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shared_images: Option<usize>,
 }
 
 type Id = usize;
@@ -96,8 +88,6 @@ pub(in crate::goal) struct Graph {
     target: Id,
     witness: bool,
     measure: Option<Measure>,
-    search: Option<sublevel::Search>,
-    images: Option<images::Images>,
 }
 
 impl Graph {
@@ -422,12 +412,6 @@ impl Graph {
                 + self.paths.len()
                 + usize::from(!self.distinct.is_empty()),
             all_different: self.distinct.len(),
-            additive_terms: self
-                .search
-                .as_ref()
-                .map_or(0, |s| s.terms.len().saturating_sub(1)),
-            shared_images: self.images.as_ref().map(|s| s.copies.len()),
-            forced: self.search.as_ref().map_or(0, |s| s.rules.len()),
         }
     }
 
@@ -446,16 +430,6 @@ impl Graph {
             parameters: None,
             index: None,
         });
-        if let Some(search) = &self.search {
-            let answer = search.solve(p, left, usage)?;
-            self.check_example(p, &answer)?;
-            return Ok(answer);
-        }
-        if let Some(images) = &self.images {
-            let answer = images.solve(self, p, left, usage)?;
-            self.check_example(p, &answer)?;
-            return Ok(answer);
-        }
         if self.finite_axes() {
             let answer = self.choices(p, left, usage)?;
             self.check_example(p, &answer)?;
@@ -499,8 +473,7 @@ impl Graph {
 
 pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
     let p = read(s.trim())?;
-    let finite = |g: &Graph| g.search.is_some() || g.images.is_some() || g.closed(p.task);
-    if matches!(&p.space, Some(space::Plan::Factored(g)) if finite(g)) {
+    if matches!(&p.space, Some(space::Plan::Factored(g)) if g.closed(p.task)) {
         Ok(p)
     } else {
         Err("no sublevel representation".into())
@@ -679,12 +652,6 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
     }
     if g.measure.is_none() {
         g.compress();
-    }
-    if task == Goal::Minimum && g.domains.iter().all(|d| *d == Domain::Natural) {
-        g.search = sublevel::Search::compile(&g);
-        if g.search.is_none() {
-            g.images = images::Images::compile(&g);
-        }
     }
     let mut p = Problem::observation(task, names);
     p.space = Some(space::Plan::Factored(Box::new(g)));

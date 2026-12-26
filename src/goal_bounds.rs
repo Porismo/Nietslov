@@ -14,8 +14,6 @@ use num_traits::{One, Signed, Zero};
 
 #[path = "goal_balance.rs"]
 mod balance;
-#[path = "goal_cardinality.rs"]
-mod cardinality;
 #[path = "goal_contacts.rs"]
 mod contacts;
 #[path = "goal_curved.rs"]
@@ -32,8 +30,6 @@ mod separation;
 mod simplex;
 #[path = "goal_sos.rs"]
 mod sos;
-#[path = "goal_support.rs"]
-mod support;
 #[path = "goal_symmetric.rs"]
 mod symmetric;
 
@@ -439,13 +435,7 @@ impl Problem {
                         return Ok(a);
                     }
                 }
-                if let Some(answer) = cardinality::mediants(self, left)? {
-                    return Ok(answer);
-                }
-                if let Some(a) = cardinality::derive(self, left, None)? {
-                    return Ok(a);
-                }
-                support::derive(self, left)?.ok_or(e)
+                Err(e)
             }
             result => result,
         }
@@ -618,11 +608,6 @@ impl Problem {
                 simplex::derive(self, left)?.ok_or(INVALID)?.answer(self)
             }
             BoundIdentity::SumOfSquares => sos::derive(self, left)?.ok_or(INVALID)?.answer(self),
-            BoundIdentity::Support { .. } => support::derive(self, left)?.ok_or(INVALID)?,
-            BoundIdentity::Mediants => cardinality::mediants(self, left)?.ok_or(INVALID)?,
-            BoundIdentity::CompleteProjection { .. } => {
-                cardinality::derive(self, left, Some(*id))?.ok_or(INVALID)?
-            }
             BoundIdentity::FiniteImage => fibre::derive(self, left)?.ok_or(INVALID)?.answer(self),
             BoundIdentity::BalancedProduct => {
                 balance::derive(self, left)?.ok_or(INVALID)?.answer(self)
@@ -790,16 +775,6 @@ impl Problem {
             return Ok(separation::derive(self, &mut left)?
                 .ok_or(INVALID)?
                 .proof(self));
-        }
-        if matches!(
-            identity,
-            Some(
-                BoundIdentity::CompleteProjection { .. }
-                    | BoundIdentity::Mediants
-                    | BoundIdentity::Support { .. }
-            )
-        ) {
-            return Err("integer projection has no Lean export".into());
         }
         if matches!(identity, Some(BoundIdentity::FiniteImage)) {
             return Ok(fibre::derive(self, &mut left)?.ok_or(INVALID)?.proof(self));

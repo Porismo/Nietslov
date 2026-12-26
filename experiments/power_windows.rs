@@ -77,19 +77,19 @@ pub fn study() -> Result<Value> {
                 ..limits
             },
         );
-        for (r, why) in [
-            (&short, "budget exhausted"),
-            (&small, "table budget exhausted"),
-        ] {
-            if r.certificate.is_some()
-                || r.reason.as_deref() != Some(why)
-                || r.resources
-                    .as_ref()
-                    .and_then(|u| u.excluded_through.as_ref())
-                    .is_some_and(|s| s.parse::<usize>().map_or(true, |v| v >= expected))
-            {
-                return Err("incomplete box used as an exclusion".into());
-            }
+        if short.certificate.is_some()
+            || short.reason.as_deref() != Some("budget exhausted")
+            || short
+                .resources
+                .as_ref()
+                .and_then(|u| u.excluded_through.as_ref())
+                .is_some_and(|s| s.parse::<usize>().map_or(true, |v| v >= expected))
+        {
+            return Err("incomplete box used as an exclusion".into());
+        }
+        // The growing search keeps no table, so it finds the same without one.
+        if small.certificate.as_ref().map(|c| &c.answer) != Some(&proof.answer) {
+            return Err("a table limit changed the minimum".into());
         }
         cases.push(json!({"problem":problem,"control":expected,"result":result,"short":short,"small":small}));
     }

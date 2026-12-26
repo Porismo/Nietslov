@@ -380,9 +380,9 @@ nietslov construct '{"problem":"Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; 
 nietslov run ordered-representations --output ordered
 ```
 
-Nietslov finds 99 at (6, 3) and (7, 1). It discovers that both sides
-compute the same function and [orders its values](reference.md#factored-search)
-to exclude every smaller possibility. The [experiment](../experiments/ordered_representations.rs)
+Nietslov finds 99 at (6, 3) and (7, 1). A bound on the value bounds every
+unknown, so a [growing search](reference.md#factored-search) can exclude
+every smaller possibility. The [experiment](../experiments/ordered_representations.rs)
 also tests how ordering real coordinates can certify a sharp bound.
 
 ## Can the equation itself limit the search?

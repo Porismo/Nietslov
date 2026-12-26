@@ -1690,74 +1690,36 @@ When a scalar `Model` extremum exceeds the dense expression limit,
 `goal::discover` can keep a shared graph. Each `let` references its
 defining node. A larger [finite space](#finite-spaces) is read as the same
 kind of graph. The optional `Discovery.factorization` reports variables,
-nodes, constraints after compression, the size of one complete pairwise
-`all_different` group, forced coordinates and the number of additive input
-terms. A graph can accompany `unknown`. Only a certificate supplies an answer.
+nodes, constraints after compression and the size of one complete pairwise
+`all_different` group. A graph can accompany `unknown`. Only a certificate
+supplies an answer.
 
-For a natural minimum, discovery also tries the graph after a dense
-attempt fails. If a bound on the value bounds every unknown, the values up to
-seven leave a [finite question](#how-finite-questions-are-answered), and so do
-the values up to eight times as much, and so on. The first of these with an
-answer has the minimum. Two more cases have a faster search.
-
-- A target bounds the input coordinates from above. Each remaining
-  coordinate is fixed by an equation `f(inputs) = c*y^k` with positive
-  integral `c,k`. The search joins compatible tuples on their shared
-  inputs. It exhausts the first successful box before returning a minimum.
-- A sum of independent positive multiples of coordinate powers equals
-  a positive multiple of a target power. Each input coefficient and
-  exponent must be at least the corresponding target coefficient and
-  exponent. Nonnegativity then bounds each input by the target.
-  The solver indexes partial sums, looking for exact complements in
-  ascending target order.
-
-Both accept individual integral lower bounds.
-
-A weighted sum of three positive powers with a common exponent can use
-a smaller index. Suppose the coefficients (including the target's) are
-congruent and nonzero modulo a prime `p > 3` with `p - 1` dividing the
-exponent `k`. A least solution cannot have all four bases divisible by
-`p`, since division would give a smaller solution. Modulo `p`, each
-power is zero or one, so exactly two inputs are multiples of `p`.
-Discovery requires lower bounds that permit this division. It tries
-each inequivalent choice of the remaining input. For even powers, the
-same argument modulo four can also exclude even targets when all
-coefficients share one odd residue.
-
-For an isolated input `z`, the difference `D*t^k - C*z^k` must be
-divisible by `p^k`. Linked lists of equal residues generate those
-differences in increasing order for each target. The solver joins
-differences with the other two terms in disjoint value intervals. A
-full index triggers another batch in the same interval. Hash hits
-require exact equality. All orientations must be settled, even after
-a witness is found. Only a completed box advances `excluded_through`.
-Work charges setup, row visits, candidate pairs and collision checks.
-The table allowance covers the powers, links, cursors and join index.
+For a best value over whole numbers, discovery also tries the graph after a
+dense attempt fails. Ranges carried through every row, in both directions,
+bound each unknown once the value is bounded. If the ranges hold no point,
+the answer is empty. Otherwise a bound seven past the best value the rows
+allow leaves a [finite question](#how-finite-questions-are-answered), and so
+does a bound eight times as far, and so on. The first of these with an
+answer has the best value. A maximum moves down from the greatest value the
+rows allow in the same way, as in `maximum 5-2*v`. When the rows fix the best
+value but not every unknown, the search looks for a point with that value in
+growing boxes. A product that has to be zero, such as
+`(x^3-27)*(x^3-125)=0`, splits the question in two, at most eight times, and
+the better answer of the parts is the answer. A finite question lists at most
+65,536 values of each unknown. A minimum that stops early reports in
+`excluded_through` the bound up to which every value is ruled out.
 
 ```sh
 nietslov construct '{"problem":"Model natural x,y,z,t; x>0; y>0; z>0; 16*x^4+26*y^4+31*z^4=t^4; minimum t","budget":{"work":350000,"table_bytes":65536}}'
 nietslov run power-windows --output windows
-```
-
-A third representation applies when the requested minimum is a shared
-value of several copies of `c*x^p + d*y^q` on disjoint pairs covering the
-natural variables. Coefficients and powers must be positive integers.
-The solver follows the equalities from the requested expression and
-reports the number of copies in `factorization.shared_images`. It merges
-the increasing rows once. Each emitted pair costs one unit. Only pairs
-at the current value can participate in a joint assignment. The original
-predicates decide whether a combination works, including whether pairs
-may repeat. Each tested assignment costs one unit. Row heads and current
-matches share the table allowance.
-
-```sh
 nietslov construct '{"problem":"Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; 2*a^2+b^3=2*c^2+d^3; minimum 2*a^2+b^3"}'
 nietslov run ordered-representations --output ordered
 ```
 
 A `sublevel` certificate
 contains an attaining assignment. Native verification checks the original
-equations and inequalities and repeats the search. There is no Lean export.
+equations and inequalities and repeats the search. An empty answer of such a
+search repeats the search of its box. There is no Lean export.
 Work charges each tuple evaluation and join visit, including the first dense
 attempt. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
@@ -3449,133 +3411,45 @@ A weighted endpoint after reductions has no final `projection`. Its
 equalities have been added. Replay checks each equality before adding it.
 Lean derives these steps locally from the original assumptions.
 
-### Bounding an integer search with adjacent fractions
+### Whole numbers and published theorems
 
 ```sh
 nietslov construct '{"problem":"Model natural u,v; v>1; u^2=1+15*v^2; maximum 5-2*v"}'
-```
-
-Here the first admissible pair is (31,8), giving −11. The `mediants`
-identity applies to two nonnegative integer coordinates when a
-normalized equation gives A U² − B V² = C with A,B positive integers,
-0 < C² ≤ AB, and U,V positive integer powers of the respective
-coordinates. To minimize, all nonconstant objective terms must have
-nonnegative coefficients. For maximization they must be nonpositive.
-Additional equations and filters are tested at each candidate.
-
-The axes are checked separately. For U,V positive, U/V lies within
-1/V² of √(B/A). Between adjacent fractions of determinant ±1, every
-interior integer pair is a positive integer combination of the
-endpoints. The mediant therefore has denominator s ≤ V. A distinct
-fraction cut off from the root by that mediant would differ from it
-by at least 1/(sV), which is impossible.
-
-On the high side the distance to the root is strictly below 1/(2V²).
-If the following mediant stayed on the same side its denominator would
-be at most 2V, again impossible. Invert the fractions for the low
-side. This permits one integer square root and whole continued
-fraction steps. Each direction has at most one possible common scale,
-recovered by an exact square test. Each power must lift exactly.
-
-At fixed C the two nonnegative coordinates increase together. Search
-stops when the next pair already bounds either coordinate of the best
-feasible point, or when the mediant equals the root. Hitting a work
-limit, the 16,384-step cap or the 1,024-bit direction limit before
-closure gives no certificate from this reduction. Native replay
-reconstructs the interval search. There is no Lean export.
-
-### Proving an integer projection is complete
-
-```sh
 nietslov construct '{"problem":"Model natural x,y; (x^3-27)*(x^3-125)=0; y=x^2+2; maximum 3*y-x"}'
-```
-
-A short list of solutions to a subsystem suffices if its size reaches a
-proved upper bound. The `complete_projection` identity records the rule,
-the coordinate index, and one or two distinct positive values in
-increasing order. In the example the expanded polynomial has two sign
-changes, and both 3 and 5 are roots. Each fixes y uniquely. The maximum
-of the original expression is 76.
-
-The reduction first proves nonnegative integrality of all coordinates.
-It searches for a coordinate x that determines every other coordinate
-through relations of the form b y^q = f(x), with b and q positive and
-f a polynomial with integer coefficients. Each lift uses every power
-of x. The result must divide exactly by b and the quotient must be an
-exact nonnegative qth power. More than one target term, products
-mixing coordinates or extra target coordinates cannot serve as a
-unique lift. The original equation remains a filter in every case.
-For example, when x(x−3) = 0 and y = x² + x, both (0,0) and (3,12)
-must be checked before certifying a maximum. An older certificate
-accepting the first point alone fails native replay.
-
-Four rules currently provide bounds on positive solutions.
-
-* `sign_changes` counts changes of sign in a univariate polynomial in x,
-  after collecting terms in degree order. Descartes' rule bounds the
-  number of positive roots by this count. The current representation
-  accepts one or two sign changes.
-* `quartic` uses [Akhtari, Theorem 1.1](https://arxiv.org/abs/0903.1742)
-  for a X⁴ − b Y² = 1 with a,b positive integers. There are at most two
-  positive pairs. The bound is one for b = 1 and nonsquare a > 2. A
-  right side of 2 also gives a bound of one for odd positive a,b.
-  See [Togbé and Yuan, Lemmas 2.1–2.3](https://web.math.pmf.unizg.hr/glasnik/46.2/46%282%29-04.pdf).
-  X and Y may themselves be positive integer powers of the coordinates.
-* `diophantine_triple` uses [Dujella, Theorem 1](https://dujella.github.io/pdf/pdeb1.pdf).
-  For integral k ≥ 2 at most one positive integer d makes all three
-  of (k−1)d+1, (k+1)d+1 and 4kd+1 squares. The pairwise products
-  of k−1, k+1, 4k plus one are k², (2k−1)² and (2k+1)². A repeated
-  element would require consecutive positive squares. The solver
-  recovers d = h x^p for a common positive integer h from the slopes.
-  It obtains a candidate by inverting a square, without using the
-  closed form of the extension.
-
-* `square_sum` bounds a transformed coordinate t = h x^p with positive
-  integers h,p. The engine reconstructs the scale and checks all
-  coefficients. The equation must imply t(t+1)(2t+1)/6 = r² y^(2q)
-  for a positive rational r and positive integer q. The left side is
-  integral, so a rational square here is an integer square. By
-  [Watson's square pyramid result](https://mathworld.wolfram.com/CannonballProblem.html)
-  at most two positive t qualify. The certificate stores two distinct
-  positive **t** values found by search. Replay checks both, then takes
-  only exact preimages under h x^p. A missing preimage eliminates just
-  that t. The search has to saturate the bound before that filtering.
-
-The probe stops at the caller's work limit or 16,384 candidate indices.
-A failed probe cannot establish absence or completeness. Native replay
-checks the theorem hypotheses and each submitted root directly. It
-also tests x = 0, and x = 1 to cover the possible zero second coordinate
-in a quartic. It lifts the candidates, applies every equation and guard,
-and recomputes the original objective on all surviving points. The
-published bounds are trusted mathematical inputs. There is no Lean
-export for these applications.
-
-### Which coordinates can be positive?
-
-```sh
 nietslov construct '{"problem":"Model natural a,b,c; a*b+c^2=0; maximum 7*a*b+3*c"}'
 ```
 
-For up to eight nonnegative integer coordinates the `support` identity
-can bound a polynomial by its constant term. In this example a product
-and a square are nonnegative, so both vanish. The reduction tests
-which sets of positive coordinates are possible. Such a set determines
-exactly which monomials vanish. A one-sided sum with a nonzero term
-cannot equal zero. Strict, weak and nonzero guards also exclude
-incompatible signs. Mixed signs alone cannot exclude a set.
+The engine knows no theorem about particular equations. The
+[factored search](#factored-search) answers these three from their rows
+alone: the first admissible pair (31,8) gives −11, the roots 3 and 5 give
+76, and a product and a square that sum to zero both vanish, so the best
+value is 0.
 
-When `fourth_powers` is true the proof also uses
-[Fermat's descent, Theorem 3.1](https://kconrad.math.uconn.edu/ross2007/descent.pdf#page=5).
-It excludes simultaneous positivity in U⁴ + V⁴ = W². After division by
-a common factor the integer coefficients and all variable exponents
-must themselves give the indicated powers. This result is a trusted
-input to native replay.
+Some best values follow only from a published result about the equation,
+such as a bound on its solutions. The question then
+[assumes](#assumptions) that result, with its source as the name:
 
-For every remaining set, each nonconstant term that could improve
-the claimed optimum must vanish. The solver tries the zero-one
-representative for attainment and checks the original objective,
-equations and guards at an actual point. Failure to find a point
-leaves the claim open. This identity has no Lean export.
+```sh
+nietslov construct '{"problem":"Model natural x,y; 3*x^4-2*y^2=1; assume Bumby 1967: x<=3; maximum 4*x+y"}'
+```
+
+The statement is the published one about the equation, never the answer.
+For example:
+
+* a X⁴ − b Y² = 1 with a,b positive has at most two positive pairs
+  ([Akhtari, Theorem 1.1](https://arxiv.org/abs/0903.1742)), and at most
+  one for b = 1 and nonsquare a > 2 or for a right side of 2 with odd a,b
+  ([Togbé and Yuan, Lemmas 2.1–2.3](https://web.math.pmf.unizg.hr/glasnik/46.2/46%282%29-04.pdf));
+* {k−1, k+1, 4k} extends to a Diophantine quadruple only by 16k³ − 4k
+  ([Dujella, Theorem 1](https://dujella.github.io/pdf/pdeb1.pdf));
+* the sum of the first t squares is a square only for t = 0, 1 or 24
+  ([Watson](https://mathworld.wolfram.com/CannonballProblem.html));
+* U⁴ + V⁴ = W² has no solution with U V ≠ 0
+  ([Fermat's descent, Theorem 3.1](https://kconrad.math.uconn.edu/ross2007/descent.pdf#page=5)).
+
+The search uses the statement like any other row, but the example of a best
+value must meet the original rows. The result, its certificate and every
+replay list the statement. The caller checks that it is the published one.
 
 ### Eliminating positive ratios
 

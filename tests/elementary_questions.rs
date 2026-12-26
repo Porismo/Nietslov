@@ -307,10 +307,6 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
         Some(Separation),
         Some(BalancedProduct),
         Some(FiniteImage),
-        Some(Mediants),
-        Some(Support {
-            fourth_powers: false,
-        }),
         Some(Sublevel),
         Some(OrderedGaps),
         Some(PrincipalMinors),

@@ -86,20 +86,9 @@ pub enum Goal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProjectionBound {
-    SignChanges,
-    Quartic,
-    DiophantineTriple,
-    SquareSum,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
     Hankel,
-    RankFit {
-        transpose: bool,
-    },
+    RankFit { transpose: bool },
     Linear,
     Contacts,
     Tangent,
@@ -108,38 +97,20 @@ pub enum BoundIdentity {
     CubicSupport,
     CenteredTrace,
     SphericalSelection,
-    KissingBound {
-        dimension: usize,
-    },
+    KissingBound { dimension: usize },
     SumOfSquares,
     SimplexSquares,
     Separation,
     BalancedProduct,
     FiniteImage,
-    Mediants,
-    Support {
-        fourth_powers: bool,
-    },
-    CompleteProjection {
-        rule: ProjectionBound,
-        axis: usize,
-        first: u64,
-        second: Option<u64>,
-    },
     Sublevel,
     OrderedGaps,
     PrincipalMinors,
     Critical,
     Constant,
-    Capacity {
-        first: usize,
-    },
-    RatioSum {
-        shapiro: bool,
-    },
-    Spectral {
-        width: usize,
-    },
+    Capacity { first: usize },
+    RatioSum { shapiro: bool },
+    Spectral { width: usize },
 }
 
 /// A real algebraic number. If the ends agree, it is that rational number.
@@ -1634,6 +1605,12 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
+        } else if let Some(p) = matches!(self.answer, Answer::Empty)
+            .then(|| input::sublevel(&self.problem).ok())
+            .flatten()
+        {
+            // Discovery reads a box without points the same way.
+            p
         } else if matches!(
             self.answer,
             Answer::Quadrature { .. }

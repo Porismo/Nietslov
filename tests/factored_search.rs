@@ -7,7 +7,7 @@ const BITS: &str = "Space a,b,c,d,e,f,g,h,j in 0..1; where a+b!=c+d & a+b!=e+f &
 #[test]
 fn attainment_alone_cannot_certify_a_minimum() {
     let result = discover(JOIN, DEFAULT_BUDGET);
-    assert_eq!(result.factorization.unwrap().forced, 4);
+    assert_eq!(result.factorization.unwrap().variables, 9);
     let mut c = result.certificate.unwrap();
     assert!(c.verify());
     assert!(c.lean_source().is_err());
@@ -109,7 +109,7 @@ fn joins_preserve_guards_domains_and_output_coordinates() {
 #[test]
 fn additive_fibres_use_the_original_domain() {
     let result = discover(SUM, DEFAULT_BUDGET);
-    assert_eq!(result.factorization.unwrap().additive_terms, 3);
+    assert_eq!(result.factorization.unwrap().variables, 4);
     let mut c = result.certificate.unwrap();
     assert!(c.verify());
     let Answer::Extremum { example, value, .. } = &mut c.answer else {

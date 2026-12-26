@@ -1,4 +1,4 @@
-//! Do adjacent fractions certify the first admissible integer point?
+//! Does a growing search certify the first admissible integer point?
 use crate::{
     goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
     Result,
@@ -35,7 +35,7 @@ pub fn study() -> Result<Value> {
         ] {
             let r = discover(&problem, DEFAULT_BUDGET);
             let c = r.certificate.as_ref().ok_or("integer optimum missing")?;
-            if !matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Mediants),value,..} if value==&expected.to_string())
+            if !matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Sublevel),value,..} if value==&expected.to_string())
                 || c.problem != problem
                 || !c.verify()
                 || c.verify_with_resources(Resources::with_work(0))
