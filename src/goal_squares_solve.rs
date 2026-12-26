@@ -92,6 +92,10 @@ impl Statement {
 }
 
 /// The search for one question.
+type Samples = Rc<Vec<Vec<f64>>>;
+/// The numbers of a point: its unknowns in the view and in the question.
+type Optimum = (Field, Vec<Poly>, Vec<Poly>);
+
 struct Climb<'a> {
     question: &'a Statement,
     /// A point that may be optimal.
@@ -102,7 +106,7 @@ struct Climb<'a> {
     /// The programs that were solved without success.
     done: BTreeSet<u64>,
     /// The last bound in each view, with points that meet its rows.
-    last: Vec<(Rc<View>, Reach, Rc<Vec<Vec<f64>>>)>,
+    last: Vec<(Rc<View>, Reach, Samples)>,
     /// The best bound that is proved without a point.
     below: Option<(Q, Squares)>,
 }
@@ -548,7 +552,7 @@ impl Hunt<'_> {
         share: usize,
         dice: &mut Dice,
         left: &mut usize,
-    ) -> Result<Option<(Field, Vec<Poly>, Vec<Poly>)>> {
+    ) -> Result<Option<Optimum>> {
         let start = *left;
         for k in 0..60 {
             if k >= 12 && start - *left > share || self.again > 4 {

@@ -298,10 +298,7 @@ pub(super) fn spans(
     let top = (0..n).fold(0.0f64, |a, i| a.max(near[i][i]));
     // Choose the rows by elimination in floating point.
     let mut chosen: Vec<usize> = vec![];
-    loop {
-        let Some(k) = (0..n).max_by(|a, b| near[*a][*a].total_cmp(&near[*b][*b])) else {
-            break;
-        };
+    while let Some(k) = (0..n).max_by(|a, b| near[*a][*a].total_cmp(&near[*b][*b])) {
         let by = near[k][k];
         if by < 1e-6 * top {
             break;

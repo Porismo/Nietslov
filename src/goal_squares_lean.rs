@@ -911,7 +911,8 @@ pub(in crate::goal) fn lean(
         let fact = e.claim(&name, &tree, c.kind, &x, &place, left)?;
         facts += &format!("    have g{k} := {fact}\n");
         shown.push(match c.kind {
-            Kind::Apart => format!("Std.ne_of_{} g{k}", if negative { "gt" } else { "lt" }),
+            Kind::Apart if negative => format!("(Std.ne_of_lt g{k}).symm"),
+            Kind::Apart => format!("Std.ne_of_lt g{k}"),
             _ => format!("g{k}"),
         });
     }

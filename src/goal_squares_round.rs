@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Combination of the monomials of one block.
 type Row<N> = Vec<(usize, N)>;
+type Table<N> = BTreeMap<Monomial, Vec<(Cell, N)>>;
+/// An equation with its right hand side.
+type Line<N> = (BTreeMap<usize, N>, N);
 
 /// Squares of one block: the rows, the polynomials and their matrix. A table
 /// has a polynomial for each kind of element, its zone and the row behind it.
@@ -236,8 +239,8 @@ impl Relaxation {
         scalars: &S,
         bases: &[Vec<Row<S::N>>],
         left: &mut usize,
-    ) -> Result<BTreeMap<Monomial, Vec<(Cell, S::N)>>> {
-        let mut out: BTreeMap<Monomial, Vec<(Cell, S::N)>> = BTreeMap::new();
+    ) -> Result<Table<S::N>> {
+        let mut out = Table::new();
         let zero = || scalars.number(&Q::zero());
         for (k, (b, basis)) in self.blocks.iter().zip(bases).enumerate() {
             for (j, second) in basis.iter().enumerate() {
@@ -271,6 +274,7 @@ impl Relaxation {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn round<S: Scalars>(
         &self,
         scalars: &S,
@@ -373,7 +377,7 @@ impl Relaxation {
                     }
                     out
                 };
-                let write = |((b, basis), g): ((&Block, &Vec<Row<S::N>>), Vec<Vec<S::N>>)| {
+                let write = |b: &Block, basis: &[Row<S::N>], g: Vec<Vec<S::N>>| {
                     let line = |r: Vec<S::N>| r.iter().map(|c| scalars.level(c)).collect();
                     Piece {
                         rows: b.rows.clone(),
@@ -383,7 +387,8 @@ impl Relaxation {
                     }
                 };
                 let parts = self.blocks.iter().zip(&bases).zip(gram);
-                return Ok(Some(parts.filter(|x| !x.1.is_empty()).map(write).collect()));
+                let parts = parts.filter(|x| !x.1.is_empty());
+                return Ok(Some(parts.map(|((b, r), g)| write(b, r, g)).collect()));
             }
             Ok(None)
         };
@@ -845,11 +850,7 @@ impl<S: Scalars> System<'_, S> {
     }
 
     // Sparse elimination that starts with the shortest rows.
-    fn solve(
-        &self,
-        mut rows: Vec<(BTreeMap<usize, S::N>, S::N)>,
-        left: &mut usize,
-    ) -> Result<BTreeMap<usize, S::N>> {
+    fn solve(&self, mut rows: Vec<Line<S::N>>, left: &mut usize) -> Result<BTreeMap<usize, S::N>> {
         let scalars = self.scalars;
         let zero = || scalars.number(&Q::zero());
         let mut open: BTreeSet<usize> = (0..rows.len()).collect();

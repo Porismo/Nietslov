@@ -29,26 +29,6 @@ impl Graph {
         }
     }
 
-    fn signed_literal(&self, u: Id) -> Option<Q> {
-        match self.nodes[u] {
-            Node::Num(q) => Some(integer(q)),
-            Node::Binary('-', a, b) if matches!(self.nodes[a], Node::Num(0)) => match self.nodes[b]
-            {
-                Node::Num(q) => Some(-integer(q)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn product_axes(&self, id: usize) -> Option<(usize, usize)> {
-        match self.nodes[id] {
-            Node::Binary('*', a, b) => Some((self.variable(a)?, self.variable(b)?)),
-            Node::Power(x, 2) => Some((self.variable(x)?, self.variable(x)?)),
-            _ => None,
-        }
-    }
-
     // Split only associative operations. Count repeated references with
     // multiplicity and charge them before expanding shared subexpressions.
     pub(super) fn split(&self, root: Id, op: char, left: &mut usize) -> Result<Vec<Id>> {

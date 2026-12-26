@@ -21,7 +21,6 @@ pub(super) struct Outcome {
     pub y: Vec<f64>,
     pub z: Vec<Matrix>,
     pub primal: f64,
-    pub dual: f64,
     /// How far X misses the rows, Z its equation, and both values each other.
     pub miss: f64,
     pub slack: f64,
@@ -426,7 +425,6 @@ impl Program {
                     y: y.clone(),
                     z: z.clone(),
                     primal,
-                    dual,
                     miss,
                     slack,
                     gap,
@@ -677,7 +675,7 @@ mod tests {
             cost: vec![(0, vec![(0, 0, 1.0), (1, 1, 1.0)])],
         };
         let o = p.solve(Aim::Least, 1e-9, 60, &mut 1_000_000).unwrap();
-        assert!((o.primal - 2.0).abs() < 1e-7 && (o.dual - 2.0).abs() < 1e-7);
+        assert!((o.primal - 2.0).abs() < 1e-7 && o.gap < 1e-7);
         let e = spectrum(&o.x[0], 2);
         assert!(e[0].0.abs() < 1e-7 && (e[1].0 - 2.0).abs() < 1e-7);
     }

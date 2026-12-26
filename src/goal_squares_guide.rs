@@ -68,10 +68,6 @@ impl Guide {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-    }
-
     pub fn at(&self, x: &[f64]) -> Vec<f64> {
         let y: Vec<f64> = self.places.iter().map(|p| p.at(x)).collect();
         let mut out = vec![];

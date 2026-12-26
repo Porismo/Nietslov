@@ -59,7 +59,6 @@ pub(super) struct Relaxation {
 
 pub(super) struct Numeric {
     pub bound: f64,
-    pub other: f64,
     pub converged: bool,
     pub moments: BTreeMap<Monomial, f64>,
     pub outcome: Outcome,
@@ -336,11 +335,6 @@ impl Relaxation {
         self.blocks.retain(|b| !b.basis.is_empty());
     }
 
-    pub fn rows(&self) -> usize {
-        let keys = self.blocks.iter().flat_map(|b| &b.products);
-        keys.flat_map(|p| p.0.keys()).collect::<BTreeSet<_>>().len()
-    }
-
     /// Solve for the best bound. `size` is a typical size of each unknown.
     pub fn numeric(&self, size: &[f64], left: &mut usize) -> Result<Option<Numeric>> {
         let scale: Vec<Vec<f64>> = self.blocks.iter().map(|b| b.scale(size)).collect();
@@ -414,7 +408,6 @@ impl Relaxation {
         }
         Ok(Some(Numeric {
             bound: start - o.primal,
-            other: start - o.dual,
             converged: o.miss < 1e-4 && o.slack < 1e-4 && o.gap < 1e-3,
             moments,
             outcome: o,

@@ -16,8 +16,6 @@ const TALLEST: usize = 8;
 struct Root {
     text: String,
     polynomial: Vec<Poly>,
-    lower: Q,
-    upper: Q,
     // With FINE binary digits.
     near: Interval,
 }
@@ -272,8 +270,6 @@ impl Field {
             near: self.enclose(&polynomial, &Q::zero(), &upper)?,
             text,
             polynomial,
-            lower: Q::zero(),
-            upper,
         })?;
         Some(Poly::term(Monomial::power(i, 1), outside))
     }
@@ -309,8 +305,6 @@ impl Field {
             near: self.enclose(&polynomial, &lower, &upper)?,
             text,
             polynomial,
-            lower,
-            upper,
         })?;
         Some(Poly::unknown(i))
     }

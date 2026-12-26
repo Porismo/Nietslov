@@ -258,7 +258,8 @@ impl Statement<Wide> {
         left: &mut usize,
     ) -> Result<(Vec<u64>, HashMap<usize, u64>)> {
         // A row with a few elements as a whole, a long one term by term.
-        let mut items: Vec<(u8, Vec<(&Term, &Q)>, BTreeSet<usize>)> = vec![];
+        type Item<'a> = (u8, Vec<(&'a Term, &'a Q)>, BTreeSet<usize>);
+        let mut items: Vec<Item> = vec![];
         let tag = |k: usize| -> u8 {
             let (e, l) = (self.equal.len(), self.least.len());
             match k {

@@ -86,3 +86,44 @@ fn coalesce_bounded_summands_without_expanding_oversized_products() {
     let oversized = p.replace(")^2", ")^3");
     assert!(discover(&oversized, DEFAULT_BUDGET).certificate.is_none());
 }
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn every_kind_of_row_has_a_lean_proof() {
+    for (q, value, part) in [
+        (
+            "Model real x,y; x^2=3; y^2=2; x!=y; minimum x^2*y^2+(x+y)^2-2*x*y",
+            "11",
+            "(Std.ne_of_lt g0).symm",
+        ),
+        (
+            "Model real x,y; x^2+y^2=2; x*y!=1; minimum (x+y)^4+(x*y+1)^2",
+            "0",
+            "Std.ne_of_lt g0,",
+        ),
+        (
+            "Model real x,y; 1/3<x; x<=5/2; y^2<=x; minimum y^4+(x-1)^2-2*y^2",
+            "-1",
+            "(1/3 : K) < v0",
+        ),
+        (
+            "Model nonnegative a,b,c; a+b+c=3; maximum a*b^2+b*c^2+c*a^2+a*b*c",
+            "4",
+            "[0, ",
+        ),
+        (
+            "Model real x,y; x+y=3; x*y=1; x>y; find x^4+y^4",
+            "47",
+            "roots [",
+        ),
+    ] {
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(
+            serde_json::to_value(&c.answer).unwrap()["value"],
+            value,
+            "{q}"
+        );
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
+}
