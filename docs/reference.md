@@ -3634,11 +3634,9 @@ nietslov run cubic-moments --output cubics
 
 This is the general method for `minimum` and `maximum` over real unknowns.
 The objective and the rows may use products, powers, `det`, divisors that no
-allowed point makes zero, and a largest value as the whole objective. Signs
-of the parts, a row about the same expression or a sum of linear rows must
-show that a divisor is not zero, as `a+b+c=1` does for `1-a` with positive
-unknowns. Unknowns with at most eight values, such as `b^2=b`, may take part.
-The certificate is one identity between polynomials. For a minimum it reads
+allowed point makes zero, and a largest value as the whole objective.
+Unknowns with at most eight values, such as `b^2=b`, may take part. The
+certificate is one identity between polynomials. For a minimum it reads
 
     objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
@@ -3656,6 +3654,7 @@ proposes numbers, exact arithmetic decides.
 | `steps` | Changes of the question before the identity, see below. |
 | `power` | The identity is multiplied by this power of one plus all squares. |
 | `hidden` | Values of the example for unknowns that stand for inverses of divisors or for a largest value. |
+| `divisors` | The least value of a divisor, or its largest if that is negative, with its own `proof`. Only for divisors that need it, see below. |
 | `averages` | Present for [points as a whole](#points-as-a-whole). |
 
 Rows count from zero, equations and inequalities apart, conditions of the
@@ -3693,6 +3692,12 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
    program are tried.
 3. Models with many alike unknowns are treated like
    [points as a whole](#points-as-a-whole).
+
+**Divisors.** Often the signs of the unknowns or the rows show directly that a
+divisor is never zero. With positive unknowns `a+b+c=1` does so for `1-a`, and
+`x*y>0` for `x`. Any other divisor needs a positive least value or a negative
+largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
+`x^2+y^2=1`, `2-x`.
 
 **Irrational values.** The value and the example are exact numbers. They read
 `1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³

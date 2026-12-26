@@ -1048,8 +1048,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        let whole = self.nowhere_zero(&divisors, &done, &s, left)?;
-        Ok(whole.then(|| s.trimmed()))
+        let open = self.uncertain(&divisors, &done, &s, left)?;
+        Ok(open.map(|open| Statement { open, ..s }.trimmed()))
     }
 }
 
