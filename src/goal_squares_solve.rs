@@ -543,8 +543,9 @@ impl<'a> Climb<'a> {
         size: &[f64],
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
-        // Often the numbers show all of it.
-        if let Some(c) = r.exact(scalars, value, n, size, true, left)? {
+        // Often the numbers show all of it. If they mislead, that takes long.
+        let look = |left: &mut usize| r.exact(scalars, value, n, size, true, left);
+        if let Ok(Some(c)) = super::lend(left, 4, look) {
             return Ok(Some(c));
         }
         let group = match self.group.take() {

@@ -2,27 +2,29 @@
 //! best value needs. Linear systems over either have the same solver.
 use super::{
     number::Field,
-    polynomial::{self, Monomial, Poly},
-    semidefinite,
+    polynomial::{self, price, Monomial, Poly},
+    semidefinite, spend,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, iter::once};
 
 pub(super) trait Scalars {
     type N: Clone + std::fmt::Debug + PartialEq;
     fn number(&self, q: &Q) -> Self::N;
     fn vanishes(&self, a: &Self::N) -> bool;
-    /// a += b * c.
-    fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N);
-    fn inverse(&self, a: &Self::N) -> Option<Self::N>;
+    /// a += b * c. The caller counts one operation. Long numbers and roots
+    /// take more.
+    fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N, left: &mut usize) -> Result<()>;
+    fn minus(&self, a: &Self::N, b: &Self::N) -> Self::N;
+    fn inverse(&self, a: &Self::N, left: &mut usize) -> Result<Option<Self::N>>;
     fn float(&self, a: &Self::N) -> f64;
     /// The number times 2^bits, up to a few units.
     fn digits(&self, a: &Self::N, bits: u64) -> Option<Int>;
     /// Numbers whose rational combinations give all the others.
     fn basis(&self) -> &[Self::N];
     /// A short number near this value that is hardly there by chance.
-    fn near(&self, v: f64, tolerance: f64) -> Option<Self::N>;
+    fn near(&self, v: f64, tolerance: f64, left: &mut usize) -> Result<Option<Self::N>>;
     /// A prime, and the image of a number modulo this prime.
     fn prime(&self) -> u64;
     fn image(&self, a: &Self::N) -> Option<u64>;
@@ -32,37 +34,41 @@ pub(super) trait Scalars {
     fn level(&self, a: &Self::N) -> Poly;
     fn positive(&self, a: &[Vec<Self::N>], left: &mut usize) -> Result<bool>;
 
-    fn times(&self, a: &Self::N, b: &Self::N) -> Self::N {
+    fn times(&self, a: &Self::N, b: &Self::N, left: &mut usize) -> Result<Self::N> {
         let mut out = self.number(&Q::zero());
-        self.gather(&mut out, a, b);
-        out
+        self.gather(&mut out, a, b, left)?;
+        Ok(out)
     }
 
     /// The same for v / 2^bits, where all digits count.
-    fn short(&self, v: &Int, bits: u64) -> Option<Self::N> {
+    fn short(&self, v: &Int, bits: u64, left: &mut usize) -> Result<Option<Self::N>> {
         let mut list = vec![v.clone()];
         for b in self.basis() {
-            list.push(self.digits(b, bits)?);
+            let Some(b) = self.digits(b, bits) else {
+                return Ok(None);
+            };
+            list.push(b);
         }
         let n = list.len();
         let unit = |i: usize| (0..n).map(move |j| Int::from(u8::from(i == j)));
         let mut rows: Vec<Vec<Int>> = (0..n)
             .map(|i| unit(i).chain([list[i].clone()]).collect())
             .collect();
-        super::point::reduce(&mut rows);
+        super::point::shorten(&mut rows, left)?;
         let c = rows.swap_remove(0);
         let size = |c: &Int| c.to_f64().unwrap_or(f64::MAX).abs();
         let top = c[..n].iter().map(size).fold(1.0, f64::max);
         // About so many equations of this length hold for any value.
         let chance = 0.25 * ((2.0 * top).log2() * n as f64 - bits as f64).exp2();
         if c[0].is_zero() || chance > 0.01 {
-            return None;
+            return Ok(None);
         }
         let mut out = self.number(&Q::zero());
         for (b, k) in self.basis().iter().zip(&c[1..]) {
-            self.gather(&mut out, b, &self.number(&-Q::new(k.clone(), c[0].clone())));
+            let by = self.number(&-Q::new(k.clone(), c[0].clone()));
+            self.gather(&mut out, b, &by, left)?;
         }
-        Some(out)
+        Ok(Some(out))
     }
 }
 
@@ -76,11 +82,18 @@ impl Scalars for Rationals {
     fn vanishes(&self, a: &Q) -> bool {
         a.is_zero()
     }
-    fn gather(&self, a: &mut Q, b: &Q, c: &Q) {
-        *a += b * c;
+    fn gather(&self, a: &mut Q, b: &Q, c: &Q, left: &mut usize) -> Result<()> {
+        spend(left, price(once(b), once(c)) - 1)?;
+        let v = b * c;
+        spend(left, price(once(&*a), once(&v)) - 1)?;
+        *a += v;
+        Ok(())
     }
-    fn inverse(&self, a: &Q) -> Option<Q> {
-        (!a.is_zero()).then(|| a.recip())
+    fn minus(&self, a: &Q, b: &Q) -> Q {
+        a - b
+    }
+    fn inverse(&self, a: &Q, _: &mut usize) -> Result<Option<Q>> {
+        Ok((!a.is_zero()).then(|| a.recip()))
     }
     fn float(&self, a: &Q) -> f64 {
         polynomial::float(a)
@@ -92,11 +105,13 @@ impl Scalars for Rationals {
         static ONE: std::sync::LazyLock<[Q; 1]> = std::sync::LazyLock::new(|| [Q::one()]);
         &*ONE
     }
-    fn near(&self, v: f64, tolerance: f64) -> Option<Q> {
+    fn near(&self, v: f64, tolerance: f64, _: &mut usize) -> Result<Option<Q>> {
         let t = tolerance * v.abs().max(1.0);
-        let q = polynomial::simplest(v - t, v + t)?;
-        let d = polynomial::float(&Q::from_integer(q.denom().clone()));
-        (d * d * tolerance < 0.05).then_some(q)
+        let short = |q: &Q| {
+            let d = polynomial::float(&Q::from_integer(q.denom().clone()));
+            d * d * tolerance < 0.05
+        };
+        Ok(polynomial::simplest(v - t, v + t).filter(short))
     }
     fn prime(&self) -> u64 {
         (1 << 61) - 1
@@ -163,11 +178,17 @@ impl Scalars for Extension {
     fn vanishes(&self, a: &Poly) -> bool {
         a.is_zero()
     }
-    fn gather(&self, a: &mut Poly, b: &Poly, c: &Poly) {
-        a.combine(&self.field.times(b, c), &Q::one());
+    fn gather(&self, a: &mut Poly, b: &Poly, c: &Poly, left: &mut usize) -> Result<()> {
+        let v = self.field.product(b, c, left)?;
+        spend(left, price(a.0.values(), once(&Q::one())))?;
+        a.combine(&v, &Q::one());
+        Ok(())
     }
-    fn inverse(&self, a: &Poly) -> Option<Poly> {
-        self.field.inverse(a)
+    fn minus(&self, a: &Poly, b: &Poly) -> Poly {
+        a.minus(b)
+    }
+    fn inverse(&self, a: &Poly, left: &mut usize) -> Result<Option<Poly>> {
+        self.field.inverted(a, left)
     }
     fn float(&self, a: &Poly) -> f64 {
         self.field.float(a)
@@ -178,13 +199,13 @@ impl Scalars for Extension {
     fn basis(&self) -> &[Poly] {
         &self.basis
     }
-    fn near(&self, v: f64, tolerance: f64) -> Option<Poly> {
-        if let Some(q) = Rationals.near(v, tolerance) {
-            return Some(self.number(&q));
+    fn near(&self, v: f64, tolerance: f64, left: &mut usize) -> Result<Option<Poly>> {
+        if let Some(q) = Rationals.near(v, tolerance, left)? {
+            return Ok(Some(self.number(&q)));
         }
-        let bits = -(tolerance * v.abs().max(1.0)).log2();
-        let bits = (bits > 0.0).then_some(bits.floor())?;
-        self.short(&Int::from_f64((v * bits.exp2()).round())?, bits as u64)
+        let bits = -(tolerance * v.abs().max(1.0)).log2().ceil();
+        let whole = Int::from_f64((v * bits.exp2()).round()).filter(|_| bits > 0.0);
+        whole.map_or(Ok(None), |v| self.short(&v, bits as u64, left))
     }
     fn prime(&self) -> u64 {
         self.prime
@@ -349,13 +370,15 @@ mod tests {
         let mut a = Poly::unknown(0);
         a.add(Monomial::power(1, 2), Q::new(2.into(), 3.into()));
         a.add(Monomial::ONE, Q::from_integer(7.into()));
-        let b = k.inverse(&a).unwrap();
-        assert_eq!(k.times(&a, &b), Poly::constant(Q::one()));
+        let left = &mut 10_000;
+        let b = k.inverse(&a, left).unwrap().unwrap();
+        assert_eq!(k.times(&a, &b, left), Ok(Poly::constant(Q::one())));
+        assert!(*left < 9_800 && k.times(&a, &b, &mut 9).is_err());
         let (x, y) = (k.image(&a).unwrap(), k.image(&b).unwrap());
         assert_eq!(multiply(x, y, k.prime()), 1);
         assert!((k.float(&a) * k.float(&b) - 1.0).abs() < 1e-12);
         let r = k.images[0];
         assert_eq!(multiply(r, r, k.prime), 3);
-        assert!(k.inverse(&Poly::default()).is_none());
+        assert_eq!(k.inverse(&Poly::default(), left), Ok(None));
     }
 }

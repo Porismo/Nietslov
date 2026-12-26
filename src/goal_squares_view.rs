@@ -306,16 +306,17 @@ impl View {
                 continue;
             };
             lines.swap(at, k);
-            let Some(by) = field.inverse(&lines[at][c]) else {
+            let Some(by) = field.inverted(&lines[at][c], left)? else {
                 return Ok(out);
             };
-            let own: Vec<Poly> = lines[at].iter().map(|v| field.times(v, &by)).collect();
+            let own = lines[at].iter().map(|v| field.product(v, &by, left));
+            let own: Vec<Poly> = own.collect::<Result<_>>()?;
             for line in &mut lines {
                 let by = line[c].clone();
                 if !by.is_zero() {
-                    super::spend(left, 16 * own.len())?;
-                    let parts = line.iter_mut().zip(&own);
-                    parts.for_each(|(v, o)| *v = v.minus(&field.times(&by, o)));
+                    for (v, o) in line.iter_mut().zip(&own) {
+                        *v = v.minus(&field.product(&by, o, left)?);
+                    }
                 }
             }
             lines[at] = own;

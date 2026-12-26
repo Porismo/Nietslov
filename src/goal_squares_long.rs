@@ -2,7 +2,7 @@
 //! is only as good as the square root of the smallest step, and double
 //! precision ends too early to show what has to vanish.
 use super::{numeric::Real, scalar::Scalars};
-use crate::Int;
+use crate::{Int, Result};
 use num_bigint::{BigUint, Sign};
 use num_traits::ToPrimitive;
 use std::cmp::Ordering;
@@ -190,11 +190,18 @@ impl<const N: usize> Real for Long<N> {
             None => Self::of(scalars.float(a)),
         }
     }
-    fn near<S: Scalars>(self, scalars: &S, tolerance: f64) -> Option<S::N> {
+    fn near<S: Scalars>(
+        self,
+        scalars: &S,
+        tolerance: f64,
+        left: &mut usize,
+    ) -> Result<Option<S::N>> {
         let unit = tolerance * self.float().abs().max(1.0);
         let bits = -unit.log2();
-        let bits = (bits > 0.0).then(|| bits.to_u64())??;
-        scalars.short(&self.digits(bits), bits)
+        let bits = (bits > 0.0).then(|| bits.to_u64()).flatten();
+        bits.map_or(Ok(None), |bits| {
+            scalars.short(&self.digits(bits), bits, left)
+        })
     }
 }
 
