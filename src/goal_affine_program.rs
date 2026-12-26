@@ -5,6 +5,9 @@ use super::{integer, spend, Answer, Domain, Goal, Graph, Identity, Node, Problem
 use crate::goal::{projection::number, ResourceUsage};
 use num_traits::{One, Signed, Zero};
 use std::collections::BTreeMap;
+#[path = "goal_corner.rs"]
+mod corner;
+use corner::{best, Corner};
 const INVALID: &str = "invalid affine certificate";
 struct Dictionary {
     rows: Vec<Vec<Q>>,
@@ -402,20 +405,90 @@ impl Graph {
     }
 }
 
-/// A point x >= 0 with Ax = b and the least cost, if there is one. Every row
-/// ends with its right side, and `cost` with a zero.
+/// A point x >= 0 with Ax = b and the least cost, if one is found, and the
+/// multipliers of the rows that prove it best. Every row ends with its right
+/// side, and `cost` with a zero.
 pub(in crate::goal) fn cheapest(
     mut rows: Vec<Vec<Q>>,
     cost: Vec<Q>,
     left: &mut usize,
-) -> Result<Option<Vec<Q>>> {
-    for r in rows
-        .iter_mut()
-        .filter(|r| r.last().is_some_and(Signed::is_negative))
-    {
+) -> Result<Option<[Vec<Q>; 2]>> {
+    let below = |r: &Vec<Q>| r.last().is_some_and(Signed::is_negative);
+    let below: Vec<bool> = rows.iter().map(below).collect();
+    for (r, _) in rows.iter_mut().zip(&below).filter(|x| *x.1) {
         r.iter_mut().for_each(|x| *x = -std::mem::take(x));
     }
-    spend(left, (rows.len() + 2) * cost.len())?;
-    let mut d = Dictionary::new(rows, cost);
-    Ok(d.optimize(left)?.then(|| d.point()))
+    let [point, mut weights] = match best(&rows, &cost, left)? {
+        Corner::Best(found) => found,
+        Corner::Nothing => return Ok(None),
+        Corner::Unsure => {
+            spend(left, (rows.len() + 2) * cost.len())?;
+            let mut weights = vec![Q::zero(); rows.len()];
+            let mut d = Dictionary::new(rows, cost);
+            if !d.optimize(left)? {
+                return Ok(None);
+            }
+            for (i, w) in d.multipliers() {
+                weights[i] = -number(&w)?;
+            }
+            [d.point(), weights]
+        }
+    };
+    for (w, _) in weights.iter_mut().zip(&below).filter(|x| *x.1) {
+        *w = -std::mem::take(w);
+    }
+    Ok(Some([point, weights]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Small programs of every kind: with one best corner or many, with rows
+    /// that others imply, without a point and without a least value.
+    #[test]
+    fn floats_and_exact_steps_find_the_same_value() {
+        let mut state = 1u64;
+        let mut dice = |n: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        let mut seen = [0; 3];
+        for _ in 0..3000 {
+            let (m, n) = (1 + dice(5) as usize, 1 + dice(7) as usize);
+            let mut entry = |zeros: u64| {
+                let v = (dice(9) as i64 - 3) * i64::from(dice(4) >= zeros);
+                Q::new(v.into(), (1 + dice(2)).into())
+            };
+            let mut rows: Vec<Vec<Q>> = (0..m)
+                .map(|_| (0..=n).map(|_| entry(1)).collect())
+                .collect();
+            if m > 2 {
+                rows[2] = rows[0].iter().zip(&rows[1]).map(|(a, b)| a + b).collect();
+            }
+            rows.iter_mut().for_each(|r| r[n] = r[n].abs());
+            let mut cost: Vec<Q> = (0..=n).map(|_| entry(0)).collect();
+            cost[n] = Q::zero();
+            let left = &mut usize::MAX;
+            let mut d = Dictionary::new(rows.clone(), cost.clone());
+            let exact = d.optimize(left).unwrap().then(|| d.point());
+            let dot = |a: &[Q], b: &[Q]| -> Q { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+            match best(&rows, &cost, left).unwrap() {
+                Corner::Best([x, y]) => {
+                    seen[0] += 1;
+                    assert_eq!(dot(&cost, &x), dot(&cost, &exact.unwrap()));
+                    let right: Vec<Q> = rows.iter().map(|r| r[n].clone()).collect();
+                    assert_eq!(dot(&cost, &x), dot(&right, &y));
+                }
+                Corner::Nothing => {
+                    seen[1] += 1;
+                    assert_eq!(exact, None);
+                }
+                Corner::Unsure => seen[2] += 1,
+            }
+        }
+        assert!(seen[0] > 500 && seen[1] > 500 && seen[2] < 10, "{seen:?}");
+    }
 }

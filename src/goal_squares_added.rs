@@ -121,10 +121,11 @@ impl Statement<Wide> {
     /// The best value, if the given rows add up to it. Without a point the
     /// sum is only a bound.
     pub fn added(&self, left: &mut usize) -> Result<Option<Found>> {
-        let Some((value, proof)) = self.sum(left)? else {
+        let Some((value, proof, near)) = self.sum(left)? else {
             return Ok(None);
         };
-        let (field, point) = self.reached(&value, &proof, left).ok().flatten().unzip();
+        let point = self.reached(&value, &proof, near, left);
+        let (field, point) = point.ok().flatten().unzip();
         Ok(Some(Found {
             value: Poly::constant(value),
             field: field.unwrap_or_default(),
@@ -133,8 +134,9 @@ impl Statement<Wide> {
         }))
     }
 
-    /// The largest lower bound of this kind.
-    fn sum(&self, left: &mut usize) -> Result<Option<(Q, Squares)>> {
+    /// The largest lower bound of this kind. The weights of the terms are
+    /// their values at a best point, if there is one with such values.
+    fn sum(&self, left: &mut usize) -> Result<Option<(Q, Squares, Vec<Q>)>> {
         let rules = Rules::new(&self.equal);
         let goal = rules.apply(&self.objective, &mut BTreeMap::new(), left)?;
         let mut rows = vec![];
@@ -172,7 +174,7 @@ impl Statement<Wide> {
             return Ok(None);
         }
         // One equation for every term, up to a factor.
-        let mut lines: BTreeSet<Vec<Q>> = BTreeSet::new();
+        let mut lines: BTreeMap<Vec<Q>, (&Term, Q)> = BTreeMap::new();
         let terms: BTreeSet<&Term> = rows
             .iter()
             .flat_map(|r| r.1 .0.keys())
@@ -186,14 +188,15 @@ impl Statement<Wide> {
                 .collect();
             let by = line.iter().find(|v| !v.is_zero()).unwrap().recip();
             line.iter_mut().for_each(|v| *v *= &by);
-            lines.insert(line);
+            lines.entry(line).or_insert((m, by));
         }
         let cost = rows
             .iter()
             .map(|r| constant(&r.1))
             .chain([Q::zero()])
             .collect();
-        let Some(by) = cheapest(lines.into_iter().collect(), cost, left)? else {
+        let (lines, terms): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+        let Some([by, weights]) = cheapest(lines, cost, left)? else {
             return Ok(None);
         };
         let mut value = constant(&goal);
@@ -215,36 +218,58 @@ impl Statement<Wide> {
         }
         let used = used.into_iter().filter(|x| !x.1 .0.is_empty());
         proof.equations = used.map(|(i, p)| (i, write(&p, &self.names))).collect();
-        Ok(Some((value, proof)))
+        let terms = terms.into_iter().zip(&weights);
+        let mut at: BTreeMap<&Term, Q> = terms.map(|((m, by), w)| (m, -(by * w))).collect();
+        let one = vec![];
+        at.insert(&one, Q::one());
+        let mut near = vec![];
+        for i in 0..self.names.len() {
+            let p = rules.apply(&Wide::unknown(i), &mut BTreeMap::new(), left)?;
+            let known = p.0.iter().filter_map(|(m, c)| Some(at.get(m)? * c));
+            near.push(known.sum());
+        }
+        Ok(Some((value, proof, near)))
     }
 
-    /// A point with this value. Every row of the sum is zero there.
+    /// A point with this value, first `near` itself. Every row of the sum is
+    /// zero there.
     fn reached(
         &self,
         value: &Q,
         proof: &Squares,
+        near: Vec<Q>,
         left: &mut usize,
     ) -> Result<Option<(Field, Vec<Poly>)>> {
         let n = self.names.len();
         if proof.squares.iter().any(|b| self.strict[b.rows[0]]) {
             return Ok(None);
         }
+        let fits = |field: &Field, x: &[Poly], left: &mut usize| -> Result<bool> {
+            let same = field.value(&self.objective, x, left)? == Poly::constant(value.clone());
+            Ok(same && self.attained(field, x, left)?)
+        };
+        let first: Vec<f64> = near.iter().map(float).collect();
+        let near: Vec<Poly> = near.into_iter().map(Poly::constant).collect();
+        if fits(&Field::default(), &near, left)? {
+            return Ok(Some((Field::default(), near)));
+        }
         let finder = Finder::plain(self);
         let bound = float(value);
         let mut dice = Dice::new(1);
         for k in 0..24 {
             let far = [1.0, 0.3, 3.0, 0.1][k % 4];
-            let start = (0..n)
-                .map(|_| if k == 0 { 1.0 } else { far * dice.normal() })
-                .collect();
+            let start = match k {
+                0 => first.clone(),
+                1 => vec![1.0; n],
+                _ => (0..n).map(|_| far * dice.normal()).collect(),
+            };
             let Some(x) = finder.approach(start, bound, None, left)? else {
                 continue;
             };
             let Some((field, x)) = finder.exact(&x, bound, left)? else {
                 continue;
             };
-            let same = field.value(&self.objective, &x, left)? == Poly::constant(value.clone());
-            if same && self.attained(&field, &x, left)? {
+            if fits(&field, &x, left)? {
                 return Ok(Some((field, x)));
             }
         }
