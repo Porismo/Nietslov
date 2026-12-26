@@ -175,6 +175,23 @@ fn rows_over_all_points_bind_the_search() {
     };
     assert_eq!(value, "28");
     assert!(c.verify());
+    // A row that holds for all numbers changes nothing, and neither does
+    // one coordinate that the points can turn to.
+    for (row, holds) in [
+        ("2*p1x2^4+1/3>0", true),
+        ("p2x1=0", true),
+        ("p2x1=-1", true),
+        ("p2x1=3/2", false),
+    ] {
+        let q = q.replacen("; ", &format!("; {row}; "), 1);
+        let d = discover(&q, WORK).certificate;
+        let value = d.as_ref().map(|c| &c.answer).and_then(|a| match a {
+            Answer::Bound { value, .. } => Some(value.as_str()),
+            _ => None,
+        });
+        assert_eq!(value == Some("28"), holds, "{row}");
+        assert!(d.is_none_or(|c| c.verify()), "{row}");
+    }
 }
 
 #[test]

@@ -263,6 +263,7 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
         crowd,
         product,
         chosen: None,
+        pins: vec![],
     }))
 }
 

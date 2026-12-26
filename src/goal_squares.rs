@@ -337,9 +337,86 @@ struct Many {
     product: Option<Q>,
     /// The weights of chosen elements. The crowd then counts them alike.
     chosen: Option<chosen::Choice>,
+    /// Unknowns that rows fix at a number, left out of the reading.
+    pins: Vec<(String, Q)>,
 }
 
 impl Many {
+    /// Whether a recorded proof of averages and its example hold for this
+    /// reading of the question.
+    fn replays(
+        &self,
+        value: &str,
+        example: &BTreeMap<String, String>,
+        points: &[super::PointTable],
+        proof: &Squares,
+        other: &[Squares],
+        left: &mut usize,
+    ) -> Result<bool> {
+        let Some(a) = &proof.averages else {
+            return Ok(false);
+        };
+        let task = self.problem.task;
+        if task == Goal::Determine || !other.is_empty() || !self.holds(example, points)? {
+            return Ok(false);
+        }
+        let mut field = Field::default();
+        let value = field.read(value)?;
+        if let Some(choice) = &self.chosen {
+            let Some(value) = rational(&value) else {
+                return Ok(false);
+            };
+            let value = value * sign(task);
+            let hidden = &proof.hidden;
+            return choice.check(&self.crowd, &value, example, hidden, points, proof, left);
+        }
+        let found = (self.crowd).attains(&mut field, example, &proof.hidden, points, left)?;
+        let Some((average, alike)) = found else {
+            return Ok(false);
+        };
+        Ok(a.chosen.is_none()
+            && (alike || self.product.is_none())
+            && self.value(&average) == Some(value)
+            && self.crowd.proves(field, &average, proof, left)?)
+    }
+
+    /// Whether an example meets the rows that fix one unknown. Points may
+    /// turn about the origin, so one coordinate of one point can take any
+    /// value that the length of the point allows.
+    fn holds(
+        &self,
+        example: &BTreeMap<String, String>,
+        tables: &[super::PointTable],
+    ) -> Result<bool> {
+        let mut turned = false;
+        for (name, value) in &self.pins {
+            if let Some(text) = example.get(name) {
+                if rational(&Field::default().read(text)?).as_ref() != Some(value) {
+                    return Ok(false);
+                }
+                continue;
+            }
+            let place = tables.iter().find_map(|t| {
+                let mut at = t.coordinates.iter();
+                at.find_map(|c| c.iter().position(|n| n == name))
+                    .map(|i| (t, i))
+            });
+            let Some((t, i)) = place else {
+                return Ok(false);
+            };
+            let Some(length) = t.products.get(i).and_then(|r| r.get(i)) else {
+                return Ok(false);
+            };
+            let length = rational(&Field::default().read(length)?);
+            let fits = value.is_zero() || length.is_some_and(|l| value * value <= l);
+            if turned || t.coordinates.len() < 2 || !fits {
+                return Ok(false);
+            }
+            turned = true;
+        }
+        Ok(true)
+    }
+
     /// The answer that belongs to an average. A product of nonnegative terms
     /// is at most the power of their average, and equal if they are alike.
     fn value(&self, average: &Poly) -> Option<Poly> {
@@ -357,31 +434,89 @@ impl Many {
 }
 
 /// Read as chosen elements where the question allows it.
-fn many(text: &str, chosen: bool, left: &mut usize) -> Result<Option<Many>> {
-    if let Some(q) = points::read(text, left)? {
-        return Ok(Some(q));
-    }
-    let Some((problem, s)) = long(text, left)? else {
-        return Ok(None);
-    };
-    if chosen {
-        if let Some((crowd, choice)) = chosen::read(s.clone(), left)? {
-            let chosen = Some(choice);
-            return Ok(Some(Many {
-                problem,
-                crowd,
-                product: None,
-                chosen,
-            }));
+/// Read a question as alike elements. If `apart`, leave out the rows that
+/// fix one unknown, which set its element apart. The bound holds without
+/// them, and an example that meets them attains it. A question without
+/// such rows has no reading apart.
+fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Option<Many>> {
+    if !apart {
+        if let Some(q) = points::read(text, left)? {
+            return Ok(Some(q));
         }
     }
-    let crowd = crowd::Crowd::read(s, left)?;
-    Ok(crowd.map(|crowd| Many {
+    let Some((problem, mut s)) = long(text, left)? else {
+        return Ok(None);
+    };
+    // A row that every real point meets tells nothing about the elements.
+    let rows = std::mem::take(&mut s.least).into_iter();
+    (s.least, s.strict) = rows
+        .zip(std::mem::take(&mut s.strict))
+        .filter(|(p, strict)| !always(p, *strict))
+        .unzip();
+    let mut pins = vec![];
+    if apart {
+        let mut kept = vec![];
+        for p in std::mem::take(&mut s.equal) {
+            match pin(&p).filter(|(i, _)| !s.names[*i].starts_with('~')) {
+                Some((i, value)) => pins.push((s.names[i].clone(), value)),
+                None => kept.push(p),
+            }
+        }
+        if pins.is_empty() {
+            return Ok(None);
+        }
+        s.equal = kept;
+    }
+    Ok(alike(s, chosen, left)?.map(|(crowd, chosen)| Many {
         problem,
         crowd,
         product: None,
-        chosen: None,
+        chosen,
+        pins,
     }))
+}
+
+/// The alike elements of a question, and which of them may be chosen.
+fn alike(
+    s: Statement<wide::Wide>,
+    chosen: bool,
+    left: &mut usize,
+) -> Result<Option<(crowd::Crowd, Option<chosen::Choice>)>> {
+    if chosen {
+        if let Some((crowd, choice)) = chosen::read(s.clone(), left)? {
+            return Ok(Some((crowd, Some(choice))));
+        }
+    }
+    Ok(crowd::Crowd::read(s, left)?.map(|crowd| (crowd, None)))
+}
+
+/// The unknown that a row `a*x + b = 0` fixes, and its value.
+fn pin(p: &wide::Wide) -> Option<(usize, Q)> {
+    let (mut constant, mut one) = (Q::zero(), None);
+    for (m, c) in &p.0 {
+        match m[..] {
+            [] => constant = c.clone(),
+            [(i, 1)] if one.is_none() => one = Some((i, c)),
+            _ => return None,
+        }
+    }
+    let (i, c) = one?;
+    Some((i, -constant / c))
+}
+
+/// Whether `p` is at least zero, or above zero if `strict`, for all real
+/// numbers: every term but the constant is an even power with a positive
+/// factor, and the constant is large enough.
+fn always(p: &wide::Wide, strict: bool) -> bool {
+    let mut constant = Q::zero();
+    for (m, c) in &p.0 {
+        if m.is_empty() {
+            constant = c.clone();
+        } else if !c.is_positive() || m.iter().any(|(_, k)| k % 2 == 1) {
+            return false;
+        }
+    }
+    constant.is_positive() || !strict && constant.is_zero()
 }
 
 /// The best weights of as many elements as can be chosen together.
@@ -389,9 +524,12 @@ fn chosen_answer(text: &str, q: &Many, left: &mut usize) -> Result<Option<Certif
     let Some(choice) = &q.chosen else {
         return Ok(None);
     };
-    let Some(p) = choice.best(&q.crowd, left)? else {
+    let Some(p) = choice.best(&q.crowd, &q.pins, left)? else {
         return Ok(None);
     };
+    if !q.holds(&p.example, &p.points)? {
+        return Ok(None);
+    }
     let value = p.value * sign(q.problem.task);
     Ok(Some(Certificate {
         schema: SCHEMA.into(),
@@ -409,21 +547,35 @@ fn chosen_answer(text: &str, q: &Many, left: &mut usize) -> Result<Option<Certif
 }
 
 fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some(mut q) = many(text, true, left)? else {
-        return Ok(None);
-    };
-    if q.problem.task == Goal::Determine {
-        return Ok(None);
-    }
-    if q.chosen.is_some() {
-        if let Some(c) = chosen_answer(text, &q, left)? {
+    // First apart from the rows that fix one unknown, then with them.
+    for apart in [true, false] {
+        let Some(q) = many(text, true, apart, left)? else {
+            continue;
+        };
+        if q.problem.task == Goal::Determine {
+            return Ok(None);
+        }
+        if q.chosen.is_some() {
+            if let Some(c) = chosen_answer(text, &q, left)? {
+                return Ok(Some(c));
+            }
+            let Some(plain) = many(text, false, apart, left)? else {
+                continue;
+            };
+            if let Some(c) = averages_answer(text, &plain, left)? {
+                return Ok(Some(c));
+            }
+            continue;
+        }
+        if let Some(c) = averages_answer(text, &q, left)? {
             return Ok(Some(c));
         }
-        let Some(plain) = many(text, false, left)? else {
-            return Ok(None);
-        };
-        q = plain;
     }
+    Ok(None)
+}
+
+/// The best value of an average over alike elements.
+fn averages_answer(text: &str, q: &Many, left: &mut usize) -> Result<Option<Certificate>> {
     let c = &q.crowd;
     let Some(k) = c.best(q.product.is_some(), left)? else {
         return Ok(None);
@@ -432,6 +584,9 @@ fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
         return Ok(None);
     };
     let (example, hidden, points) = c.example(&k.placed);
+    if !q.holds(&example, &points)? {
+        return Ok(None);
+    }
     let proof = Squares { hidden, ..k.proof };
     Ok(Some(Certificate {
         schema: SCHEMA.into(),
@@ -461,35 +616,19 @@ pub(super) fn check(
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
     metered(&mut left, |left| {
         if let Some(a) = &proof.averages {
-            let q = many(text, a.chosen.is_some(), left)?.ok_or(BAD)?;
-            let mut field = Field::default();
-            let value = field.read(value)?;
-            if let Some(choice) = &q.chosen {
-                let value = rational(&value).ok_or(BAD)? * sign(q.problem.task);
-                let valid = q.problem.task != Goal::Determine
-                    && other.is_empty()
-                    && choice.check(
-                        &q.crowd,
-                        &value,
-                        example,
-                        &proof.hidden,
-                        points,
-                        proof,
-                        left,
-                    )?;
-                return valid.then_some(q.problem).ok_or_else(|| BAD.into());
+            // As the search reads it: apart from the rows that fix one
+            // unknown, then with them.
+            for apart in [true, false] {
+                let Some(q) = many(text, a.chosen.is_some(), apart, left)? else {
+                    continue;
+                };
+                match q.replays(value, example, points, proof, other, left) {
+                    Ok(true) => return Ok(q.problem),
+                    Err(e) if !apart => return Err(e),
+                    _ => {}
+                }
             }
-            let found = q
-                .crowd
-                .attains(&mut field, example, &proof.hidden, points, left)?;
-            let (average, alike) = found.ok_or(BAD)?;
-            let valid = q.problem.task != Goal::Determine
-                && other.is_empty()
-                && a.chosen.is_none()
-                && (alike || q.product.is_none())
-                && q.value(&average) == Some(value)
-                && q.crowd.proves(field, &average, proof, left)?;
-            return valid.then_some(q.problem).ok_or_else(|| BAD.into());
+            return Err(BAD.into());
         }
         if !points.is_empty() {
             return Err(BAD.into());
@@ -919,5 +1058,44 @@ mod tests {
         }
         assert!(dominated(&matrix(&[&[2, 1], &[1, 2]])));
         assert!(!dominated(&matrix(&[&[1, 2], &[2, 1]])));
+    }
+
+    fn p(terms: &[(&[(usize, u32)], i64)]) -> wide::Wide {
+        wide::Wide(
+            terms
+                .iter()
+                .map(|(m, c)| (m.to_vec(), Q::from_integer((*c).into())))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn rows_that_fix_one_unknown() {
+        let half = Q::new(1.into(), 2.into());
+        assert_eq!(pin(&p(&[(&[(3, 1)], 2), (&[], -1)])), Some((3, half)));
+        assert_eq!(pin(&p(&[(&[(3, 1)], -1)])), Some((3, Q::zero())));
+        assert_eq!(pin(&p(&[(&[(3, 2)], 1), (&[], -1)])), None);
+        assert_eq!(pin(&p(&[(&[(3, 1)], 1), (&[(4, 1)], 1)])), None);
+        assert_eq!(pin(&p(&[(&[(3, 1), (4, 1)], 1)])), None);
+        assert_eq!(pin(&p(&[(&[], 1)])), None);
+    }
+
+    #[test]
+    fn rows_that_every_point_meets() {
+        let (x2, y4, xy) = (&[(0, 2)][..], &[(0, 2), (1, 4)][..], &[(0, 1), (1, 1)][..]);
+        for (row, strict, holds) in [
+            (p(&[(x2, 1), (&[], 1)]), true, true),
+            (p(&[(y4, 2)]), false, true),
+            (p(&[(y4, 2)]), true, false),
+            (p(&[(&[], 3)]), true, true),
+            (p(&[]), false, true),
+            (p(&[]), true, false),
+            (p(&[(x2, 1), (&[], -1)]), false, false),
+            (p(&[(x2, -1), (&[], 1)]), false, false),
+            (p(&[(xy, 1), (&[], 1)]), false, false),
+            (p(&[(&[(0, 3)], 1), (&[], 1)]), false, false),
+        ] {
+            assert_eq!(always(&row, strict), holds, "{row:?} {strict}");
+        }
     }
 }

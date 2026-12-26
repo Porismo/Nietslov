@@ -339,7 +339,14 @@ impl Choice {
 
     /// The best value: the best weights of as many elements as can be chosen
     /// together, with chosen points and the others on top of the first.
-    pub fn best(&self, c: &Crowd, left: &mut usize) -> Result<Option<Picked>> {
+    /// Among equal weights, the elements that `pins` fix at one come first
+    /// and those fixed at zero last.
+    pub fn best(
+        &self,
+        c: &Crowd,
+        pins: &[(String, Q)],
+        left: &mut usize,
+    ) -> Result<Option<Picked>> {
         let Some(w) = &c.whole else { return Ok(None) };
         if !plain(c) {
             return Ok(None);
@@ -370,6 +377,17 @@ impl Choice {
         }
         let (field, table) = found;
         let n = self.weights.len();
+        let fixed = |i: &usize| {
+            let at = pins
+                .iter()
+                .find(|(name, _)| *name == w.s.names[self.marks[*i]]);
+            at.map_or(1, |(_, v)| if v.is_one() { 0 } else { 2 })
+        };
+        let mut gains = gains;
+        gains.sort_by(|a, b| {
+            let weight = self.weights[*a].cmp(&self.weights[*b]);
+            weight.then(fixed(a).cmp(&fixed(b))).then(a.cmp(b))
+        });
         let mut slot = vec![0; n];
         let mut chosen = vec![false; n];
         for (k, i) in gains.iter().take(count).enumerate() {
