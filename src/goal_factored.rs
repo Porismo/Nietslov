@@ -835,6 +835,7 @@ impl Graph {
                 let v = example.get(name)?.parse::<i128>().ok()?;
                 match domain {
                     Domain::Finite(values) => values.contains(&i32::try_from(v).ok()?).then_some(v),
+                    Domain::Integer => Some(v),
                     _ => (v >= 0).then_some(v),
                 }
             })

@@ -1,7 +1,8 @@
 //! The best value over whole numbers. Ranges carried through every row bound
 //! each unknown once the value is bounded, so each bound on the value leaves
 //! a finite question, and the first one with an answer holds the best value.
-//! A product that has to be zero splits the question in two.
+//! A product that has to be zero splits the question in two, and so does a
+//! factor that can be zero while its product is bounded.
 use super::{Answer, Domain, Goal, Graph, Id, Node, Problem, Result, EXHAUSTED};
 use crate::{
     goal::{BoundDirection, BoundIdentity, ResourceUsage},
@@ -74,21 +75,8 @@ impl Graph {
         }
         if let Some((a, b)) = zero_product(nodes, &all).filter(|_| splits > 0) {
             let zero = nodes.insert_full(Node::Num(0)).0;
-            let mut best = Answer::Empty;
-            for factor in [a, b] {
-                let mut rows = rows.clone();
-                rows.push((factor, "=", zero));
-                match self.settle(p, nodes, rows, splits - 1, left, usage) {
-                    Ok(Some(a)) => best = better(max, best, a),
-                    Ok(None) => return Ok(None),
-                    // A bound inside one part says nothing about the others.
-                    Err(e) => {
-                        usage.proved = None;
-                        return Err(e);
-                    }
-                }
-            }
-            return Ok(Some(best));
+            let cases = [a, b].map(|f| with(&rows, (f, "=", zero))).into();
+            return self.either(p, nodes, cases, splits, left, usage);
         }
         let side = if max {
             all[self.target].1
@@ -98,13 +86,19 @@ impl Graph {
         let (op, toward) = if max { (">=", -1) } else { ("<=", 1) };
         // Every value beyond this one is ruled out.
         let mut past = None;
+        // A factor that can be zero, of a product with both ends whose other
+        // factor has an end missing.
+        let mut free = None;
         let mut reach = FIRST;
         while let Some(cap) = side.unwrap_or(0).checked_add(toward * reach) {
             let end = nodes.insert_full(Node::Num(cap)).0;
             let mut capped = rows.clone();
             capped.push((self.target, op, end));
             match self.spans(nodes, &capped, &[], left) {
-                Ok(Some(s)) if !self.bounded(&s) => break,
+                Ok(Some(s)) if !self.bounded(&s) => {
+                    free = free_factor(nodes, &s).map(|f| (f, s[f]));
+                    break;
+                }
                 Ok(Some(s)) => match self.finite(p, nodes, &capped, &s, left, usage) {
                     Ok(a @ Answer::Extremum { .. }) => return Ok(Some(a)),
                     Ok(_) => {}
@@ -124,30 +118,65 @@ impl Graph {
         }
         // When the rows fix the best value, one point that reaches it is
         // enough. Look for one in ever larger boxes.
-        let Some(best) = side else {
+        if let Some(best) = side {
+            let end = nodes.insert_full(Node::Num(best)).0;
+            let fixed = with(&rows, (self.target, "=", end));
+            let mut reach = FIRST;
+            while reach < WIDEST {
+                let clip: Vec<_> = (self.unknowns(nodes).iter())
+                    .map(|&i| (i, around(all[i], reach)))
+                    .collect();
+                if let Some(s) = self.spans(nodes, &fixed, &clip, left)? {
+                    if !self.bounded(&s) {
+                        break;
+                    }
+                    if let a @ Answer::Extremum { .. } =
+                        self.finite(p, nodes, &fixed, &s, left, usage)?
+                    {
+                        return Ok(Some(a));
+                    }
+                }
+                reach = 8 * reach + 7;
+            }
+        }
+        // Where that factor is not zero, the product bounds the other one.
+        let Some((f, span)) = free.filter(|_| splits > 0) else {
             return Ok(None);
         };
-        let end = nodes.insert_full(Node::Num(best)).0;
-        let mut fixed = rows;
-        fixed.push((self.target, "=", end));
-        let mut reach = FIRST;
-        while reach < WIDEST {
-            let clip: Vec<_> = (self.unknowns(nodes).iter())
-                .map(|&i| (i, around(all[i], reach)))
-                .collect();
-            if let Some(s) = self.spans(nodes, &fixed, &clip, left)? {
-                if !self.bounded(&s) {
-                    break;
-                }
-                if let a @ Answer::Extremum { .. } =
-                    self.finite(p, nodes, &fixed, &s, left, usage)?
-                {
-                    return Ok(Some(a));
+        let zero = nodes.insert_full(Node::Num(0)).0;
+        let one = nodes.insert_full(Node::Num(1)).0;
+        let mut cases = vec![with(&rows, (f, "=", zero)), with(&rows, (f, ">=", one))];
+        if span.0.is_none_or(|a| a < 0) {
+            let minus = nodes.insert_full(Node::Num(-1)).0;
+            cases.push(with(&rows, (f, "<=", minus)));
+        }
+        self.either(p, nodes, cases, splits, left, usage)
+    }
+
+    /// The best value over cases that together hold every point.
+    fn either(
+        &self,
+        p: &Problem,
+        nodes: &mut IndexSet<Node>,
+        cases: Vec<Vec<Row>>,
+        splits: usize,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Result<Option<Answer>> {
+        let max = p.task == Goal::Maximum;
+        let mut best = Answer::Empty;
+        for rows in cases {
+            match self.settle(p, nodes, rows, splits - 1, left, usage) {
+                Ok(Some(a)) => best = better(max, best, a),
+                Ok(None) => return Ok(None),
+                // A bound inside one case says nothing about the others.
+                Err(e) => {
+                    usage.proved = None;
+                    return Err(e);
                 }
             }
-            reach = 8 * reach + 7;
         }
-        Ok(None)
+        Ok(Some(best))
     }
 
     /// The node of each unknown, in order.
@@ -302,10 +331,34 @@ fn stopped(
     e
 }
 
+/// The rows and one more.
+fn with(rows: &[Row], row: Row) -> Vec<Row> {
+    let mut rows = rows.to_vec();
+    rows.push(row);
+    rows
+}
+
+/// Can be zero and something else.
+fn open(s: Span) -> bool {
+    s != (Some(0), Some(0)) && s.0 <= Some(0) && s.1.is_none_or(|b| b >= 0)
+}
+
+/// A factor that can be zero of a product with both ends, whose other
+/// factor has an end missing.
+fn free_factor(nodes: &IndexSet<Node>, span: &[Span]) -> Option<Id> {
+    let ends = |s: Span| s.0.is_some() && s.1.is_some();
+    nodes.iter().enumerate().find_map(|(i, n)| match *n {
+        Node::Binary('*', a, b) if ends(span[i]) => [(a, b), (b, a)]
+            .into_iter()
+            .find(|&(f, g)| open(span[f]) && !ends(span[g]))
+            .map(|(f, _)| f),
+        _ => None,
+    })
+}
+
 /// A product that has to be zero, with each factor able to be zero and
 /// something else.
 fn zero_product(nodes: &IndexSet<Node>, span: &[Span]) -> Option<(Id, Id)> {
-    let open = |s: Span| s != (Some(0), Some(0)) && s.0 <= Some(0) && s.1.is_none_or(|b| b >= 0);
     nodes.iter().enumerate().find_map(|(i, n)| match *n {
         Node::Binary('*', a, b)
             if span[i] == (Some(0), Some(0)) && open(span[a]) && open(span[b]) =>

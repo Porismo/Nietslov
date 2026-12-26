@@ -234,3 +234,96 @@ fn explicit_work_limits_reach_the_finite_search() {
     assert_eq!(short.work, 1000);
     assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
 }
+
+/// The best value of `f` over the points of a box where it is defined.
+fn extreme(
+    max: bool,
+    r: std::ops::RangeInclusive<i64>,
+    f: impl Fn(i64, i64, i64) -> Option<i64>,
+) -> String {
+    let mut values = vec![];
+    for a in r.clone() {
+        for b in r.clone() {
+            values.extend(r.clone().filter_map(|c| f(a, b, c)));
+        }
+    }
+    let best = if max {
+        values.iter().max()
+    } else {
+        values.iter().min()
+    };
+    best.unwrap().to_string()
+}
+
+/// Where a factor that can be zero is not zero, a bounded product bounds the
+/// other factor, which is free otherwise.
+#[test]
+fn a_factor_that_can_be_zero_splits_the_search() {
+    let (n, z) = (0..=40, -40..=40);
+    let cases = [
+        (
+            "Model natural a,b,c; a*b+c^2=0; maximum 7*a*b+3*c",
+            extreme(true, n.clone(), |a, b, c| {
+                (a * b + c * c == 0).then_some(7 * a * b + 3 * c)
+            }),
+        ),
+        (
+            "Model natural a,b,c; a*b+c^2=1; maximum 7*a*b+3*c",
+            extreme(true, n.clone(), |a, b, c| {
+                (a * b + c * c == 1).then_some(7 * a * b + 3 * c)
+            }),
+        ),
+        (
+            "Model natural a,b,c; a*b+c^2=1; minimum 7*a*b+3*c",
+            extreme(false, n.clone(), |a, b, c| {
+                (a * b + c * c == 1).then_some(7 * a * b + 3 * c)
+            }),
+        ),
+        (
+            "Model natural a,b,c; a*b+c^2=4; maximum 5*a*b+c",
+            extreme(true, n.clone(), |a, b, c| {
+                (a * b + c * c == 4).then_some(5 * a * b + c)
+            }),
+        ),
+        (
+            "Model natural x,y,z; x*y+y*z+z*x=1; maximum x+y+z",
+            extreme(true, n.clone(), |x, y, z| {
+                (x * y + y * z + z * x == 1).then_some(x + y + z)
+            }),
+        ),
+        (
+            "Model natural x,y,k; x=k*y; k>=2; x<=25; maximum x+y",
+            extreme(true, n.clone(), |x, y, k| {
+                (x == k * y && k >= 2 && x <= 25).then_some(x + y)
+            }),
+        ),
+        (
+            "Model natural w,h; w*h=36; maximum 2*w+2*h",
+            extreme(true, n, |w, h, c| {
+                (c == 0 && w * h == 36).then_some(2 * w + 2 * h)
+            }),
+        ),
+        (
+            "Model integer a,b; a*b=12; maximum a-b",
+            extreme(true, z.clone(), |a, b, c| {
+                (c == 0 && a * b == 12).then_some(a - b)
+            }),
+        ),
+        (
+            "Model integer a,b; a*b=-30; minimum a+b",
+            extreme(false, z, |a, b, c| {
+                (c == 0 && a * b == -30).then_some(a + b)
+            }),
+        ),
+    ];
+    for (s, expected) in cases {
+        let mut c = discover(s, DEFAULT_BUDGET).certificate.expect(s);
+        assert!(c.verify(), "{s}");
+        let Answer::Extremum { value, .. } = &mut c.answer else {
+            panic!("{s}")
+        };
+        assert_eq!(*value, expected, "{s}");
+        *value = format!("{expected}1");
+        assert!(!c.verify(), "{s}");
+    }
+}
