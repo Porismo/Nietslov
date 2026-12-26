@@ -407,8 +407,11 @@ valid problem beyond the current search limits. Check `status` and
   is a comparison or a quantified `require`. The optional `where` filters
   indices by comparisons joined with `&`. Index arithmetic is checked
   signed 64-bit arithmetic with exact division, positive modulus `%` and
-  nonnegative integer powers of a single bound index.
-  Unknown-dependent indices, shadowing and entirely empty filters fail.
+  nonnegative whole powers, as in `(i-j)^2*(k-l)^2=4`. A range can depend
+  on the indices before it. A sum over no indices is 0 and a product 1.
+  A least or greatest value needs at least one index.
+  Unknown-dependent indices, shadowing and a `forall` that covers nothing
+  fail.
 - Use `evaluate` for a closed expression such as a [long sum](#long-sums),
   `find` for a determined value, `minimum` or `maximum` for optimization.
   Finite spaces also accept `minimizer`, `maximizer`, `sum`,
@@ -934,8 +937,8 @@ on the unknowns. A pair without `if` is always there.
 | `joined(points, pairs)` | From each listed point the chosen pairs lead to every other listed point. They may pass through points that are not listed. |
 | `loop_free(pairs)` | The chosen pairs close no loop. With `i->j` no loop runs along the directions. |
 
-Points are natural numbers. The listed points are a range, a list or the name
-of an index domain. Write pairs one by one, separated by commas, or let
+Points are natural numbers. The listed points are a range, a list such as
+`[0,m*n+1]` or the name of an index domain. Write pairs one by one, separated by commas, or let
 indices run in parentheses, as in the terms of a sum. `joined` can mix both
 kinds of pairs and `loop_free` cannot. Two pairs between the same points close
 a loop.

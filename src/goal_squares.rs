@@ -42,6 +42,8 @@ mod polynomial;
 mod rank;
 #[path = "goal_squares_round.rs"]
 mod round;
+#[path = "goal_squares_rows.rs"]
+pub(super) mod rows;
 #[path = "goal_squares_scalar.rs"]
 mod scalar;
 #[path = "goal_squares_search.rs"]
@@ -160,29 +162,6 @@ impl<P: Ring> Statement<P> {
         row.combine(&P::constant(Q::one()), &-Q::one());
         self.equal.push(row);
         Ok(x)
-    }
-}
-
-impl<P: Terms> Statement<P> {
-    /// Leave out what holds everywhere: that a sum of even powers is not
-    /// negative, or that nothing is zero. A row that says nothing must not hide
-    /// that unknowns are alike.
-    pub fn trimmed(mut self) -> Self {
-        let holds = |p: &P, strict: bool| {
-            let mut apart = !strict;
-            let even = p.terms().all(|(mut m, c)| {
-                let first = m.next();
-                apart |= first.is_none();
-                c.is_positive() && first.into_iter().chain(m).all(|x| x.1 % 2 == 0)
-            });
-            even && apart
-        };
-        let rows = std::mem::take(&mut self.least).into_iter();
-        let strict = std::mem::take(&mut self.strict);
-        (self.least, self.strict) = rows.zip(strict).filter(|(p, s)| !holds(p, *s)).unzip();
-        self.equal.retain(|p| p.terms().next().is_some());
-        self.apart.retain(|p| !holds(p, true));
-        self
     }
 }
 
