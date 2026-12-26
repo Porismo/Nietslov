@@ -41,6 +41,7 @@ rules! {
     Cofinite "cofinite" "Solve every row for an unknown of its own, and list the values where that fails.";
     PowerSums "power-sums" "Recover a set of numbers from its first power sums.";
     Composition "composition" "Ask about the parts of an expression, then combine the answers.";
+    Residues "residues" "Look for a number whose remainders leave no whole solution.";
     Memory "memory" "Remember what is known about a part of a finite question, whatever its labels are.";
     Prices "prices" "Put a price on every condition to see what a choice costs at least.";
     Raise "raise" "Raise the allowed cost little by little.";

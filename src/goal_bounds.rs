@@ -6,7 +6,11 @@ use super::{
     Answer, Goal, Int, Problem, Terms, Test, Q,
 };
 use crate::{
-    goal::{coordinate, projection, BoundIdentity, Trial},
+    goal::{
+        coordinate, projection,
+        rules::{may, Rule},
+        BoundIdentity, Trial,
+    },
     linear, Result,
 };
 use indexmap::IndexSet;
@@ -358,6 +362,9 @@ impl Problem {
         trace: &mut Vec<Trial>,
     ) -> Result<Answer> {
         if self.objective.is_some() {
+            if !may(Rule::TurningPoint) {
+                return Err(MISSING.into());
+            }
             let answer = self.turning_point(left)?;
             return answer.ok_or_else(|| "a quotient needs a single free coordinate".into());
         }

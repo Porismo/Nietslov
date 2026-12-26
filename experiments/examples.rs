@@ -249,11 +249,21 @@ fn solutions(answer: &Value, expected: &[Value]) -> bool {
         })
 }
 
+/// Two rules may write one number as `0 + 1*sqrt(3)` and as `sqrt(3)`.
+fn plain(number: &Value) -> Option<String> {
+    let text = number.as_str()?.trim_start_matches("0 + ");
+    let root = text.strip_prefix("1*sqrt(");
+    Some(root.map_or_else(|| text.into(), |rest| format!("sqrt({rest}")))
+}
+
 pub(super) fn same(answer: &Value, expected: &Value) -> bool {
     match expected {
         Value::String(_) => {
             let value = answer.get("value").or_else(|| answer.get("count"));
-            value.is_some_and(|v| v == expected || v.get("closed") == Some(expected))
+            value.is_some_and(|v| {
+                v.get("closed") == Some(expected)
+                    || plain(v).is_some() && plain(v) == plain(expected)
+            })
         }
         Value::Array(xs) => answer.get("values") == Some(expected) || solutions(answer, xs),
         Value::Object(map) => map.iter().all(|(k, v)| answer.get(k) == Some(v)),

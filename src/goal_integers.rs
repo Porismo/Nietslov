@@ -13,6 +13,7 @@ use crate::{
     goal::{
         coordinate,
         finite::{Domain, NO_BOUND},
+        rules::{may, Rule},
         CompositionPlan,
     },
     Result,
@@ -887,7 +888,12 @@ impl System {
                 false
             })?;
         }
-        if search.open && !(n.is_zero() && self.modulus(0, CLASSES * SHARE, left)?.is_some()) {
+        let mut none = |left: &mut usize| -> Result<bool> {
+            Ok(n.is_zero()
+                && may(Rule::Residues)
+                && self.modulus(0, CLASSES * SHARE, left)?.is_some())
+        };
+        if search.open && !none(left)? {
             return Err(NO_BOUND.into());
         }
         Ok(n)
@@ -1120,7 +1126,8 @@ impl Problem {
         let Some(system) = System::new(self) else {
             return Ok(None);
         };
-        Ok(system.decide(true, left)?.map(|verdict| match verdict {
+        let residues = may(Rule::Residues);
+        Ok(system.decide(residues, left)?.map(|verdict| match verdict {
             Verdict::Point(x) => {
                 let texts = x.iter().map(ToString::to_string);
                 let values = self.vars.iter().cloned().zip(texts).collect();
