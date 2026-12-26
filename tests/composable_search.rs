@@ -59,10 +59,11 @@ fn open_values_and_constants_under_a_weaker_condition() {
         assert!(
             matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Critical),value,..} if value=="189")
         );
+        // With both signs allowed the value is no longer constant. The least
+        // one changes and the greatest one does not.
         let mut bad = c.clone();
         bad.problem = text.replace("x>0", "x!=0");
-        assert!(!bad.verify());
-        // With both signs allowed the value is no longer constant.
+        assert_eq!(bad.verify(), mode == "maximum");
         let c = discover(&bad.problem, 200_000).certificate.unwrap();
         let expected = ["189", "-189"][usize::from(mode == "minimum")];
         assert!(

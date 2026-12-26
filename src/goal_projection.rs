@@ -546,7 +546,7 @@ fn witness(p: &Problem, basis: &[Row], point: &mut [Option<Q>], left: &mut usize
             continue;
         }
         point[j] = Some(x);
-        if witness(p, basis, point, left)? {
+        if !p.breaks(point, j, left)? && witness(p, basis, point, left)? {
             return Ok(true);
         }
         point[j] = None;
@@ -603,6 +603,9 @@ pub(super) fn apart(p: &Problem, left: &mut usize) -> Option<Counterexample> {
                 spend(&mut probes, 1).ok()?;
                 let mut point = vec![None; n];
                 point[j] = Some(Q::from_integer(seed.into()));
+                if p.breaks(&point, j, &mut probes).ok()? {
+                    continue;
+                }
                 point.push(Some(Q::zero()));
                 if !witness(p, &basis, &mut point, &mut probes).ok()? {
                     continue;
