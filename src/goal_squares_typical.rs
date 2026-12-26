@@ -45,6 +45,18 @@ pub struct AverageTable {
     pub gram: Vec<Vec<String>>,
 }
 
+/// The same points with numbers that all pairs share added.
+fn widened(placed: &Placed, values: &[Poly]) -> Placed {
+    let points = placed.points.iter();
+    Placed {
+        field: placed.field.clone(),
+        points: points
+            .map(|(x, n)| (x.iter().chain(values).cloned().collect(), *n))
+            .collect(),
+        pairs: placed.pairs.clone(),
+    }
+}
+
 /// The highest degree of a proof.
 pub(super) const TOP: u32 = 24;
 
@@ -97,7 +109,6 @@ impl Crowd {
             return Ok(None);
         };
         let value = self.average_of(&placed.field, &placed.points, left)?;
-        let goal = placed.field.float(&value);
         if alike {
             for (x, _) in &placed.points {
                 if placed.field.value(&self.s.objective, x, left)? != value {
@@ -106,11 +117,50 @@ impl Crowd {
             }
         }
         let lowest = self.s.objective.degree().max(2);
-        let aim = rational(&value).map(|q| self.aimed(&q));
-        let aim = aim.as_ref().unwrap_or(self);
+        // The row that the objective is no worse than at the points steadies
+        // the bound. A value that needs roots asks for zero once they are
+        // numbers that all pairs share and the value is taken away.
+        let aimed = rational(&value).map(|q| self.aimed(&q));
+        let rooted = match aimed {
+            Some(_) => None,
+            None => self.rooted(&placed.field, &value, left)?,
+        };
+        let widened = rooted.as_ref().map(|(_, roots)| widened(&placed, roots));
+        let (aim, at, mark) = match (&aimed, &rooted, &widened) {
+            (Some(c), _, _) => (c, &placed, value.clone()),
+            (None, Some((c, _)), Some(at)) => (c, at, Poly::default()),
+            _ => return Ok(None),
+        };
+        let mut holds =
+            |p: &Squares, left: &mut usize| self.proves(placed.field.clone(), &value, p, left);
+        let found = aim.bound(lowest, &plain, at, &mark, &mut holds, left)?;
+        Ok(found.map(|proof| Known {
+            value,
+            placed,
+            proof,
+        }))
+    }
+
+    /// An exact proof that the objective is at least `value`, whose points
+    /// are `placed`, from degree `lowest` on, that `holds` accepts.
+    fn bound(
+        &self,
+        lowest: u32,
+        plain: &[f64],
+        placed: &Placed,
+        value: &Poly,
+        holds: &mut dyn FnMut(&Squares, &mut usize) -> Result<bool>,
+        left: &mut usize,
+    ) -> Result<Option<Squares>> {
+        let goal = placed.field.float(value);
+        let mut plain = plain.to_vec();
+        for x in plain.len()..self.s.names.len() {
+            let at = placed.points.first().map(|p| &p.0[x]);
+            plain.push(at.map_or(1.0, |v| placed.field.float(v).abs().max(1.0)));
+        }
         for degree in lowest..=TOP {
             for level in 1..=2 {
-                let Some(r) = aim.relax(degree, level, left)? else {
+                let Some(r) = self.relax(degree, level, left)? else {
                     continue;
                 };
                 let mut size = plain.clone();
@@ -134,14 +184,10 @@ impl Crowd {
                 if !n.bound.is_finite() || n.converged && short {
                     continue;
                 }
-                let proof = aim.prove(&r, &n, &size, degree, &placed, &value, left)?;
+                let proof = self.prove(&r, &n, &size, degree, placed, value, left)?;
                 let Some(proof) = proof else { continue };
-                if self.proves(placed.field.clone(), &value, &proof, left)? {
-                    return Ok(Some(Known {
-                        value,
-                        placed,
-                        proof,
-                    }));
+                if holds(&proof, left)? {
+                    return Ok(Some(proof));
                 }
             }
         }
@@ -263,6 +309,10 @@ impl Crowd {
             gram,
         } in blocks
         {
+            // A piece that adds nothing says nothing.
+            if gram.iter().flatten().all(Poly::is_zero) {
+                continue;
+            }
             let lower = gram.iter().enumerate();
             let lower = lower
                 .map(|(i, r)| r[..=i].iter().map(|p| p.write(&s.names)).collect())
@@ -379,10 +429,56 @@ impl Crowd {
         proof: &Squares,
         left: &mut usize,
     ) -> Result<bool> {
-        match rational(value) {
-            Some(q) => self.aimed(&q).replays(field, value, proof, left),
-            None => self.replays(field, value, proof, left),
+        if let Some(q) = rational(value) {
+            return self.aimed(&q).replays(field, value, proof, left);
         }
+        if let Some((c, _)) = self.rooted(&field, value, left)? {
+            if c.replays(Field::default(), &Poly::default(), proof, left)? {
+                return Ok(true);
+            }
+        }
+        self.replays(field, value, proof, left)
+    }
+
+    /// The same crowd for a value that needs roots: they become numbers that
+    /// all elements share, held by their equations, the objective is less
+    /// the value, and a row says that it is at most zero. An identity then
+    /// holds at every root of these equations, the true ones too. Also the
+    /// roots as numbers of the field.
+    pub fn rooted(
+        &self,
+        field: &Field,
+        value: &Poly,
+        left: &mut usize,
+    ) -> Result<Option<(Self, Vec<Poly>)>> {
+        let numbers = field.roots_of(value);
+        if numbers.is_empty() {
+            return Ok(None);
+        }
+        let mut stage = Stage::new(self.s.clone(), field.clone());
+        for number in numbers {
+            stage.apply(Step::Root { number }, left)?;
+        }
+        let Some(level) = stage.level(value) else {
+            return Ok(None);
+        };
+        let mut roots: Vec<(usize, usize)> = stage.named.iter().map(|(r, i)| (*i, *r)).collect();
+        roots.sort_unstable();
+        let mut globals = self.globals.clone();
+        globals.extend(roots.iter().map(|x| x.0));
+        let mut s = stage.s;
+        s.objective = s.objective.minus(&level);
+        let shifted = Self {
+            dimension: self.dimension,
+            kinds: self.kinds.clone(),
+            s,
+            globals,
+            dots: self.dots.clone(),
+            means: self.means.clone(),
+            whole: None,
+        };
+        let values = roots.iter().map(|x| Poly::unknown(x.1)).collect();
+        Ok(Some((shifted.aimed(&Q::default()), values)))
     }
 
     pub fn replays(

@@ -66,6 +66,11 @@ fn best_values_replay_and_no_altered_copy_does() {
         ),
         // Bounds where the objective is no worse than at the placed points.
         (sphere(6, 3, "maximum min(i<j: distance2(v(i),v(j)))"), "2"),
+        // A value that needs a root, which all pairs then share.
+        (
+            sphere(5, 2, "maximum min(i<j: distance2(v(i),v(j)))"),
+            "5/2 + -1/2*sqrt(5)",
+        ),
         // Each distance pulls by its logarithm, so the distances are alike.
         (
             sphere(5, 4, "maximum product(i<j: distance2(v(i),v(j)))"),
@@ -102,6 +107,30 @@ fn best_values_replay_and_no_altered_copy_does() {
             c["answer"] = bad;
             assert!(!verifies(&c), "{problem}: {}", c["answer"]);
         }
+    }
+}
+
+/// The corners of an icosahedron are farthest apart. Their least squared
+/// distance needs the square root of five, and no other number holds.
+#[test]
+fn a_value_with_a_root_holds_for_that_root_only() {
+    let problem = sphere(12, 3, "maximum min(i<j: distance2(v(i),v(j)))");
+    let c = discover(&problem, WORK).certificate.unwrap();
+    let Answer::Bound { value, .. } = &c.answer else {
+        panic!("{:?}", c.answer)
+    };
+    assert_eq!(value, "2 + -2/5*sqrt(5)");
+    assert!(c.verify());
+    let c = serde_json::to_value(&c).unwrap();
+    for other in [
+        "2 + 2/5*sqrt(5)",
+        "2 + -1/5*sqrt(5)",
+        "11/10",
+        "2 + -2/5*sqrt(6)",
+    ] {
+        let mut c = c.clone();
+        c["answer"]["value"] = other.into();
+        assert!(!verifies(&c), "{other}");
     }
 }
 
