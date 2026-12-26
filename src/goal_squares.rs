@@ -7,7 +7,7 @@ use super::{
     rules::{may, Rule},
     Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection,
 };
-use crate::{Rational as Q, Result};
+use crate::{Int, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -1000,17 +1000,16 @@ fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
 /// Decide exactly whether a symmetric matrix is positive semidefinite.
 pub(super) fn semidefinite(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
     spend(left, a.len().saturating_pow(3))?;
-    Ok(dominated(a) || eliminated(a, left)?)
+    glance(a).map_or_else(|| eliminated(a, left), Ok)
 }
 
-// Subtract the product of a rounded triangular factor with itself. What is
-// left is positive if every diagonal entry outweighs the rest of its row.
-fn dominated(a: &[Vec<Q>]) -> bool {
+// The same from rounded numbers, if they decide it.
+fn glance(a: &[Vec<Q>]) -> Option<bool> {
     const BITS: i32 = 40;
     let n = a.len();
     let size: Vec<f64> = (0..n).map(|i| polynomial::float(&a[i][i])).collect();
     if size.iter().any(|&d| !(d > 1e-280 && d < 1e280)) {
-        return false;
+        return None;
     }
     // Powers of two bring the diagonal between one and four.
     let shift: Vec<i32> = size
@@ -1029,24 +1028,25 @@ fn dominated(a: &[Vec<Q>]) -> bool {
     for i in 0..n {
         for j in 0..=i {
             let v = &a[i][j] * power(2 * BITS - shift[i] - shift[j]);
-            let Some(v) = num_traits::ToPrimitive::to_i128(&v.floor().to_integer()) else {
-                return false;
-            };
+            let v = num_traits::ToPrimitive::to_i128(&v.floor().to_integer())?;
             if v.abs() > 1 << 100 {
-                return false;
+                return None;
             }
             exact[i][j] = v;
             exact[j][i] = v;
         }
     }
     let one = f64::from(BITS).exp2();
+    let near: Vec<f64> = (0..n * n)
+        .map(|k| exact[k / n][k % n] as f64 / one / one)
+        .collect();
+    // Subtract the product of a rounded triangular factor with itself. What
+    // is left is positive if every diagonal entry outweighs the rest of its
+    // row.
     'margin: for margin in [1e-3, 1e-5, 1e-7, 1e-9, 1e-11] {
-        let near: Vec<f64> = (0..n * n)
-            .map(|k| {
-                exact[k / n][k % n] as f64 / one / one - if k % (n + 1) == 0 { margin } else { 0.0 }
-            })
-            .collect();
-        let Some(l) = numeric::cholesky(&near, n) else {
+        let mut less = near.clone();
+        (0..n).for_each(|i| less[i * n + i] -= margin);
+        let Some(l) = numeric::cholesky(&less, n) else {
             continue;
         };
         let l: Vec<i128> = l.iter().map(|v| (v * one).round() as i128).collect();
@@ -1063,9 +1063,19 @@ fn dominated(a: &[Vec<Q>]) -> bool {
                 continue 'margin;
             }
         }
-        return true;
+        return Some(true);
     }
-    false
+    // One direction in which it is negative refutes it.
+    let (low, v) = numeric::spectrum(&near, n).into_iter().next()?;
+    let v: Vec<Int> = v.iter().map(|v| ((v * one) as i64).into()).collect();
+    let mut top = Int::zero();
+    for i in 0..n {
+        for j in 0..n {
+            let w = &v[i] * &v[j];
+            top += &w * exact[i][j] + if w.is_positive() { w } else { Int::zero() };
+        }
+    }
+    (low < 0.0 && top.is_negative()).then_some(false)
 }
 
 fn eliminated(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
@@ -1155,7 +1165,8 @@ mod tests {
             assert_eq!(semidefinite(&rows, &mut 999), Ok(yes), "{rows:?}");
             assert_eq!(eliminated(&rows, &mut 999), Ok(yes), "{rows:?}");
         }
-        assert!(dominated(&matrix(&[&[2, 1], &[1, 2]])));
-        assert!(!dominated(&matrix(&[&[1, 2], &[2, 1]])));
+        assert_eq!(glance(&matrix(&[&[2, 1], &[1, 2]])), Some(true));
+        assert_eq!(glance(&matrix(&[&[1, 2], &[2, 1]])), Some(false));
+        assert_eq!(glance(&matrix(&[&[1, 1], &[1, 1]])), None);
     }
 }

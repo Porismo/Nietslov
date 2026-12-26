@@ -29,7 +29,12 @@ pub(super) trait Real:
     fn dot(a: &[Self], b: &[Self]) -> Self;
     fn number<S: Scalars>(scalars: &S, a: &S::N) -> Self;
     /// A short exact number that is hardly there by chance.
-    fn near<S: Scalars>(self, scalars: &S, tolerance: f64) -> Option<S::N>;
+    fn near<S: Scalars>(
+        self,
+        scalars: &S,
+        tolerance: f64,
+        left: &mut usize,
+    ) -> Result<Option<S::N>>;
 }
 
 pub(super) type Matrix<T = f64> = Vec<T>;
@@ -99,8 +104,13 @@ impl Real for f64 {
     fn number<S: Scalars>(scalars: &S, a: &S::N) -> f64 {
         scalars.float(a)
     }
-    fn near<S: Scalars>(self, scalars: &S, tolerance: f64) -> Option<S::N> {
-        scalars.near(self, tolerance)
+    fn near<S: Scalars>(
+        self,
+        scalars: &S,
+        tolerance: f64,
+        left: &mut usize,
+    ) -> Result<Option<S::N>> {
+        scalars.near(self, tolerance, left)
     }
 }
 
