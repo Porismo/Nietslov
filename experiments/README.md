@@ -509,6 +509,19 @@ endpoints by variable name recovered the others. All previously
 answered counts were unchanged. Native replay rejected all 330
 altered counts.
 
+The search for ∑ xᵢ² = k ∏ xᵢ alone has since given way to the general
+rule of [the other root](../docs/reference.md#positive-integer-ranges-and-the-other-root):
+every unknown squared, the other value of one unknown leads to another
+solution, cut parts of the box hold the solutions with no step down.
+On the 90 direct controls it answers all 90 with the same counts, using
+83,202 work units instead of 10,527, and the study takes 1.35 s instead
+of 0.9 s (median of three release runs, startup included). Saved
+changed questions gain two answers that the narrow search refused,
+a² + b² + c² = 3abc + 1 (none up to a million) and a² + b² + 2c² = 4abc
+(121 up to a million). Up to 1,500 nine equations, with and without the
+filters `a<=b & b!=c`, matched a count that solves the quadratic in c
+for every pair a, b.
+
 ## Can adjacent fractions bound an unbounded integer search?
 
 ```sh
@@ -1293,7 +1306,9 @@ Run `nietslov run certified-reductions --output reductions` with Lean
 `nietslov verify --verifier lean - < reductions/certificate0.json`.
 The [experiment](certified_reductions.rs) asks 24 independent questions
 through the public solver. It compares exact results and checks every
-answer natively and in Lean. The study tests power sums with repeated
+answer natively, and all but one in Lean. The count of 1/u + 1/v + 1/w = 1
+now comes from the general count of fraction sums, which writes no Lean
+proof, so the study checks that its export is refused. The study tests power sums with repeated
 roots, signed quadratic forms, interpolation, rational systems, symmetric
 extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following

@@ -115,7 +115,7 @@ fn a_refusal_does_not_wait_for_a_replay() {
         "Space {} in 0..1; where {}; count", names.join(","), once.join(" & "))});
     let determinant = "factored search has no Lean export";
     for (request, reason) in [
-        (&examples["vieta_descent_example"], "Lean table limit"),
+        (&examples["other_root_example"], "Lean table limit"),
         (&examples["determinant_extremum_example"], determinant),
         (&cover, "Lean table limit"),
         // This table has a proof, so its replay comes first.

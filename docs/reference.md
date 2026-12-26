@@ -1160,7 +1160,7 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | --- | --- | --- |
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
 | `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), retained sum and join entries, ordered row heads and matching pairs, and affine program cells |
-| `workers` | automatic | Positive upper bound on parallel workers for reciprocal counts, also limited by available CPUs and jobs |
+| `workers` | automatic | Positive upper bound on parallel workers for counts of fraction sums, also limited by available CPUs and jobs |
 
 The numeric form sets work alone and preserves the existing response shape.
 An object adds `resources` with the effective limits, `peak_table_bytes` and
@@ -1367,39 +1367,37 @@ The examples whose names speak of selections, covers, orders, words, draws,
 rectangles, sums and determinants are ordinary questions of this kind. So are
 the matching [studies](../experiments/README.md).
 
-#### Positive integer ranges and Vieta descent
+#### Positive integer ranges and the other root
 
 ```sh
 nietslov construct '{"problem":"Space a,b,c in 1..96; where a^2+b^2+c^2=3*a*b*c; count"}'
 ```
 
-A `count` over three through eight independent positive integer ranges
-can exceed 64 entries per range when a mandatory equality reduces to
-the Markov–Hurwitz equation ∑ xᵢ² = k ∏ xᵢ with k a positive integer.
-The example counts 34 labeled triples. Adding `a<=b & b<=c` leaves
-seven. Endpoints are signed 32-bit integers. All other filters are
-checked on the labeled solutions. An equality inside a disjunction
-alone cannot generate the search. Ordinary input and model limits apply.
+A `count` over one through eight independent positive integer ranges can
+exceed 64 entries per range when a mandatory equality has every unknown
+squared, with a constant coefficient on its square that divides its other
+coefficients. The example counts 34 labeled triples. Adding `a<=b & b<=c`
+leaves seven. Endpoints are signed 32-bit integers. All other filters are
+checked on the solutions. An equality inside a disjunction alone cannot
+generate the search. Ordinary input and model limits apply.
 
-Sort a solution and call its last two coordinates y ≤ z. For each
-coordinate t, replacing it by the sum of all other squares divided
-by t gives the other positive integer root of its quadratic. Replacing
-a nonmaximum strictly exceeds the maximum. Only a unique maximum can
-decrease. Thus each sorted nonminimal tuple has exactly one smaller
-parent. Repeated coordinates generate the same child only once.
+Write the equation as A t² + B t + C = 0 in one unknown t, with B and C
+polynomials in the others. The two values of t add up to −B/A and multiply
+to C/A, so replacing t by the other value leads from one whole solution to
+another. A solution where some replacement is smaller and still inside the
+range steps down, and the sum of its coordinates falls, so every solution
+steps down to one where none does. Cutting the box finds all of those: a
+part goes when the equation's range over it excludes zero, or when for some
+unknown the sum or the product of the two values shows that the other value
+is smaller and still inside the range at every point of the part. When the
+equation and the ranges are the same for every order of the unknowns, only
+sorted parts are cut and the solutions found are put in every order. From
+them, every replacement that stays inside the ranges reaches the rest.
 
-At a minimal tuple let h be k times the product of the first n−2
-entries and S their square sum. Both roots of
-`t² − hy t + S + y²` must be at least y, with z the smaller one.
-Their sum and product imply h ≥ 3 and (h−2)y² ≤ S ≤ (n−2)y².
-This bounds the prefix product and y independently of the input
-ranges. From these finitely many roots, follow increasing replacements
-until the sorted upper bounds exclude the entire branch. Lower bounds
-and other filters affect only the final labelings.
-
-Work charges prefix visits, candidate y values, sorted tuples and
-partial labelings. Native verification recomputes the count. Lean does
-not follow the descent. It checks short ranges through [a table](#checking-a-table-in-lean).
+Work charges cut parts, solutions and replacements, and the solutions kept
+count towards `table_bytes`. Native verification recomputes the count. Lean
+does not follow the steps. It checks short ranges through
+[a table](#checking-a-table-in-lean).
 
 #### Weighted selections on a sphere
 
@@ -2523,26 +2521,22 @@ coefficient ±1 fixes that variable from earlier choices. Lean proves the
 shorter enumeration gives exactly the original list, including when a
 forced value falls outside the range. This affects proof cost only.
 
-For a sum of three positive unit fractions equal to a positive rational,
-`Count` sorts the denominators a ≤ b ≤ c. For a right side m/n the bounds
-are ma ≤ 3n and (ma − n)b ≤ 2na. The remaining fraction forces c.
-The count restores distinct orders, including repeated denominators.
-Lean proves membership in the resulting list equivalent to the original
-predicate and checks its length and absence of duplicates.
-
-For four or more interchangeable unit fractions, each sorted section
-with k remaining terms of sum m/n has n/m < x ≤ kn/m for its least
-denominator. Cancel common factors after each subtraction. For the last
-pair x ≤ y, v = mx−n divides n² and lies in [1,n]. The complementary
-factor is my−n. Since gcd(m,n)=1, v ≡ −n modulo m forces the corresponding
-congruence for its complement. With n = PQ and coprime blocks, write
-v = ab for divisors a of P² and b of Q². Join Qa and −P(Q²/b) modulo m,
-then check the original interval including the previous denominator.
-Short intervals and low storage use direct enumeration. A run of length
-r divides the number of labelings by r!. Checked overflow and budget
-exhaustion leave the question open. Workers share the same work allowance.
-Work includes attempted denominators, trial divisions, stored or probed
-divisors and examined join entries. These counts have native replay only.
+For one sum of fractions w/x^k with a positive weight w and a power k for
+each unknown, equal to a positive number, `Count` over positive integers
+needs no bound in the question. Every term falls as its unknown grows, and
+some term is at least the average q/n of the n terms. So take each set of
+terms that are, with each of their finitely many values. The others stay
+below the average and must add up to what is left, which is the same
+question again with fewer terms and a cap. Unknowns of the same weight and
+power are interchangeable: one sorted choice stands for all its orders,
+the product of the unknowns left over the factorials of the runs of equal
+values. What is left depends only on how many of each kind remain, and is
+remembered within `table_bytes`. Several workers each take every few
+choices at the top and share the same work allowance. Work includes visited
+remainders and attempted values. Checked overflow and budget exhaustion
+leave the question open. When the rows prove a box, as for two terms, the
+box is listed instead and Lean can check it. Otherwise these counts have
+native replay only.
 The two- and three-coordinate paths keep their existing Lean proofs.
 
 For other counts, `over positive integers` shifts each coordinate by one before

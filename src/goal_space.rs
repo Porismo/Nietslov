@@ -2,9 +2,8 @@
 //! observation. One search answers it. What has no whole numbers of moderate
 //! size is listed instead.
 use super::{model, theory, Expr, Goal, Problem, ReadMode, Reader, LIMIT};
-use crate::polynomial::Terms;
-#[path = "goal_descent.rs"]
-mod descent;
+#[path = "goal_other_root.rs"]
+mod roots;
 use crate::{
     goal::{Answer, ResourceUsage, Trial},
     Rational as Q, Result,
@@ -184,7 +183,7 @@ pub(super) enum Fold {
 
 pub(in crate::goal) enum Plan {
     Axes(Space),
-    Descent(descent::Family),
+    Steps(roots::Steps),
     Factored(Box<super::factored::Graph>),
 }
 impl Plan {
@@ -201,7 +200,7 @@ impl Plan {
     ) -> Result<Answer> {
         match self {
             Self::Axes(s) => s.solve(p, left, trace, usage),
-            Self::Descent(d) => d.count(p, left),
+            Self::Steps(s) => s.count(p, left, usage),
             Self::Factored(g) => g.solve(p, left, trace, usage),
         }
     }
@@ -228,7 +227,7 @@ impl Plan {
                 .or_else(|_| s.table_proof(p, a).ok_or(()))
                 .or_else(|()| s.proof(p, a, work)),
             Self::Factored(g) => g.table_proof(p, a),
-            Self::Descent(_) => table(),
+            Self::Steps(_) => table(),
         }
     }
 }
@@ -371,8 +370,8 @@ pub(super) fn read(body: &str) -> Result<Problem> {
             .map(|name| names.iter().position(|v| v == name).map(|i| domains[i]))
             .collect::<Option<Vec<_>>>()
             .ok_or(LIMIT)?;
-        p.space = Some(Plan::Descent(
-            descent::Family::compile(&p, &ranges, filters).ok_or(LIMIT)?,
+        p.space = Some(Plan::Steps(
+            roots::Steps::compile(&p, &ranges, filters).ok_or(LIMIT)?,
         ));
         p.task = Goal::Measure;
         return Ok(p);

@@ -15,7 +15,7 @@ pub struct Resources {
     /// capacity, variable-size rational payloads, worker scratch space and
     /// other process memory.
     pub table_bytes: usize,
-    /// Upper bound for parallel reciprocal counting. None selects automatically.
+    /// Upper bound for parallel counts of fraction sums. None selects automatically.
     pub workers: Option<NonZeroUsize>,
 }
 

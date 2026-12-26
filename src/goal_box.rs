@@ -98,10 +98,7 @@ impl Graph {
         // Every value beyond this one is ruled out.
         let mut past = None;
         let mut reach = FIRST;
-        loop {
-            let Some(cap) = side.unwrap_or(0).checked_add(toward * reach) else {
-                break;
-            };
+        while let Some(cap) = side.unwrap_or(0).checked_add(toward * reach) {
             let end = nodes.insert_full(Node::Num(cap)).0;
             let mut capped = rows.clone();
             capped.push((self.target, op, end));
