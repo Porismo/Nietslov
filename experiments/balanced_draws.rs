@@ -80,7 +80,7 @@ fn ask(problem: &str, expected: &str) -> Result<Value> {
         .ok_or_else(|| format!("no answer: {problem}"))?;
     let found = match &c.answer {
         Answer::Count { count } => count,
-        Answer::Extremum { value, .. } => value,
+        Answer::Value { value } | Answer::Extremum { value, .. } => value,
         _ => return Err("unexpected answer".into()),
     };
     if found != expected || !c.verify_with_resources(limits)? {

@@ -223,6 +223,72 @@ fn long_listings_become_tables() {
     );
 }
 
+// Different places of a list, told apart by their values or else by the place.
+#[test]
+fn a_draw_remembers_only_which_values_are_used() {
+    let proof = |question: &str| source(&solved(&space(question))).unwrap();
+    let rest = "where a+b+c=d+e+f & a<g; count";
+    let values = proof(&format!("Space draw a,b,c,d,e,f,g from -3..3; {rest}"));
+    for part in [
+        "def d0 : List Int := [-3, -2, -1, 0, 1, 2, 3]\n",
+        "  only ([v0, v1, v2, v3, v4, v5, v6].Nodup) <|\n  only (v0 + v1 + v2 = v3 + v4 + v5) <|\n",
+        "def groups : List (List Nat) := [[0, 1, 2, 3, 4, 5, 6]]\n",
+        "  apart s.none 0 v fun u0 =>\n",
+        "  free s.none u0 v <|\n",
+    ] {
+        assert!(values.contains(part), "{part}{values}");
+    }
+    for list in ["[2,1,2,1,2,4,4]", "[5000,-9,1,2,3,4,5]"] {
+        let places = proof(&format!("Space draw a,b,c,d,e,f,g from {list}; {rest}"));
+        for part in [
+            "def d1 : List Int := [0, 1, 2, 3, 4, 5, 6]\n",
+            "  d1.flatMap fun (v0 : Int) => -- place of a in d0\n",
+            "  only (pick d0 v0 < pick d0 v6) <|\n",
+        ] {
+            assert!(places.contains(part), "{part}{places}");
+        }
+    }
+    let picked =
+        proof("Space pick a,b,c,d,e,f from [1,1,2,3,3,5,8,8,9,9,9,7,4]; maximum a*b-c*d+f");
+    assert!(picked.contains("  only (v0 < v1) <|\n"), "{picked}");
+}
+
+#[test]
+fn sets_of_used_values_give_the_answers_of_the_search() {
+    let mut state = 7u64;
+    let mut pick = |n: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % n
+    };
+    for round in 0..60 {
+        let values: Vec<_> = (0..7).map(|_| pick(6) as i64 - 2).collect();
+        let (list, how) = match round % 3 {
+            0 => ("1..7".into(), "draw"),
+            1 => (format!("{values:?}"), "draw"),
+            _ => (format!("{values:?}"), "pick"),
+        };
+        let k = [0; 4].map(|_| pick(3) + 1);
+        let names = if how == "draw" {
+            "a,b,c,d,e,f"
+        } else {
+            "a,b,c,d"
+        };
+        let (op, goal) = (["=", "!=", "<="][pick(3) as usize], pick(3) as usize);
+        let goal = ["count", "sum a*b-d", "expectation c^2+d"][goal];
+        let question = format!(
+            "Space {how} {names} from {list}; x in 0..2; where {}*a+{}*b{op}{}*c+d+x & max(a,d)>={}; {goal}",
+            k[0], k[1], k[2], k[3]
+        );
+        let found = execute(&space(&question)).unwrap();
+        // The export fails unless its own table gives this answer.
+        if !found["certificate"].is_null() {
+            source(&found["certificate"]).unwrap_or_else(|e| panic!("{question}: {e}"));
+        }
+    }
+}
+
 #[test]
 fn a_question_too_large_for_lean_is_refused() {
     let names: Vec<_> = (0..120).map(|i| format!("x{i}")).collect();
@@ -267,6 +333,34 @@ fn lean_accepts_every_kind_of_table() {
     for (c, claim) in every_kind() {
         let request = json!({"operation":"verify","verifier":"lean","certificate":c});
         assert_eq!(execute(&request).unwrap()["valid"], true, "{claim}");
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn lean_accepts_draws_and_rejects_altered_groups() {
+    for list in ["-3..3", "[2,1,2,1,2,4,4]"] {
+        let c = solved(&space(&format!(
+            "Space draw a,b,c,d,e,f,g from {list}; where a+b+c=d+e+f & a<g; count"
+        )));
+        assert!(accepts(&source(&c).unwrap()), "{list}");
+    }
+    // Lean takes long to refuse a large table, so alter a small one.
+    let c = solved(
+        &json!({"operation":"manifest","manifest":{"version":1,"given":{"I":"1..2"},
+        "unknowns":{"x":{"type":"function","from":["I"],"to":[3,1,3],"sampling":"draw"},"y":"0..5"},
+        "constraints":["x(1)=x(2)+mod(y,3)"],"goal":{"maximizer":"x(1)*x(2)+y"}}}),
+    );
+    let source = source(&c).unwrap();
+    assert!(accepts(&source));
+    for (part, change) in [
+        ("only ([v0, v1].Nodup) <|", "only ([v0].Nodup) <|"),
+        ("= [[0, 1]]\n", "= []\n"),
+        ("= [[0, 1]]\n", "= [[0, 1, 1]]\n"),
+        ("free s.none u0 v <|", "free s.none 0 v <|"),
+    ] {
+        assert!(source.contains(part), "{part}: {source}");
+        assert!(!accepts(&source.replace(part, change)), "{change}");
     }
 }
 
