@@ -145,7 +145,7 @@ impl Graph {
             }
             Expr::Power(_, k) if *k > POWER => return Err(LIMIT.into()),
             Expr::Power(x, k) => Node::Power(self.intern(x, axes)?, *k as u32),
-            Expr::Scalar(op, xs) if op == "max" || axes && op == "min" => {
+            Expr::Scalar(op, xs) if op == "max" || (axes || self.algebra) && op == "min" => {
                 let op = if op == "max" { '>' } else { '<' };
                 let mut args = xs.iter();
                 let mut a = self.intern(args.next().ok_or(SYNTAX)?, axes)?;
@@ -156,8 +156,8 @@ impl Graph {
                 return Ok(a);
             }
             // Only the axes compiler proves the operand bounds below.
-            Expr::Scalar(op, xs) if axes && op == "abs" => {
-                let a = self.intern(&xs[0], true)?;
+            Expr::Scalar(op, xs) if (axes || self.algebra) && op == "abs" => {
+                let a = self.intern(&xs[0], axes)?;
                 let zero = self.nodes.insert_full(Node::Num(0)).0;
                 let b = self.nodes.insert_full(Node::Binary('-', zero, a)).0;
                 Node::Binary('>', a, b)
@@ -938,7 +938,7 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        // A largest value is only read at the top of the objective.
+        // A largest or smallest value is only read at the top of the objective.
         let end = if p.task == Goal::Maximum { '<' } else { '>' };
         let mut ends = vec![self.target];
         while let Some(at) = ends

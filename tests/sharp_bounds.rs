@@ -93,9 +93,9 @@ fn coalesce_bounded_summands_without_expanding_oversized_products() {
 fn every_kind_of_row_has_a_lean_proof() {
     for (q, value, part) in [
         (
-            "Model real x,y; x^2=3; y^2=2; x!=y; minimum x^2*y^2+(x+y)^2-2*x*y",
+            "Model real x,y; x^2=3; y^2=2; x>0; y>0; x!=y; minimum x^2*y^2+(x+y)^2-2*x*y",
             "11",
-            "(Std.ne_of_lt g0).symm",
+            "(Std.ne_of_lt g2).symm",
         ),
         (
             "Model real x,y; x^2+y^2=2; x*y!=1; minimum (x+y)^4+(x*y+1)^2",

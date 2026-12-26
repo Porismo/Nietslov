@@ -1980,7 +1980,7 @@ conditions leave no point, as in `Model real x; x^2<0; minimum 1/(x-x)`.
 
 ```sh
 nietslov construct '{"problem":"Image x*y given (x*y-1)*(x*y+2)=0"}'
-echo '{"operation":"construct","problem":"Given x^2=1, find all possible values of x"}' | nietslov agent
+echo '{"operation":"construct","problem":"Image x given x^2=1"}' | nietslov agent
 ```
 
 Use `goal::discover` or `construct` with `Image EXPR given EQUATIONS`.
@@ -2300,7 +2300,7 @@ Percentages return exact rational values.
 nietslov construct '{"problem":"Evaluate rank([[2,4,0],[1,2,0],[0,0,3]])"}'
 nietslov construct '{"problem":"Compute inverse([[2,-1],[-4,2]])"}'
 nietslov construct '{"problem":"Evaluate $\\det\\begin{pmatrix} 3 & 4 \\\\ 2 & 5 \\end{pmatrix}$"}'
-echo '{"operation":"construct","problem":"Find the eigenvalues of [[2,1],[0,2]]"}' | nietslov agent
+echo '{"operation":"construct","problem":"Evaluate eigenvalues([[2,1],[0,2]])"}' | nietslov agent
 ```
 
 Use a rectangular list of nonempty rows. In the table, replace A with
@@ -3450,41 +3450,35 @@ The search uses the statement like any other row, but the example of a best
 value must meet the original rows. The result, its certificate and every
 replay list the statement. The caller checks that it is the published one.
 
-### Eliminating positive ratios
+### Published inequalities
 
 ```sh
-nietslov construct '{"problem":"Model positive r,s,t,a,b,c; 2*r*(c+b)=a; s*(c+a)=b; 3*c=(b+a)*t; minimum 6*r+3*s+t"}'
+nietslov construct '{"problem":"Model positive a,b,c,d,p,q,r,s; p*(b+c)=a; q*(c+d)=b; r*(d+a)=c; s*(a+b)=d; minimum p+q+r+s"}'
+nietslov construct '{"problem":"Model positive a,b,c,d,e,f,p,q,r,s,t,u; p*(b+c)=a; q*(c+d)=b; r*(d+e)=c; s*(e+f)=d; t*(f+a)=e; u*(a+b)=f; assume Shapiro: p+q+r+s+t+u>=3; minimum p+q+r+s+t+u"}'
 ```
 
-For positive coordinates the system can solve for each auxiliary in
-`aᵢ tᵢ ∑ⱼ xⱼ = bᵢ xᵢ` with positive integer scales and a sum over distinct
-neighbors. It collects repeated terms in a positively weighted objective
-and allows an additive constant. The equations, summands and names need
-no prescribed order. Each numerator and each auxiliary must occur in
-exactly one definition, and the two sets must be disjoint.
+The unknowns p to u stand for the fractions a/(b+c), b/(c+d) and so on. With
+four of them the search proves the least value 2 itself. With more it soon
+needs [squares](#bounds-by-sums-of-squares) that are too large. A published
+inequality can then take part as an [assumption](#assumptions). The search
+still has to find a point that reaches the bound, and proves everything else.
+In the second question that gives 3. The expression may also carry factors,
+constants or further terms: the assumed row is used like any other.
 
-Within each component, the directed adjacency matrix A must have
-constant row and column sums d. The coefficients after elimination
-must also agree. Three arguments can certify ∑ xᵢ/(Ax)ᵢ ≥ n/d.
+Some inequalities that serve such questions:
 
-* When d = 1 the product of the ratios is one, so AM–GM applies.
-* Cauchy gives a lower bound of (∑ xᵢ)²/(xᵀAx). The solver checks
-  whether the quadratic form (∑ xᵢ)² − (n/d)xᵀAx has nonpositive
-  off-diagonal entries. Its symmetric matrix has zero row sums, so
-  it is a sum of nonnegative multiples of (xᵢ − xⱼ)².
-* For d = 2, the solver can instead recover a cyclic order. Each
-  unordered neighbor pair must be exactly the following two vertices.
-  The proof must visit every vertex once and close both initial edges.
-  This step uses [Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf)
-  for odd lengths 3–23 and even lengths 4–12. The inequality fails
-  in general outside those ranges.
-
-The solver sets the sources equal, reconstructs the auxiliaries, and
-checks the entire original expression and all constraints. Native replay
-repeats these checks and the bound derivation. The identity
-`ratio_sum.shapiro` is true exactly when a component depends on the
-published theorem. This checks its hypotheses and trusts the theorem.
-There is no Lean export for these certificates.
+* The sum of xᵢ/(xᵢ₊₁ + xᵢ₊₂) around a ring of n positive numbers is at least
+  n/2 for odd n up to 23 and even n up to 12, and not in general beyond
+  ([Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf)).
+* The squared entries of AB − BA add up to at most twice the product of those
+  of A and of B
+  ([Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf)).
+* For symmetric matrices, twice the squared entries of all AᵢAⱼ − AⱼAᵢ with
+  i < j add up to at most the square of the sum of all squared entries
+  ([Lu](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf)).
+* The permanent of a nonnegative n × n matrix whose rows and columns add up
+  to one is at least n!/nⁿ
+  ([Gurvits](https://arxiv.org/abs/0711.3496)).
 
 ### Quadratic bounds on affine faces
 
@@ -3814,73 +3808,6 @@ Pass a partial bound as `certificate` to `verify`, with a `budget` if needed.
 The verifier checks the squares. Without them it searches again with that much
 work and accepts if it settles at least as much. The response has
 `scope: "bound"`. In Rust use `PartialBound::verify`. There is no Lean export.
-
-### Attaining a polynomial bound
-
-A `capacity` identity records the first equality of a partition. From the
-nonnegative coordinates, recover two crossing partitions with one variable
-in every intersection. Suppose n row sums equal s and column j sums to
-dⱼs, with dⱼ positive integers summing to n. Check that the objective
-selects one variable from every row and exactly dⱼ from column j.
-Distinctness and the multinomial count establish that every selection
-appears exactly once.
-
-Replace column j by dⱼ copies divided by dⱼs. The resulting square array
-has all margins one. The product of its row linear forms is stable since
-each form has positive real part on the open right half-plane. Weighted
-AM–GM gives capacity at least one, attained at the all-ones vector.
-[Gurvits' coefficient inequality](https://arxiv.org/abs/0711.3496)
-gives the product of ((k−1)/k)^(k−1) for k from n down to 2 as a lower
-bound on the multilinear coefficient. Undoing the copies multiplies this
-by sⁿ times the product of dⱼ^dⱼ/dⱼ!. The candidate xᵢⱼ = sdⱼ/n
-must attain that bound under the original constraints.
-
-A `spectral` identity records a block width. The verifier reshapes the
-slots of squared norms into square blocks and expands their alternating
-products AB−BA. It matches the target's bilinear squares, including signs,
-cancellations and multiplicities, against a submultiset of these entries.
-Extra squares in the dominating form are nonnegative.
-
-For a shared squared norm R, a rational equality example can exist even
-when a sparse pair requires irrational entries. In two blocks try the
-symmetric corners `[[t,t],[t,-t]]` and `[[t,-t],[-t,-t]]`, with all other
-entries zero and t² = R/8. The corners are perpendicular and traceless,
-their total squared norm is 8t² and the squared norm of their commutator
-is 32t⁴. Only an exact rational t is tried. The search substitutes each
-candidate into the original problem, checking repeated coordinates,
-all constraints and the actual objective. The bound proof stays the
-same. Small dense problems can retry the factored representation when
-a sum of squared bilinear forms was expanded away.
-
-For two blocks with individual squared norms r and s the bound is 2rs.
-For fixed A the linear operator B ↦ (AB−BA)ᵀ is skew-adjoint for the
-Frobenius inner product. A nonzero top singular value thus has at least
-two singular directions. With A = UΣVᵀ, write C = VᵀBV and D = UᵀBU.
-Choose a maximizing direction with C₁₁−D₁₁ = 0. For every other pair
-(i,j), (σᵢCᵢⱼ−σⱼDᵢⱼ)² ≤ r(Cᵢⱼ²+Dᵢⱼ²), since the two selected squared
-singular values sum to at most r, including when i=j>1. Summing proves
-the bound. See [Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf).
-
-For symmetric blocks of total squared norm R, the bound is R²/2.
-Orthogonal mixing preserves the sum of squared alternating products and
-diagonalizes the blocks' Gram matrix. Drop zero blocks and normalize the
-rest to orthonormal directions with weights tᵢ summing to one after
-dividing by R. Maximize the weighted pair sum F over that simplex.
-Every positive coordinate has derivative 2F at a maximum. Diagonalize
-the direction of largest weight t, with eigenvalues λ of squared norm one.
-The sum of positive excesses of (λᵢ−λⱼ)² over one, i<j, is at most one.
-Indeed, for e pairs above one, each connected component has at most e+1
-vertices. Completing each component to a clique bounds its sum of squared
-differences by its size times the sum of squares there. Summing gives
-at most e+1. Subtract e. By orthonormality the other directions contribute
-at most t times that excess in total, so 2F ≤ (1−t)+t. Rescale by R².
-See [Lu's symmetric matrix inequality](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf).
-
-The search tries supports of single terms and pairs of terms. Both
-identities require exact substitution into the original expression graph.
-The native verifier checks the selected orientation or width without
-repeating the choice search. These identities and partial bounds have
-no Lean exporter.
 
 ### Quadratic extrema on a weighted simplex
 
