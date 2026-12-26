@@ -862,9 +862,15 @@ requests both second-moment extrema and an affine observation. The
 independent controls use the chord joining neighboring sites for the
 minimum and the chord joining the two endpoints for the maximum.
 
+Six larger programs have 30, 60 or 120 unknowns and 25, 50 or 100 rows,
+with and without signs. They are made around a chosen point. Every row
+touches it or leaves room there, and the objective adds touching rows, so
+the best value is known in advance. Floating point only finds the corner.
+Whole numbers prove it.
+
 At the default allowance the previous release proved six observations
-and no extrema. All 36 requests now have matching answers and native
-replays. The original six retain their dense proofs. See the
+and no extrema. All 36 requests and the six programs now have matching
+answers and native replays, and a changed best value is refused. See the
 [dual checks and limitations](../docs/reference.md#proving-affine-bounds-by-duality).
 
 ## Can a finite distribution attain the next moment bound?
