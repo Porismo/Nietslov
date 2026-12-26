@@ -54,13 +54,23 @@ fn along(field: &Field, steps: &[Step], v: Poly, left: &mut usize) -> Result<Pol
     low.ok_or_else(|| BAD.into())
 }
 
-/// Which ends of the inner range decide one end of the objective.
-fn needed(steps: &[Step], end: usize) -> [bool; 2] {
+/// Which ends of the inner range decide one end of the objective. An even
+/// power of something that is never negative keeps the order.
+fn needed(steps: &[Step], end: usize, mut plus: bool) -> [bool; 2] {
+    let mut turns = vec![];
+    for step in steps {
+        turns.push(matches!(step, Step::Power(k) if k % 2 == 0) && !plus);
+        plus = match step {
+            Step::Plus(q) => plus && !q.is_negative(),
+            Step::Times(q) => plus && q.is_positive(),
+            Step::Power(k) => plus || k % 2 == 0,
+        };
+    }
     let mut need = [end == 0, end == 1];
-    for step in steps.iter().rev() {
+    for (step, both) in steps.iter().zip(turns).rev() {
         match step {
             Step::Times(q) if q.is_negative() => need.reverse(),
-            Step::Power(k) if k % 2 == 0 => need = [true, true],
+            _ if both => need = [true, true],
             _ => {}
         }
     }
@@ -161,7 +171,7 @@ fn find(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     };
     let (inner, steps) = g.wrapped();
     let end = usize::from(p.task == Goal::Maximum);
-    let need = needed(&steps, end);
+    let need = needed(&steps, end, g.plus(inner));
     let found = if let Node::Det(ids) = &g.nodes[inner] {
         g.determinant(&p, text, ids, left)?
     } else {
@@ -250,6 +260,22 @@ impl Graph {
             });
         }
         out
+    }
+
+    /// Whether the signs of the unknowns keep an expression from being negative.
+    fn plus(&self, id: Id) -> bool {
+        let mut out: Vec<bool> = vec![];
+        for node in &self.nodes[..=id] {
+            let sign = match node {
+                Node::Num(n) => *n >= 0,
+                Node::Var(v) => matches!(self.domains[*v], Domain::Positive | Domain::Nonnegative),
+                Node::Power(a, k) => k % 2 == 0 || out[*a],
+                Node::Binary('+' | '*' | '/', a, b) => out[*a] && out[*b],
+                _ => false,
+            };
+            out.push(sign);
+        }
+        out[id]
     }
 
     /// The innermost expression that the objective wraps, and the steps from
@@ -605,7 +631,7 @@ impl Graph {
             values.push(field.read(value)?);
         }
         let end = usize::from(p.task == Goal::Maximum);
-        let mut ends: Ends = [None, None];
+        let mut ends: Ends = [self.plus(inner).then(Poly::default), None];
         if weights.is_empty() {
             for (c, value) in bounds.iter().zip(values) {
                 let place = (0..2)
