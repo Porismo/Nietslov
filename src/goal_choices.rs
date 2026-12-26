@@ -925,6 +925,24 @@ impl Graph {
             };
             return Some(value(Q::new(some.into(), all.into())));
         }
+        if let Some(Measure::Same) = self.measure {
+            let mut ends = vec![];
+            for sign in [1, -1] {
+                q.target = r.steps(&[(sign, target)])?;
+                match q.least(left, usage)?.map(|c| c.0) {
+                    Ok(Some(v)) => ends.push(sign * v),
+                    Ok(None) => return Some(none(self)),
+                    Err(e) => {
+                        usage.proved = None;
+                        return Some(Err(e));
+                    }
+                }
+            }
+            return Some(match ends[0] == ends[1] {
+                true => value(Q::from_integer(ends[0].into())),
+                false => Err("quantity varies".into()),
+            });
+        }
         let sign = if p.task == Goal::Maximum { -1 } else { 1 };
         q.target = r.steps(&[(sign, target)])?;
         if self.measure.is_some() {

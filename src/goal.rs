@@ -1744,14 +1744,7 @@ impl Certificate {
     pub(crate) fn verify_native(&self, limits: Option<Resources>) -> Result<bool> {
         match self.replay(limits) {
             Ok(()) => Ok(true),
-            Err(e)
-                if matches!(
-                    e.as_str(),
-                    "budget exhausted" | "table budget exhausted" | "finite product exceeds budget"
-                ) =>
-            {
-                Err(e)
-            }
+            Err(e) if matches!(e.as_str(), "budget exhausted" | "table budget exhausted") => Err(e),
             Err(_) => Ok(false),
         }
     }

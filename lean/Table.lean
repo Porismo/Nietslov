@@ -1142,6 +1142,10 @@ theorem smallest {z : Int} (reads : l = outputs box groups tests target) (h : re
     (e : entry (extreme false) order groups tests target = some z) : z ∈ l ∧ ∀ a ∈ l, z ≤ a :=
   reads ▸ of_extreme false _ z ((table (extreme false) h tests target).trans e)
 
+theorem same {z : Int} (low : z ∈ l ∧ ∀ a ∈ l, z ≤ a) (high : z ∈ l ∧ ∀ a ∈ l, a ≤ z) :
+    z ∈ l ∧ ∀ a ∈ l, a = z :=
+  ⟨low.1, fun a h => Int.le_antisymm (high.2 a h) (low.2 a h)⟩
+
 theorem nonempty {n : Nat} (h : l.length = n) (hn : n ≠ 0) : l ≠ [] := by
   rintro rfl; exact hn h.symm
 

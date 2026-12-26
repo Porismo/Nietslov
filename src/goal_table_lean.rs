@@ -944,6 +944,17 @@ impl Graph {
                     value(q.to_string()),
                 )
             }
+            (_, Some(Measure::Same)) => {
+                let total = total.filter(|t| t.low == t.high).ok_or_else(wrong)?;
+                let ends = ["false", "true"].map(|up| table("", &format!("(extreme {up})")));
+                let [low, high] = ends;
+                let v = literal(total.low);
+                (
+                    format!("{v} ∈ output ∧ ∀ a ∈ output, a = {v}"),
+                    format!("same (smallest {low})\n    (largest {high})"),
+                    value(total.low.to_string()),
+                )
+            }
             (_, Some(measure)) => {
                 let sum = total.map_or(Int::ZERO, |t| t.sum.clone());
                 let both = format!(

@@ -500,17 +500,8 @@ impl Space {
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
         let (graph, goal) = self.graph(p).ok_or(BAD)?;
-        let mut ask = |goal| {
-            let task = Problem::observation(goal, p.vars.clone());
-            graph.solve(&task, left, trace, usage)
-        };
-        let answer = ask(goal);
-        if !matches!(self.fold, Fold::Find) {
-            return answer;
-        }
-        let same = answer.and_then(|a| Ok((ask(Goal::Maximum)? == a).then_some(a)));
-        usage.proved = None;
-        same?.ok_or_else(|| "quantity varies".into())
+        let task = Problem::observation(goal, p.vars.clone());
+        graph.solve(&task, left, trace, usage)
     }
 
     // Lean enumerates input positions independently. In particular it never

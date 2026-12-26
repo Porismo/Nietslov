@@ -74,6 +74,8 @@ enum Measure {
     Expectation,
     /// The first row of the event, after the conditions.
     Probability(usize),
+    /// Every choice has to give the same value.
+    Same,
 }
 
 /// Unknowns that take different places of one list, in order or not.
@@ -372,18 +374,18 @@ impl Graph {
         for pred in filters {
             g.conjunction(pred, &atoms).ok()?;
         }
-        if let Fold::Probability(event) = fold {
-            g.measure = Some(Measure::Probability(g.rows.len()));
-            g.conjunction(event, &atoms).ok()?;
-            return Some((g, Goal::Measure));
-        }
         let (goal, measure) = match fold {
             Fold::Count => return Some((g, Goal::Count)),
+            Fold::Probability(event) => {
+                g.measure = Some(Measure::Probability(g.rows.len()));
+                g.conjunction(event, &atoms).ok()?;
+                return Some((g, Goal::Measure));
+            }
             Fold::Sum => (Goal::Measure, Some(Measure::Sum)),
             Fold::Expectation => (Goal::Measure, Some(Measure::Expectation)),
+            Fold::Find => (Goal::Measure, Some(Measure::Same)),
+            Fold::Minimum => (Goal::Minimum, None),
             Fold::Maximum => (Goal::Maximum, None),
-            // One value is found if the least and the greatest agree.
-            _ => (Goal::Minimum, None),
         };
         g.target = g.intern(target, true).ok()?;
         g.measure = measure;
@@ -651,11 +653,11 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
                 "minimum" => Goal::Minimum,
                 "maximum" => Goal::Maximum,
                 "find" if !finite && g.linear_candidate() => Goal::Determine,
-                "sum" | "expectation" if finite => {
-                    g.measure = Some(if op == "sum" {
-                        Measure::Sum
-                    } else {
-                        Measure::Expectation
+                "sum" | "expectation" | "find" if finite => {
+                    g.measure = Some(match op {
+                        "sum" => Measure::Sum,
+                        "find" => Measure::Same,
+                        _ => Measure::Expectation,
                     });
                     Goal::Measure
                 }

@@ -67,6 +67,10 @@ fn every_kind() -> Vec<(Value, &'static str)> {
         ),
         (ask("maximum a*b-b"), "3 ∈ output ∧ ∀ a ∈ output, a ≤ 3"),
         (
+            ask(&format!("find 7*({})", one.replace("=1", ""))),
+            "7 ∈ output ∧ ∀ a ∈ output, a = 7",
+        ),
+        (
             solved(&optimizer("minimizer", json!(["x+y=3"]))),
             "gives 2 1 = [5] ∧ ∀ a ∈ output, a ≥ 5",
         ),

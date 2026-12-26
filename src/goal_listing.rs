@@ -131,6 +131,12 @@ impl Graph {
             Some(Measure::Probability(_)) => Q::from_integer(u8::from(met(event, true)).into()),
             _ => out[self.target].clone(),
         };
+        if let Some(Measure::Same) = self.measure {
+            let (v, _) = t.best.get_or_insert_with(|| (worth.clone(), vec![]));
+            if *v != worth {
+                return Err("quantity varies".into());
+            }
+        }
         match p.task {
             Goal::Minimum | Goal::Maximum => {
                 let better = t.best.as_ref().is_none_or(|(v, _)| match p.task {

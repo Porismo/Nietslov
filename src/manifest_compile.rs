@@ -1077,7 +1077,7 @@ impl Compiler {
                 .collect::<Result<Vec<_>>>()?;
             return Ok(format!("{id}({})", args.join(",")));
         }
-        if self.finite && self.cells.contains_key(id) {
+        if self.finite && self.names.contains(id) {
             if let Some(value) = self.lookup(id, &args, depth)? {
                 return Ok(value);
             }
@@ -1086,10 +1086,14 @@ impl Compiler {
             .into_iter()
             .map(|s| self.integer(s, 0))
             .collect::<Result<Vec<_>>>()?;
-        // A supplied matrix shares one-based indexing with an unknown
-        // matrix. Its elements are already exact scalar expressions.
+        self.value(id, &key)
+    }
+
+    /// A supplied matrix shares one-based indexing with an unknown matrix.
+    /// Its elements are already exact scalar expressions.
+    fn value(&mut self, id: &str, key: &[i64]) -> Result<String> {
         if !self.cells.contains_key(id) {
-            if let (Some(rows), [i, j]) = (self.matrices.get(id), key.as_slice()) {
+            if let (Some(rows), [i, j]) = (self.matrices.get(id), key) {
                 let index = |v: &i64| usize::try_from(*v).ok()?.checked_sub(1);
                 return index(i)
                     .and_then(|i| rows.get(i))
@@ -1098,19 +1102,60 @@ impl Compiler {
                     .ok_or_else(|| format!("undeclared coordinate {id}{key:?}"));
             }
         }
-        self.cell(id, &key)
+        self.cell(id, key)
     }
 
-    /// `p(q(i))`, where an index is a coordinate itself. Exactly one of the
-    /// entries counts, the one at the value of that coordinate.
+    /// Every value of a text that reads only a few coordinates.
+    fn spread(&mut self, text: &str) -> Option<Rc<[i64]>> {
+        if let Some(list) = self.reach.get(text) {
+            return Some(list.clone());
+        }
+        let read: IndexSet<&str> = bindings::identifiers(text)
+            .filter(|s| self.reach.contains_key(*s))
+            .collect();
+        let lists: Vec<_> = read.iter().map(|s| self.reach[*s].clone()).collect();
+        let size = lists
+            .iter()
+            .try_fold(1usize, |n, l| n.checked_mul(l.len()))
+            .filter(|&n| n <= AXES)?;
+        self.charge(size * text.len()).ok()?;
+        let bound = std::mem::take(&mut self.indices);
+        let mut out = Some(vec![]);
+        for mut k in 0..size {
+            for (s, l) in read.iter().zip(&lists) {
+                self.indices.insert((*s).into(), l[k % l.len()]);
+                k /= l.len();
+            }
+            let Ok(v) = self.integer(text, 0) else {
+                out = None;
+                break;
+            };
+            out.as_mut()?.push(v);
+        }
+        self.indices = bound;
+        out.map(|mut v| {
+            v.sort_unstable();
+            v.dedup();
+            v.into()
+        })
+    }
+
+    /// `p(q(i)+1)`, where an index depends on the choice. Exactly one of the
+    /// entries counts, the one at the value that the index takes.
     fn lookup(&mut self, id: &str, args: &[&str], depth: usize) -> Result<Option<String>> {
         let mut index = vec![];
         for arg in args {
             index.push(match self.integer(arg, 0) {
                 Ok(n) => (None, Rc::from([n])),
                 Err(e) => {
-                    let text = self.expr(arg, depth)?;
-                    let list = self.reach.get(&text).ok_or(e)?.clone();
+                    let mut text = self.expr(arg, depth)?;
+                    let list = self.spread(&text).ok_or(e)?;
+                    if !self.reach.contains_key(&text) {
+                        // Every test below reads the index.
+                        let name = self.fresh_name()?;
+                        self.definitions.push(format!("let {name}={text}"));
+                        text = name;
+                    }
                     (Some(text), list)
                 }
             });
@@ -1138,22 +1183,28 @@ impl Compiler {
             keys = next.collect();
         }
         let mut terms = vec![];
-        let mut values = vec![];
+        // The values of the whole, as long as every entry has a few.
+        let mut values = Some(vec![]);
         for (test, key) in keys {
-            if !self.cells[id].contains_key(&key) {
+            if self.cells.get(id).is_some_and(|f| !f.contains_key(&key)) {
                 return Err(format!("an index of {id} can leave its domain at {key:?}"));
             }
-            let cell = self.cell(id, &key)?;
-            values.extend_from_slice(self.reach.get(&cell).ok_or(LIMIT)?);
+            let cell = self.value(id, &key)?;
+            match (&mut values, self.spread(&cell)) {
+                (Some(all), Some(list)) => all.extend_from_slice(&list),
+                _ => values = None,
+            }
             terms.push(test + &cell);
         }
         self.charge(terms.iter().map(String::len).sum())?;
         let total = self.block_sum(&terms)?;
         let name = self.fresh_name()?;
         self.definitions.push(format!("let {name}={total}"));
-        values.sort_unstable();
-        values.dedup();
-        self.reach.insert(name.clone(), values.into());
+        if let Some(mut values) = values {
+            values.sort_unstable();
+            values.dedup();
+            self.reach.insert(name.clone(), values.into());
+        }
         Ok(Some(name))
     }
 

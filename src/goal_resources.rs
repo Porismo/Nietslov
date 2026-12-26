@@ -10,11 +10,12 @@ use std::sync::{Condvar, Mutex};
 pub struct Resources {
     /// Total search units across attempts and workers.
     pub work: usize,
-    /// Retained entries in sum, join, finite-space and draw indexes and affine
-    /// program cells. Excludes allocator overhead, spare capacity, variable-size
-    /// rational payloads, worker scratch space and other process memory.
+    /// Retained entries in the memory of finite searches, in sum and join
+    /// indexes and in affine program cells. Excludes allocator overhead, spare
+    /// capacity, variable-size rational payloads, worker scratch space and
+    /// other process memory.
     pub table_bytes: usize,
-    /// Upper bound for parallel partition and reciprocal counting. None selects automatically.
+    /// Upper bound for parallel reciprocal counting. None selects automatically.
     pub workers: Option<NonZeroUsize>,
 }
 
@@ -53,9 +54,6 @@ pub struct ResourceUsage {
     /// First allocation that would exceed the limit, including retained entries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_table_bytes: Option<usize>,
-    /// Exact size of a rejected Cartesian product, possibly larger than usize.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub required_work: Option<String>,
     /// Last target through which an entire minimum-search box was excluded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_through: Option<String>,
@@ -71,7 +69,6 @@ impl ResourceUsage {
             peak_table_bytes: 0,
             workers_used: 1,
             required_table_bytes: None,
-            required_work: None,
             excluded_through: None,
             proved: None,
         }
