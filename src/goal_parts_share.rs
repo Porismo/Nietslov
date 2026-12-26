@@ -5,8 +5,8 @@
 use super::{name::Net, Con, List, Op, Rc, Result, Row, Solver, State, Weight, BOUND, GONE};
 use num_integer::Integer;
 
-/// So many drawings are named to find the trades.
-const TRIES: usize = 16;
+/// So many drawings are named to find the trades of one question.
+const TRIES: usize = 128;
 
 fn find(root: &mut [u32], mut i: u32) -> u32 {
     while root[i as usize] != i {
@@ -23,6 +23,7 @@ impl Net {
         &self,
         count: usize,
         mark: impl Fn(u32) -> u32,
+        tries: &mut usize,
         mut pay: impl FnMut() -> Result<()>,
     ) -> Result<Vec<u32>> {
         let mut root: Vec<u32> = (0..count as u32).collect();
@@ -38,7 +39,6 @@ impl Net {
         }
         type Named = (Box<[u8]>, Vec<u32>);
         let mut leads: Vec<(u32, Option<Named>)> = vec![];
-        let mut tries = 0;
         for (v, &e) in pick.iter().enumerate() {
             let same = |l: u32| color[l as usize] == color[e as usize];
             let mut known = false;
@@ -53,10 +53,10 @@ impl Net {
                 leads.push((e, None));
                 continue;
             }
-            if tries >= TRIES {
+            if *tries == 0 {
                 break;
             }
-            tries += 1;
+            *tries -= 1;
             pay()?;
             let (key, rank) = self.name(Some(e), &marks);
             let mut order = vec![0; rank.len()];
@@ -134,7 +134,7 @@ impl<W: Weight> Solver<'_, W> {
         }
         let mut new = st.clone();
         let mut first = vec![GONE; self.place.len()];
-        let mut any = false;
+        let (mut any, mut tries) = (false, TRIES);
         for p in self.split(st.clone(), &mut W::unit()) {
             for (i, &v) in p.vars.iter().enumerate() {
                 self.place[v as usize] = i as u32;
@@ -157,24 +157,26 @@ impl<W: Weight> Solver<'_, W> {
                 continue;
             }
             let net = self.net(&p);
-            let mut all = n;
+            let top = last;
             while last > 0 {
                 // Trades that keep the larger sets may move the next one.
                 let mark = |v: u32| step[v as usize].max(last);
-                let root = net.orbits(n, mark, || self.spend(1 + net.size() / 1024))?;
+                let pay = || self.spend(1 + net.size() / 1024);
+                let root = net.orbits(n, mark, &mut tries, pay)?;
+                let mut size = vec![0; n];
+                root.iter().for_each(|&r| size[r as usize] += 1);
+                // Few trades say little about the average.
+                if last == top && 2 * size.iter().max().unwrap() < n {
+                    break;
+                }
                 last -= 1;
-                let few: Vec<bool> = step.iter().map(|&s| s <= last).collect();
-                let more: Vec<bool> = step.iter().map(|&s| s <= last + 1).collect();
-                if let Some(row) = share(&p, &few, &more, &root) {
+                if let Some(row) = share(&p, &step, last, &root) {
                     new.cons.push(Con::Row(Rc::new(row)));
                     any = true;
                 }
-                all = few.iter().filter(|f| **f).count();
-                if all < 2 { break; }
-            }
-            let _ = all;
-            for (&v, &s) in p.vars.iter().zip(&step) {
-                first[v as usize] = s;
+                for (&v, &s) in p.vars.iter().zip(&step) {
+                    first[v as usize] = s;
+                }
             }
         }
         self.first = first;
@@ -182,13 +184,14 @@ impl<W: Weight> Solver<'_, W> {
     }
 }
 
-/// The few spend at most their share of what each orbit spends.
-fn share<W: Weight>(p: &State<W>, few: &[bool], more: &[bool], root: &[u32]) -> Option<Row> {
-    let n = few.len();
+/// The unknowns up to this step spend at most their share of what the ones
+/// up to the next step spend in each orbit.
+fn share<W: Weight>(p: &State<W>, step: &[u32], last: u32, root: &[u32]) -> Option<Row> {
+    let n = step.len();
     let (mut size, mut part) = (vec![0i64; n], vec![0i64; n]);
-    for (i, &r) in root.iter().enumerate() {
+    for (&s, &r) in step.iter().zip(root) {
         size[r as usize] += 1;
-        part[r as usize] += i64::from(few[i]);
+        part[r as usize] += i64::from(s <= last);
     }
     let all = (size.iter().zip(&part))
         .filter(|(_, &k)| k > 0)
@@ -197,8 +200,8 @@ fn share<W: Weight>(p: &State<W>, few: &[bool], more: &[bool], root: &[u32]) -> 
     let (mut unit, mut heft) = (0, 0i64);
     for (i, gain) in p.gain.iter().enumerate() {
         let r = root[i] as usize;
-        let k = if few[i] { all } else { 0 } - part[r] * (all / size[r]);
-        let Some(gain) = gain.as_ref().filter(|_| k != 0 && more[i]) else {
+        let k = if step[i] <= last { all } else { 0 } - part[r] * (all / size[r]);
+        let Some(gain) = gain.as_ref().filter(|_| k != 0 && step[i] <= last + 1) else {
             continue;
         };
         let mut xs = vec![0; gain.len()];

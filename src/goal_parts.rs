@@ -1606,8 +1606,9 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let mut slice = SLICE;
         let (plain, mut shared) = (st, None);
+        let mut ways = [0, name::SHARE, 1];
         loop {
-            for way in [0, name::SHARE, 1] {
+            for way in ways {
                 let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
                     continue;
                 };
@@ -1619,6 +1620,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                     }
                 }
             }
+            ways.reverse();
             slice *= 2;
         }
     }
