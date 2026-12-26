@@ -4,11 +4,20 @@
 //! Each question, its changed versions and disguises of all of them have to
 //! give the known answer, with a certificate that replays. An example that no
 //! rule solves yet says so and stays in.
+//!
+//! Then every question is asked again without each rule that its search asked.
+//! At least two examples have to need every rule, or it is a rule for one
+//! question.
 use super::disguises::{self, Dice, Names};
-use crate::{execute, Result};
+use crate::{
+    execute,
+    goal::{DEFAULT_BUDGET, RULES},
+    Result,
+};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
@@ -16,6 +25,8 @@ use std::{
 const FILES: &str = include_str!(concat!(env!("OUT_DIR"), "/examples.json"));
 /// Disguises of every version.
 const DISGUISES: u64 = 3;
+/// A rule that fewer examples need belongs to them.
+const NEEDED: usize = 2;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,11 +154,15 @@ fn questions(name: &str, e: &Example) -> Result<Vec<Question>> {
                 }
                 _ => return Err("needs a problem or a manifest".into()),
             };
-            for (key, value) in [("include", &e.include), ("budget", &e.budget)] {
-                if !value.is_null() {
-                    request[key] = value.clone();
-                }
+            if !e.include.is_null() {
+                request["include"] = e.include.clone();
             }
+            let work = e.budget.as_u64().unwrap_or(DEFAULT_BUDGET as u64);
+            // A question about an unknown polynomial has no rules to choose from.
+            request["budget"] = match problem.is_object() {
+                true => json!(work),
+                false => json!({"work": work}),
+            };
             out.push(Question {
                 example: name.into(),
                 version: version.clone(),
@@ -162,7 +177,7 @@ fn questions(name: &str, e: &Example) -> Result<Vec<Question>> {
     Ok(out)
 }
 
-fn same(answer: &Value, expected: &Value) -> bool {
+pub(super) fn same(answer: &Value, expected: &Value) -> bool {
     match expected {
         Value::String(_) => {
             let value = answer.get("value").or_else(|| answer.get("count"));
@@ -196,12 +211,31 @@ fn ask(q: &Question) -> Result<Value> {
     if q.open {
         return Err("solved, so it is no longer open".into());
     }
-    Ok(json!({"work": found["work"]}))
+    Ok(json!({"work": found["work"], "rules": found["resources"]["rules"]}))
+}
+
+/// Whether a question loses its answer without a rule.
+fn needs(q: &Question, rule: &str) -> Result<bool> {
+    let mut request = q.request.clone();
+    request["budget"]["without"] = json!([rule]);
+    let found = execute(&request)?;
+    if found["certificate"].is_null() {
+        return Ok(true);
+    }
+    let answer = q.names.back(&found["answer"]);
+    if same(&answer, &q.expected) {
+        Ok(false)
+    } else {
+        let (name, version) = (&q.example, &q.version);
+        Err(format!(
+            "{name}, {version}: without {rule} the answer is {answer}"
+        ))
+    }
 }
 
 /// Several questions at once. Every question has a budget of its own, so the
 /// answers do not depend on the number of threads.
-fn all<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(super) fn all<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let workers = thread::available_parallelism().map_or(1, usize::from);
     let work = || {
@@ -254,9 +288,46 @@ pub fn study() -> Result<Value> {
             }
         }
     }
+    let needed = rules(&list, &report)?;
     if !wrong.is_empty() {
         let (n, of) = (wrong.len(), list.len());
         return Err(format!("{n} of {of} questions fail:\n{}", wrong.join("\n")));
     }
-    Ok(json!({"examples": files.len(), "questions": list.len(), "open": open, "work": report}))
+    let few: Vec<&str> = needed
+        .iter()
+        .filter(|(_, by)| by.len() < NEEDED)
+        .map(|(name, _)| *name)
+        .collect();
+    if !few.is_empty() {
+        let few = few.join(", ");
+        return Err(format!("fewer than {NEEDED} examples need the rules {few}"));
+    }
+    Ok(json!({
+        "examples": files.len(), "questions": list.len(), "open": open, "rules": needed,
+        "work": report,
+    }))
+}
+
+/// The examples that need each rule.
+fn rules(
+    list: &[Question],
+    report: &Map<String, Value>,
+) -> Result<BTreeMap<&'static str, BTreeSet<String>>> {
+    let mut tries = vec![];
+    for q in list.iter().filter(|q| q.disguise == 0) {
+        let asked = report[&q.example][&q.version]["rules"].as_array();
+        for (_, name, _) in RULES {
+            if asked.is_some_and(|a| a.iter().any(|r| r == name)) {
+                tries.push((q, *name));
+            }
+        }
+    }
+    let mut out: BTreeMap<_, _> = RULES.iter().map(|r| (r.1, BTreeSet::new())).collect();
+    let found = all(&tries, |(q, rule)| needs(q, rule));
+    for ((q, rule), needed) in tries.iter().zip(found) {
+        if needed? {
+            out.get_mut(rule).unwrap().insert(q.example.clone());
+        }
+    }
+    Ok(out)
 }

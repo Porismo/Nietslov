@@ -432,6 +432,7 @@ const COMPILING: goal::Resources = goal::Resources {
     work: 1 << 26,
     table_bytes: 1 << 28,
     workers: None,
+    without: goal::Rules::NONE,
 };
 
 // Out of budget is no fault of the declaration, wherever it happens in it.

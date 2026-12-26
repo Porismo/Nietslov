@@ -1279,11 +1279,11 @@ impl Compiler {
                 .ok_or_else(|| format!("undefined expression {id}{key:?}"))?;
             return Ok(v.clone());
         }
-        let v = self
-            .cells
-            .get(id)
-            .and_then(|f| f.get(key))
-            .ok_or_else(|| format!("undeclared coordinate {id}{key:?}"))?;
+        let v = self.cells.get(id).and_then(|f| f.get(key));
+        let v = v.ok_or_else(|| match key {
+            [] => format!("undeclared coordinate {id}"),
+            _ => format!("undeclared coordinate {id}{key:?}"),
+        })?;
         self.used.insert(v.clone());
         Ok(v.clone())
     }

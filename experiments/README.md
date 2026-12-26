@@ -18,6 +18,28 @@ replay.
 A question that no rule answers yet says why under `open`. It stays in the
 study. Once a rule answers it, the study fails until the mark is gone.
 
+Then the study asks each version again without every single
+[rule](../docs/reference.md#the-rules-of-the-search) that its search used. The
+report lists under `rules` which examples lose an answer that way. A rule that
+fewer than two examples need fails the study: it would be a rule for one
+question.
+
+## Methods that general rules replaced
+
+Run `nietslov run replaced-methods --output answers`. Until revision `4c90d09`
+the engine had many methods that each recognised one kind of question. The
+tests and studies of this repository asked 21,048 different questions then,
+and 847 of them got their answer from such a method only. The
+[study](replaced_methods.rs) asks all [847](declarations/replaced-methods.jsonl)
+of the general rules, compares each answer with the old one and replays each
+certificate.
+
+Some questions used words that are gone, such as the name of a graph or a
+curve. They are asked in plain declarations now. Some old methods relied on a
+published theorem that no certificate proved or named. The question now states
+that theorem as an assumption, and the certificate repeats it. The report
+counts both kinds and lists every question that stays open, with the reason.
+
 ## Shared integer impossibility declarations
 
 Run `nietslov run impossible-manifests --output results` anywhere with the

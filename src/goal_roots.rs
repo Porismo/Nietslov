@@ -1,5 +1,8 @@
 //! Discover on an integer lattice. Certify only by exact polynomial division.
-use super::{Answer, Goal, Problem};
+use super::{
+    rules::{may, Rule},
+    Answer, Goal, Problem,
+};
 use crate::{
     grid,
     questions::{divide, primitive, Poly},
@@ -140,7 +143,10 @@ pub(super) fn discover(
     let candidates = candidates(&poly, left, trace)?;
     let t = trace.as_mut().unwrap();
     let answer = complete(p, poly, candidates, left, &mut t.remaining_degree);
-    if p.task == Goal::Solutions && matches!(&answer, Err(e) if e == "unresolved factor") {
+    if p.task == Goal::Solutions
+        && matches!(&answer, Err(e) if e == "unresolved factor")
+        && may(Rule::Branches)
+    {
         let branches = match square_preimages(p, left) {
             Ok(None) => branches::nested(p, left)?,
             Err(e) if e == "unresolved factor" => branches::nested(p, left)?,
@@ -371,7 +377,7 @@ fn square_preimages(p: &Problem, left: &mut usize) -> Result<Option<Answer>> {
     if xs.iter().any(|x| !x.is_positive()) {
         return Ok(None);
     }
-    if h.len() == 5 && xs.is_empty() {
+    if h.len() == 5 && xs.is_empty() && may(Rule::QuarticPairs) {
         return quartic::split(p, &center, &h, left);
     }
     let mut remaining = n / 2;

@@ -416,6 +416,8 @@ mod reductions;
 mod relational_models;
 #[path = "renewal.rs"]
 mod renewal;
+#[path = "replaced_methods.rs"]
+mod replaced_methods;
 #[path = "resource_budgets.rs"]
 mod resource_budgets;
 #[path = "selection_bounds.rs"]
@@ -550,6 +552,7 @@ pub use ratio_sums::study as ratio_sums;
 pub use reductions::study as reductions;
 pub use relational_models::study as relational_models;
 pub use renewal::renewal;
+pub use replaced_methods::study as replaced_methods;
 pub use resource_budgets::study as resource_budgets;
 pub use selection_bounds::study as selection_bounds;
 pub use sharp_bounds::study as sharp_bounds;

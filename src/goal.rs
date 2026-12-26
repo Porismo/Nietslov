@@ -39,6 +39,10 @@ mod resources;
 pub use resources::{ResourceUsage, Resources};
 #[path = "goal_roots.rs"]
 mod roots;
+#[path = "goal_rules.rs"]
+pub(crate) mod rules;
+use rules::may;
+pub use rules::{Rule, Rules, RULES};
 #[path = "goal_sum.rs"]
 mod sum;
 pub use finite::IndexTrial;
@@ -808,7 +812,8 @@ pub fn discover(problem: &str, budget: usize) -> Discovery {
 
 pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
     let mut usage = ResourceUsage::new(limits);
-    let mut result = automatic(problem, &mut usage);
+    let (mut result, rules) = rules::search(limits.without, || automatic(problem, &mut usage));
+    usage.rules = rules;
     result.resources = Some(usage);
     result
 }
@@ -987,7 +992,7 @@ fn real(
     partial: &mut Option<PartialBound>,
     left: &mut usize,
 ) -> Result<Option<Certificate>> {
-    if inner {
+    if inner && may(Rule::Inner) {
         let all = *left / 2;
         let mut own = all;
         let found = input::inner::discover(problem, &mut own);
@@ -1015,7 +1020,7 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     if !matches!(result.goal, Some(Goal::Minimum | Goal::Maximum)) {
         return result;
     }
-    if result.certificate.is_none() && result.work < usage.limits.work {
+    if result.certificate.is_none() && result.work < usage.limits.work && may(Rule::TurningPoint) {
         turning_point(problem, &mut result, usage.limits.work);
     }
     // Keep existing dense proofs. An unresolved small model may have
@@ -1086,7 +1091,7 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         let alternative = (parsed.as_ref().ok())
             .filter(|p| p.space.is_none() && p.objective.is_none() && p.task == Goal::Minimum)
             .and_then(|_| input::sublevel(problem).ok());
-        if let Some(p) = alternative {
+        if let Some(p) = alternative.filter(|_| may(Rule::Sublevel)) {
             let mut next = direct_search(problem, &mut Ok(p), budget - result.work, usage);
             next.work += result.work;
             result.trials.append(&mut next.trials);
@@ -1111,7 +1116,7 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let Ok(mut p) = parsed else { return result };
     let mut left = budget - result.work;
     let mut plan = CompositionPlan::Bounds;
-    let mut attempt = if extremum {
+    let mut attempt = if extremum || !may(Rule::Bounds) {
         Err(projection::UNKNOWN.to_owned())
     } else {
         p.determine_by_bounds(&mut left, &mut result.trials, false)
@@ -1120,13 +1125,15 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         && left > 0
         && !extremum
         && p.needs_observables()
+        && may(Rule::Observables)
     {
         plan = CompositionPlan::Observables;
         attempt = p.observables(&mut left, &mut result.trials, false);
     }
     let mut reductions = vec![];
     let mut projection = None;
-    if attempt.as_ref().is_err_and(|e| e != "budget exhausted") && left > 0 {
+    if attempt.as_ref().is_err_and(|e| e != "budget exhausted") && left > 0 && may(Rule::Reductions)
+    {
         plan = CompositionPlan::Reductions;
         attempt = p
             .reduce_target(&mut left, &mut result.trials, &mut result.reduction_search)
@@ -1222,7 +1229,7 @@ fn search(
         result.work
     };
     let mut left = budget - spent;
-    if left == 0 {
+    if left == 0 || !may(Rule::Composition) {
         return result;
     }
     match composition::discover(observation, &mut left) {
@@ -1255,9 +1262,12 @@ pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
 
 pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Discovery {
     let mut usage = ResourceUsage::new(limits);
-    let mut result = identities::discover(problem, limits.work).unwrap_or_else(|| {
-        direct_search(problem, &mut input::parse(problem), limits.work, &mut usage)
+    let (mut result, rules) = rules::search(limits.without, || {
+        identities::discover(problem, limits.work).unwrap_or_else(|| {
+            direct_search(problem, &mut input::parse(problem), limits.work, &mut usage)
+        })
     });
+    usage.rules = rules;
     result.resources = Some(usage);
     result
 }
@@ -1367,7 +1377,11 @@ fn direct_search(
         // A factor that is nonzero on the domain can be cancelled before
         // projection.
         let mut plan = None;
-        if p.rows.len() >= 2 && p.guards.iter().any(|g| g.cancellable().is_some()) && !p.affine() {
+        if p.rows.len() >= 2
+            && p.guards.iter().any(|g| g.cancellable().is_some())
+            && !p.affine()
+            && may(Rule::Relations)
+        {
             plan = projection::relations::reduce(p, &mut left, false)
                 .ok()
                 .map(|(a, _)| (a, CompositionPlan::Relations));
@@ -1377,13 +1391,16 @@ fn direct_search(
                 .as_ref()
                 .is_some_and(|(_, ts, _)| ts.iter().any(|(m, _)| m.iter().sum::<usize>() > 2))
         {
-            plan = square_forms::reduce(p, &mut left, false)
-                .map(|(a, _)| (a, CompositionPlan::SquareForms))
-                .or_else(|_| {
-                    square_forms::products::reduce(p, &mut left, false)
-                        .map(|(a, _)| (a, CompositionPlan::Products))
-                })
-                .ok();
+            if may(Rule::SquareForms) {
+                plan = square_forms::reduce(p, &mut left, false)
+                    .map(|(a, _)| (a, CompositionPlan::SquareForms))
+                    .ok();
+            }
+            if plan.is_none() && may(Rule::Products) {
+                plan = square_forms::products::reduce(p, &mut left, false)
+                    .map(|(a, _)| (a, CompositionPlan::Products))
+                    .ok();
+            }
         }
         if let Some((answer, plan)) = plan {
             result.work = initial - left;

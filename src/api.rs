@@ -97,6 +97,11 @@ impl Session {
                 };
                 crate::research::run(name, output)
             }
+            "rules" => {
+                let rules = crate::goal::RULES.iter();
+                let rules = rules.map(|(_, name, about)| json!({"name": name, "does": about}));
+                Ok(json!({"rules": rules.collect::<Vec<_>>()}))
+            }
             "library" if args["name"].is_null() => Ok(crate::library::catalog()),
             "library" => {
                 let name = args["name"].as_str().ok_or("expected a library name")?;

@@ -1127,10 +1127,11 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
 | `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), retained sum and join entries, ordered row heads and matching pairs, and affine program cells |
 | `workers` | automatic | Positive upper bound on parallel workers for reciprocal counts, also limited by available CPUs and jobs |
+| `without` | none | Names of [rules](#the-rules-of-the-search) that the search may not use |
 
 The numeric form sets work alone and preserves the existing response shape.
-An object adds `resources` with the effective limits, `peak_table_bytes` and
-`workers_used`. The top-level `work` gives the charged units. A limit is an
+An object adds `resources` with the effective limits, `peak_table_bytes`,
+`workers_used` and `rules`, the names of the rules that the search asked. The top-level `work` gives the charged units. A limit is an
 allowance. Completed searches and unsupported representations can stop early.
 Automatic scheduling stays serial below one million remaining units. An
 explicit worker limit also enables parallel scheduling on smaller counts.
@@ -1162,6 +1163,23 @@ insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
 independent of native work.
+
+### The rules of the search
+
+```sh
+nietslov rules
+nietslov construct '{"problem":"Model real x,y; x^2+y^2=1; maximum x+y","budget":{"work":16384,"without":["squares"]}}'
+```
+
+The first command lists every general rule of the search with one line on
+what it does. A search tries the rules that fit the form of a question, one
+after the other. None of them knows a particular question. The second command
+asks without one rule. If another rule finds an answer, it is the same one,
+because a certificate proves it. A replay ignores `without`.
+
+In Rust the list is `goal::RULES` and the field takes a `goal::Rules`, as in
+`Rules::NONE.with(Rule::Squares)`. The [worked examples](../experiments/README.md#worked-examples)
+use the switch to check that every rule serves more than one question.
 
 ### Admissible examples
 

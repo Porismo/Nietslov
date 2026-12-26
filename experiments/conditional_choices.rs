@@ -47,6 +47,7 @@ pub fn study() -> Result<Value> {
             work: 10_000_000,
             table_bytes: 65536,
             workers: None,
+            ..Default::default()
         };
         for rule @ [f, g, h, k] in [[0, 1, 1, 0], [0, 0, 1, 1], [0, 1, 0, 0], [0, 0, 1, 0]] {
             for length in [1, n] {

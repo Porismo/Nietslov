@@ -3,7 +3,10 @@
 //! the point and the weights. The bound is checked over the rationals.
 use super::{Domain, Graph, Id, Node, EXHAUSTED};
 use crate::{
-    goal::{Answer, BoundProof, Goal, Problem},
+    goal::{
+        rules::{may, Rule},
+        Answer, BoundProof, Goal, Problem,
+    },
     Rational as Q, Result,
 };
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -302,7 +305,11 @@ impl Graph {
                 v.clone()
             }
         };
-        if let Some(s) = self.system(p.task, false, left)? {
+        let plain = match may(Rule::Powers) {
+            true => self.system(p.task, false, left)?,
+            false => None,
+        };
+        if let Some(s) = plain {
             if let Some((value, x)) = s.powers(left)? {
                 let example = p
                     .vars
@@ -317,6 +324,9 @@ impl Graph {
                     proof: BoundProof::Powers,
                 }));
             }
+        }
+        if !may(Rule::Split) {
+            return Ok(None);
         }
         let Some(s) = self.system(p.task, true, left)? else {
             return Ok(None);

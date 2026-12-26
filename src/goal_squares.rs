@@ -2,7 +2,11 @@
 //!   objective - value = squares + squares * inequality rows
 //!                       + polynomials * equation rows.
 //! Floating point proposes it, exact arithmetic checks it.
-use super::{input, Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection};
+use super::{
+    input,
+    rules::{may, Rule},
+    Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection,
+};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
@@ -81,6 +85,8 @@ pub use typical::{AverageTable, Averages};
 const BAD: &str = "invalid sum of squares";
 /// One unit of work stands for this many operations on coefficients.
 const GRAIN: usize = 1024;
+/// A question with at most this many unknowns looks for a direct proof first.
+const SMALL: usize = 6;
 /// Work for a replay without limits.
 pub(super) const REPLAY: usize = 1 << 20;
 
@@ -209,45 +215,75 @@ pub(in crate::goal) fn discover(
 ) -> Result<Option<Certificate>> {
     metered(left, |left| {
         if points::goal(text).is_some() {
-            return typical_answer(text, None, left);
+            return crowded(text, left);
         }
-        for method in [alike_answer, fitted_answer] {
+        // Lean checks a direct proof, so a small question looks for one first.
+        let mut again = true;
+        if input::algebra(text.trim()).is_ok_and(|p| p.vars.len() <= SMALL) {
+            let (all, share) = (*left, part(*left, 2));
+            if let Ok(Some(c)) = lend(left, 2, |left| direct(text, partial, left)) {
+                return Ok(Some(c));
+            }
+            again = all - *left > share / 4;
+        }
+        type Method = fn(&str, &mut usize) -> Result<Option<Certificate>>;
+        let special: [(Rule, Method); 2] =
+            [(Rule::FewValues, alike_answer), (Rule::Rank, fitted_answer)];
+        for (_, method) in special.into_iter().filter(|m| may(m.0)) {
             if let Ok(Some(c)) = lend(left, 2, |left| method(text, left)) {
                 return Ok(Some(c));
             }
         }
         // Given rows may add up to the answer.
-        if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
-            if f.point.is_some() {
-                return Ok(certificate(text, &p, f, None));
+        if may(Rule::Rows) {
+            if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
+                if f.point.is_some() {
+                    return Ok(certificate(text, &p, f, None));
+                }
+                offer(text, &p, f, partial);
             }
-            offer(text, &p, f, partial);
         }
-        if let Ok(Some(c)) = lend(left, 2, |left| typical_answer(text, None, left)) {
+        if let Ok(Some(c)) = lend(left, 2, |left| crowded(text, left)) {
             return Ok(Some(c));
         }
-        let Some((p, s)) = read(text, left)? else {
-            return Ok(None);
-        };
-        let fixed = p.task == Goal::Determine;
-        let mut found = if fixed {
-            s.determine(left)?
+        if again {
+            direct(text, partial, left)
         } else {
-            s.solve(left)?
-        };
-        let mut other = None;
-        if fixed && found.is_none() {
-            (found, other) = s.between(left)?.unzip();
-        }
-        match found {
-            Some(f) if f.point.is_none() => {
-                offer(text, &p, f, partial);
-                Ok(None)
-            }
-            Some(f) => Ok(certificate(text, &p, f, other)),
-            None => Ok(None),
+            Ok(None)
         }
     })
+}
+
+/// Look for squares that add up to the distance from the best value.
+fn direct(
+    text: &str,
+    partial: &mut Option<PartialBound>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
+    if !may(Rule::Squares) {
+        return Ok(None);
+    }
+    let Some((p, s)) = read(text, left)? else {
+        return Ok(None);
+    };
+    let fixed = p.task == Goal::Determine;
+    let mut found = if fixed {
+        s.determine(left)?
+    } else {
+        s.solve(left)?
+    };
+    let mut other = None;
+    if fixed && found.is_none() {
+        (found, other) = s.between(left)?.unzip();
+    }
+    match found {
+        Some(f) if f.point.is_none() => {
+            offer(text, &p, f, partial);
+            Ok(None)
+        }
+        Some(f) => Ok(certificate(text, &p, f, other)),
+        None => Ok(None),
+    }
 }
 
 /// Keep the better one of two bounds.
@@ -407,7 +443,17 @@ pub(in crate::goal) fn meets(
     known: &BTreeMap<String, String>,
     left: &mut usize,
 ) -> Result<Option<Certificate>> {
+    if !may(Rule::Crowd) {
+        return Ok(None);
+    }
     metered(left, |left| typical_answer(text, Some(known), left))
+}
+
+fn crowded(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    if !may(Rule::Crowd) {
+        return Ok(None);
+    }
+    typical_answer(text, None, left)
 }
 
 fn typical_answer(

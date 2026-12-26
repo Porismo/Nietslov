@@ -4,7 +4,9 @@
 use super::{
     finite,
     input::{self, Expr},
-    projection, Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
+    projection,
+    rules::{may, Rule},
+    Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
 };
 use crate::Result;
 use num_traits::{ToPrimitive, Zero};
@@ -713,7 +715,7 @@ pub(super) fn discover(
     observation: Observation,
     left: &mut usize,
 ) -> Result<(Answer, Composition)> {
-    if observation.moments || observation.real_model() {
+    if (observation.moments || observation.real_model()) && may(Rule::PowerSums) {
         match moments::reduce(&observation, left, None, false) {
             Ok((answer, _)) => {
                 return Ok((

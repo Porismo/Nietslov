@@ -1,5 +1,5 @@
 //! Caller-owned limits for one goal search or certificate replay.
-use super::{BoundDirection, DEFAULT_BUDGET};
+use super::{BoundDirection, Rules, DEFAULT_BUDGET};
 use crate::{Rational, Result};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
@@ -17,6 +17,9 @@ pub struct Resources {
     pub table_bytes: usize,
     /// Upper bound for parallel reciprocal counting. None selects automatically.
     pub workers: Option<NonZeroUsize>,
+    /// Rules that the search may not use. A replay needs none of them.
+    #[serde(skip_serializing_if = "Rules::is_empty")]
+    pub without: Rules,
 }
 
 impl Default for Resources {
@@ -25,6 +28,7 @@ impl Default for Resources {
             work: DEFAULT_BUDGET,
             table_bytes: 32 * 1024 * 1024,
             workers: None,
+            without: Rules::NONE,
         }
     }
 }
@@ -51,6 +55,9 @@ pub struct ResourceUsage {
     pub limits: Resources,
     pub peak_table_bytes: usize,
     pub workers_used: usize,
+    /// Rules that the search asked.
+    #[serde(skip_serializing_if = "Rules::is_empty")]
+    pub rules: Rules,
     /// First allocation that would exceed the limit, including retained entries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_table_bytes: Option<usize>,
@@ -68,6 +75,7 @@ impl ResourceUsage {
             limits,
             peak_table_bytes: 0,
             workers_used: 1,
+            rules: Rules::NONE,
             required_table_bytes: None,
             excluded_through: None,
             proved: None,
@@ -181,9 +189,11 @@ impl Pool {
         let result = if workers == 1 {
             run(0)
         } else {
+            let helper = super::rules::helper();
             std::thread::scope(|scope| {
                 let jobs: Vec<_> = (0..workers)
-                    .map(|id| scope.spawn(move || run(id)))
+                    .map(|id| (id, helper.clone()))
+                    .map(|(id, helper)| scope.spawn(move || helper.run(|| run(id))))
                     .collect();
                 jobs.into_iter()
                     .map(|j| j.join().unwrap())

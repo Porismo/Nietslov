@@ -51,7 +51,7 @@ fn options(mut request: Value, mut flags: &[String]) -> Result<Value> {
 
 fn arguments(op: &str, args: &[String]) -> Result<Value> {
     match (op, args) {
-        ("list" | "describe" | "library", []) => Ok(json!({})),
+        ("list" | "describe" | "library" | "rules", []) => Ok(json!({})),
         ("describe" | "library", [name]) if !name.starts_with('{') && name != "-" => {
             Ok(json!({"name":name}))
         }
