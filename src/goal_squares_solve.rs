@@ -365,7 +365,7 @@ impl Hunt<'_> {
     fn first(&mut self, share: usize, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>, Vec<Poly>)>> {
         let start = *left;
         for k in 0..60 {
-            if k >= 6 && start - *left > share || self.again > 4 {
+            if k >= 12 && start - *left > share || self.again > 4 {
                 break;
             }
             if let Some((field, x)) = self.next(dice, left)? {

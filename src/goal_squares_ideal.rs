@@ -68,7 +68,7 @@ impl Ideal {
                 let (f, g): (&Rule, &Rule) = (&s.rules[i], &s.rules[j]);
                 let l = f.lead.join(g.lead);
                 let (a, b) = (l.over(f.lead), l.over(g.lead));
-                spend(left, f.tail.0.len() + g.tail.0.len())?;
+                spend(left, 4 * (f.tail.0.len() + g.tail.0.len()))?;
                 let mut p = Poly::default();
                 p.shifted(&g.tail, b, &Q::one());
                 p.shifted(&f.tail, a, &-Q::one());
@@ -169,7 +169,7 @@ impl Ideal {
             let r = &self.rules[i];
             // Long numbers cost more.
             let bits = c.numer().bits() + c.denom().bits();
-            spend(left, (r.tail.0.len() + 1) * (1 + bits as usize / 256))?;
+            spend(left, (r.tail.0.len() + 1) * (4 + bits as usize / 64))?;
             let t = m.over(r.lead);
             p.shifted(&r.tail, t, &c);
             used.entry(i).or_default().add(t, c);
@@ -244,7 +244,7 @@ impl Ideal {
                     }
                     let mut p = Poly::default();
                     for (k, c) in parts() {
-                        spend(left, self.forms[&k].0.len())?;
+                        spend(left, 4 * self.forms[&k].0.len())?;
                         p.combine(&self.forms[&k], c);
                     }
                     p
@@ -261,7 +261,7 @@ impl Ideal {
         for (m, c) in &p.0 {
             let f = self.form(*m, left)?;
             out.combine(f, c);
-            spend(left, 2 * self.forms[m].0.len())?;
+            spend(left, 4 * self.forms[m].0.len())?;
         }
         Ok(out)
     }
