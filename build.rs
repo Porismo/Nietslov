@@ -17,6 +17,7 @@ fn revision() -> Option<String> {
             "examples",
             "bindings",
             "lean",
+            "library",
             "Cargo.toml",
             "Cargo.lock",
         ] {

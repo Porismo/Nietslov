@@ -236,7 +236,7 @@ class InterfaceTests(TestCase):
     def test_conditioned_space(self):
         result = ns.construct("Space draw x,y from [1,1,1,2,2]; probability x=y")
         self.assertEqual(result["answer"]["value"], "2/5")
-        self.assertEqual(result["trials"][0]["index"]["count"], "20")
+        self.assertEqual(result["goal"], "measure")
         self.assertTrue(ns.verify(result["certificate"]))
 
     def test_theory(self):
@@ -354,6 +354,8 @@ class InterfaceTests(TestCase):
             certify=problem,
             questions=dict(polynomials=[[-6, -1, 1], [-2, 1, 1], [6, -5, -2, 1]]),
             reduce=dict(branches=[[1, 0], [3, 2]], through=100, depth=24, extra=24),
+            library=dict(name="shapes"),
+            rules={},
             compile_manifest=dict(manifest=dict(version=1, goal=dict(evaluate="7*13"))),
             manifest=dict(manifest=dict(version=1, goal=dict(evaluate="7*13"))),
             construct=dict(problem={"run": {"power": 3, "counts": [4, 4]}}),

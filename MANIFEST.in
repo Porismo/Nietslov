@@ -2,6 +2,6 @@ include build.rs AGENTS.md CHANGELOG.md CONTRIBUTING.md CITATION.cff LICENSE
 recursive-include docs *.md
 include Cargo.toml Cargo.lock rust-toolchain.toml
 include src/*.rs src/operations.json bindings/Cargo.toml bindings/build.rs bindings/src/*.rs
-include lean/*.lean lean/lean-toolchain
+include lean/*.lean lean/lean-toolchain library/*.json examples/*.json
 include tests/*.rs tests/installed_cli.py tests/parity.py
 include experiments/declarations/*.jsonl

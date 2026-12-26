@@ -12,6 +12,7 @@ __all__ = [
     "certify",
     "compile_manifest",
     "library",
+    "rules",
     "manifest",
     "construct",
     "reduce",
@@ -144,6 +145,11 @@ def reduce(branches=None, through=None, depth=None, *, extra=None, budget=None,
 def library(name=None):
     """List the shared definition files, or read one."""
     return _call("library", name=name)
+
+
+def rules():
+    """List the general rules that a search uses."""
+    return _call("rules")
 
 
 def construct(problem, *, budget=None, strategy=None, include=None):
