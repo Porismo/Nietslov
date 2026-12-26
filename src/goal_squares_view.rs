@@ -130,6 +130,7 @@ impl View {
             least,
             apart: vec![],
             objective: change(&s.objective)?,
+            open: vec![],
         };
         Some(Self {
             size: base[..count].iter().map(typical).collect(),
@@ -482,6 +483,7 @@ impl View {
             power,
             squares,
             equations,
+            divisors: vec![],
             averages: None,
         }))
     }

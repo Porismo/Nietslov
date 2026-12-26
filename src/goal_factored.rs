@@ -939,7 +939,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(self.nowhere_zero(&divisors, &done, &s, left)?.then_some(s))
+        let open = self.uncertain(&divisors, &done, &s, left)?;
+        Ok(open.map(|open| Statement { open, ..s }))
     }
 }
 

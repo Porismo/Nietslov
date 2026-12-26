@@ -1,0 +1,152 @@
+//! Divisors that no allowed point makes zero. Where linear rows and signs do
+//! not say it, the equations or a bound of the divisor itself do.
+use super::{
+    ideal::Ideal,
+    lend,
+    number::Field,
+    point::{Dice, Finder},
+    spend, Poly, Squares, Statement, GRAIN, SPENT,
+};
+use crate::{Rational as Q, Result};
+use num_traits::One;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+
+/// Work for the equations of one divisor. It does not depend on the budget,
+/// so search and replay agree.
+const SHARE: usize = 64 * GRAIN;
+
+/// A divisor is at least this positive value, or at most this negative one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Divisor {
+    pub value: String,
+    pub proof: Squares,
+}
+
+impl Statement {
+    /// Another objective under the rows that need no quotient.
+    fn about(&self, objective: Poly) -> Self {
+        let hidden = self.names.iter().position(|n| n.starts_with('~'));
+        let count = hidden.unwrap_or(self.names.len());
+        let plain = |p: &&Poly| (count..self.names.len()).all(|i| !p.uses(i));
+        let least = self.least.iter().zip(&self.strict).filter(|x| plain(&x.0));
+        let (least, strict) = least.map(|(p, s)| (p.clone(), *s)).unzip();
+        Self {
+            names: self.names[..count].to_vec(),
+            equal: self.equal.iter().filter(plain).cloned().collect(),
+            least,
+            strict,
+            apart: self.apart.iter().filter(plain).cloned().collect(),
+            objective,
+            open: vec![],
+        }
+    }
+
+    /// Forget the divisors that the equations keep from zero: with the divisor
+    /// as one more equation, 1 or a row that is not zero becomes zero.
+    pub fn exclude(&mut self, left: &mut usize) -> Result<()> {
+        let mut open = vec![];
+        for d in std::mem::take(&mut self.open) {
+            let s = self.about(Poly::constant(Q::one()));
+            let all = SHARE.min(*left);
+            let mut own = all;
+            let gone = s.contradicts(&d, &mut own);
+            spend(left, all - own)?;
+            if gone.is_err() && all < SHARE {
+                return Err(SPENT.into());
+            }
+            if gone != Ok(true) {
+                open.push(d);
+            }
+        }
+        self.open = open;
+        Ok(())
+    }
+
+    fn contradicts(&self, d: &Poly, left: &mut usize) -> Result<bool> {
+        let mut rows = self.equal.clone();
+        rows.push(d.clone());
+        let strict = self.least.iter().zip(&self.strict);
+        let strict = strict.filter_map(|(p, strict)| strict.then_some(p));
+        let apart: Vec<&Poly> = strict.chain(&self.apart).chain([&self.objective]).collect();
+        let all = rows.iter().chain(apart.iter().copied());
+        let top = all.map(Poly::degree).max().unwrap_or(0);
+        let mut ideal = Ideal::new(&rows, |_| true, top + 2, left)?;
+        for p in apart {
+            if ideal.reduce(p, left)?.is_zero() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The questions whose least values keep the open divisors from zero. None
+    /// if some points show that a divisor has both signs.
+    pub fn sides(&self, left: &mut usize) -> Result<Option<Vec<(Q, Self)>>> {
+        let mut out = vec![];
+        for d in &self.open {
+            let mut s = self.about(d.clone());
+            let points = Finder::plain(&s).samples(&mut Dice::new(1), left)?;
+            let below = points.iter().filter(|x| d.at(x) < 0.0).count();
+            let sign = match below {
+                _ if points.is_empty() => return Ok(None),
+                0 => Q::one(),
+                n if n == points.len() => -Q::one(),
+                _ => return Ok(None),
+            };
+            s.objective = d.scaled(&sign);
+            out.push((sign, s));
+        }
+        Ok(Some(out))
+    }
+
+    /// Prove that no open divisor is ever zero.
+    pub fn divisors(&mut self, left: &mut usize) -> Result<Option<Vec<Divisor>>> {
+        let Some(sides) = self.sides(left)? else {
+            return Ok(None);
+        };
+        let mut out = vec![];
+        for (sign, s) in sides {
+            let Some(f) = lend(left, 2, |left| s.solve(left))? else {
+                return Ok(None);
+            };
+            if f.field.sign(&f.value) != Some(Ordering::Greater) {
+                return Ok(None);
+            }
+            out.push(Divisor {
+                value: f.field.write(&f.value.scaled(&sign)),
+                proof: f.proof,
+            });
+        }
+        self.open.clear();
+        Ok(Some(out))
+    }
+
+    /// Replay these proofs, one for each open divisor.
+    pub fn divides(&mut self, proofs: &[Divisor], left: &mut usize) -> Result<bool> {
+        let open = std::mem::take(&mut self.open);
+        if open.len() != proofs.len() {
+            return Ok(false);
+        }
+        for (d, by) in open.iter().zip(proofs) {
+            let mut field = Field::default();
+            let value = field.read(&by.value)?;
+            let sign = match field.sign(&value) {
+                Some(Ordering::Greater) => Q::one(),
+                Some(Ordering::Less) => -Q::one(),
+                _ => return Ok(false),
+            };
+            let s = self.about(d.scaled(&sign));
+            let proof = &by.proof;
+            if !proof.hidden.is_empty()
+                || !proof.divisors.is_empty()
+                || proof.averages.is_some()
+                || !s.proves(field, &value.scaled(&sign), proof, left)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}

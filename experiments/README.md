@@ -177,7 +177,7 @@ for scope, expansion limits and verification.
 
 ## Declaration controls
 
-The [input files](declarations/) contain 1,043 mathematical controls. The
+The [input files](declarations/) contain 1,048 mathematical controls. The
 file name gives the installed study name. For example, run the following
 from outside the checkout.
 
@@ -198,8 +198,12 @@ Eight bounds rest on published inequalities, which their declarations
 state as a condition: Shapiro's inequality for five cyclic sums with seven
 to eleven quotients, and the inequality of Böttcher and Wenzel for three
 commutators. The engine then has to find the point that attains the bound.
-Integer simplices and finite moments keep their additional independent
-checks.
+Five declared scalars divide in several free coordinates by expressions that
+no row keeps from zero directly. Linear rows, a row about a product or a sum of
+squares have to show it. The expected values come from the inequality of the
+means and from the derivative in x + y. The engine before sums of squares
+answered none of the five. Integer simplices and finite moments keep their
+additional independent checks.
 
 These fixtures retain the mathematics and controls from the
 [earlier experiments](https://github.com/Porismo/Nietslov/tree/78a843bcba9e8cf79a52507853cb0e1bdc10d530/experiments).

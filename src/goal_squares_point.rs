@@ -307,6 +307,7 @@ impl Finder {
             strict: s.strict.clone(),
             apart: s.apart.iter().map(Sum::of).collect(),
             objective: Sum::of(&s.objective),
+            open: vec![],
         };
         let one = |p: &Sum| System {
             width: n,

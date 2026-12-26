@@ -15,6 +15,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 mod added;
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
+#[path = "goal_squares_divisors.rs"]
+mod divisors;
 #[path = "goal_squares_guide.rs"]
 mod guide;
 #[path = "goal_squares_ideal.rs"]
@@ -53,6 +55,7 @@ mod typical;
 mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
+pub use divisors::Divisor;
 pub(in crate::goal) use ideal::Ideal;
 pub(in crate::goal) use number::{rational, Field};
 use polynomial::bounded;
@@ -109,6 +112,9 @@ pub(in crate::goal) struct Statement<P = Poly> {
     pub strict: Vec<bool>,
     pub apart: Vec<P>,
     pub objective: P,
+    /// Divisors that still need a proof that they are never zero. Until then
+    /// nothing can be proved.
+    pub open: Vec<P>,
 }
 
 impl<P: Ring> Statement<P> {
@@ -143,7 +149,8 @@ impl<P: Ring> Statement<P> {
 pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
     if let Ok(p) = input::algebra(text.trim()) {
         if let Some(input::Space::Factored(g)) = &p.space {
-            if let Some(s) = g.statement(&p, left)? {
+            if let Some(mut s) = g.statement::<Poly>(&p, left)? {
+                s.exclude(left)?;
                 return Ok(Some((p, s)));
             }
         }
@@ -158,9 +165,12 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
 pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> bool {
     let all = left.saturating_mul(GRAIN);
     let mut own = all;
+    let short = |left: &mut usize| match read(text, left) {
+        Ok(Some((_, s))) => matches!(s.sides(left), Ok(Some(_))),
+        _ => false,
+    };
     let yes = text.trim_start().starts_with("Model ")
-        && (matches!(long(text, &mut own), Ok(Some(_)))
-            || matches!(read(text, &mut own), Ok(Some(_))));
+        && (matches!(long(text, &mut own), Ok(Some(_))) || short(&mut own));
     *left -= (all - own) / GRAIN;
     yes
 }
@@ -195,7 +205,10 @@ pub(in crate::goal) fn discover(
         if let Ok(Some(c)) = lend(left, 2, |left| typical_answer(text, left)) {
             return Ok(Some(c));
         }
-        let Some((p, s)) = read(text, left)? else {
+        let Some((p, mut s)) = read(text, left)? else {
+            return Ok(None);
+        };
+        let Some(divisors) = lend(left, 2, |left| s.divisors(left))? else {
             return Ok(None);
         };
         let fixed = p.task == Goal::Determine;
@@ -207,6 +220,9 @@ pub(in crate::goal) fn discover(
         let mut other = None;
         if fixed && found.is_none() {
             (found, other) = s.between(left)?.unzip();
+        }
+        if let Some(f) = &mut found {
+            f.proof.divisors = divisors;
         }
         match found {
             Some(f) if f.point.is_none() => {
@@ -251,14 +267,13 @@ pub(in crate::goal) fn bounds(
         if proof.averages.is_some() || !proof.hidden.is_empty() {
             return Ok(false);
         }
-        let short = |left: &mut usize| match read(text, left)? {
-            Some((p, s)) if p.task == task => s.proves(
-                Field::default(),
-                &Poly::constant(value.clone()),
-                proof,
-                left,
-            ),
-            _ => Ok(false),
+        let short = |left: &mut usize| -> Result<bool> {
+            let Some((_, mut s)) = read(text, left)?.filter(|x| x.0.task == task) else {
+                return Ok(false);
+            };
+            let value = Poly::constant(value.clone());
+            Ok(s.divides(&proof.divisors, left)?
+                && s.proves(Field::default(), &value, proof, left)?)
         };
         if short(left).unwrap_or(false) {
             return Ok(true);
@@ -320,7 +335,8 @@ fn long(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide:
     let Some(input::Space::Factored(g)) = &p.space else {
         return Ok(None);
     };
-    Ok(g.statement(&p, left)?.map(|s| (p, s)))
+    let s = g.statement(&p, left)?.filter(|s| s.open.is_empty());
+    Ok(s.map(|s| (p, s)))
 }
 
 fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>> {
@@ -427,6 +443,7 @@ pub(super) fn check(
             let (average, alike) = found.ok_or(BAD)?;
             let valid = q.problem.task != Goal::Determine
                 && other.is_empty()
+                && proof.divisors.is_empty()
                 && (alike || q.product.is_none())
                 && q.value(&average) == Some(value)
                 && q.crowd.proves(field, &average, proof, left)?;
@@ -461,10 +478,15 @@ fn check_short(
     };
     let mut valid = enough
         && x.len() == s.names.len()
+        && s.divides(&proof.divisors, left)?
         && s.attained(&field, &x, left)?
         && field.value(&s.objective, &x, left)? == value
         && s.proves(field.clone(), &value, proof, left)?;
     if let (true, [other]) = (valid, other) {
+        // The first proof holds the divisors.
+        if !other.divisors.is_empty() {
+            return Err(BAD.into());
+        }
         s.objective = s.objective.scaled(&-Q::one());
         valid = s.proves(field, &value.scaled(&-Q::one()), other, left)?;
     }
@@ -537,6 +559,9 @@ pub struct Squares {
     pub squares: Vec<SquareBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equations: Vec<(usize, String)>,
+    /// Bounds that keep divisors from zero, for those that need one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divisors: Vec<Divisor>,
     /// If present, the identity speaks of typical pairs of alike elements and
     /// holds on average over all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -625,6 +650,9 @@ impl Statement {
         proof: &Squares,
         left: &mut usize,
     ) -> Result<bool> {
+        if !self.open.is_empty() {
+            return Ok(false);
+        }
         let mut stage = Stage::new(self.clone(), field);
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;

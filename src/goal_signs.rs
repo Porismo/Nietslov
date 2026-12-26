@@ -153,18 +153,20 @@ fn aside<P: Ring>(p: &P, s: &Statement<P>, n: usize, left: &mut usize) -> Result
 }
 
 impl Graph {
-    /// Whether no value among these is ever zero. `values` holds their
-    /// polynomials and those of all parts.
-    pub(super) fn nowhere_zero<P: Ring>(
+    /// The factors of these values that may be zero. None if one of them needs
+    /// a quotient itself. `values` holds the polynomials of all parts.
+    pub(super) fn uncertain<P: Ring>(
         &self,
         ids: &[Id],
         values: &[Option<P>],
         s: &Statement<P>,
         left: &mut usize,
-    ) -> Result<bool> {
+    ) -> Result<Option<Vec<P>>> {
         let rows = rows(s);
         let mut known = HashMap::new();
         let mut open = ids.to_vec();
+        let mut out: Vec<P> = vec![];
+        let count = self.domains.len();
         while let Some(i) = open.pop() {
             if !self.sign(i, values, &rows, &mut known).zero {
                 continue;
@@ -173,16 +175,17 @@ impl Graph {
                 Node::Binary('*', a, b) => open.extend([*a, *b]),
                 Node::Power(a, _) => open.push(*a),
                 _ => {
-                    let Some(p) = &values[i] else {
-                        return Ok(false);
+                    let plain = |p: &&P| p.terms().all(|(m, _)| m.into_iter().all(|x| x.0 < count));
+                    let Some(p) = values[i].as_ref().filter(plain) else {
+                        return Ok(None);
                     };
-                    if !aside(p, s, self.domains.len(), left)? {
-                        return Ok(false);
+                    if !aside(p, s, count, left)? && !out.contains(p) {
+                        out.push(p.clone());
                     }
                 }
             }
         }
-        Ok(true)
+        Ok(Some(out))
     }
 
     fn sign<P: Ring>(
@@ -271,7 +274,7 @@ mod tests {
                 panic!("{q}")
             };
             let s = g.statement::<squares::Poly>(&p, &mut 1_000_000).unwrap();
-            assert_eq!(s.is_some(), yes, "{q}");
+            assert_eq!(s.is_some_and(|s| s.open.is_empty()), yes, "{q}");
         }
     }
 }

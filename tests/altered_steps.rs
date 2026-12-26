@@ -319,3 +319,50 @@ fn hidden_equations_and_squared_rows_are_found_and_replayed() {
         assert!(!bad.verify(), "{problem}");
     }
 }
+
+#[test]
+fn a_divisor_needs_its_own_bound() {
+    let q = "Model real x,y; x^2+y^2=1; maximum 1/(2-x)+1/(2-y)";
+    let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    let own = serde_json::to_value(&c).unwrap();
+    assert_eq!(own["answer"]["value"], "2/3 + 1/3*sqrt(7)");
+    let at = "/answer/proof/squares/divisors";
+    let proofs = own.pointer(at).unwrap().clone();
+    assert_eq!(proofs.as_array().unwrap().len(), 2);
+    let with = |list: Value| {
+        let mut v = own.clone();
+        *v.pointer_mut(at).unwrap() = list;
+        serde_json::from_value::<Certificate>(v).unwrap().verify()
+    };
+    assert!(with(proofs.clone()));
+    let first = |key: &str, value: Value| {
+        let mut list = proofs.clone();
+        *list.pointer_mut(&format!("/0{key}")).unwrap() = value;
+        list
+    };
+    let (a, b) = (proofs[0].clone(), proofs[1].clone());
+    let mut nested = proofs.clone();
+    nested[0]["proof"]["divisors"] = json!([a]);
+    for altered in [
+        json!([]),
+        json!([a]),
+        json!([a, a]),
+        json!([a, b, b]),
+        first("/value", json!("0")),
+        first("/value", json!("-1")),
+        first("/value", json!("3")),
+        first("/proof/squares", json!([])),
+        nested,
+    ] {
+        assert!(!with(altered.clone()), "{altered}");
+    }
+    // A divisor that reaches zero leaves the question open.
+    for q in [
+        "Model real x,y; x^2+y^2=1; maximum x/(1-y)",
+        "Model real x,y; minimum (x+y)/(x^2-2*x*y+y^2)",
+        "Model real x,y; x*y>=0; minimum x/y+y/x",
+    ] {
+        assert!(discover(q, DEFAULT_BUDGET).certificate.is_none());
+    }
+}

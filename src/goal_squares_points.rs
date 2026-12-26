@@ -239,7 +239,8 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
     let Some(input::Space::Factored(g)) = &problem.space else {
         return Err(SYNTAX.into());
     };
-    let Some(mut s) = g.statement::<Poly>(&problem, left)? else {
+    let s = g.statement::<Poly>(&problem, left)?;
+    let Some(mut s) = s.filter(|s| s.open.is_empty()) else {
         return Err(if model.contains('/') { POLE } else { SYNTAX }.into());
     };
     let marks: Vec<usize> = (0..pair.marks.len())
