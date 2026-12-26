@@ -181,7 +181,7 @@ impl Graph {
     ) -> Result<Answer> {
         let domains = (self.unknowns(nodes).iter())
             .map(|&i| match span[i] {
-                (Some(a), Some(b)) => Domain::Finite((a as i32..=b as i32).collect()),
+                (Some(a), Some(b)) => Domain::Finite((a as i64..=b as i64).collect()),
                 _ => unreachable!("a listed unknown has both ends"),
             })
             .collect();

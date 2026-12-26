@@ -16,7 +16,7 @@ impl Graph {
         if !self.alike.is_empty() {
             return Err(OVERFLOW.into());
         }
-        let mut lists: Vec<&[i32]> = vec![];
+        let mut lists: Vec<&[i64]> = vec![];
         for d in &self.domains {
             let Domain::Finite(xs) = d else {
                 return Err(OVERFLOW.into());
@@ -106,7 +106,7 @@ impl Graph {
     fn weigh(
         &self,
         p: &Problem,
-        lists: &[&[i32]],
+        lists: &[&[i64]],
         at: &[usize],
         times: &Nat,
         t: &mut Tally,

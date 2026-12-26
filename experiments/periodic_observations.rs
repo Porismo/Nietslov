@@ -64,11 +64,65 @@ pub fn study() -> Result<Value> {
             }
         }
     }
+    let ranges = long_ranges()?;
     let timing = sample(10, || {
         Ok(CASES
             .iter()
             .map(|(q, _)| discover(q, DEFAULT_BUDGET).work)
             .sum::<usize>())
     })?;
-    Ok(json!({"cases":cases,"answered":answered,"generated":generated,"search":timing}))
+    Ok(
+        json!({"cases":cases,"answered":answered,"generated":generated,"ranges":ranges,
+            "search":timing}),
+    )
+}
+
+type Test = fn(i64) -> bool;
+
+/// Conditions that change inside the range, always hold or need more than a
+/// remainder of the unknown itself.
+const CONDITIONS: &[(&str, Test)] = &[
+    ("mod(k^2,7)=2 & k<=40000", |k| k * k % 7 == 2),
+    ("mod(k,5)=1 & 0<1", |k| k % 5 == 1),
+    ("mod(k,3)=0 | mod(k,5)=0", |k| k % 3 == 0 || k % 5 == 0),
+    ("gcd(k,30)=1 & k^2>=100000000", |k| {
+        [2, 3, 5].iter().all(|p| k % p != 0) && k * k >= 100_000_000
+    }),
+    ("mod(floor(k/10),10)=3 & mod(k,10)<5", |k| {
+        k / 10 % 10 == 3 && k % 10 < 5
+    }),
+    ("k<12000 & mod(k*(k+1),8)=2 | k>=12000 & mod(k,9)=4", |k| {
+        if k < 12000 {
+            k * (k + 1) % 8 == 2
+        } else {
+            k % 9 == 4
+        }
+    }),
+    ("abs(k-15000)>3000 & mod(k,4)!=1", |k| {
+        (k - 15000).abs() > 3000 && k % 4 != 1
+    }),
+    ("max(mod(k,12),mod(k,7))=6", |k| (k % 12).max(k % 7) == 6),
+];
+
+/// Ranges that no list holds, against a plain loop over every integer.
+fn long_ranges() -> Result<usize> {
+    let mut asked = 0;
+    for (lo, hi) in [(1, 20_000), (8_999, 31_337)] {
+        for (condition, holds) in CONDITIONS {
+            let of: Vec<i64> = (lo..=hi).filter(|&k| holds(k)).collect();
+            let curve = |k: &i64| k * k - 30_000 * k;
+            for (goal, expected) in [
+                ("count", Some(of.len() as i64)),
+                ("sum k^2-k", Some(of.iter().map(|k| k * k - k).sum())),
+                ("maximum k", of.last().copied()),
+                ("minimum k^2-30000*k", of.iter().map(curve).min()),
+            ] {
+                let expected = expected.ok_or("no integer meets the condition")?;
+                let q = format!("Space k in {lo}..{hi}; where {condition}; {goal}");
+                check(&q, Some(&expected.to_string()), false)?;
+                asked += 1;
+            }
+        }
+    }
+    Ok(asked)
 }

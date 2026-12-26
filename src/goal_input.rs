@@ -133,6 +133,17 @@ impl Expr {
         }
     }
 
+    /// Its highest exponent that is written down.
+    pub(super) fn exponent(&self) -> usize {
+        let most = |xs: &[Self]| xs.iter().map(Self::exponent).max().unwrap_or(1);
+        match self {
+            Self::Number(_) | Self::Variable(_) => 1,
+            Self::Power(x, k) => x.exponent().max(*k),
+            Self::Apply(_, x, y) => x.exponent().max(y.exponent()),
+            Self::Variance { values, .. } | Self::Scalar(_, values) => most(values),
+        }
+    }
+
     fn depends_on_variables(&self) -> bool {
         match self {
             Self::Number(_) => false,
@@ -546,7 +557,8 @@ impl Reader<'_> {
             let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
             self.text = &self.text[len..];
             let max = match self.mode {
-                ReadMode::Modular => 65536,
+                // The remainder of a power needs no power.
+                ReadMode::Modular | ReadMode::Shared => 65536,
                 // Explicit polynomial extraction bounds expansion in
                 // Expr::expand as it goes.
                 ReadMode::Terms => EXPR_SIZE,
@@ -867,7 +879,7 @@ fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
         return Err(LIMIT.into());
     }
     let ordinary = standard(text, deferred);
-    if ordinary.is_err() && text.contains("mod") {
+    if ordinary.is_err() && text.contains("mod") && !text.trim().starts_with("Space ") {
         if let Ok(p) = periodic::read(text.trim()) {
             return Ok(p);
         }
