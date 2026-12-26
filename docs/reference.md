@@ -1137,6 +1137,10 @@ Successive minimum search boxes reuse the allowance. Process RSS also
 includes allocator overhead, spare capacity, worker scratch space and other
 memory outside these indexes. Use an OS limit for a hard RSS boundary.
 
+A question about real polynomials is searched in rounds, the first with
+16,384 units and each later one with eight times as many. A larger budget
+finds whatever an earlier round finds, with the same work.
+
 An incomplete search returns `unknown`. After a full unsuccessful minimum
 search box, `excluded_through` records its upper endpoint. On storage
 exhaustion `required_table_bytes` gives the size with the next entry included.

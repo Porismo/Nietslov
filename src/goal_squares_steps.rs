@@ -4,9 +4,7 @@ use super::{
     number::Field,
     polynomial::{Monomial, Poly},
     scalar::{invert, multiply, Rationals, Scalars},
-    spend,
-    symmetry::{orbit, Permutation},
-    weave, SquareBlock, Statement, BAD, DEGREE, WIDTH,
+    spend, weave, SquareBlock, Statement, BAD, DEGREE, SPENT, WIDTH,
 };
 use crate::{goal::projection::number, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
@@ -581,7 +579,7 @@ impl Stage {
                     },
                     left,
                 ) {
-                    Err(e) if e == "budget exhausted" => return Err(e),
+                    Err(e) if e == SPENT => return Err(e),
                     Ok(()) if by.degree() <= 1 || next.s.rows().all(|p| p.degree() <= top) => {
                         *self = next;
                         at = 0;
@@ -745,14 +743,9 @@ impl Stage {
 
     /// Let the largest set of alike unknowns ascend. Order tells apart what
     /// symmetry makes equal on average.
-    pub fn sorted(&self, group: &[Permutation], left: &mut usize) -> Result<Option<Self>> {
-        let alike = self.s.live().into_iter().map(|i| orbit(group, i));
-        let largest = alike.filter(|o| o.len() > 2).max_by_key(Vec::len);
-        let Some(mut all) = largest else {
-            return Ok(None);
-        };
-        all.sort_unstable();
-        if !self.s.exchanges(&all) {
+    pub fn sorted(&self, left: &mut usize) -> Result<Option<Self>> {
+        let all = self.s.alike(left)?;
+        if all.len() < 3 {
             return Ok(None);
         }
         let unknowns = all.iter().map(|i| self.s.names[*i].clone()).collect();

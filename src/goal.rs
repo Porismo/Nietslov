@@ -393,6 +393,14 @@ pub struct Discovery {
     pub certificate: Option<Certificate>,
 }
 
+impl Discovery {
+    fn settle(&mut self, c: Certificate) {
+        self.reason = None;
+        self.partial = None;
+        self.certificate = Some(c);
+    }
+}
+
 struct Problem {
     real_coordinates: bool,
     // The coordinates that must be rational, as a set of bits.
@@ -807,20 +815,61 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     }
     let mut left = budget;
     let able = budget > 0 && squares::reads(problem, &mut left);
-    let read = budget - left;
-    // Sums of squares are the strongest method for real polynomials and
-    // the slowest one. Give the others a short run before them, and what
-    // is left of the budget after them.
-    // Their share does not depend on a small budget, so the work that they
-    // report finds the same answer again.
-    let first = left.min(if able {
-        DEFAULT_BUDGET - DEFAULT_BUDGET / 4
-    } else {
-        left
-    });
+    let mut spent = budget - left;
+    if !able {
+        usage.limits.work = left;
+        let mut result = other_methods(problem, usage);
+        result.work += spent;
+        usage.limits.work = budget;
+        return result;
+    }
+    // A method that fails uses up its share. Growing rounds let a large
+    // budget find what a small one does, and about as soon.
+    let (mut round, mut last, mut tried, mut partial) = (DEFAULT_BUDGET, 0, 0, None);
+    // Many unknowns make squares slow. Splitting takes many quick steps, so it
+    // may use far more of them, though never over a quarter of what is left.
+    let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
+    loop {
+        left = budget - spent;
+        let share = if left / 2 < round { left } else { round };
+        usage.limits.work = share;
+        let mut result = polynomial(problem, usage);
+        usage.limits.work = budget;
+        spent += result.work;
+        // The same work again means that nothing was cut short.
+        let settled = share == left || result.work == last;
+        last = result.work;
+        let quick = ((budget - spent) / 4).min(round.saturating_mul(512));
+        if result.certificate.is_none() && !settled && quick / 2 > tried && many() {
+            let mut left = quick;
+            if let Some(c) = split(problem, &mut left) {
+                result.settle(c);
+            }
+            spent += quick - left;
+            tried = quick;
+        }
+        result.work = spent;
+        if result.certificate.is_some() {
+            return result;
+        }
+        result.partial = result.partial.or(partial);
+        if settled {
+            return result;
+        }
+        partial = result.partial;
+        round = round.saturating_mul(8);
+    }
+}
+
+/// One round for a question about real polynomials.
+fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
+    let budget = usage.limits.work;
+    // Sums of squares are the strongest method here and the slowest one. The
+    // others go first, with a share that does not depend on a small budget, so
+    // the work that they report finds the same answer again.
+    let first = budget.min((DEFAULT_BUDGET - DEFAULT_BUDGET / 4).max(budget / 4));
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
-    result.work += read;
     // A turning point with a rational value may have a plainer proof, one
     // that Lean can check.
     let plain = |c: &Certificate| match &c.answer {
@@ -831,56 +880,36 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         } => c.lean_source().is_ok(),
         _ => true,
     };
-    if able && !result.certificate.as_ref().is_some_and(plain) {
-        // Many unknowns make squares slow. With work to spare they get a
-        // short look first, and then splitting, which takes many quick steps.
-        let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
-        if result.certificate.is_none() && budget - result.work > 4 * first && many() {
-            let mut left = first / 3;
-            let mut found = squares::discover(problem, &mut None, &mut left).unwrap_or(None);
-            result.work += first / 3 - left;
-            if found.is_none() {
-                let share = (budget - result.work) / 4;
-                let mut left = share;
-                found = split(problem, &mut left);
-                result.work += share - left;
-            }
-            if found.is_some() {
-                result.reason = None;
-                result.partial = None;
-                result.certificate = found;
-                usage.limits.work = budget;
-                return result;
-            }
-        }
-        let rest = budget - result.work;
-        let share = if rest > 4 * first { rest / 2 } else { rest };
+    if !result.certificate.as_ref().is_some_and(plain) {
+        let share = budget - result.work;
         let mut left = share;
         let mut partial = None;
         let found = squares::discover(problem, &mut partial, &mut left);
         result.work += share - left;
+        let short = found
+            .as_ref()
+            .err()
+            .filter(|e| *e == squares::SPENT)
+            .cloned();
         if let Ok(Some(c)) = found {
-            result.reason = None;
-            result.partial = None;
-            result.certificate = Some(c);
+            result.settle(c);
         } else if result.certificate.is_none() && budget - result.work > first {
             usage.limits.work = budget - result.work;
             let spent = result.work;
             result = other_methods(problem, usage);
             result.work += spent;
         }
-        // Splitting only had a share so far. It gets what the others leave.
+        // Splitting only had a share of the others. It gets what they leave.
         if result.certificate.is_none() && budget - result.work > first {
             let mut left = budget - result.work;
             if let Some(c) = split(problem, &mut left) {
-                result.reason = None;
-                result.partial = None;
-                result.certificate = Some(c);
+                result.settle(c);
             }
             result.work = budget - left;
         }
-        if result.certificate.is_none() && result.partial.is_none() {
-            result.partial = partial;
+        if result.certificate.is_none() {
+            result.partial = result.partial.or(partial);
+            result.reason = short.or(result.reason);
         }
     }
     usage.limits.work = budget;
