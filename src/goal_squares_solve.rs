@@ -142,6 +142,8 @@ pub(super) struct Climb<'a> {
     done: BTreeSet<u64>,
     /// The last bound in each view, with points that meet its rows.
     last: Vec<(Rc<View>, Reach, Samples)>,
+    /// Views whose best bound is only reached where a strict row is zero.
+    edge: Vec<Rc<View>>,
     /// The best bound that is proved without a point.
     below: Option<(Q, Squares)>,
     /// Whether a program needed more work than it had.
@@ -167,6 +169,7 @@ impl<'a> Climb<'a> {
             dice: Dice::new(1),
             done: BTreeSet::new(),
             last: vec![],
+            edge: vec![],
             below: None,
             short: false,
             enough: None,
@@ -241,6 +244,8 @@ impl<'a> Climb<'a> {
                     Ok((None, true)) => {
                         self.last.retain(|x| !Rc::ptr_eq(&x.0, v));
                         self.last.push((v.clone(), reach, samples.clone()));
+                        // No program proves more than the edge allows.
+                        *done = self.edge.iter().any(|x| Rc::ptr_eq(x, v));
                     }
                     Ok((None, false)) => {}
                     // The next ones are larger still.
@@ -294,6 +299,7 @@ impl<'a> Climb<'a> {
             tries: 20,
             known: vec![],
             again: 0,
+            edges: 0,
         };
         let point = hunt.first(usize::MAX, &mut self.dice, left)?;
         Ok(point.map(|(field, _, x)| Found {
@@ -310,7 +316,7 @@ impl<'a> Climb<'a> {
     /// The answer, if this program proves it, and whether it gave a bound.
     pub fn attempt(
         &mut self,
-        v: &View,
+        v: &Rc<View>,
         reach: Reach,
         effort: Effort,
         samples: &[Vec<f64>],
@@ -389,6 +395,7 @@ impl<'a> Climb<'a> {
             tries: 0,
             known: vec![],
             again: 0,
+            edges: 0,
         };
         let share = if effort == Effort::All {
             usize::MAX
@@ -403,7 +410,7 @@ impl<'a> Climb<'a> {
                 found = Some((field.clone(), x.clone(), x.clone()));
             }
         }
-        if found.is_none() {
+        if found.is_none() && !self.edge.iter().any(|x| Rc::ptr_eq(x, v)) {
             // The last look keeps some work for a bound without a point.
             let own = if effort == Effort::All {
                 *left - *left / 8
@@ -413,6 +420,9 @@ impl<'a> Climb<'a> {
             let mut rest = own;
             let next = hunt.first(share, &mut self.dice, &mut rest);
             *left -= own - rest;
+            if hunt.edges == EDGES {
+                self.edge.push(v.clone());
+            }
             found = if effort == Effort::All {
                 next.unwrap_or(None)
             } else {
@@ -613,7 +623,12 @@ struct Hunt<'a> {
     /// Points that need no second look, and how often they came up again.
     known: Vec<Vec<f64>>,
     again: u32,
+    /// How often only a strict row excluded the point.
+    edges: u32,
 }
+
+/// So many points on an excluded edge, and none inside, end the hunt.
+const EDGES: u32 = 8;
 
 impl Hunt<'_> {
     /// Start near the middle, later farther away, and in every second round
@@ -639,7 +654,9 @@ impl Hunt<'_> {
             self.again += 1;
             return Ok(None);
         }
-        self.finder.exact(&x, self.bound, left)
+        let found = self.finder.exact(&x, self.bound, left);
+        self.edges += u32::from(self.finder.edge.take());
+        found
     }
 
     /// Take note of a point, given with all unknowns of the stage.
@@ -664,7 +681,7 @@ impl Hunt<'_> {
     ) -> Result<Option<Optimum>> {
         let start = *left;
         for k in 0..60 {
-            if k >= 12 && start - *left > share || self.again > 4 {
+            if k >= 12 && start - *left > share || self.again > 4 || self.edges == EDGES {
                 break;
             }
             if let Some((field, x)) = self.next(dice, left)? {

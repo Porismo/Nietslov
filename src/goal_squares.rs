@@ -91,6 +91,8 @@ pub use typical::{AverageTable, Averages};
 const BAD: &str = "invalid sum of squares";
 /// One unit of work stands for this many operations on coefficients.
 const GRAIN: usize = 1024;
+/// Steps in floating point for one operation on exact coefficients.
+pub(in crate::goal) const FAST: usize = 128;
 /// A question with at most this many unknowns looks for a direct proof first.
 const SMALL: usize = 6;
 /// Work for a replay without limits.
@@ -840,25 +842,32 @@ pub struct Squares {
 impl<P: Terms> Statement<P> {
     /// Whether a point meets every row.
     pub fn attained(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<bool> {
+        Ok(self.meets(field, x, left)? == Some(true))
+    }
+
+    /// Whether a point meets every row. It is `Some(false)` if it only lies on
+    /// the edge that a strict row excludes.
+    fn meets(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<Option<bool>> {
+        let mut inside = true;
         for p in &self.equal {
             if !field.value(p, x, left)?.is_zero() {
-                return Ok(false);
+                return Ok(None);
             }
         }
         for (p, strict) in self.least.iter().zip(&self.strict) {
             match field.sign(&field.value(p, x, left)?) {
                 Some(Ordering::Greater) => {}
-                Some(Ordering::Equal) if !strict => {}
-                _ => return Ok(false),
+                Some(Ordering::Equal) => inside &= !strict,
+                _ => return Ok(None),
             }
         }
         for p in &self.apart {
-            let sign = field.sign(&field.value(p, x, left)?);
-            if matches!(sign, None | Some(Ordering::Equal)) {
-                return Ok(false);
+            match field.sign(&field.value(p, x, left)?) {
+                None => return Ok(None),
+                Some(sign) => inside &= sign.is_ne(),
             }
         }
-        Ok(true)
+        Ok(Some(inside))
     }
 }
 

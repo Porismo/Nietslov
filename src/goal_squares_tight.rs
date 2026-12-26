@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{Rational as Q, Result};
 use num_traits::One;
+use std::rc::Rc;
 
 /// Where rows only touch, numerical points are this far off.
 const NOISE: f64 = 1e-3;
@@ -101,7 +102,7 @@ impl Stage {
             .map(|i| samples.iter().map(|x| x[i].abs()).fold(0.1, f64::max))
             .collect();
         let stage = Stage::new(question.clone(), Field::default());
-        let view = View::shifted(stage, vec![live], vec![], size, left)?;
+        let view = Rc::new(View::shifted(stage, vec![live], vec![], size, left)?);
         let mut climb = Climb::new(&question);
         let found = lend(left, 4, |left| {
             for reach in view.reaches().into_iter().take(6) {

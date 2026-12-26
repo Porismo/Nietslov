@@ -6,14 +6,13 @@ use super::{
     number::Field,
     numeric::{cholesky, spectrum},
     polynomial::{float, simplest, Monomial, Poly, Sum, Terms},
-    spend, Statement,
+    spend, Statement, FAST,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
+use std::cell::Cell;
 
 const BITS: u64 = 480;
-/// Steps in floating point for one operation on exact coefficients.
-const FAST: usize = 128;
 
 /// The same polynomial with floating-point coefficients.
 struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
@@ -284,6 +283,8 @@ pub(super) struct Finder {
     equal: Vec<Sum>,
     rows: Vec<System>,
     price: usize,
+    /// Whether a point with the right value was only excluded by a strict row.
+    pub edge: Cell<bool>,
 }
 
 impl Finder {
@@ -323,6 +324,7 @@ impl Finder {
             price: rows.iter().map(System::price).sum(),
             rows,
             s,
+            edge: Cell::new(false),
         }
     }
 
@@ -450,7 +452,7 @@ impl Finder {
                 // Only the optimum itself makes it short.
                 let value = field.value(&s.objective, &x, left)?;
                 let short = super::number::rational(&value).is_some_and(|v| short(&v, bound));
-                if short && s.attained(&field, &x, left)? {
+                if short && self.meets(&field, &x, left)? {
                     return Ok(Some((field, x)));
                 }
             }
@@ -517,7 +519,15 @@ impl Finder {
     fn good(&self, field: &Field, x: &[Poly], bound: f64, left: &mut usize) -> Result<bool> {
         let value = field.value(&self.s.objective, x, left)?;
         let near = (field.float(&value) - bound).abs() < 1e-4 * bound.abs().max(1.0);
-        Ok(near && self.s.attained(field, x, left)?)
+        Ok(near && self.meets(field, x, left)?)
+    }
+
+    fn meets(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<bool> {
+        let inside = self.s.meets(field, x, left)?;
+        if inside == Some(false) {
+            self.edge.set(true);
+        }
+        Ok(inside == Some(true))
     }
 
     fn polish(
