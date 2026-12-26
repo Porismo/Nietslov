@@ -274,9 +274,10 @@ impl Labels {
         toil: &mut usize,
     ) -> (Option<(Vec<Block>, Path)>, bool) {
         let (mut found, mut seen) = (None, Set::default());
+        let from = *toil;
         for (blocks, order) in self.cuts(toil) {
             let part = usize::try_from(*best / 2).unwrap_or(cap);
-            if *toil > part.max(LOOK).min(cap) {
+            if *toil - from > part.max(LOOK).min(cap) {
                 return (found, true);
             }
             // The cells of a block can be taken in some different orders.

@@ -40,7 +40,7 @@ pub fn study() -> Result<Value> {
             trials.push((6, Some(r.to_string())));
         }
         if d == 3 {
-            trials.push((12, Some(format!("{}-{}/sqrt(5)", 2 * r, 2 * r))));
+            trials.push((12, Some(format!("{0} + -{0}/5*sqrt(5)", 2 * r))));
         }
         for (n, value) in trials {
             let p = model(n, d, r);

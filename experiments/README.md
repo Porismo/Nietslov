@@ -272,7 +272,9 @@ count, simplexes, signed axes, the circle bound and the published
 [four](https://annals.math.princeton.edu/2008/168-1/p01) dimensional
 kissing theorems. Rewards increase by one across sites. The study checks
 the sum of the largest feasible rewards, native replay, alteration and
-interruption. The theorem-backed cases test reduction and construction.
+interruption. The engine knows no kissing number, so two questions state the
+published theorem with [`assume`](../docs/reference.md#assumptions). The study
+checks that both stay open without it.
 
 Release medians over six alternating pairs against `ca4ff9a`. Additional controls randomize
 weights, radii, names, order and sides of comparisons. Independent exact

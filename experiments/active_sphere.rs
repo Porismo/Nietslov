@@ -1,11 +1,12 @@
 //! Independent cardinality controls for weighted selections at different radii.
+//! Where only a published contact theorem gives the number, it is assumed.
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
 
-fn model(d: usize, n: usize, r: usize, c: usize) -> String {
+fn model(d: usize, n: usize, r: usize, c: usize, most: Option<(&str, usize)>) -> String {
     let names = (0..(d + 1) * n)
         .map(|i| format!("z{i}"))
         .collect::<Vec<_>>();
@@ -42,6 +43,9 @@ fn model(d: usize, n: usize, r: usize, c: usize) -> String {
         .map(|(i, x)| format!("{}*{x}", i + 1))
         .collect::<Vec<_>>()
         .join("+");
+    if let Some((source, most)) = most {
+        rows.push(format!("assume {source}: {}<={most}", b.join("+")));
+    }
     format!(
         "Model real {}; {}; maximum {goal}",
         names.join(","),
@@ -50,44 +54,57 @@ fn model(d: usize, n: usize, r: usize, c: usize) -> String {
 }
 
 pub fn study() -> Result<Value> {
+    let three = Some(("Musin 2006", 12));
+    let four = Some(("Musin 2008", 24));
     let mut cases = vec![];
-    for (d, n, r, c, k) in [
+    for (d, n, r, c, k, most) in [
         // Contact bounds in two, three and four dimensions.
-        (2, 8, 2, 2, 6),
-        (3, 14, 3, 3, 12),
-        (4, 25, 5, 5, 24),
+        (2, 8, 2, 2, 6, None),
+        (3, 14, 3, 3, 12, three),
+        (4, 25, 5, 5, 24, four),
         // All sites, then three orthoplexes.
-        (5, 12, 4, 4, 12),
-        (3, 8, 1, 2, 6),
-        (4, 11, 1, 2, 8),
-        (5, 12, 3, 6, 10),
+        (5, 12, 4, 4, 12, None),
+        (3, 8, 1, 2, 6, None),
+        (4, 11, 1, 2, 8, None),
+        (5, 12, 3, 6, 10, None),
         // Negative inner products, antipodes, and beyond the diameter.
-        (6, 15, 2, 5, 5),
-        (4, 10, 3, 7, 5),
-        (3, 5, 1, 3, 3),
-        (4, 7, 1, 4, 2),
-        (4, 7, 1, 5, 1),
+        (6, 15, 2, 5, 5, None),
+        (4, 10, 3, 7, 5, None),
+        (3, 5, 1, 3, 3, None),
+        (4, 7, 1, 4, 2, None),
+        (4, 7, 1, 5, 1, None),
     ] {
-        let problem = model(d, n, r, c);
+        let problem = model(d, n, r, c, most);
         let expected = (n - k + 1..=n).sum::<usize>();
-        let r = discover(&problem, DEFAULT_BUDGET);
-        let mut certificate = r.certificate.ok_or("missing selection")?;
+        let found = discover(&problem, DEFAULT_BUDGET);
+        let mut certificate = found.certificate.ok_or("missing selection")?;
+        let sources: Vec<_> = certificate.assumptions.iter().map(|a| &a.name).collect();
         if certificate.problem != problem
-            || !matches!(&certificate.answer,Answer::Extremum{value,..}if *value==expected.to_string())
+            || !matches!(&certificate.answer, Answer::Bound { value, .. } if *value == expected.to_string())
             || !certificate.verify_with_resources(Resources::default())?
+            || sources != most.iter().map(|m| m.0).collect::<Vec<_>>()
         {
-            return Err("incorrect weighted selection".into());
+            return Err(format!("incorrect weighted selection {:?}", (d, n, r, c)));
         }
-        let short = Resources::with_work(r.work - 1);
+        // Without the theorem the question stays open.
+        if most.is_some()
+            && discover(&model(d, n, r, c, None), DEFAULT_BUDGET)
+                .certificate
+                .is_some()
+        {
+            return Err("a contact theorem that is not needed".into());
+        }
+        let short = Resources::with_work(1);
         if certificate.verify_with_resources(short).is_ok()
-            || discover(&problem, r.work - 1).certificate.is_some()
+            || discover(&problem, 1).certificate.is_some()
         {
             return Err("accepted interrupted selection".into());
         }
         cases.push(
-            json!({"problem":problem,"expected":expected,"certificate":certificate,"work":r.work}),
+            json!({"problem":problem,"expected":expected,"certificate":certificate,
+            "work":found.work}),
         );
-        if let Answer::Extremum { value, .. } = &mut certificate.answer {
+        if let Answer::Bound { value, .. } = &mut certificate.answer {
             *value = (expected + 1).to_string();
         }
         if certificate

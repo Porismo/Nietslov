@@ -52,8 +52,8 @@ pub fn study() -> Result<Value> {
     }
     // With squared radius three, each equilateral triangle has side three.
     // Every cross-block pair is at distance sqrt(6).
-    trials.push((question(5, 3, 3, 1), "1+1/sqrt(12)+6/sqrt(6)".into()));
-    trials.push((question(6, 4, 3, 1), "2+9/sqrt(6)".into()));
+    trials.push((question(5, 3, 3, 1), "1 + 1/6*sqrt(3) + 1*sqrt(6)".into()));
+    trials.push((question(6, 4, 3, 1), "2 + 3/2*sqrt(6)".into()));
     let mut cases = Vec::new();
     for (problem, expected) in trials {
         let r = discover(&problem, budget);
