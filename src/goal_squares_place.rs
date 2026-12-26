@@ -465,6 +465,11 @@ pub(super) struct Seeker<'a> {
     /// Values of the shared numbers.
     globals: Vec<f64>,
     soft: Vec<Pull>,
+    /// How many of them the search uses first. The others add the rows of a
+    /// pair, which push where they break.
+    plain: usize,
+    /// Whether the search has turned to them.
+    pushing: bool,
     dice: Dice,
     tries: usize,
     /// Totals with all dot products, the points and the pull that placed
@@ -493,6 +498,8 @@ impl<'a> Seeker<'a> {
             radius,
             globals,
             soft: vec![],
+            plain: 0,
+            pushing: false,
             dice: Dice::new(1),
             tries: 0,
             found: vec![],
@@ -508,7 +515,34 @@ impl<'a> Seeker<'a> {
                 }
                 (e < 0.0).then(|| -(-e).ln() / count)
             };
-            out.soft.extend(Pull::new(radius, energy));
+            let plain: Vec<Pull> = Pull::new(radius, energy).into_iter().collect();
+            // The same with the rows of a pair, harder and harder, against
+            // an objective whose values spread by one.
+            let mut pushed = vec![];
+            if let ([first], false) = (&plain[..], s.least.is_empty()) {
+                let (low, high) = first
+                    .values
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                        (a.min(v.0), b.max(v.0))
+                    });
+                let spread = if high > low { high - low } else { 1.0 };
+                for by in [1e1, 1e3, 1e5] {
+                    let energy = |v: f64| {
+                        let x = out.whole(v)?;
+                        let broken: f64 = s
+                            .least
+                            .iter()
+                            .map(|p| (p.at(&x) / radius).min(0.0).powi(2))
+                            .sum();
+                        Some(energy(v)? / spread + by * broken)
+                    };
+                    pushed.extend(Pull::new(radius, energy));
+                }
+            }
+            out.plain = plain.len();
+            out.soft = plain;
+            out.soft.extend(pushed);
             return (!out.soft.is_empty()).then_some(out);
         }
         // Rows with the shared number push softly.
@@ -527,6 +561,7 @@ impl<'a> Seeker<'a> {
             out.soft
                 .extend(Pull::new(radius, |v| out.whole(v).map(|x| own(&x))));
         }
+        out.plain = out.soft.len();
         (!out.soft.is_empty()).then_some(out)
     }
 
@@ -634,8 +669,17 @@ impl<'a> Seeker<'a> {
     /// Search until the lowest value is below `stop` or no longer changes.
     /// Whether it is below.
     pub fn until(&mut self, stop: f64, left: &mut usize) -> Result<bool> {
-        // The same lowest value again and again will not change.
-        while self.tries < TRIES && self.low() >= stop {
+        loop {
+            // Rows of a pair push once no points met them by the objective
+            // alone.
+            if self.tries == TRIES && self.found.is_empty() && self.soft.len() > self.plain {
+                self.pushing = true;
+            }
+            let last = if self.pushing { 2 * TRIES } else { TRIES };
+            if self.tries >= last || self.low() < stop {
+                break;
+            }
+            // The same lowest value again and again will not change.
             let same = self
                 .found
                 .iter()
@@ -731,8 +775,16 @@ impl<'a> Seeker<'a> {
             d,
             radius: self.radius,
         };
-        let pull = self.tries % self.soft.len();
-        p.settle(&self.soft[pull], 1500, left)?;
+        let pulls = if self.pushing {
+            self.plain..self.soft.len()
+        } else {
+            let k = self.tries % self.plain;
+            k..k + 1
+        };
+        let pull = pulls.end - 1;
+        for k in pulls {
+            p.settle(&self.soft[k], 1500, left)?;
+        }
         self.tries += 1;
         self.measure(&p, pull)?;
         Ok(())
@@ -877,7 +929,9 @@ impl Crowd {
         let Some((placed, value)) = placed else {
             return Ok(None);
         };
-        let close = (placed.field.float(&value) - bound).abs() <= 1e-6 * bound.abs().max(1.0);
+        // Exact numbers may count where floating point is only near, so the
+        // value may be better than the search said, never worse.
+        let close = placed.field.float(&value) - bound <= 1e-6 * bound.abs().max(1.0);
         Ok(close.then_some(placed))
     }
 

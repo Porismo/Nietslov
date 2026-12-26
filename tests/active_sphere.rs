@@ -212,3 +212,71 @@ fn a_row_that_always_holds_changes_nothing() {
     c.problem = p.replace("y3^2+1>0", "y3^2+1<0");
     assert_ne!(c.verify_with_resources(Resources::default()), Ok(true));
 }
+
+/// Choose among n unit points in four dimensions, chosen ones 60 degrees or
+/// more apart, at most `most` of them. Point i counts i + 1.
+fn four(n: usize, most: Option<usize>) -> String {
+    let mut vars = vec![];
+    let mut rows = vec![];
+    let mut terms = vec![];
+    for i in 0..n {
+        let p: Vec<String> = (0..4).map(|k| format!("p{i}_{k}")).collect();
+        rows.push(
+            p.iter()
+                .map(|x| format!("{x}^2"))
+                .collect::<Vec<_>>()
+                .join("+")
+                + "=1",
+        );
+        rows.push(format!("b{i}=b{i}^2"));
+        terms.push(format!("{}*b{i}", i + 1));
+        for j in 0..i {
+            let d: Vec<String> = (0..4).map(|k| format!("(p{i}_{k}-p{j}_{k})^2")).collect();
+            rows.push(format!("{}>=b{i}*b{j}", d.join("+")));
+        }
+        vars.extend(p);
+        vars.push(format!("b{i}"));
+    }
+    if let Some(most) = most {
+        let all: Vec<_> = (0..n).map(|i| format!("b{i}")).collect();
+        rows.push(format!("{}<={most}", all.join("+")));
+    }
+    format!(
+        "Model real {}; {}; maximum {}",
+        vars.join(","),
+        rows.join("; "),
+        terms.join("+")
+    )
+}
+
+#[test]
+fn points_that_lie_tightly_are_found_all_together() {
+    // 24 fit, and only all together: a search for 22 of them ends short.
+    for (n, most, value) in [(25, Some(24), "324"), (24, None, "300")] {
+        let p = four(n, most);
+        let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(c.verify_with_resources(Resources::default()), Ok(true));
+        let Answer::Bound {
+            value: got,
+            example,
+            ..
+        } = &c.answer
+        else {
+            panic!()
+        };
+        assert_eq!(got, value);
+        assert_eq!(example["b0"], if n == 25 { "0" } else { "1" });
+        // Neither a larger value nor room for one point fewer holds.
+        let mut more = c.clone();
+        if let Answer::Bound { value, .. } = &mut more.answer {
+            *value = (value.parse::<usize>().unwrap() + 1).to_string();
+        }
+        assert_ne!(more.verify_with_resources(Resources::default()), Ok(true));
+        if let Some(most) = most {
+            let mut fewer = c.clone();
+            fewer.problem = p.replace(&format!("<={most}"), &format!("<={}", most - 1));
+            assert_ne!(fewer.problem, p);
+            assert_ne!(fewer.verify_with_resources(Resources::default()), Ok(true));
+        }
+    }
+}

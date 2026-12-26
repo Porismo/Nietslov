@@ -3690,8 +3690,11 @@ is not negative. For example, five points on a sphere cannot all be more than
 
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
-dimension allows, checks all rows and evaluates the goal. Many bounds are known
-to be sharp only for arrangements with much symmetry. The search for them can
+dimension allows, checks all rows and evaluates the goal. The goal pulls the
+points of the search. If none of the points it finds meets the rows of a pair,
+as when no dot product may be positive, those rows push too, harder and harder,
+where they break. Many bounds are known to be sharp only for arrangements with
+much symmetry. The search for them can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
 
@@ -3703,7 +3706,11 @@ others on top of a chosen one. Unless a row over all points limits the count,
 or every point that helps is chosen, `averages.chosen.margin` is a positive v
 and the identity says that −v is a sum of squares and tables for one more
 point, all chosen, without the rows over all points. Points with room to spare
-are moved to directions with rational coordinates.
+are moved to directions with rational coordinates. The search places as many
+points as may be chosen first, with half of its work: points that lie
+tightly, such as 24 directions 60 degrees apart in four dimensions, are often
+found only all together, and fewer are among them. Then it adds one point at a
+time.
 
 **Rows that set one point apart.** A row that every real number meets, such
 as `x^2+1>0`, is left out before the points are read. A row that fixes one

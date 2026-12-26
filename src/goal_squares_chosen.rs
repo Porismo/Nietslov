@@ -353,11 +353,30 @@ impl Choice {
         }
         let gains = self.gains();
         let top = gains.len().min(limit(c, self.own[0]).unwrap_or(usize::MAX));
-        // Points with room to spare need not be exact, only the most.
+        // Points with room to spare need not be exact, only the most. As
+        // many as may be chosen can lie so tightly that a search finds them
+        // only all together, and fewer are among them, so they come first,
+        // with half of the work that is left.
         let mut found = (Field::default(), vec![]);
         let (mut count, mut most) = (0, 0);
+        let mut last = None;
+        if top > 1 {
+            match super::lend(left, 2, |left| self.place(c, top, left)) {
+                Ok(Placing::Found(field, table)) => {
+                    (found, count, most) = ((field, table), top, top);
+                }
+                Ok(other) => last = Some(other),
+                Err(e) if e == super::SPENT => {}
+                Err(e) => return Err(e),
+            }
+        }
         while most < top {
-            match self.place(c, most + 1, left)? {
+            let again = if most + 1 == top { last.take() } else { None };
+            let placing = match again {
+                Some(p) => p,
+                None => self.place(c, most + 1, left)?,
+            };
+            match placing {
                 Placing::Found(field, table) => (found, count) = ((field, table), most + 1),
                 Placing::Broken => break,
                 Placing::Lost => {}
