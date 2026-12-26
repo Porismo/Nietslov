@@ -45,6 +45,35 @@ pub struct AverageTable {
     pub gram: Vec<Vec<String>>,
 }
 
+/// The same placing with elements `i` and `k` of one kind of `n` trading
+/// places.
+fn swapped(placed: &Placed, i: usize, k: usize, n: usize) -> Placed {
+    let at = |a: usize, b: usize| {
+        let (a, b) = (a.min(b), a.max(b));
+        b * (b - 1) / 2 + a
+    };
+    let to = |a: usize| {
+        if a == i {
+            k
+        } else if a == k {
+            i
+        } else {
+            a
+        }
+    };
+    let mut pairs = placed.pairs.clone();
+    for b in 1..n {
+        for a in 0..b {
+            pairs[at(a, b)] = placed.pairs[at(to(a), to(b))];
+        }
+    }
+    Placed {
+        field: placed.field.clone(),
+        points: placed.points.clone(),
+        pairs,
+    }
+}
+
 /// The same points with numbers that all pairs share added.
 fn widened(placed: &Placed, values: &[Poly]) -> Placed {
     let points = placed.points.iter();
@@ -196,7 +225,38 @@ impl Crowd {
 
     /// Whether placed points meet every row of the question, rows over all
     /// elements too, with the value that the search found.
-    pub fn fits(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
+    pub fn fits(&self, placed: &mut Placed, left: &mut usize) -> Result<bool> {
+        let before = *left;
+        if self.attained(placed, left)? {
+            return Ok(true);
+        }
+        // Only rows that were read as not strict tell alike points apart.
+        // Then two of them may trade places. The example decides. Each trade
+        // costs as much as the first check, and all of them together may
+        // cost half of what is left.
+        let n = self.kinds[0].size;
+        let trades = n * n.saturating_sub(1) / 2;
+        let relaxed = self.whole.as_ref().is_some_and(|w| w.relaxed);
+        if !relaxed || self.kinds.len() != 1 || placed.pairs.len() != trades {
+            return Ok(false);
+        }
+        if trades.saturating_mul(before - *left) > *left / 2 {
+            return Ok(false);
+        }
+        for k in 1..n {
+            for i in 0..k {
+                let other = swapped(placed, i, k, n);
+                if self.attained(&other, left)? {
+                    *placed = other;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the example of a placing meets every row, with its value.
+    fn attained(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
         let value = placed
             .field
             .float(&self.average_of(&placed.field, &placed.points, left)?);
@@ -841,5 +901,25 @@ impl Crowd {
             }
         }
         Ok(w.value(field, &at, left)?.map(|v| (v, false)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_elements_trade_places() {
+        // Pairs (0,1), (0,2), (1,2), (0,3), (1,3), (2,3) hold their own pair.
+        let placed = Placed {
+            field: Field::default(),
+            points: vec![],
+            pairs: (0..6).collect(),
+        };
+        // With 1 and 3 traded, (0,1) holds what (0,3) held, and so on.
+        assert_eq!(swapped(&placed, 1, 3, 4).pairs, [3, 1, 5, 0, 4, 2]);
+        assert_eq!(swapped(&placed, 0, 1, 4).pairs, [0, 2, 1, 4, 3, 5]);
+        let back = swapped(&swapped(&placed, 1, 3, 4), 1, 3, 4);
+        assert_eq!(back.pairs, placed.pairs);
     }
 }

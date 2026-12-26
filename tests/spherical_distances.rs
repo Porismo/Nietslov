@@ -30,11 +30,12 @@ fn respect_original_coordinates_and_guards() {
     prove(&p.replace("b>0", "b<=1"), "1", DEFAULT_BUDGET);
     // Three points on the circle and one farther out.
     prove(&p.replacen("=1", "=2", 1), "1 + 1*sqrt(2)", DEFAULT_BUDGET);
+    // A square has pairs farther apart than its sides.
+    prove(&p.replacen(">=b", ">b", 1), "2", DEFAULT_BUDGET);
     for problem in [
         p.replace("(x0-x1)^2+(y0-y1)^2", "(x0-y1)^2+(y0-x1)^2"),
         p.replace("(x0-x1)^2", "(y0-y1)^2"),
         p.replace("(x0-x1)^2+(y0-y1)^2", "(x0-x2)^2+(y0-y2)^2"),
-        p.replacen(">=b", ">b", 1),
         p.replacen("=1", "=2", 1),
         p.replace("b>0", "b<=1"),
         p.replace("maximum", "minimum"),

@@ -4128,8 +4128,11 @@ unknown at a number, such as `b4=1` or `x0=0`, is first left out too: the
 bound still holds without it, and the example must meet it. A fixed mark must
 have its value; among equal weights the fixed marks are chosen first. The
 points may turn about the origin, so one coordinate of one point may take any
-value that the length of the point allows. If that reading fails, the
-question is read with all its rows. Replay tries the same two readings.
+value that the length of the point allows. If only some rows are strict, such
+as `t<d01` beside `t<=d02`, that reading takes them as not strict. The bound
+still holds, and the example must meet them as written; two alike points may
+trade places for it. If that reading fails, the question is read with all its
+rows. Replay tries the same two readings.
 
 ### Composing exact searches and one-sided deductions
 

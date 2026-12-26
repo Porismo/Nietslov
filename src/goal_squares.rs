@@ -433,11 +433,11 @@ impl Many {
     }
 }
 
-/// Read as chosen elements where the question allows it.
-/// Read a question as alike elements. If `apart`, leave out the rows that
-/// fix one unknown, which set its element apart. The bound holds without
-/// them, and an example that meets them attains it. A question without
-/// such rows has no reading apart.
+/// Read a question as alike elements, as chosen ones if `chosen` and the
+/// question allows it. If `apart`, leave out the rows that fix one unknown,
+/// which set its element apart, and read strict rows as not strict if others
+/// are not. The bound holds without them, and an example that meets the rows
+/// as they are attains it. A question without such rows has no reading apart.
 fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Option<Many>> {
     if !apart {
         if let Some(q) = points::read(text, left)? {
@@ -453,7 +453,7 @@ fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Optio
         .zip(std::mem::take(&mut s.strict))
         .filter(|(p, strict)| !always(p, *strict))
         .unzip();
-    let mut pins = vec![];
+    let (mut pins, mut strict) = (vec![], None);
     if apart {
         let mut kept = vec![];
         for p in std::mem::take(&mut s.equal) {
@@ -462,12 +462,27 @@ fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Optio
                 None => kept.push(p),
             }
         }
-        if pins.is_empty() {
+        s.equal = kept;
+        if s.strict.contains(&true) && s.strict.contains(&false) {
+            strict = Some(std::mem::replace(&mut s.strict, vec![false; s.least.len()]));
+        }
+        if pins.is_empty() && strict.is_none() {
             return Ok(None);
         }
-        s.equal = kept;
     }
-    Ok(alike(s, chosen, left)?.map(|(crowd, chosen)| Many {
+    let found = match strict {
+        Some(_) => crowd::Crowd::read(s, left)?.map(|crowd| (crowd, None)),
+        None => alike(s, chosen, left)?,
+    };
+    let Some((mut crowd, chosen)) = found else {
+        return Ok(None);
+    };
+    if let Some(strict) = strict {
+        if !crowd.strict(strict) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Many {
         problem,
         crowd,
         product: None,

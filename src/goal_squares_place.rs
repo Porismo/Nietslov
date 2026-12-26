@@ -558,7 +558,7 @@ impl<'a> Seeker<'a> {
     pub fn best(
         &mut self,
         left: &mut usize,
-        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+        fits: &mut dyn FnMut(&mut Placed, &mut usize) -> Result<bool>,
     ) -> Result<Option<Placed>> {
         self.until(f64::NEG_INFINITY, left)?;
         let low = self.low();
@@ -590,7 +590,7 @@ impl<'a> Seeker<'a> {
     fn exact(
         &self,
         k: usize,
-        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+        fits: &mut dyn FnMut(&mut Placed, &mut usize) -> Result<bool>,
         left: &mut usize,
     ) -> Result<Option<Placed>> {
         let Found { total, dots, .. } = &self.found[k];
@@ -601,10 +601,10 @@ impl<'a> Seeker<'a> {
         let out = self
             .crowd
             .exact_place(dots, &globals, *total, self.dot, left)?;
-        match out {
-            Some(out) if fits(&out, left)? => Ok(Some(out)),
-            _ => Ok(None),
-        }
+        let Some(mut out) = out else {
+            return Ok(None);
+        };
+        Ok(fits(&mut out, left)?.then_some(out))
     }
 
     /// Settle again with a pull towards a large sum of fourth powers of the
