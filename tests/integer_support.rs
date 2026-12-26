@@ -17,15 +17,9 @@ fn check_both_intermediate_roots_even_if_only_one_lifts() {
         bad.problem = q;
         assert!(!bad.verify())
     }
-    let Answer::Extremum {
-        value,
-        identity: Some(Id::Sublevel),
-        ..
-    } = &c.answer
-    else {
-        panic!()
-    };
-    assert_eq!(value, "152");
+    // The statement also bounds the sum of real numbers.
+    assert!(matches!(c.answer, Answer::Bound { .. }));
+    assert_eq!(c.answer.best().unwrap().0, "152");
     assert_eq!(c.assumptions[0].name, "Watson 1918");
     c.assumptions[0].statement = "2*x<=26".into();
     assert!(!c.verify());

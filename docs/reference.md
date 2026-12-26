@@ -3518,7 +3518,8 @@ Equal mass at 4 and 5 gives 41/2. Every integer site satisfies
 `i² ≥ 9i − 20`, so the same number is a lower bound.
 
 If the objective and all rows are affine, one linear program gives the value,
-a point that reaches it and the weight of every row. The search walks from
+a point that reaches it and the weight of every row. It runs first and may use
+the whole budget. The search walks from
 corner to corner in floating point. Then it solves the last corner in whole
 numbers and checks that no other one is better. If that check fails, a second
 walk takes every step exactly. The answer is a `bound` whose squares are the
@@ -3588,9 +3589,9 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 **Search.** Three attempts share the work.
 
 1. Given rows may add up to the bound with constant weights once the equations
-   have rewritten the products. An exact linear program finds the weights. The
-   model may have any number of unknowns. So a published inequality that is
-   given as a row is used as it stands.
+   have rewritten the products. An exact linear program finds the weights, for
+   models of any size. So a published inequality that is given as a row is used
+   as it stands.
 2. Programs of growing degree look for the squares in floating point. Exact
    points that reach the numerical bound then tell where every square is zero.
    That leaves a problem with an interior, which can be rounded. Symmetries,
@@ -3610,6 +3611,17 @@ largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
 `1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³
 between 1 and 2.
 
+**Whole numbers and fractions.** A bound for all real numbers also holds for
+whole numbers and for fractions. So `integer`, `natural` and `rational`
+unknowns may take part, but the `example` has to consist of such numbers.
+
+```sh
+nietslov construct '{"problem":"Model integer x,y,z; x+y+z=9; maximum x*y+y*z+z*x"}'
+```
+
+The answer is 27, at 3, 3 and 3. If only other real points reach the bound, as
+for `x+y+z=10`, the values have to be listed, or the bound is no answer.
+
 **Without a point.** A value that is only approached, or whose point was not
 found, is no answer. The proved bound then stands in
 [`partial`](#bounds-from-a-stopped-search).
@@ -3621,7 +3633,8 @@ proved separately, and `projection.identity` holds both proofs.
 **Lean.** `lean_source` exports identities with a rational value whose steps
 are `opposite`, `solve`, `express`, `shift`, `slide`, `square` or `vanish`.
 The theorem states the original question over any ordered field, with the real
-roots that the example needs as a premise. The export contains the
+roots that the example needs as a premise. For whole numbers and fractions the
+field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
 that both sides agree. A change of coordinates, sorted unknowns, a common
@@ -3678,8 +3691,11 @@ is not negative. For example, five points on a sphere cannot all be more than
 
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
-dimension allows, checks all rows and evaluates the goal. Many bounds are known
-to be sharp only for arrangements with much symmetry. The search for them can
+dimension allows, checks all rows and evaluates the goal. The goal pulls the
+points of the search. If none of the points it finds meets the rows of a pair,
+as when no dot product may be positive, those rows push too, harder and harder,
+where they break. Many bounds are known to be sharp only for arrangements with
+much symmetry. The search for them can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
 
@@ -3691,7 +3707,11 @@ others on top of a chosen one. Unless a row over all points limits the count,
 or every point that helps is chosen, `averages.chosen.margin` is a positive v
 and the identity says that −v is a sum of squares and tables for one more
 point, all chosen, without the rows over all points. Points with room to spare
-are moved to directions with rational coordinates.
+are moved to directions with rational coordinates. The search places as many
+points as may be chosen first, with half of its work: points that lie
+tightly, such as 24 directions 60 degrees apart in four dimensions, are often
+found only all together, and fewer are among them. Then it adds one point at a
+time.
 
 **Rows that set one point apart.** A row that every real number meets, such
 as `x^2+1>0`, is left out before the points are read. A row that fixes one

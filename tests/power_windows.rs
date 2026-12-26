@@ -59,7 +59,7 @@ fn scaling_and_permutation_require_matching_domains() {
     for (guards, target) in [("", "0"), ("x>=25; y>=15; z>=25; t>=55; ", "55")] {
         let q = format!("Model natural x,y,z,t; {guards}16*x^4+11*y^4+6*z^4=t^4; minimum t");
         let c = solve(&q, limits).certificate.unwrap();
-        assert!(matches!(&c.answer,Answer::Extremum{value,..} if value==target));
+        assert_eq!(c.answer.best().unwrap().0, target);
         assert!(c.verify_with_resources(limits).unwrap());
     }
 }

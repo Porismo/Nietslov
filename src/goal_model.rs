@@ -4,6 +4,7 @@
 use super::{binary, list, scalar, Check, Expr, Goal, Problem, Reader, LIMIT, Q, SYNTAX};
 use crate::{
     goal::{
+        rules::{may, Rule},
         squares::{self, Monomial, Poly, Statement},
         Answer,
     },
@@ -200,7 +201,7 @@ impl Problem {
         // target of a quotient is only its numerator.
         let Problem {
             real_coordinates: _,
-            rational: 0,
+            rational,
             space: None,
             periodic: None,
             sum: None,
@@ -250,10 +251,12 @@ impl Problem {
         for (terms, den) in rows {
             s.equal.push(poly(terms, den)?);
         }
+        let fractions = (0..vars.len()).filter(|i| rational >> i & 1 == 1);
+        s.exact = fractions.map(|i| (i, false)).collect();
         for g in guards {
             let p = poly(&g.terms, &g.den)?;
             match g.test {
-                Test::Integer => return None,
+                Test::Integer => s.exact.push((g.whole()?, true)),
                 Test::Nonzero => s.apart.push(p),
                 _ => {
                     s.least.push(p);
@@ -261,7 +264,8 @@ impl Problem {
                 }
             }
         }
-        Some(s.trimmed())
+        let known = s.exact.is_empty() || may(Rule::Relaxation);
+        known.then(|| s.trimmed())
     }
 }
 
@@ -381,6 +385,13 @@ impl Guard {
             Test::Integer => return None,
         };
         Some((&self.expr, strict))
+    }
+    /// The unknown that has to be a whole number, if this says no more.
+    pub(in crate::goal) fn whole(&self) -> Option<usize> {
+        match (&self.test, &self.expr) {
+            (Test::Integer, Expr::Variable(i)) => Some(*i),
+            _ => None,
+        }
     }
     pub(in crate::goal) fn claim(&self) -> String {
         let e = self.expr.lean_over("Rat");

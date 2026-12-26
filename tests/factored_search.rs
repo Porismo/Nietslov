@@ -152,7 +152,7 @@ fn additive_fibres_use_the_original_domain() {
     let zero = SUM.replace("u>0; v>0; w>0; ", "");
     let c = discover(&zero, DEFAULT_BUDGET).certificate.unwrap();
     assert!(c.verify());
-    assert!(matches!(c.answer,Answer::Extremum{ref value,..} if value=="0"));
+    assert!(matches!(c.answer,Answer::Bound{ref value,..} if value=="0"));
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn a_factor_that_can_be_zero_splits_the_search() {
     for (s, expected) in cases {
         let mut c = discover(s, DEFAULT_BUDGET).certificate.expect(s);
         assert!(c.verify(), "{s}");
-        let Answer::Extremum { value, .. } = &mut c.answer else {
+        let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &mut c.answer else {
             panic!("{s}")
         };
         assert_eq!(*value, expected, "{s}");

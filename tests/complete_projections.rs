@@ -20,11 +20,16 @@ fn assume(p: &str, source: Option<(&str, &str)>) -> String {
     format!("{head}; assume {name}: {statement};{goal}")
 }
 
+/// The value of an answer that a list found, or a bound for all real numbers.
+fn value(c: &Certificate) -> &str {
+    c.answer.best().unwrap().0
+}
+
 fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
     let p = assume(p, source);
     let d = discover(&p, DEFAULT_BUDGET);
     let c = d.certificate.unwrap();
-    assert!(matches!(&c.answer, Answer::Extremum {value, ..} if value == expected));
+    assert_eq!(value(&c), expected);
     let listed: Vec<_> = source
         .iter()
         .map(|(name, statement)| Assumption {
@@ -37,7 +42,6 @@ fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
         .verify_with_resources(Resources::with_work(d.work))
         .unwrap());
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    assert!(c.lean_source().is_err());
     // The replay demands the same list of assumptions.
     if !listed.is_empty() {
         let mut bad = c.clone();
@@ -49,7 +53,7 @@ fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
     }
     // With less work a finite range may still show the same value.
     if let Some(other) = discover(&p, d.work - 1).certificate {
-        assert!(matches!(&other.answer, Answer::Extremum{value,..} if value == expected));
+        assert_eq!(value(&other), expected);
         assert!(other.verify());
     }
     c
@@ -108,11 +112,14 @@ fn completeness_requires_distinct_checked_roots_before_filtering() {
     let one = "Model natural x,y; 5*x^4-4*y^2=1; maximum x";
     assert!(discover(one, 2 * DEFAULT_BUDGET).certificate.is_none());
     let mut bad = c;
-    if let Answer::Extremum { example, value, .. } = &mut bad.answer {
-        example.insert("x".into(), "1".into());
-        example.insert("y".into(), "1".into());
-        *value = "5".into();
-    }
+    let (Answer::Extremum { example, value, .. } | Answer::Bound { example, value, .. }) =
+        &mut bad.answer
+    else {
+        panic!()
+    };
+    example.insert("x".into(), "1".into());
+    example.insert("y".into(), "1".into());
+    *value = "5".into();
     assert!(!bad.verify());
 }
 

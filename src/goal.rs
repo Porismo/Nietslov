@@ -966,11 +966,18 @@ fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     }
     let mut left = budget;
     let inner = budget > 0 && input::inner::reads(problem);
-    let able = budget > 0 && squares::reads(problem, &mut left) || inner;
+    let real = match budget {
+        0 => None,
+        _ => squares::reads(problem, &mut left),
+    };
     let mut spent = budget - left;
-    if !able {
+    if real != Some(true) && !inner {
         usage.limits.work = left;
-        let mut result = other_methods(problem, usage);
+        let mut result = if real.is_some() {
+            relaxed(problem, usage)
+        } else {
+            other_methods(problem, usage)
+        };
         result.work += spent;
         usage.limits.work = budget;
         return result;
@@ -999,6 +1006,47 @@ fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         partial = result.partial;
         round = round.saturating_mul(8);
     }
+}
+
+/// A question about whole numbers or fractions. A bound for all real numbers
+/// holds for them too, but only a list may reach the best value. Both first
+/// have a fixed share, so the work that they report finds the same answer again.
+fn relaxed(problem: &str, usage: &mut ResourceUsage) -> Discovery {
+    let budget = usage.limits.work;
+    let quarter = DEFAULT_BUDGET / 4;
+    let (mut spent, mut partial) = (0, None);
+    let mut result = Discovery::default();
+    for share in [3 * quarter, budget] {
+        let own = share.min(budget - spent);
+        usage.limits.work = own;
+        result = other_methods(problem, usage);
+        spent += result.work;
+        if result.certificate.is_some() {
+            break;
+        }
+        // Nothing is left to list if the others did not use up their share.
+        let done = result.work < own;
+        let share = (budget - spent).min(if done { budget } else { quarter });
+        let mut left = share;
+        let found = squares::discover(problem, &mut partial, &mut left);
+        spent += share - left;
+        if let Ok(Some(c)) = found {
+            result.settle(c);
+            break;
+        }
+        if done {
+            break;
+        }
+    }
+    if result.certificate.is_none() {
+        result.partial = result.partial.or(partial);
+        if spent == budget {
+            result.reason = Some(squares::SPENT.into());
+        }
+    }
+    result.work = spent;
+    usage.limits.work = budget;
+    result
 }
 
 /// One round for a question about real polynomials.
@@ -1067,9 +1115,18 @@ fn real(
         let all = *left / 2;
         let mut own = all;
         let found = input::inner::discover(problem, &mut own);
-        *left -= all - own;
+        let spent = all - own;
+        *left -= spent;
         if let Ok(Some(c)) = found {
-            return Ok(Some(c));
+            // Lean checks a direct proof, but not this one.
+            if !squares::small(problem) {
+                return Ok(Some(c));
+            }
+            let share = (4 * spent).min(*left);
+            let mut own = share;
+            let plain = squares::plain(problem, &mut own);
+            *left -= share - own;
+            return Ok(Some(plain.ok().flatten().unwrap_or(c)));
         }
     }
     squares::discover(problem, partial, left)
@@ -1300,12 +1357,21 @@ fn direct_search(
         return result;
     }
     // Lean checks sums of squares, but no other proof about real numbers in
-    // this form. So a short search for one comes first.
-    if matches!(&p.space, Some(input::Space::Factored(g)) if !g.finite_axes()) {
-        let share = SHORT.min(left);
-        let mut own = share;
-        let found = squares::plain(problem, &mut own);
-        left -= share - own;
+    // this form. So a short search for one comes first. No other method is
+    // better at a linear program, so that search gets all the work it takes.
+    if let Some(input::Space::Factored(g)) = p.space.as_ref() {
+        let mut found = Ok(None);
+        if !g.finite_axes() {
+            if g.linear() {
+                found = squares::program(problem, &mut left);
+            }
+            if !matches!(found, Ok(Some(_))) {
+                let share = SHORT.min(left);
+                let mut own = share;
+                found = squares::plain(problem, &mut own);
+                left -= share - own;
+            }
+        }
         result.work = initial - left;
         if let Ok(Some(c)) = found {
             result.certificate = Some(c);
@@ -1575,6 +1641,16 @@ type Squared<'a> = (
 );
 
 impl Answer {
+    /// The best value and a point that reaches it, whatever proves them.
+    pub fn best(&self) -> Option<(&str, &BTreeMap<String, String>)> {
+        match self {
+            Answer::Extremum { value, example, .. } | Answer::Bound { value, example, .. } => {
+                Some((value, example))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether nothing satisfies the conditions.
     fn is_empty(&self) -> bool {
         match self {

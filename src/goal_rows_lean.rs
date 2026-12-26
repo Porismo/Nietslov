@@ -137,6 +137,8 @@ pub(in crate::goal) struct Rows {
     pub least: Vec<(Tree, Tree, bool)>,
     pub apart: Vec<(Tree, Tree)>,
     pub equal: Vec<(Tree, Tree)>,
+    /// Unknowns that have to be whole numbers.
+    pub whole: Vec<usize>,
     pub target: Option<Tree>,
 }
 
@@ -193,8 +195,13 @@ impl Graph {
         let zero = Tree::Number(Int::zero());
         for (i, d) in self.domains.iter().enumerate() {
             let x = Tree::Unknown(i);
+            if matches!(d, Domain::Natural | Domain::Integer) {
+                rows.whole.push(i);
+            }
             match d {
-                Domain::Nonnegative => rows.least.push((zero.clone(), x, false)),
+                Domain::Nonnegative | Domain::Natural => {
+                    rows.least.push((zero.clone(), x, false));
+                }
                 Domain::Positive => rows.least.push((zero.clone(), x, true)),
                 Domain::Finite(values) => {
                     let factor = |v: &i64| Tree::both('-', &x, &Tree::Number(Int::from(*v)));
@@ -204,7 +211,8 @@ impl Graph {
                         .reduce(|a, b| Tree::both('*', &a, &b));
                     rows.equal.push((all.ok_or_else(long)?, zero.clone()));
                 }
-                _ => {}
+                Domain::Long(..) => return Err(long()),
+                Domain::Integer | Domain::Real => {}
             }
         }
         for &(a, op, b) in &self.rows {
@@ -256,9 +264,12 @@ impl Problem {
                     rows.equal.push((read(e)?, zero.clone()));
                 }
                 for g in &self.guards {
-                    match g.row().ok_or_else(long)? {
-                        (e, Some(strict)) => rows.least.push((zero.clone(), read(e)?, strict)),
-                        (e, None) => rows.apart.push((read(e)?, zero.clone())),
+                    match g.row() {
+                        Some((e, Some(strict))) => {
+                            rows.least.push((zero.clone(), read(e)?, strict));
+                        }
+                        Some((e, None)) => rows.apart.push((read(e)?, zero.clone())),
+                        None => rows.whole.push(g.whole().ok_or_else(long)?),
                     }
                 }
                 Ok(rows)

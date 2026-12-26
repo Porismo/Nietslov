@@ -951,6 +951,13 @@ pub(in crate::goal) fn lean(
     }
     let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
     let count = p.vars.len();
+    // Whole numbers and fractions are numbers of the field `Rat`.
+    let exact = (0..count).filter(|i| s.exact.iter().any(|e| e.0 == *i));
+    let exact = match exact.count() {
+        0 => false,
+        k if k == count => true,
+        _ => return Err(refused("a bound for unknowns of two kinds")),
+    };
 
     // The question.
     let rows = p.lean_rows()?;
@@ -1025,6 +1032,8 @@ pub(in crate::goal) fn lean(
         every.join(" ∧ ")
     };
     every.push(says(Side::Equal));
+    let whole = rows.whole.iter().map(|i| format!("{}.den = 1", names[*i]));
+    let whole = whole.collect::<Vec<_>>().join(" ∧ ");
 
     // The example.
     let mut e = Example {
@@ -1133,16 +1142,30 @@ pub(in crate::goal) fn lean(
         sides[0]
     });
     let roots = if field.len() == 0 { "" } else { ROOTS };
+    let mut every = every.join(" ∧ ");
+    let (mut given, mut names) = (format!("({given})"), "h");
+    if !whole.is_empty() {
+        every = format!("({whole}) ∧ {every}");
+        given = format!("({whole}) → {given}");
+        names = "_ h";
+        let shows = vec!["by decide"; rows.whole.len()].join(", ");
+        let one = rows.whole.len() == 1;
+        shown.insert(0, if one { shows } else { format!("⟨{shows}⟩") });
+    }
+    let (kind, any) = if exact {
+        ("abbrev K := Rat\n", "")
+    } else {
+        ("", ORDERED)
+    };
     Ok(format!(
-        "{CHECKER}{OPTIONS}{data}{}{}theorem certified {ORDERED}{roots} :
-    (∃ {all} : K, {}) ∧
-    (∀ {all} : K, ({given}) → {bound}) := by
+        "{CHECKER}{OPTIONS}{data}{}{}{kind}theorem certified{any}{roots} :
+    (∃ {all} : K, {every}) ∧
+    (∀ {all} : K, {given} → {bound}) := by
   constructor
   · skip\n{}{facts}    exact ⟨{}, {}⟩
-  · intro {all} h\n{}#print axioms certified\n",
+  · intro {all} {names}\n{}#print axioms certified\n",
         e.data,
         script.0,
-        every.join(" ∧ "),
         e.script,
         texts.join(", "),
         shown.join(", "),

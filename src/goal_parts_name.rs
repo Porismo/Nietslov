@@ -2,7 +2,7 @@
 //! excludes or requires what. Two parts with the same drawing have the same
 //! answer. The name is the complete drawing, so equal names prove it.
 use super::{bits, Con, Mask, Op, Solver, State, Step, Weight, GONE};
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
 /// Settle one set after the other, the tightest first.
 pub(super) const CASES: u8 = 0;
@@ -199,6 +199,41 @@ impl Net {
         }
     }
 
+    /// Points with the same lines can change places, and so can unknowns that
+    /// look the same. Any order of them gives the same drawing, so they need
+    /// not be told apart one by one. Number them instead.
+    fn number(&self, color: &mut [u64]) {
+        let mut seen: HashMap<u64, u64> = HashMap::new();
+        let mut before = |look: u64| {
+            let k = seen.entry(look).or_default();
+            *k += 1;
+            *k - 1
+        };
+        let mut ends = vec![0u64; color.len()];
+        for &(a, b, kind) in &self.lines {
+            let (a, b) = (a as usize, b as usize);
+            ends[a] = ends[a].wrapping_add(mix(b as u64, kind));
+            ends[b] = ends[b].wrapping_add(mix(a as u64, kind));
+        }
+        for (c, e) in color.iter_mut().zip(ends) {
+            let k = before(mix(*c, e));
+            if k > 0 {
+                *c = mix(*c, 99 + k);
+            }
+        }
+        let mut from = 0;
+        for (v, &look) in self.look.iter().enumerate() {
+            let own = self.event[from..].iter();
+            let to = from + own.take_while(|e| e.0 as usize == v).count();
+            let own = &mut color[from..to];
+            let k = before(own.iter().fold(look, |l, &c| mix(l, c)));
+            if k > 0 {
+                own.iter_mut().for_each(|c| *c = mix(*c, 99 + k));
+            }
+            from = to;
+        }
+    }
+
     /// Points that a trade can carry to each other have the same color.
     pub(super) fn colors(&self, marks: &[u32]) -> Vec<u64> {
         let mut paint = self.paint(marks);
@@ -215,6 +250,7 @@ impl Net {
         if let Some(i) = single {
             paint.color[i as usize] = mix(paint.color[i as usize], 99);
         }
+        self.number(&mut paint.color);
         loop {
             paint.settle(&self.lines);
             let Paint {

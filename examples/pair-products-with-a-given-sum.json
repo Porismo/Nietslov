@@ -1,0 +1,13 @@
+{
+  "title": "Largest sum of the products in pairs of three whole numbers",
+  "source": "Worked out by hand: the square of the sum holds every product twice.",
+  "problem": "Model integer x,y,z; x+y+z=9; maximum x*y+y*z+z*x",
+  "expected": "27",
+  "changed": [
+    {
+      "change": "four numbers",
+      "problem": "Model integer a,b,c,d; a+b+c+d=8; maximum a*b+a*c+a*d+b*c+b*d+c*d",
+      "expected": "24"
+    }
+  ]
+}

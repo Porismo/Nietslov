@@ -541,6 +541,27 @@ impl Graph {
         Some((g, goal))
     }
 
+    /// Whether the question is a linear program: all unknowns are real, and
+    /// no row multiplies two of them.
+    pub(in crate::goal) fn linear(&self) -> bool {
+        let real = |d: &Domain| matches!(d, Domain::Real | Domain::Nonnegative | Domain::Positive);
+        let mut degrees: Vec<u32> = vec![];
+        for n in &self.nodes {
+            let at = |i: &Id| degrees[*i];
+            degrees.push(match n {
+                Node::Num(_) => 0,
+                Node::Var(_) => 1,
+                Node::Binary('+' | '-', a, b) => at(a).max(at(b)),
+                Node::Binary('*', a, b) => (at(a) + at(b)).min(2),
+                Node::Binary('/', a, b) if at(b) == 0 => at(a),
+                Node::Power(a, k) => (at(a) * (*k).min(2)).min(2),
+                _ => 2,
+            });
+        }
+        let used = self.rows.iter().flat_map(|r| [r.0, r.2]);
+        self.domains.iter().all(real) && used.chain([self.target]).all(|i| degrees[i] < 2)
+    }
+
     // Only collapse a complete simple graph. Repeated or reversed edges
     // must never stand in for a missing comparison.
     fn compress(&mut self) {
@@ -964,6 +985,13 @@ impl Graph {
                 Domain::Nonnegative | Domain::Positive => {
                     s.least.push(x);
                     s.strict.push(*d == Domain::Positive);
+                }
+                Domain::Natural | Domain::Integer if may(Rule::Relaxation) => {
+                    if *d == Domain::Natural {
+                        s.least.push(x);
+                        s.strict.push(false);
+                    }
+                    s.exact.push((i, true));
                 }
                 _ => return Ok(None),
             }
