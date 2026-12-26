@@ -384,7 +384,9 @@ pub(in crate::goal) fn lean(
     if proof.averages.is_some() {
         return Err(refused("a bound on averages"));
     }
-    let (p, s) = read(question, left)?.ok_or(BAD)?;
+    let Ok(Some((p, s))) = read(question, left) else {
+        return Err(refused("a bound with so many unknowns"));
+    };
     if s.names.len() != p.vars.len() {
         return Err(refused("a bound with hidden unknowns"));
     }

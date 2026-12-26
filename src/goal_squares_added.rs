@@ -106,18 +106,17 @@ fn constant(p: &Wide) -> Q {
 }
 
 impl Statement<Wide> {
-    /// The best value, if the given rows add up to it.
+    /// The best value, if the given rows add up to it. Without a point the
+    /// sum is only a bound.
     pub fn added(&self, left: &mut usize) -> Result<Option<Found>> {
         let Some((value, proof)) = self.sum(left)? else {
             return Ok(None);
         };
-        let Some((field, x)) = self.reached(&value, &proof, left)? else {
-            return Ok(None);
-        };
+        let (field, point) = self.reached(&value, &proof, left).ok().flatten().unzip();
         Ok(Some(Found {
             value: Poly::constant(value),
-            field,
-            point: Some(x),
+            field: field.unwrap_or_default(),
+            point,
             proof,
         }))
     }

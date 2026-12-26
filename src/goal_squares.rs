@@ -2,7 +2,9 @@
 //!   objective - value = squares + squares * inequality rows
 //!                       + polynomials * equation rows.
 //! Floating point proposes it, exact arithmetic checks it.
-use super::{input, Answer, BoundProof, Certificate, Goal, Problem, Projection, Resources, SCHEMA};
+use super::{
+    input, Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection, Resources, SCHEMA,
+};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
@@ -148,8 +150,12 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 }
 
 /// Search for the best value of a model and prove it. For `find`, prove that
-/// the expression has one value.
-pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+/// the expression has one value. `partial` takes a bound without a point.
+pub(in crate::goal) fn discover(
+    text: &str,
+    partial: &mut Option<PartialBound>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
     metered(left, |left| {
         if points::goal(text).is_some() {
             return typical_answer(text, left);
@@ -160,7 +166,10 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
         let sum = added(text, &mut own);
         *left -= share - own;
         if let Ok(Some((p, f))) = sum {
-            return Ok(certificate(text, &p, f, None));
+            if f.point.is_some() {
+                return Ok(certificate(text, &p, f, None));
+            }
+            offer(text, &p, f, partial);
         }
         let mut own = *left / 2;
         let all = own;
@@ -178,7 +187,49 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
         if fixed && found.is_none() {
             (found, other) = s.between(left)?.unzip();
         }
-        Ok(found.and_then(|f| certificate(text, &p, f, other)))
+        match found {
+            Some(f) if f.point.is_none() => {
+                offer(text, &p, f, partial);
+                Ok(None)
+            }
+            Some(f) => Ok(certificate(text, &p, f, other)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// Keep the better one of two bounds.
+fn offer(text: &str, p: &Problem, f: solve::Found, best: &mut Option<PartialBound>) {
+    let Some(value) = rational(&f.value).filter(|_| p.task != Goal::Determine) else {
+        return;
+    };
+    let old = best.as_ref().and_then(|b| super::projection::number(&b.value).ok());
+    let by = sign(p.task);
+    if old.is_none_or(|old| value > old * &by) {
+        *best = Some(PartialBound::squares(text, p.task, (value * by).to_string(), f.proof));
+    }
+}
+
+/// Replay a bound without a point.
+pub(in crate::goal) fn bounds(text: &str, task: Goal, value: &str, proof: &Squares, work: usize) -> Result<bool> {
+    let value = super::projection::number(value)? * sign(task);
+    metered(&mut { work }, |left| {
+        if proof.averages.is_some() || !proof.hidden.is_empty() {
+            return Ok(false);
+        }
+        let short = |left: &mut usize| match read(text, left)? {
+            Some((p, s)) if p.task == task => {
+                s.proves(Field::default(), &Poly::constant(value.clone()), proof, left)
+            }
+            _ => Ok(false),
+        };
+        if short(left).unwrap_or(false) {
+            return Ok(true);
+        }
+        match long(text, left)? {
+            Some((p, s)) if p.task == task => s.proves(&value, proof, left),
+            _ => Ok(false),
+        }
     })
 }
 

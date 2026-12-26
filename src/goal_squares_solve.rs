@@ -1,9 +1,10 @@
 //! Try relaxations of growing size until one of them proves a value.
 use super::{
     guide::Guide,
+    ideal::Ideal,
     number::{rational, Field},
     point::{Dice, Finder, Region},
-    polynomial::{float, Monomial, Poly},
+    polynomial::{float, simplest, Monomial, Poly},
     round::Certificate,
     scalar::{Extension, Rationals, Scalars},
     search::{cliques, Numeric, Relaxation},
@@ -44,16 +45,21 @@ impl Statement {
         if high < low || high - low > 1e-6 * low.abs().max(1.0) {
             return Ok(None);
         }
-        let Some(low) = self.solve(left)? else { return Ok(None) };
+        let Some(low) = self.solve(left)?.filter(|f| f.point.is_some()) else {
+            return Ok(None);
+        };
         let mut back = self.clone();
         back.objective = back.objective.scaled(&-Q::one());
         // The point that has the least value should have the largest one too.
         let point = low.point.clone().map(|x| (low.field.clone(), x));
-        let Some(high) = back.search(point, left)? else { return Ok(None) };
+        let Some(high) = back.search(point, left)?.filter(|f| f.point.is_some()) else {
+            return Ok(None);
+        };
         let same = low.field.write(&low.value) == high.field.write(&high.value.scaled(&-Q::one()));
         Ok(same.then_some((low, high.proof)))
     }
 
+    /// The least value, or else a proved bound without a point.
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
         self.search(None, left)
     }
@@ -96,6 +102,8 @@ struct Climb<'a> {
     done: BTreeSet<u64>,
     /// The last bound in each view, with points that meet its rows.
     last: Vec<(Rc<View>, Reach, Rc<Vec<Vec<f64>>>)>,
+    /// The best bound that is proved without a point.
+    below: Option<(Q, Squares)>,
 }
 
 /// How long to look for a point that meets a bound.
@@ -115,6 +123,7 @@ impl<'a> Climb<'a> {
             dice: Dice::new(1),
             done: BTreeSet::new(),
             last: vec![],
+            below: None,
         }
     }
 
@@ -167,15 +176,23 @@ impl<'a> Climb<'a> {
         Ok(None)
     }
 
-    /// Look longer for points that meet the best bounds.
+    /// Look longer for points that meet the best bounds. Without one, a
+    /// bound is all there is.
     fn finish(&mut self, left: &mut usize) -> Result<Option<Found>> {
         self.done.clear();
         while let Some((v, reach, samples)) = self.last.pop() {
-            if let (Some(f), _) = self.attempt(&v, reach, Effort::All, &samples, left)? {
-                return Ok(Some(f));
+            match self.attempt(&v, reach, Effort::All, &samples, left) {
+                Ok((Some(f), _)) => return Ok(Some(f)),
+                Ok(_) => {}
+                Err(_) => break,
             }
         }
-        Ok(None)
+        Ok(self.below.take().map(|(value, proof)| Found {
+            value: Poly::constant(value),
+            field: Field::default(),
+            point: None,
+            proof,
+        }))
     }
 
     /// Any point is optimal if the equations fix the objective.
@@ -264,10 +281,18 @@ impl<'a> Climb<'a> {
             }
         }
         if found.is_none() {
-            found = hunt.first(share, &mut self.dice, left)?;
+            // The last look keeps some work for a bound without a point.
+            let own = if effort == Effort::All { *left - *left / 8 } else { *left };
+            let mut rest = own;
+            let next = hunt.first(share, &mut self.dice, &mut rest);
+            *left -= own - rest;
+            found = if effort == Effort::All { next.unwrap_or(None) } else { next? };
         }
         let Some((field, x, point)) = found else {
             trace!("  point None after {} tries {:?}", hunt.tries, start.elapsed());
+            if effort == Effort::All {
+                self.below(v, reach, &ideal, &r, &n, &size, left)?;
+            }
             return Ok((None, true));
         };
         let value = field.value(&v.stage.s.objective, &x, left)?;
@@ -307,6 +332,42 @@ impl<'a> Climb<'a> {
         trace!("  proved {ok} {:?}", start.elapsed());
         let point = Some(point);
         Ok((ok.then_some(Found { value, field, point, proof }), true))
+    }
+
+    /// Prove a simple bound that is as good as the numerical one, or almost.
+    #[allow(clippy::too_many_arguments)]
+    fn below(
+        &mut self,
+        v: &View,
+        reach: Reach,
+        ideal: &Ideal,
+        r: &Relaxation,
+        n: &Numeric,
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<()> {
+        let unit = n.bound.abs().max(1.0);
+        for (far, near) in [(1e-6, -1e-6), (1e-5, 1e-6), (1e-3, 1e-4), (3e-2, 1e-2)] {
+            let Some(q) = simplest(n.bound - far * unit, n.bound - near * unit) else {
+                return Ok(());
+            };
+            if self.below.as_ref().is_some_and(|b| b.0 >= q) {
+                return Ok(());
+            }
+            let mut c = r.within(&Rationals, &q, &r.faces(), size, left)?;
+            if c.is_none() && near < 0.0 {
+                c = r.exact(&Rationals, &q, n, size, left)?;
+            }
+            let Some(c) = c else { continue };
+            let value = Poly::constant(q.clone());
+            if let Some(proof) = v.write(&value, c, reach.power, ideal, left)? {
+                if self.question.proves(Field::default(), &value, &proof, left)? {
+                    self.below = Some((q, proof));
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every square vanishes at every optimal point. Together they give the

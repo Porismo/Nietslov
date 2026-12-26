@@ -817,7 +817,8 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let budget = usage.limits.work;
     if let Some(goal) = squares::points::goal(problem) {
         let mut left = budget;
-        let found = squares::discover(problem, &mut left);
+        let mut partial = None;
+        let found = squares::discover(problem, &mut partial, &mut left);
         let missing = || "no certified attainable bound".to_string();
         let certificate = found.and_then(|c| c.ok_or_else(missing));
         return Discovery {
@@ -825,6 +826,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             work: budget - left,
             reason: certificate.as_ref().err().cloned(),
             certificate: certificate.ok(),
+            partial,
             ..Discovery::default()
         };
     }
@@ -854,7 +856,8 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;
-        let found = squares::discover(problem, &mut left);
+        let mut partial = None;
+        let found = squares::discover(problem, &mut partial, &mut left);
         result.work += share - left;
         if let Ok(Some(c)) = found {
             result.reason = None;
@@ -875,6 +878,9 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
                 result.certificate = Some(c);
             }
             result.work = budget - left;
+        }
+        if result.certificate.is_none() && result.partial.is_none() {
+            result.partial = partial;
         }
     }
     usage.limits.work = budget;

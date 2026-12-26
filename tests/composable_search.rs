@@ -100,6 +100,37 @@ fn partial_bounds_never_impersonate_answers() {
 }
 
 #[test]
+fn a_value_that_no_point_reaches_is_proved_as_a_bound() {
+    use BoundDirection::{Lower, Upper};
+    for (p, direction, value, open, closed) in [
+        ("Model positive x,y; x*y=1; minimum x", Lower, "0", "", ""),
+        ("Model real x,y; minimum x^2+(x*y-1)^2", Lower, "0", "", ""),
+        ("Model real x; x<2; maximum x^3-x", Upper, "6", "x<2", "x<=2"),
+        ("Model positive a,b; a+b=1; maximum 7*a^2+7*b^2", Upper, "7", "positive", "nonnegative"),
+        ("Model real x,y,z; x*z>1; minimum x^2+y^2+z^2", Lower, "2", ">1", ">=1"),
+    ] {
+        let d = discover(p, 1 << 16);
+        assert!(d.certificate.is_none() && d.reason.is_some(), "{p}");
+        let b = d.partial.unwrap();
+        assert_eq!((b.direction, b.value.as_str()), (direction, value), "{p}");
+        assert!(b.verify(4096).unwrap() && b.verify(0).is_err());
+        let request = json!({"operation":"verify","certificate":b});
+        assert_eq!(execute(&request).unwrap()["scope"], "bound");
+        let mut bad = vec![b.clone(); 4];
+        bad[0].value = if direction == Lower { "9" } else { "-9" }.into();
+        bad[1].direction = if direction == Lower { Upper } else { Lower };
+        bad[2].problem = p.replace("Model", "Model real other; Model");
+        bad[3].steps.push(b.steps[0].clone());
+        assert!(bad.iter().all(|b| !b.verify(4096).unwrap_or(false)), "{p}");
+        // With its boundary the same model has an answer.
+        if !open.is_empty() {
+            let c = discover(&p.replace(open, closed), 1 << 16).certificate.unwrap();
+            assert_eq!(json!(c.answer)["value"], value);
+        }
+    }
+}
+
+#[test]
 fn asymmetric_terms_and_wrong_attainment_are_rejected() {
     let spec = api::specification("construct").unwrap();
     for field in ["capacity_example", "spectral_example"] {

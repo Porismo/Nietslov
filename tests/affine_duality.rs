@@ -72,11 +72,18 @@ fn exhaustion_never_certifies_an_exclusion() {
     let usage = stop.resources.unwrap();
     assert_eq!(usage.required_table_bytes, Some(bytes));
     assert_eq!(usage.excluded_through, None);
-    for work in [1, 20] {
+    // A short run may find a shorter proof, but never another value.
+    for work in [0, 1, 20, 200] {
         let short = discover(&q, work);
-        assert!(short.certificate.is_none() && short.partial.is_none());
-        assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
         assert!(short.work <= work);
+        assert!(work > 0 || short.certificate.is_none() && short.partial.is_none());
+        if let Some(c) = short.certificate {
+            assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "41/2"));
+            assert!(c.verify());
+        }
+        if let Some(b) = short.partial {
+            assert!(b.verify(DEFAULT_BUDGET).unwrap());
+        }
     }
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
     assert!(c

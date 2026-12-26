@@ -83,7 +83,13 @@ fn long_sums_keep_their_final_term_and_the_lowering_budget() {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
         assert!(c.verify());
         assert!(matches!(c.answer,Answer::Bound{value,..} if value==expected));
-        assert!(discover(q, 64).certificate.is_none());
+        assert!(discover(q, 0).certificate.is_none());
+        let short = discover(q, 64);
+        assert!(short.work <= 64);
+        if let Some(c) = short.certificate {
+            assert!(c.verify());
+            assert!(matches!(c.answer,Answer::Bound{value,..} if value==expected));
+        }
     }
     let q = format!("{base}{}unknown", "x*y+".repeat(60));
     assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none());

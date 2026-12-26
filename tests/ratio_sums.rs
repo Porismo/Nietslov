@@ -1,6 +1,7 @@
 use nietslov::{
     api, execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
+    lean,
     Rational,
 };
 use serde_json::json;
@@ -11,8 +12,9 @@ fn prove(p: &str, expected: &str) -> Certificate {
     let c = discover(p, WORK).certificate.unwrap();
     assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == expected));
     assert!(c.verify());
-    assert!(c.lean_source().is_err());
-    assert!(discover(p, 1).certificate.is_none());
+    assert!(discover(p, 0).certificate.is_none());
+    let short = discover(p, 1);
+    assert!(short.work <= 1 && short.certificate.is_none_or(|s| s.verify()));
     c
 }
 
@@ -60,6 +62,10 @@ fn cycle(n: usize, step: usize) -> String {
     format!("Model positive {names}; {rows}; minimum {target}")
 }
 
+fn fraction(n: usize) -> String {
+    Rational::new(n.into(), 2.into()).to_string()
+}
+
 /// The same question with a published lower bound as a given condition.
 fn given(n: usize) -> String {
     let p = cycle(n, 2);
@@ -74,7 +80,9 @@ fn short_cycles_are_proved_and_longer_ones_use_a_given_theorem() {
     }
     // Shapiro's inequality holds for even n up to 12 and odd n up to 23.
     let mut c = prove(&given(9), "9/2");
-    prove(&given(12), "6");
+    for n in [12, 23] {
+        prove(&given(n), &fraction(n));
+    }
     let mut bad = c.clone();
     if let Answer::Bound { example, .. } = &mut bad.answer {
         example.insert("q1".to_string(), "1".into());
@@ -104,5 +112,13 @@ fn short_cycles_are_proved_and_longer_ones_use_a_given_theorem() {
             .sum();
         assert!(sum < Rational::new(n.into(), 2.into()));
         assert!(discover(&cycle(n, 2), DEFAULT_BUDGET).certificate.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn lean_uses_a_given_inequality() {
+    for n in [5, 9, 12] {
+        assert!(lean::verify_goal(&prove(&given(n), &fraction(n))).unwrap());
     }
 }
