@@ -470,15 +470,12 @@ fn many(text: &str, chosen: bool, apart: bool, left: &mut usize) -> Result<Optio
             return Ok(None);
         }
     }
-    let found = match strict {
-        Some(_) => crowd::Crowd::read(s, left)?.map(|crowd| (crowd, None)),
-        None => alike(s, chosen, left)?,
-    };
-    let Some((mut crowd, chosen)) = found else {
+    let Some((mut crowd, chosen)) = alike(s, chosen, left)? else {
         return Ok(None);
     };
+    // Chosen elements are not read apart from their strict rows.
     if let Some(strict) = strict {
-        if !crowd.strict(strict) {
+        if chosen.is_some() || !crowd.strict(strict) {
             return Ok(None);
         }
     }
