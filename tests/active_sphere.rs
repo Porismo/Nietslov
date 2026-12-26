@@ -100,6 +100,15 @@ fn a_margin_holds_only_as_recorded() {
     refused(&|t| chosen(t)["margin"] = "0".into());
     refused(&|t| chosen(t)["count"] = 5.into());
     refused(&|t| chosen(t)["count"] = 3.into());
+    refused(&|t| chosen(t)["margin"] = "1+sqrt(2)".into());
+    // No point at all would claim that one alone breaks the rows.
+    refused(&|t| {
+        chosen(t)["count"] = 0.into();
+        t["answer"]["value"] = "0".into();
+        for i in 0..7 {
+            t["answer"]["example"][format!("b{i}")] = "0".into();
+        }
+    });
     refused(&|t| t["answer"]["value"] = "23".into());
     refused(&|t| t["answer"]["example"]["b0"] = "1".into());
     refused(&|t| t["answer"]["proof"]["squares"]["squares"] = serde_json::json!([]));
