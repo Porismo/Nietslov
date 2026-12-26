@@ -55,6 +55,8 @@ pub(super) struct Whole {
     pub s: Statement<Wide>,
     pub points: Option<super::wide::Points>,
     rows: Option<Statement<Wide>>,
+    /// Whether rows that are strict were read as not strict.
+    pub relaxed: bool,
     /// Kind and place of every element, and its numbers.
     pub place: Vec<(usize, usize)>,
     pub numbers: Vec<Vec<usize>>,
@@ -131,6 +133,22 @@ impl Statement<Wide> {
 }
 
 impl Crowd {
+    /// Hold examples to the rows as they were, strict where `strict` says,
+    /// after the rows were read as not strict. False without such rows.
+    pub fn strict(&mut self, strict: Vec<bool>) -> bool {
+        let Some(w) = self.whole.as_mut() else {
+            return false;
+        };
+        match &mut w.rows {
+            Some(rows) if rows.strict.len() == strict.len() => {
+                rows.strict = strict;
+                w.relaxed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Find the elements of a question. None if they are not alike.
     pub fn read(s: Statement<Wide>, left: &mut usize) -> Result<Option<Self>> {
         let base = s.names.len();
@@ -205,6 +223,7 @@ impl Crowd {
             s,
             points,
             rows: whole.then(|| rows.clone()),
+            relaxed: false,
             place: (0..count)
                 .map(|i| {
                     let k = members.iter().position(|m| m.contains(&i)).unwrap();
