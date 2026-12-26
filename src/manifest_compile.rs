@@ -1553,7 +1553,7 @@ fn lower(
     if let Some((id, Unknown::Object(Object::Sequence(seq)))) = d.unknowns.first() {
         return c.sequence(d, id, seq);
     }
-    if let Some(text) = points::compile(&c, d)? {
+    if let Some(text) = points::compile(c, d)? {
         return Ok(text);
     }
     let (mut rows, mut finite) = c.declare(d)?;
