@@ -531,8 +531,8 @@ impl<T: Real> Program<T> {
             };
             let ahead = self.apply(&around(&x, &open));
             let traces = self.apply(&inv);
-            let direction = |target: T, second: Option<(&[Matrix<T>], &[Matrix<T>])>| {
-                let extra = second.map(|(dx, dz)| around(dx, dz));
+            let direction = |target: T, second: Option<[&[Matrix<T>]; 2]>| {
+                let extra = second.map(|[dx, dz]| around(dx, dz));
                 let mut right: Vec<T> = (0..m)
                     .map(|k| self.right[k] - target * traces[k] + ahead[k])
                     .collect();
@@ -574,7 +574,7 @@ impl<T: Real> Program<T> {
                     pull = pull.max(0.3);
                 }
                 pull = pull.clamp(if centre { 0.1 } else { 1e-6 }, 1.0);
-                direction(T::of(pull) * mean, Some((&ax, &az)))
+                direction(T::of(pull) * mean, Some([&ax, &az]))
             };
             let near = |a: f64| if a >= 1.0 { 1.0 } else { 0.95 * a };
             let (p, d) = (near(reach(&x, &dx, sizes)), near(reach(&z, &dz, sizes)));

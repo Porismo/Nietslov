@@ -994,14 +994,7 @@ impl Projection {
     }
 }
 
-macro_rules! ordered_field {
-    () => {" {K : Type} [Lean.Grind.Field K] [Lean.Grind.IsCharP K 0] [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [Lean.Grind.OrderedRing K]"};
-}
-pub(super) const ORDERED: &str = ordered_field!();
-pub(super) const FIELD: &str = concat!(
-    ordered_field!(),
-    " (squares : ∀ a : K, 0 ≤ a → ∃ z : K, z^2=a)"
-);
+pub(super) const ORDERED: &str = " {K : Type} [Lean.Grind.Field K] [Lean.Grind.IsCharP K 0] [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [Lean.Grind.OrderedRing K]";
 pub(super) const HEADER: &str =
     "import Std\nset_option maxHeartbeats 16000000\nset_option maxRecDepth 8192\n";
 

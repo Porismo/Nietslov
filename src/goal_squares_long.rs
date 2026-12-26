@@ -318,6 +318,7 @@ impl<const N: usize> Mul for Long<N> {
 
 impl<const N: usize> Div for Long<N> {
     type Output = Self;
+    #[allow(clippy::suspicious_arithmetic_impl)]
     fn div(self, other: Self) -> Self {
         self * other.recip()
     }
@@ -326,6 +327,7 @@ impl<const N: usize> Div for Long<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(clippy::eq_op)]
     fn agrees<const N: usize>(tolerance: f64) {
         let of = Long::<N>::of;
         let small = |x: Long<N>| x.float().abs() < tolerance;
