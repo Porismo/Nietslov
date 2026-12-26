@@ -1470,7 +1470,7 @@ A `count` over one through eight independent positive integer ranges can
 exceed 64 entries per range when a mandatory equality has every unknown
 squared, with a constant coefficient on its square that divides its other
 coefficients. The example counts 34 labeled triples. Adding `a<=b & b<=c`
-leaves seven. Endpoints are signed 32-bit integers. All other filters are
+leaves seven. Endpoints are signed 64-bit integers. All other filters are
 checked on the solutions. An equality inside a disjunction alone cannot
 generate the search. Ordinary input and model limits apply.
 
@@ -1482,7 +1482,9 @@ range steps down, and the sum of its coordinates falls, so every solution
 steps down to one where none does. Cutting the box finds all of those: a
 part goes when the equation's range over it excludes zero, or when for some
 unknown the sum or the product of the two values shows that the other value
-is smaller and still inside the range at every point of the part. When the
+is smaller and still inside the range at every point of the part. It also goes
+when (B² − 4AC)/A², the square of the distance of the two values, is negative
+over the whole part, or has one value there that is not a square. When the
 equation and the ranges are the same for every order of the unknowns, only
 sorted parts are cut and the solutions found are put in every order. From
 them, every replacement that stays inside the ranges reaches the rest.

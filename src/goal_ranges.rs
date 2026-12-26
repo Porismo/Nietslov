@@ -243,7 +243,9 @@ impl Piece<'_> {
     }
     fn shared(&self, id: Id, view: &View) -> Option<i128> {
         fn all(mut xs: impl Iterator<Item = i128>) -> Option<i128> {
-            xs.try_fold(1, |m, x| common(Some(m), Some(x.abs()).filter(|x| *x > 0)))
+            xs.try_fold(1, |m, x| {
+                common(Some(m), x.checked_abs().filter(|x| *x > 0))
+            })
         }
         match &self.graph.nodes[id] {
             Node::Num(n) => all([*n].into_iter()),
@@ -254,7 +256,10 @@ impl Piece<'_> {
             _ if view.over == Some(1) => {
                 let (a, b) = view.ends.as_ref()?;
                 let (a, b) = (a.to_integer().to_i128()?, b.to_integer().to_i128()?);
-                all(Some(a..=b).filter(|_| b - a < 64)?)
+                if b.checked_sub(a)? >= 64 {
+                    return None;
+                }
+                all(a..=b)
             }
             _ => None,
         }

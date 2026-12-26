@@ -1,8 +1,8 @@
 //! Bring a question into the form the search works on: sums over lists of
 //! weights, small tables and labels that all differ.
 use super::{
-    Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Rc, Result, Row, Solver, State, Step,
-    Table, Total, Weight, BOUND,
+    small, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Rc, Result, Row, Solver,
+    State, Step, Table, Total, Weight,
 };
 use crate::{goal::ResourceUsage, Nat};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -832,7 +832,7 @@ impl Question {
         let count = s.sizes.len();
         let mut gain = vec![None; count];
         for (v, w) in worth {
-            if w.iter().any(|x| x.abs() >= BOUND) {
+            if !w.iter().all(|&x| small(x)) {
                 return None;
             }
             gain[v as usize] = Some(Rc::new(w.into_iter().map(W::worth).collect()));

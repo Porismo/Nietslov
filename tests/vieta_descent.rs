@@ -62,3 +62,26 @@ fn coefficients_at_the_edge_of_the_arithmetic_are_refused() {
         }
     }
 }
+
+// For x=2 the two values of z lie at a distance whose square is -16 for
+// every y. No search may go through all of them.
+#[test]
+fn the_distance_of_two_values_excludes_a_whole_line() {
+    for (equation, count) in [
+        ("x^2+y^2+z^2=x*y*z", 136),
+        ("2*z^2+2*x^2+2*y^2=2*z*x*y", 136),
+        ("x^2+y^2+z^2+2=x*y*z", 360),
+        ("x^2+y^2+z^2+20=x*y*z", 426),
+        // Here the square is 8, which no whole number has.
+        ("x^2+y^2+z^2-6=x*y*z", 0),
+        ("x^2+y^2+z^2=3*x*y*z", 178),
+    ] {
+        let p = format!("Space x,y,z in 1..100000; where {equation}; count");
+        check(&p, count);
+    }
+    let p = "Space w,x,y,z in 1..100000; where w^2+x^2+y^2+z^2=w*x*y*z; count";
+    check(p, 257);
+    // Here x=2 leaves a line of solutions. A short range still counts them.
+    let p = "Space x,y,z in 1..40; where x^2+y^2+z^2=x*y*z+5; count";
+    check(p, 264);
+}

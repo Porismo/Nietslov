@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     goal::{
-        parts::{reach, value, Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND},
+        parts::{
+            reach, small, value, Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND,
+        },
         Answer, ResourceUsage,
     },
     Int, Rational as Q, Result,
@@ -120,7 +122,7 @@ fn combine(op: char, a: &Value, b: &Value) -> Option<Value> {
         // Both are natural, and the divisor is not zero.
         _ => (0, (d - 1).min(b)),
     };
-    (lo.abs() < BOUND && hi.abs() < BOUND).then_some(Many(lo, hi))
+    (small(lo) && small(hi)).then_some(Many(lo, hi))
 }
 
 /// A sum of nodes, with everything that one unknown decides put together.
@@ -141,7 +143,7 @@ fn compute(op: char, a: i64, b: i64) -> Option<i64> {
         '<' => Some(a.min(b)),
         _ => a.checked_rem(b),
     };
-    v.filter(|v| v.abs() < BOUND)
+    v.filter(|&v| small(v))
 }
 
 fn ends(v: &Value) -> (i64, i64) {
@@ -157,7 +159,7 @@ impl<'a> Reader<'a> {
     fn new(graph: &'a Graph, left: &mut usize) -> Result<Option<Self>> {
         let lists = graph.domains.iter().map(|d| match d {
             Domain::Finite(xs) => (xs.iter())
-                .map(|&x| Some(x).filter(|x| x.abs() < BOUND))
+                .map(|&x| Some(x).filter(|&x| small(x)))
                 .collect(),
             _ => None,
         });
@@ -247,7 +249,7 @@ impl<'a> Reader<'a> {
         Some(match part {
             Part::Var(i) if self.lists[*i].len() == 1 => Value::Known(self.lists[*i][0]),
             Part::Var(i) => Value::One(*i as u32, self.lists[*i].clone()),
-            Part::Num(n) => Value::Known(Some(*n).filter(|n| n.abs() < BOUND)?),
+            Part::Num(n) => Value::Known(Some(*n).filter(|&n| small(n))?),
             Part::Power(a, k) => combine('^', &v[*a], &Value::Known((*k).into()))?,
             // The larger of a number and its negative.
             Part::Binary('>', a, b)
@@ -444,7 +446,7 @@ impl<'a> Reader<'a> {
             Some(v) => i64::try_from(v.numer() * (&all / v.denom())).ok(),
         };
         let list = values.iter().map(whole).collect::<Option<Vec<_>>>()?;
-        if list.iter().any(|x| x.abs() >= BOUND) {
+        if !list.iter().all(|&x| small(x)) {
             return None;
         }
         let ids: Vec<Id> = match inner {
@@ -593,7 +595,7 @@ impl<'a> Reader<'a> {
         let mut open: BTreeMap<Id, i64> = BTreeMap::new();
         let push = |open: &mut BTreeMap<Id, i64>, i: Id, k: i64| {
             let c = open.entry(i).or_default();
-            *c = c.checked_add(k).filter(|c| c.abs() < BOUND)?;
+            *c = c.checked_add(k).filter(|&c| small(c))?;
             Some(())
         };
         for &(k, i) in of {
@@ -886,14 +888,14 @@ impl Sum {
 fn sum_step(s: Sum, at: &HashMap<Id, u32>, out: &mut Vec<Step>) -> Option<Step> {
     let mut terms = vec![];
     for (v, xs) in s.reads {
-        if xs.iter().any(|x| x.abs() >= BOUND) {
+        if !xs.iter().all(|&x| small(x)) {
             return None;
         }
         out.push(Step::Read(v, List::from(xs)));
         terms.push((1, out.len() as u32 - 1));
     }
     terms.extend(s.rest.iter().map(|(k, i)| (*k, at[i])));
-    (s.base.abs() < BOUND).then_some(Step::Sum(s.base, terms))
+    small(s.base).then_some(Step::Sum(s.base, terms))
 }
 
 impl Graph {
