@@ -1660,20 +1660,23 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
-        if let Some((value, example, points, proof)) = self.squares()? {
-            if self.depth != 0 || self.composition.is_some() {
-                return Err("invalid sum of squares".into());
-            }
-            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
-            return squares::check(&self.problem, value, example, points, proof, &mut left);
-        }
-        if matches!(self.answer, Answer::Bound { .. }) {
-            let alone = self.projection.is_none() && self.composition.is_none();
-            if self.depth != 0 || !alone {
+        let squares = self.squares()?;
+        let bound = matches!(self.answer, Answer::Bound { .. });
+        if bound || squares.is_some() {
+            let alone = !bound || self.projection.is_none();
+            if self.depth != 0 || !alone || self.composition.is_some() {
                 return Err("invalid bound depth".into());
             }
             let mut left = limits.map_or(squares::REPLAY, |l| l.work);
-            return check_bound(&self.problem, &self.answer, &mut left);
+            let p = match squares {
+                Some((value, example, points, proof)) => {
+                    squares::check(&self.problem, value, example, points, proof, &mut left)?
+                }
+                None => check_bound(&self.problem, &self.answer, &mut left)?,
+            };
+            // The only value and the best one answer different questions.
+            let fits = bound != (p.task == Goal::Determine);
+            return fits.then_some(p).ok_or_else(|| "another question".into());
         }
         let mut p = if matches!(
             self.answer,
