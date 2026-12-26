@@ -1,7 +1,7 @@
 //! Rewrite polynomials with the equations, up to a fixed degree, and remember
 //! how every rewriting rule follows from the equations themselves.
 use super::{
-    polynomial::{Monomial, Poly},
+    polynomial::{price, Monomial, Poly},
     spend,
 };
 use crate::{Rational as Q, Result};
@@ -12,6 +12,11 @@ use std::{
 };
 
 const RULES: usize = 400;
+
+/// Operations for adding a multiple of a polynomial.
+fn toll(p: &Poly, by: &Q) -> usize {
+    3 * (p.0.len() + 1) + price(p.0.values(), std::iter::once(by))
+}
 
 fn merge(sum: &mut BTreeMap<usize, Q>, o: &BTreeMap<usize, Q>, by: &Q) {
     for (i, c) in o {
@@ -34,7 +39,7 @@ struct Rule {
     scale: Q,
 }
 
-pub(super) struct Ideal {
+pub(in crate::goal) struct Ideal {
     rules: Vec<Rule>,
     // Rules whose leading monomial is not a multiple of another one.
     active: Vec<usize>,
@@ -141,7 +146,7 @@ impl Ideal {
         for m in hits {
             let (q, own) = &self.linear[&m];
             let c = -p.get(m);
-            spend(left, q.0.len() + own.len())?;
+            spend(left, own.len() + toll(q, &c))?;
             p.combine(q, &c);
             merge(&mut by, own, &c);
         }
@@ -168,6 +173,13 @@ impl Ideal {
         self.active.iter().find(hit).copied()
     }
 
+    /// Whether a rule rewrites `base` times some power of a monomial.
+    pub fn limits(&self, m: Monomial, base: Monomial) -> bool {
+        let fits = |(i, k)| m.get(i) > 0 || k <= base.get(i);
+        let within = |i: &usize| self.rules[*i].lead.powers().all(fits);
+        self.active.iter().any(within)
+    }
+
     fn divide(&self, mut p: Poly, left: &mut usize) -> Result<(Poly, BTreeMap<usize, Poly>)> {
         let (mut rest, mut used) = (Poly::default(), BTreeMap::<usize, Poly>::new());
         while let Some((m, c)) = p.0.pop_last() {
@@ -176,9 +188,7 @@ impl Ideal {
                 continue;
             };
             let r = &self.rules[i];
-            // Long numbers cost more.
-            let bits = c.numer().bits() + c.denom().bits();
-            spend(left, (r.tail.0.len() + 1) * (4 + bits as usize / 64))?;
+            spend(left, toll(&r.tail, &c))?;
             let t = m.over(r.lead);
             p.shifted(&r.tail, t, &c);
             used.entry(i).or_default().add(t, c);
@@ -207,7 +217,7 @@ impl Ideal {
             let r = &self.rules[i];
             let w = w.scaled(&r.scale);
             for (j, u) in &r.used {
-                spend(left, w.0.len() * u.0.len())?;
+                spend(left, price(w.0.values(), u.0.values()))?;
                 let part = w.times(u);
                 open.entry(*j).or_default().combine(&part, &-Q::one());
             }
@@ -253,7 +263,7 @@ impl Ideal {
                     }
                     let mut p = Poly::default();
                     for (k, c) in parts() {
-                        spend(left, 4 * self.forms[&k].0.len())?;
+                        spend(left, toll(&self.forms[&k], c))?;
                         p.combine(&self.forms[&k], c);
                     }
                     p
@@ -269,8 +279,9 @@ impl Ideal {
         let mut out = Poly::default();
         for (m, c) in &p.0 {
             let f = self.form(*m, left)?;
+            let cost = toll(f, c);
             out.combine(f, c);
-            spend(left, 4 * self.forms[m].0.len())?;
+            spend(left, cost)?;
         }
         Ok(out)
     }

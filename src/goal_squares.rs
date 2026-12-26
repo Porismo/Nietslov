@@ -53,9 +53,10 @@ mod typical;
 mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
+pub(in crate::goal) use ideal::Ideal;
 pub(in crate::goal) use number::{rational, Field};
-use polynomial::{bounded, price, Terms};
-pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
+use polynomial::{bounded, Terms};
+pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, DEGREE, WIDTH};
 use steps::Stage;
 pub use steps::{Move, Step};
 pub use typical::{AverageTable, Averages};

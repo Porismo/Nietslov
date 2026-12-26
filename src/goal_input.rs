@@ -32,6 +32,7 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
 pub(crate) use space::parts;

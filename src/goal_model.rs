@@ -32,6 +32,7 @@ mod reductions;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;
+pub(in crate::goal) use real::real_roots;
 
 const INVALID: &str = "invalid model declaration";
 const DOMAIN: &str = "model domain violation";

@@ -2764,13 +2764,17 @@ Every answer requires equality at an admissible point. See
 ## Can hidden relations determine an observation?
 
 Run `nietslov run hidden-relations --output relations` with Lean 4.37.1
-on PATH. The [study](hidden_relations.rs) compares twelve requests.
-The original 0.2.6 release answers one. Eight now have native and Lean
+on PATH. The [study](hidden_relations.rs) compares fifteen requests.
+The original 0.2.6 release answers one. Ten now have native and Lean
 certificates. Two weighted sums change the declaration order. Two cubics
 reverse the sign of a root. Two complete correlations ask for different
-observations and require all signs and scales. Removing the guard from
-either cancellation, inconsistent data and an incomplete correlation
-give four abstentions. Replay the first result with
+observations and require all signs and scales. Equations that contradict
+each other give the empty image. The pairings of four numbers with given
+symmetric sums take three values. All these images follow from one rule, a
+dependence among the powers of the observation. Removing the guard from
+either cancellation, a correlation that only complex numbers satisfy, an
+incomplete correlation and an irrational image give five abstentions.
+Replay the first result with
 `nietslov verify --verifier lean - < relations/certificate0.json`.
 
 ## Can matching bounds determine an observation?

@@ -16,6 +16,9 @@ pub fn study() -> Result<Value> {
         ("Image y given x^2+y^2+z^2=101; x*y+y*z=54; x*z=8",Some("-9,-6,6,9")),
         ("Image u^2+w^2 given u*w=8; v*w+u*v=54; u^2+v^2+w^2=101",Some("20,65")),
         ("Image z^2 given x^2+y^2+z^2=1; x*y+y*z=2; x*z=3",None),
+        ("Image x*y given x+y+z=3; x^2+y^2+z^2=1; x*y+y*z+z*x=5",Some("")),
+        ("Image x*y+z*w given x+y+z+w=10; x*y+x*z+x*w+y*z+y*w+z*w=35; x*y*z+x*y*w+x*z*w+y*z*w=50; x*y*z*w=24",Some("10,11,14")),
+        ("Image x given x+y=1; x*y=-1",None),
         ("Image x^2+y^2 given x^2+y^2+z^2=101; x*y+y*z=54",None),
     ])
 }

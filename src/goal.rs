@@ -1283,14 +1283,9 @@ fn direct_search(
 
     if project {
         // A factor that is nonzero on the domain can be cancelled before
-        // projection. Likewise a full autocorrelation can split an image
-        // without ever introducing the target as another variable.
+        // projection.
         let mut plan = None;
-        if p.task == Goal::Image
-            || (p.rows.len() >= 2
-                && p.guards.iter().any(|g| g.cancellable().is_some())
-                && !p.affine())
-        {
+        if p.rows.len() >= 2 && p.guards.iter().any(|g| g.cancellable().is_some()) && !p.affine() {
             plan = projection::relations::reduce(p, &mut left, false)
                 .ok()
                 .map(|(a, _)| (a, CompositionPlan::Relations));

@@ -285,9 +285,6 @@ pub(in crate::goal) fn reduce(
     {
         return Err(UNKNOWN.into());
     }
-    if p.task == Goal::Image {
-        return super::correlation::image(p, left, emit);
-    }
     if p.task != Goal::Determine || !p.guards.iter().any(|g| g.cancellable().is_some()) {
         return Err(UNKNOWN.into());
     }

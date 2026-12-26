@@ -93,7 +93,10 @@ pub(in crate::goal) fn float(q: &Q) -> f64 {
 
 /// Operations for all products of two lists of numbers. Long numbers take
 /// time with the square of their length.
-pub(super) fn price<'a>(a: impl Iterator<Item = &'a Q>, b: impl Iterator<Item = &'a Q>) -> usize {
+pub(in crate::goal) fn price<'a>(
+    a: impl Iterator<Item = &'a Q>,
+    b: impl Iterator<Item = &'a Q>,
+) -> usize {
     // The count, the length and the squared length in words.
     let add = |s: [usize; 3], q: &Q| {
         let w = ((q.numer().bits() + q.denom().bits()) / 64) as usize;

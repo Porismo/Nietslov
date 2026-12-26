@@ -596,8 +596,8 @@ a result even if the rational image is finite.
 For **one rational variable**, combine a polynomial equation with
 polynomial comparisons `<`, `<=`, `>`, `>=` or `!=` in `constraints`.
 Native replay proves the finite coordinate cover in `projection.preimages`,
-including rejected roots. A residual factor with a positive constant
-and otherwise only nonnegative even-power terms has no real root.
+including rejected roots. A factor without a real root is dropped after an
+exact count of its real roots.
 Replay tests every condition exactly and evaluates
 the polynomial target on the surviving coordinates. It sorts distinct
 outputs and keeps the first surviving witness for each. The result can be
@@ -2216,10 +2216,12 @@ provably nonzero monomial coefficient. A constant remainder still requires
 an admissible witness. A pure cube with a rational root determines its
 coordinate over ordered fields.
 
-For a complete autocorrelation on three to five coordinates, `Image` can
-factor the product of the coefficient polynomial and its reversal.
-This path requires distinct rational reciprocal pairs and rational scales.
-It checks both signs for every choice and returns the sorted image.
+`Image` first multiplies the observation by itself and rewrites every power
+with the equations, until the powers depend on each other. The roots of that
+dependence are the only possible values. For each of them the solver adds
+the value as another equation and looks for an assignment. If the powers stay
+independent it eliminates the other unknowns instead. For example,
+`Image b given a^2+b^2+c^2=101; a*b+b*c=54; a*c=8` gives −9, −6, 6 and 9.
 `nietslov run hidden-relations --output relations` exercises both paths.
 
 For unrestricted nonlinear equations, it first tries the original
@@ -2246,14 +2248,20 @@ sumᵢ hᵢ fᵢ = productⱼ (t − valueⱼ)^powersⱼ
 ```
 
 and checks every example against the original equations and observation.
+An optional `positive_factor`, a monic polynomial in t with ascending
+coefficients, also multiplies the right side. It must have no zero on
+the declared domain. Replay accepts nonnegative coefficients with a positive
+constant for a nonnegative observation, the same with only even powers for
+real unknowns, and for the image of one real unknown any polynomial whose
+exact count of real roots is zero.
 The exponents in `powers` belong to this identity. They carry no claim
 about the number of assignments. Lean checks the identity before using
 the givens, then proves coverage and existence for each reported value.
 Projection certificates have depth zero. Verification uses the supplied
 identity and examples without searching for them.
 
-This is a bounded search. Up to 64 rows, 512 terms per polynomial, total
-degree 64 and a final covering polynomial of degree at most 12 are
+This is a bounded search. Up to 64 rows, 4,096 terms per polynomial, total
+degree 64 and a final covering polynomial of degree at most 32 are
 supported. The budget counts term operations, specializations, root
 search and the closing arithmetic checks. Unresolved factors, missing
 rational witnesses and exhausted resources can all give `unknown`.
