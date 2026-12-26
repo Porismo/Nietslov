@@ -862,8 +862,15 @@ requests both second-moment extrema and an affine observation. The
 independent controls use the chord joining neighboring sites for the
 minimum and the chord joining the two endpoints for the maximum.
 
-All 36 requests have matching answers and native replays at the default
-allowance. See how the [weights of the rows](../docs/reference.md#proving-affine-bounds-by-duality)
+Nine larger models follow. They assign 6, 8 or 10 people to as many tasks,
+plan 12, 25 or 40 steps that wait for each other, and play three fair games
+with 7, 11 or 15 moves. A list of all sets of tasks, a walk through the steps
+and the symmetry of the games are the controls.
+
+All 45 requests have matching answers and native replays at the default
+allowance. The engine before the general methods answered the first 36 and
+four of the larger nine. See how the
+[weights of the rows](../docs/reference.md#proving-affine-bounds-by-duality)
 are found and checked.
 
 ## Can a finite distribution attain the next moment bound?
