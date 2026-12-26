@@ -9,7 +9,7 @@ use bound::Floor;
 use line::Track;
 use num_integer::Integer;
 use num_traits::{One, Zero};
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 #[path = "goal_parts_blocks.rs"]
 mod blocks;
@@ -23,12 +23,15 @@ mod form;
 mod line;
 #[path = "goal_parts_links.rs"]
 mod links;
+#[path = "goal_parts_map.rs"]
+mod map;
 #[path = "goal_parts_name.rs"]
 mod name;
 #[path = "goal_parts_order.rs"]
 mod order;
 #[path = "goal_parts_plan.rs"]
 mod plan;
+use map::Map;
 #[path = "goal_parts_setup.rs"]
 mod setup;
 #[path = "goal_parts_share.rs"]
@@ -733,7 +736,14 @@ impl Group {
             let some: Vec<_> = (0..n).filter(|&i| comp[i] == p).map(|i| terms[i]).collect();
             match some[..] {
                 [] | [_] => {}
-                [(a, _), (b, _)] if a == b => {}
+                [(a, xs), (b, ys)] if a == b => {
+                    // One unknown gives both labels.
+                    let same = bits(f.get(*a)).filter(|&i| xs[i] == ys[i]);
+                    let same = same.fold(0, |s, i| s | 1 << i);
+                    if same != 0 && !f.keep(*a, !same) {
+                        return false;
+                    }
+                }
                 [(a, xs), (b, ys)] => {
                     let db = f.get(*b);
                     let mut ok = vec![0; xs.len()];
@@ -1036,7 +1046,7 @@ pub(super) struct Solver<'a, W> {
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
-    memo: HashMap<Box<[u8]>, Known<W>>,
+    memo: Map<Box<[u8]>, Known<W>>,
     live: usize,
     /// The bytes of what goes along a line.
     held: usize,
@@ -1060,7 +1070,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             rank: vec![],
             first: vec![],
             whole: None,
-            memo: HashMap::new(),
+            memo: Map::default(),
             live: 0,
             held: 0,
             steps: 0,

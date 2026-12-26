@@ -3,11 +3,11 @@
 //! leaves the least work. The guess only guides the search.
 use super::{
     bits,
-    line::{wide, TOIL},
+    line::wide,
+    map::{Map, Set},
     name::mix,
     Con, Mask, Rc, State, Weight, GONE,
 };
-use std::collections::{HashMap, HashSet};
 
 /// What all labels do at once has to fit into one word.
 pub(super) const LABELS: usize = 16;
@@ -16,7 +16,10 @@ pub(super) const KIND: u32 = 120;
 /// The roles of groups that can be taken away, and the cuts to look at.
 const ROLES: usize = 9;
 const CUTS: usize = 1 << 10;
-/// What one label can have met: at a cell, and at the end of a block.
+/// So many small steps are worth it in any case.
+const LOOK: usize = 1 << 20;
+/// What one label can have met: at a cell, where the states of all labels have
+/// to fit into one word, and at the end of a block.
 const STATES: usize = 1 << 12;
 const NAMES: usize = 256;
 /// A label cannot go on like that.
@@ -217,23 +220,24 @@ impl Labels {
     }
 
     /// All ways to cut the groups that look promising, the narrow ones first.
-    fn cuts(&self, toil: &mut usize) -> Vec<Vec<Block>> {
+    fn cuts(&self, toil: &mut usize) -> Vec<(Vec<Block>, Vec<usize>)> {
         let n = self.near.len();
         let sets = groups(&self.near);
         // Groups that look alike from one of them are cut together. If few
         // look alike, it only counts how much they share with that one. Those
         // from which all looks the same lead to the same cuts.
-        let mut looks = HashSet::new();
+        let mut looks = Set::default();
         let (mut alike, mut shared) = (vec![], vec![]);
+        let own = meetings(&sets, &[], toil);
         for lead in std::iter::once(None).chain((0..sets.len()).map(Some)) {
-            let (role, look) = roles(n, &sets, lead);
+            let (role, look) = roles(n, &sets, &own, lead);
             *toil += 16 * sets.iter().map(Vec::len).sum::<usize>();
             if looks.insert(look) {
                 alike.push(role);
                 shared.extend(lead.map(|k| shares(&sets, k)));
             }
         }
-        let mut seen: HashSet<Vec<u32>> = HashSet::new();
+        let mut seen: Set<Vec<u32>> = Set::default();
         let mut cuts = vec![];
         for role in alike.into_iter().chain(shared) {
             let count = role.iter().max().map_or(0, |r| r + 1);
@@ -253,7 +257,7 @@ impl Labels {
                 let (order, wide) = row(&blocks);
                 let large = blocks.iter().map(|b| b.cells.len()).max().unwrap_or(0);
                 let places: usize = blocks.iter().map(|b| b.room.len()).sum();
-                cuts.push((8 * wide + 4 * large + places, arranged(&blocks, &order)));
+                cuts.push((8 * wide + 4 * large + places, (blocks, order)));
             }
         }
         cuts.sort_by_key(|c| c.0);
@@ -269,19 +273,33 @@ impl Labels {
         cap: usize,
         toil: &mut usize,
     ) -> (Option<(Vec<Block>, Path)>, bool) {
-        let mut found = None;
-        for blocks in self.cuts(toil) {
-            let part = usize::try_from(*best / 4).unwrap_or(cap);
-            if *toil > part.max(256 * TOIL).min(cap) {
+        let (mut found, mut seen) = (None, Set::default());
+        for (blocks, order) in self.cuts(toil) {
+            let part = usize::try_from(*best / 2).unwrap_or(cap);
+            if *toil > part.max(LOOK).min(cap) {
                 return (found, true);
             }
-            let Some(path) = self.path(&blocks, toil) else {
-                continue;
-            };
-            if let Some(work) = self.guess(&blocks, &path, *best, toil) {
-                *best = work;
-                found = Some((blocks, path));
-                if work == 0 {
+            // The cells of a block can be taken in some different orders.
+            let mut lead = 0;
+            loop {
+                let (blocks, more) = arranged(&blocks, &order, lead, toil);
+                if seen.insert(blocks.iter().fold(0, |h, b| b.look(h))) {
+                    let path = self.path(&blocks, toil);
+                    let near = best.saturating_mul(4);
+                    let work = (path.as_ref()).and_then(|p| self.guess(&blocks, p, near, toil));
+                    if work.is_none() && lead == 0 {
+                        break;
+                    }
+                    if let (Some(work), Some(path)) = (work.filter(|w| w < best), path) {
+                        *best = work;
+                        found = Some((blocks, path));
+                        if work == 0 {
+                            return (found, false);
+                        }
+                    }
+                }
+                lead += 1;
+                if lead > more {
                     break;
                 }
             }
@@ -302,13 +320,13 @@ impl Labels {
             let old = (0..i).find(|&j| blocks[j].like(b));
             like.push(old.map_or(walks.len(), |j| like[j]));
             if old.is_none() {
-                walks.push(b.walk(toil)?);
+                walks.push(b.walk(self.kinds.len(), toil)?);
             }
         }
         // The same for all blocks before one, and for all from there on.
         let kinds = 0..self.bans.len() as Mask;
         let none = || kinds.clone().map(|k| (k << KIND, 0));
-        let mut first: Vec<HashMap<Mask, i64>> = vec![none().collect()];
+        let mut first: Vec<Map<Mask, i64>> = vec![none().collect()];
         let mut goes = vec![];
         for (i, b) in blocks.iter().enumerate() {
             let (walk, most) = &walks[like[i]];
@@ -321,7 +339,7 @@ impl Labels {
             if names.len() * after.len() > 1 << 18 {
                 return None;
             }
-            let mut next: HashMap<Mask, i64> = HashMap::new();
+            let mut next: Map<Mask, i64> = Map::default();
             let mut all = vec![];
             for (n, before) in names {
                 for (s, (&set, &a)) in walk.sets.iter().zip(&after).enumerate() {
@@ -343,13 +361,13 @@ impl Labels {
         let spare = self.kinds.iter().map(|&k| best(k)).sum::<Option<i64>>();
         let spare = spare.map_or(-1, |s| s - cells as i64);
         // What can be missing in the end is written into the last names.
-        let mut rest: HashMap<Mask, i64> = (last.iter()).map(|(&n, &m)| (n, spare - m)).collect();
+        let mut rest: Map<Mask, i64> = (last.iter()).map(|(&n, &m)| (n, spare - m)).collect();
         let mut ends: Vec<Vec<Option<i64>>> =
             (walks.iter()).map(|w| vec![None; w.0.sets.len()]).collect();
         for (i, all) in goes.iter_mut().enumerate().rev() {
             let (_, most) = &walks[like[i]];
             all.retain(|&(_, _, to, used)| rest.get(&to).is_some_and(|r| used + r >= 0));
-            let mut now: HashMap<Mask, i64> = HashMap::new();
+            let mut now: Map<Mask, i64> = Map::default();
             for &(n, s, to, used) in all.iter() {
                 let own = most.last()?[s];
                 let more = own + rest[&to];
@@ -509,7 +527,7 @@ impl Labels {
             let steps = steps.saturating_add(pow(have).saturating_mul(128));
             work = work.saturating_add(steps);
             if have > 0 {
-                work = work.saturating_add(32 * TOIL as u64);
+                work = work.saturating_add(1 << 17);
             }
             if work >= most {
                 return None;
@@ -519,7 +537,7 @@ impl Labels {
             // the places before do not tell counts.
             let open = blocks.get(i + 1).map_or(0, |c| !0 << c.from) & PLACES;
             let mut own: Vec<(Vec<f64>, f64)> = vec![(vec![1.0; next.len()], fits as f64)];
-            let mut seen = HashSet::new();
+            let mut seen = Set::default();
             let mut fixed = 0;
             for p in bits(open) {
                 let met: Vec<bool> = (path.names[i + 1].iter())
@@ -653,10 +671,10 @@ pub(super) fn groups(near: &[Mask]) -> Vec<Vec<u32>> {
 
 /// Which groups play the same part, if one of them is singled out. Also gives
 /// a number for how all of it looks.
-fn roles(n: usize, sets: &[Vec<u32>], lead: Option<usize>) -> (Vec<usize>, u64) {
+fn roles(n: usize, sets: &[Vec<u32>], own: &[u64], lead: Option<usize>) -> (Vec<usize>, u64) {
     let mut cell = vec![0u64; n];
-    let mut set: Vec<u64> = (0..sets.len())
-        .map(|k| u64::from(Some(k) == lead))
+    let mut set: Vec<u64> = (own.iter().enumerate())
+        .map(|(k, &c)| mix(c, u64::from(Some(k) == lead)))
         .collect();
     let mut count = 0;
     loop {
@@ -683,6 +701,20 @@ fn roles(n: usize, sets: &[Vec<u32>], lead: Option<usize>) -> (Vec<usize>, u64) 
     }
 }
 
+/// A number for how much each group shares with the others and with these.
+fn meetings(sets: &[Vec<u32>], more: &[Mask], toil: &mut usize) -> Vec<u64> {
+    let mask = |s: &Vec<u32>| s.iter().fold(0, |m: Mask, &v| m | 1 << v);
+    let sets: Vec<Mask> = sets.iter().map(mask).collect();
+    *toil += 4 * sets.len() * (sets.len() + more.len());
+    let part = |s: Mask, with: &[Mask]| {
+        let one = |h: u64, m: &Mask| h.wrapping_add(mix(u64::from((s & m).count_ones()), 4));
+        with.iter().fold(0, one)
+    };
+    sets.iter()
+        .map(|&s| mix(part(s, &sets), part(s, more)))
+        .collect()
+}
+
 /// How much each group shares with that one, by rank.
 fn shares(sets: &[Vec<u32>], lead: usize) -> Vec<usize> {
     let share = |s: &Vec<u32>| s.iter().filter(|v| sets[lead].contains(v)).count();
@@ -704,7 +736,8 @@ fn tied(n: usize, sets: &[Vec<u32>], keep: impl Fn(usize) -> bool) -> Vec<u32> {
 }
 
 /// Put the blocks into a row where few places stay open. It starts at an end,
-/// if there is one. Also tells how many are open at most.
+/// if there is one. Also tells how many are open at most. Places that the same
+/// ones have met are as good as one.
 fn row(blocks: &[Block]) -> (Vec<usize>, usize) {
     let meets: Vec<Mask> = (blocks.iter())
         .map(|b| b.meets.iter().fold(0, |m, x| m | x))
@@ -722,29 +755,46 @@ fn row(blocks: &[Block]) -> (Vec<usize>, usize) {
         let next = next.unwrap();
         met |= meets[next];
         done |= own(next);
-        wide = wide.max((met & !done).count_ones());
         row.push(next);
+        let later = (0..blocks.len()).filter(|k| !row.contains(k));
+        let mut open: Vec<Mask> = later
+            .flat_map(|k| &blocks[k].meets)
+            .map(|m| m & done)
+            .collect();
+        open.sort_unstable();
+        open.dedup();
+        wide = wide.max(open.iter().filter(|m| **m != 0).count());
     }
-    (row, wide as usize)
+    (row, wide)
 }
 
-fn arranged(blocks: &[Block], order: &[usize]) -> Vec<Block> {
+/// The blocks in this order, with their cells in the order of that number.
+/// Also tells how many more such orders there are.
+fn arranged(
+    blocks: &[Block],
+    order: &[usize],
+    lead: usize,
+    toil: &mut usize,
+) -> (Vec<Block>, usize) {
     let mut to = vec![0; KIND as usize];
     let mut from = 0;
-    let mut new: Vec<Block> = order.iter().map(|&k| blocks[k].clone()).collect();
-    for b in &mut new {
-        for p in 0..b.room.len() {
-            to[b.from + p] = from + p;
+    let (mut new, mut more) = (vec![], 0);
+    for &k in order {
+        let (mut b, names, kinds) = blocks[k].sorted(lead, toil);
+        more = more.max(kinds);
+        for (p, name) in names.into_iter().enumerate() {
+            to[b.from + p] = from + name;
         }
         b.from = from;
         from += b.room.len();
+        new.push(b);
     }
     for b in &mut new {
         for m in &mut b.meets {
             *m = bits(*m).fold(0, |s, p| s | 1 << to[p]);
         }
     }
-    new
+    (new, more)
 }
 
 impl Block {
@@ -768,18 +818,8 @@ impl Block {
                 return None;
             }
             let inside = own.iter().fold(0 as Mask, |m, &v| m | 1 << v);
-            // Next comes the cell that most settled ones are close to.
-            let mut cells: Vec<u32> = vec![];
-            let mut done: Mask = 0;
-            while cells.len() < own.len() {
-                let tie = |v: &u32| (near[*v as usize] & done).count_ones();
-                let open = own.iter().copied().filter(|&v| done >> v & 1 == 0);
-                let v = open.max_by_key(|v| (tie(v), std::cmp::Reverse(*v)))?;
-                done |= 1 << v;
-                cells.push(v);
-            }
             let mut places: Vec<(Mask, Mask)> = vec![];
-            for &v in &cells {
+            for &v in &own {
                 let out = near[v as usize] & !inside;
                 if out == 0 {
                     seat[v as usize] = (blocks.len(), None);
@@ -800,17 +840,17 @@ impl Block {
                 return None;
             }
             let inner = |m: Mask| {
-                let to = cells.iter().enumerate();
+                let to = own.iter().enumerate();
                 to.fold(0u64, |s, (i, &v)| s | ((m >> v) as u64 & 1) << i)
             };
             blocks.push(Self {
-                near: cells.iter().map(|&v| inner(near[v as usize])).collect(),
-                place: cells.iter().map(|&v| seat[v as usize].1).collect(),
+                near: own.iter().map(|&v| inner(near[v as usize])).collect(),
+                place: own.iter().map(|&v| seat[v as usize].1).collect(),
                 bans: bans.iter().map(|&b| inner(b)).collect(),
                 room: places.iter().map(|q| q.1.count_ones() as u8).collect(),
                 from,
                 meets: vec![0; places.len()],
-                cells,
+                cells: own,
             });
             from += places.len();
         }
@@ -825,9 +865,96 @@ impl Block {
         Some(blocks)
     }
 
+    /// The cells in an order that fills one group after the other, and the
+    /// places in the order in which they come up then. Groups of one kind can
+    /// have to come first. Also tells how many kinds there are, if there are
+    /// several. What has been settled tells equal cells apart, so blocks that
+    /// look alike get equal orders.
+    fn sorted(&self, lead: usize, toil: &mut usize) -> (Self, Vec<usize>, usize) {
+        let n = self.cells.len();
+        let sets = groups(&self.near.iter().map(|&m| Mask::from(m)).collect::<Vec<_>>());
+        let mut rooms = vec![0; self.room.len()];
+        for (i, k) in self.place.iter().enumerate() {
+            k.iter().for_each(|&k| rooms[k as usize] |= 1 << i);
+        }
+        let kind = roles(n, &sets, &meetings(&sets, &rooms, toil), None).0;
+        let kinds = kind.iter().max().map_or(0, |k| k + 1);
+        let mut sizes: Vec<usize> = sets.iter().map(Vec::len).collect();
+        let mut of = vec![vec![]; n];
+        for (k, s) in sets.iter().enumerate() {
+            s.iter().for_each(|&v| of[v as usize].push(k));
+        }
+        let mut color: Vec<u64> = (0..n)
+            .map(|i| {
+                let room = self.place[i].map_or(0, |k| self.room[k as usize].into());
+                (self.bans.iter()).fold(room, |h, b| mix(h, b >> i & 1))
+            })
+            .collect();
+        let mut order: Vec<usize> = vec![];
+        let mut open = !0u64 >> (64 - n);
+        let edges: usize = self.near.iter().map(|m| m.count_ones() as usize).sum();
+        *toil += n * edges;
+        while open != 0 {
+            for _ in 0..2 {
+                let mut rooms = vec![0u64; self.room.len()];
+                for (k, &c) in self.place.iter().zip(&color) {
+                    if let Some(k) = k {
+                        rooms[*k as usize] = rooms[*k as usize].wrapping_add(mix(c, 3));
+                    }
+                }
+                let part = |s, u| mix(color[u], 1).wrapping_add(s);
+                let new = (0..n).map(|i| {
+                    let met = bits(self.near[i].into()).fold(0u64, part);
+                    let room = self.place[i].map_or(0, |k| rooms[k as usize]);
+                    mix(mix(color[i], met), room)
+                });
+                color = new.collect();
+            }
+            // The groups with the fewest open cells come first.
+            let key = |&i: &usize| {
+                let mut few: Vec<usize> = of[i].iter().map(|&k| sizes[k]).collect();
+                few.sort_unstable();
+                few.push(usize::MAX);
+                let first = of[i].iter().filter(|&&k| kind[k] + 1 == lead);
+                let first = first.map(|&k| sizes[k]).min();
+                (first.unwrap_or(usize::MAX), few, color[i], i)
+            };
+            let i = bits(open.into()).min_by_key(key).unwrap();
+            of[i].iter().for_each(|&k| sizes[k] -= 1);
+            color[i] = mix(order.len() as u64, 2);
+            open &= !(1 << i);
+            order.push(i);
+        }
+        let mut names = vec![usize::MAX; self.room.len()];
+        let mut count = 0;
+        for k in order.iter().filter_map(|&i| self.place[i]) {
+            let name = &mut names[k as usize];
+            if *name == usize::MAX {
+                *name = count;
+                count += 1;
+            }
+        }
+        let inner = |m: u64| {
+            let to = order.iter().enumerate();
+            to.fold(0u64, |s, (new, &i)| s | (m >> i & 1) << new)
+        };
+        let mut new = self.clone();
+        for (i, &old) in order.iter().enumerate() {
+            new.cells[i] = self.cells[old];
+            new.near[i] = inner(self.near[old]);
+            new.place[i] = self.place[old].map(|k| names[k as usize] as u8);
+        }
+        new.bans = self.bans.iter().map(|&b| inner(b)).collect();
+        for (k, &name) in names.iter().enumerate() {
+            new.room[name] = self.room[k];
+            new.meets[name] = self.meets[k];
+        }
+        (new, names, if kinds > 1 { kinds } else { 0 })
+    }
+
     /// What one label can do here, and how many cells it can have taken at
     /// most. None if that is too much.
-    fn walk(&self, toil: &mut usize) -> Option<(Walk, Vec<Vec<i64>>)> {
+    fn walk(&self, labels: usize, toil: &mut usize) -> Option<(Walk, Vec<Vec<i64>>)> {
         let mut now: Vec<(u64, Mask)> = (self.bans.iter().zip(0..))
             .map(|(&b, k)| (b, k << KIND))
             .collect();
@@ -836,7 +963,7 @@ impl Block {
         for (x, &near) in self.near.iter().enumerate() {
             let later = !0u64 << x << 1;
             let used = self.place[x].map_or(0, |k| 1 << k);
-            let mut ids: HashMap<(u64, Mask), u16> = HashMap::new();
+            let mut ids: Map<(u64, Mask), u16> = Map::default();
             let (mut next, mut more) = (vec![], vec![]);
             let mut step = vec![];
             for (&(ban, met), &old) in now.iter().zip(&most[x]) {
@@ -856,7 +983,7 @@ impl Block {
                 step.push([take, go((ban & later, met), old)]);
             }
             *toil += 16 * step.len();
-            if next.len() > STATES {
+            if next.len() > STATES.min(1 << (128 / labels).min(16)) {
                 return None;
             }
             steps.push(step);
@@ -865,6 +992,16 @@ impl Block {
         }
         let sets = now.into_iter().map(|s| s.1).collect();
         Some((Walk { steps, sets }, most))
+    }
+
+    /// A number for how it looks and what it meets. Two cuts of equal looks
+    /// leave the same work.
+    fn look(&self, h: u64) -> u64 {
+        let h = self.near.iter().fold(h, |h, &m| mix(h, m));
+        let h = (self.place.iter()).fold(h, |h, p| mix(h, p.map_or(0, |p| 1 + u64::from(p))));
+        let two = |h, m: &Mask| mix(mix(h, *m as u64), (*m >> 64) as u64);
+        let h = self.meets.iter().fold(h, two);
+        self.bans.iter().fold(h, |h, &m| mix(h, m))
     }
 
     /// The same block but for the names of its unknowns.

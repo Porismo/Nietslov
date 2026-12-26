@@ -1,13 +1,13 @@
 //! Combine equations until each has few terms. Labels that are all used up
 //! have a known sum, which is one more equation.
-use super::{gcd, Con, List, Op, Row, BOUND};
-use std::collections::{BTreeMap, HashMap};
+use super::{gcd, map::Map, Con, List, Op, Row, BOUND};
+use std::collections::BTreeMap;
 
 /// Unknowns, each read in one way: weights from zero without a common
 /// divisor. Two rows that read an unknown alike share its number.
 #[derive(Default)]
 struct Names {
-    at: HashMap<(u32, List), u32>,
+    at: Map<(u32, List), u32>,
     all: Vec<(u32, List)>,
 }
 

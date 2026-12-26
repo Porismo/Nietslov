@@ -5,40 +5,16 @@
 use super::{
     bits,
     line::TOIL,
-    name::{mix, Net},
+    map::Map,
+    name::Net,
     plan::{find, groups, join, Block, Labels, Path, Walk, KIND, LABELS, NO, PLACES},
     Mask, Nat, Rc, Result, Solver, State, Weight, GONE,
 };
 use num_traits::{One, Zero};
-use std::{
-    collections::HashMap,
-    hash::{BuildHasherDefault, Hasher},
-};
 
 /// Trades that are looked for, and that are made of those.
 const TRIES: usize = 128;
 const MORE: usize = 128;
-
-/// Keys that are mixed well already.
-#[derive(Default)]
-struct Quick(u64);
-impl Hasher for Quick {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        bytes
-            .iter()
-            .for_each(|&b| self.0 = mix(self.0, u64::from(b)));
-    }
-    fn write_u16(&mut self, x: u16) {
-        self.0 = mix(self.0, x.into());
-    }
-    fn write_u128(&mut self, x: u128) {
-        self.0 = mix(x as u64, (x >> 64) as u64);
-    }
-}
-type Fast<V> = HashMap<u128, V, BuildHasherDefault<Quick>>;
 
 /// A few small numbers in one word, whatever their order is.
 fn pack(ids: &mut [u8]) -> u128 {
@@ -51,19 +27,15 @@ fn unpack(word: u128, count: usize) -> impl Iterator<Item = u8> {
 
 /// In how many ways a block can be filled if so many labels use so many
 /// sets of places.
-type Table = Fast<u128>;
+type Table = Map<u128, u128>;
 
-/// The states of all labels.
-type Key = [u16; LABELS];
-
-/// Fill a block cell by cell.
+/// Fill a block cell by cell. The states of all labels are one word.
 #[derive(Default)]
 struct Fill {
     x: usize,
     i: usize,
-    now: Vec<(Key, u128)>,
-    next: Vec<(Key, u128)>,
-    index: HashMap<Key, u32, BuildHasherDefault<Quick>>,
+    now: Vec<(u128, u128)>,
+    next: Map<u128, u128>,
 }
 
 pub(super) struct Blocks {
@@ -78,7 +50,7 @@ pub(super) struct Blocks {
     i: usize,
     /// What each label has met, by the names of the path.
     now: Vec<(u128, Nat)>,
-    next: Fast<Nat>,
+    next: Map<u128, Nat>,
     /// Have choices that trades carry to each other been put together?
     traded: bool,
     toil: usize,
@@ -176,7 +148,7 @@ impl Blocks {
             b: 0,
             i: 0,
             now: vec![(start, Nat::one())],
-            next: Fast::default(),
+            next: Map::default(),
             traded: true,
             toil: 0,
             held: 0,
@@ -244,15 +216,26 @@ impl<W: Weight> Solver<'_, W> {
         let count = q.ask.kinds.len();
         let walk: &Walk = &q.path.walks[q.tables.len()];
         let f = &mut q.fill;
-        if f.now.is_empty() {
-            let mut start = [0; LABELS];
-            for (s, &k) in start.iter_mut().zip(&q.ask.kinds) {
-                *s = k.into();
+        let wide = 128 / count;
+        // Equal states next to each other, so that each choice has one name.
+        let word = |states: &mut [u16]| {
+            states.sort_unstable();
+            (states.iter()).fold(0, |w: u128, &s| w << (wide % 128) | u128::from(s))
+        };
+        let open = |w: u128| {
+            let mut states = [0; LABELS];
+            for (k, s) in states[..count].iter_mut().rev().enumerate() {
+                *s = (w >> (k * wide)) as u16 & (u16::MAX >> 16usize.saturating_sub(wide));
             }
-            f.now = vec![(start, 1)];
+            states
+        };
+        if f.now.is_empty() {
+            let mut start: Vec<u16> = q.ask.kinds.iter().map(|&k| k.into()).collect();
+            f.now = vec![(word(&mut start), 1)];
         }
         while let Some(step) = walk.steps.get(f.x) {
-            while let Some((s, w)) = f.now.get(f.i) {
+            while let Some(&(s, w)) = f.now.get(f.i) {
+                let s = open(s);
                 // All other labels pass. One that cannot has to take the cell.
                 let mut rest = [0; LABELS];
                 let (mut from, mut to) = (0, count);
@@ -272,39 +255,31 @@ impl<W: Weight> Solver<'_, W> {
                     if take != NO {
                         let mut new = rest;
                         new[k] = take;
-                        new[..count].sort_unstable();
+                        let old = f.next.entry(word(&mut new[..count])).or_insert(0);
                         let more = w.checked_mul(same as u128);
-                        let sum = match f.index.get(&new) {
-                            Some(&i) => {
-                                let old = &mut f.next[i as usize].1;
-                                more.and_then(|m| old.checked_add(m)).map(|m| *old = m)
-                            }
-                            None => more.map(|m| {
-                                f.index.insert(new, f.next.len() as u32);
-                                f.next.push((new, m));
-                            }),
-                        };
-                        if sum.is_none() {
+                        let Some(sum) = more.and_then(|m| old.checked_add(m)) else {
                             return Ok(None);
-                        }
+                        };
+                        *old = sum;
                         q.toil += 32;
                     }
                     k += same;
                 }
                 q.toil += 8;
                 f.i += 1;
-                if !self.holds(&mut q.held, 120 * (f.now.len() + f.next.len())) {
+                if !self.holds(&mut q.held, 32 * f.now.len() + 56 * f.next.len()) {
                     return Ok(None);
                 }
                 self.pay(&mut q.toil)?;
             }
-            f.now = std::mem::take(&mut f.next);
-            f.index = HashMap::default();
+            f.now = std::mem::take(&mut f.next).into_iter().collect();
+            f.now.sort_unstable();
             (f.x, f.i) = (f.x + 1, 0);
         }
-        let mut ways = Fast::default();
+        let mut ways = Map::default();
         for (s, w) in std::mem::take(f).now {
             // The fillings where given labels use given sets.
+            let s = open(s);
             let mut own = [0; LABELS];
             own.iter_mut().zip(s).for_each(|(o, s)| *o = s as u8);
             let kind = |s: u16| walk.sets[s as usize] >> KIND;
@@ -346,7 +321,7 @@ impl<W: Weight> Solver<'_, W> {
                 run: [(1, 1); LABELS],
                 toil: 0,
             };
-            let mut sums: Fast<u128> = Fast::default();
+            let mut sums: Map<u128, u128> = Map::default();
             let mut sound = true;
             pick.each(0, 1, &mut |at, ways| {
                 let mut ids = [0u8; LABELS];
@@ -496,7 +471,7 @@ fn put_together<T>(
     // long as there are any, where more of them meet.
     for last in [false, true] {
         *toil += 8 * trades.len() * now.len();
-        let seat: Fast<u32> = now.iter().zip(0..).map(|(s, i)| (s.0, i)).collect();
+        let seat: Map<u128, u32> = now.iter().zip(0..).map(|(s, i)| (s.0, i)).collect();
         let mut root: Vec<u32> = (0..now.len() as u32).collect();
         for (i, (key, _)) in now.iter().enumerate() {
             for to in trades {
@@ -509,7 +484,7 @@ fn put_together<T>(
         for (i, (_, w)) in now.iter_mut().enumerate() {
             sums[find(&mut root, i as u32) as usize] += std::mem::take(w);
         }
-        let mut new: Fast<Nat> = Fast::default();
+        let mut new: Map<u128, Nat> = Map::default();
         let mut smaller = |key: u128| {
             *toil += 8 * trades.len();
             let least = trades.iter().filter_map(|to| image(key, to)).min();

@@ -30,6 +30,7 @@ impl Dice {
     }
 }
 
+#[derive(Clone)]
 enum Term {
     Num(i64),
     Var(usize),
@@ -118,11 +119,21 @@ impl Test {
     }
 
     fn random(dice: &mut Dice, vars: usize) -> Test {
-        match dice.roll(5) {
+        match dice.roll(6) {
             0 => {
                 let some = (0..2 + dice.roll(2)).map(|_| Test::simple(dice, vars));
                 let some = some.collect();
                 Test::Several(dice.of(&["|", "|", "&"]), some)
+            }
+            // A few terms that all differ. One unknown can give several.
+            1 => {
+                let count = 2 + dice.roll(3);
+                let few = vars.min(1 + dice.roll(3));
+                let terms: Vec<_> = (0..count).map(|_| Term::random(dice, few, 1)).collect();
+                let pairs = (0..count).flat_map(|b| (0..b).map(move |a| (a, b)));
+                let differ =
+                    |(a, b): (usize, usize)| Test::Is(terms[a].clone(), "!=", terms[b].clone());
+                Test::Several("&", pairs.map(differ).collect())
             }
             _ => Test::simple(dice, vars),
         }
@@ -631,4 +642,151 @@ fn an_unknown_can_choose_the_entry() {
     assert!(error.contains("can leave its domain at"), "{error}");
     let body = json!({"unknowns":{"x":"real"},"goal":{"maximum":"P(x)"}});
     assert!(ask(body).is_err());
+}
+
+/// How many choices meet all the rules, with the names and the rules in
+/// another order. The certificate needs the same work.
+fn count(
+    dice: &mut Dice,
+    names: &[String],
+    unknowns: &str,
+    rules: &[String],
+    work: usize,
+) -> String {
+    let (mut names, mut rules) = (names.to_vec(), rules.to_vec());
+    dice.shuffle(&mut names);
+    rules.push(format!("({0}<99 | {0}=1)", names[0]));
+    dice.shuffle(&mut rules);
+    let unknowns = unknowns.replace('#', &names.join(","));
+    let text = format!("Space {unknowns}; where {}; count", rules.join(" & "));
+    let found = discover_with_resources(&text, Resources::with_work(work));
+    let reason = found.reason;
+    let c = found.certificate.unwrap_or_else(|| panic!("{reason:?}"));
+    let exact = Resources::with_work(found.work);
+    assert_eq!(c.verify_with_resources(exact), Ok(true));
+    match c.answer {
+        Answer::Count { count } => count,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn labels_of_which_only_the_order_counts() {
+    let mut dice = Dice(5);
+    let n = 12;
+    let mut p = named("p", n);
+    dice.shuffle(&mut p);
+    // No four things in a row whose labels are ordered as 1, 3, 2, 4.
+    let mut rules = vec![];
+    for (a, b) in (0..n).flat_map(|b| (0..b).map(move |a| (a, b))) {
+        for (c, d) in (b + 1..n).flat_map(|d| (b + 1..d).map(move |c| (c, d))) {
+            rules.push(format!(
+                "({}>{} | {}>{} | {}>{})",
+                p[a], p[c], p[c], p[b], p[b], p[d]
+            ));
+        }
+    }
+    let labels = "draw # from 1..12";
+    assert_eq!(count(&mut dice, &p, labels, &rules, 50_000), "25431452");
+    // After the least label the others only avoid 213.
+    rules.push(format!("{}=1", p[0]));
+    assert_eq!(count(&mut dice, &p, labels, &rules, 50_000), "58786");
+    // Up and down in turns.
+    let mut p = named("p", 24);
+    dice.shuffle(&mut p);
+    let rules: Vec<_> = (1..24)
+        .map(|i| format!("{}{}{}", p[i - 1], [">", "<"][i % 2], p[i]))
+        .collect();
+    let found = count(&mut dice, &p, "draw # from 1..24", &rules, 50_000);
+    assert_eq!(found, "15514534163557086905");
+}
+
+#[test]
+fn arrays_of_different_labels() {
+    let mut dice = Dice(6);
+    let mut array = |n: usize, box_: Option<(usize, usize)>| {
+        let mut x = named("x", n * n);
+        dice.shuffle(&mut x);
+        let mut rules = vec![];
+        for (a, b) in (0..n * n).flat_map(|b| (0..b).map(move |a| (a, b))) {
+            let (r, s, c, d) = (a / n, b / n, a % n, b % n);
+            let near = box_.is_some_and(|(h, w)| r / h == s / h && c / w == d / w);
+            if r == s || c == d || near {
+                rules.push(format!("{}!={}", x[a], x[b]));
+            }
+        }
+        (x, rules)
+    };
+    let (x, mut rules) = array(7, None);
+    let (y, whole) = array(9, Some((3, 3)));
+    let labels = "# in 1..7";
+    assert_eq!(
+        count(&mut dice, &x, labels, &rules, 100_000),
+        "61479419904000"
+    );
+    // Two cells of a row can only be alike if some label is missing.
+    let gone = rules.swap_remove(dice.roll(rules.len()));
+    assert_eq!(
+        count(&mut dice, &x, labels, &rules, 100_000),
+        "61479419904000",
+        "{gone}"
+    );
+    rules.push(format!("{}=3", x[dice.roll(49)]));
+    rules.push(gone);
+    assert_eq!(
+        count(&mut dice, &x, labels, &rules, 100_000),
+        "8782774272000"
+    );
+    let found = count(&mut dice, &y, "# in 1..9", &whole, 400_000);
+    assert_eq!(found, "6670903752021072936960");
+}
+
+#[test]
+fn labels_in_a_row_without_some_sums() {
+    /// The same by trying one after the other.
+    fn tried(n: i64, k: [i64; 3], sum: i64, row: &mut Vec<i64>) -> u64 {
+        if row.len() == n as usize {
+            return 1;
+        }
+        let mut count = 0;
+        for x in (1..=n).filter(|x| !row.contains(x)).collect::<Vec<_>>() {
+            let first = |i: usize| k[0] * row[i];
+            let bad =
+                (1..row.len()).any(|j| (0..j).any(|i| first(i) + k[1] * row[j] + k[2] * x == sum));
+            if !bad {
+                row.push(x);
+                count += tried(n, k, sum, row);
+                row.pop();
+            }
+        }
+        count
+    }
+    let mut dice = Dice(7);
+    for (n, k, sum) in [
+        (11, [1, -1, -1], 0),
+        (10, [2, 3, -4], 5),
+        (11, [1, 1, 1], 18),
+    ] {
+        let mut v = named("v", n);
+        dice.shuffle(&mut v);
+        let mut rules = vec![];
+        for (a, b) in (0..n).flat_map(|b| (0..b).map(move |a| (a, b))) {
+            rules.push(format!("{}!={}", v[a], v[b]));
+            for c in b + 1..n {
+                let part = |i: usize, j: usize| format!("{}*{}", k[i], v[j]);
+                rules.push(format!(
+                    "{}+{}+{}!={sum}",
+                    part(0, a),
+                    part(1, b),
+                    part(2, c)
+                ));
+            }
+        }
+        let found = count(&mut dice, &v, &format!("# in 1..{n}"), &rules, 100_000);
+        assert_eq!(
+            found,
+            tried(n as i64, k, sum, &mut vec![]).to_string(),
+            "{k:?}"
+        );
+    }
 }

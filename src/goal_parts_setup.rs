@@ -43,12 +43,12 @@ struct Setup {
 }
 
 /// A question as the search takes it.
-struct Setting<W> {
-    state: State<W>,
+pub(super) struct Setting<W> {
+    pub state: State<W>,
     /// The same with fewer new unknowns, if that is not the same.
-    whole: Option<State<W>>,
-    count: usize,
-    base: W,
+    pub whole: Option<State<W>>,
+    pub count: usize,
+    pub base: W,
     digits: Vec<Digit>,
 }
 
@@ -291,8 +291,8 @@ impl Setup {
             return out;
         };
         if let [(a, xs), (b, ys)] = &reads[..] {
-            let down = |ys: &List| ys.iter().map(|y| -y).collect();
-            let terms = vec![(*a, xs.clone()), (*b, down(ys))];
+            let mut terms = vec![(*a, xs.clone())];
+            super::add(&mut terms, *b, ys.iter().map(|y| -y).collect());
             self.rows.push(Row::new(Op::Differ, false, 0, terms));
             return vec![];
         }
@@ -713,7 +713,7 @@ impl Question {
     }
 
     /// None: some value or some list is beyond what the search can hold.
-    fn state<W: Weight>(&self) -> Option<Setting<W>> {
+    pub(super) fn state<W: Weight>(&self) -> Option<Setting<W>> {
         if self.sizes.iter().any(|&n| n == 0 || n > VALUES) {
             return None;
         }
