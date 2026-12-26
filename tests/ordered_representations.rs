@@ -135,7 +135,7 @@ fn native_verification_binds_value_proof_and_witness() {
             req["verifier"] = json!("lean");
             assert!(execute(&req).unwrap_err().contains("no Lean export"));
             req["verifier"] = json!("native");
-            ("identity", json!("mediants"))
+            ("identity", json!("critical"))
         };
         for (field, v) in [("value", json!("0")), ("example", json!({})), proof] {
             req["certificate"] = d["certificate"].clone();
