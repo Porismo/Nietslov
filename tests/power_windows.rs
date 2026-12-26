@@ -59,7 +59,13 @@ fn scaling_and_permutation_require_matching_domains() {
     for (guards, target) in [("", "0"), ("x>=25; y>=15; z>=25; t>=55; ", "55")] {
         let q = format!("Model natural x,y,z,t; {guards}16*x^4+11*y^4+6*z^4=t^4; minimum t");
         let c = solve(&q, limits).certificate.unwrap();
-        assert!(matches!(&c.answer,Answer::Extremum{value,..} if value==target));
+        // No sum of these fourth powers is below zero, over the reals either.
+        let same = match &c.answer {
+            Answer::Bound { value, .. } => target == "0" && value == target,
+            Answer::Extremum { value, .. } => target != "0" && value == target,
+            _ => false,
+        };
+        assert!(same, "{q}");
         assert!(c.verify_with_resources(limits).unwrap());
     }
 }

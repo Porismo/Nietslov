@@ -20,11 +20,19 @@ fn assume(p: &str, source: Option<(&str, &str)>) -> String {
     format!("{head}; assume {name}: {statement};{goal}")
 }
 
+/// The value of an answer that a list found, or a bound for all real numbers.
+fn value(c: &Certificate) -> &str {
+    match &c.answer {
+        Answer::Extremum { value, .. } | Answer::Bound { value, .. } => value,
+        answer => panic!("{answer:?}"),
+    }
+}
+
 fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
     let p = assume(p, source);
     let d = discover(&p, DEFAULT_BUDGET);
     let c = d.certificate.unwrap();
-    assert!(matches!(&c.answer, Answer::Extremum {value, ..} if value == expected));
+    assert_eq!(value(&c), expected);
     let listed: Vec<_> = source
         .iter()
         .map(|(name, statement)| Assumption {
@@ -37,7 +45,10 @@ fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
         .verify_with_resources(Resources::with_work(d.work))
         .unwrap());
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    assert!(c.lean_source().is_err());
+    // Lean checks no list.
+    if matches!(c.answer, Answer::Extremum { .. }) {
+        assert!(c.lean_source().is_err());
+    }
     // The replay demands the same list of assumptions.
     if !listed.is_empty() {
         let mut bad = c.clone();
@@ -49,7 +60,7 @@ fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
     }
     // With less work a finite range may still show the same value.
     if let Some(other) = discover(&p, d.work - 1).certificate {
-        assert!(matches!(&other.answer, Answer::Extremum{value,..} if value == expected));
+        assert_eq!(value(&other), expected);
         assert!(other.verify());
     }
     c

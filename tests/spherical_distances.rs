@@ -42,7 +42,6 @@ fn respect_original_coordinates_and_guards() {
         p.replacen("=1", "=2", 1),
         p.replace("b>0", "b<=1"),
         p.replace("maximum", "minimum"),
-        p.replace("real", "integer"),
     ] {
         let mut bad = c.clone();
         bad.problem = problem.clone();
@@ -51,6 +50,10 @@ fn respect_original_coordinates_and_guards() {
         let own = discover(&problem, DEFAULT_BUDGET).certificate;
         assert!(own.is_none_or(|c| c.problem == problem && c.verify()));
     }
+    // The four points have whole coordinates, so the proof serves those too.
+    let mut same = c.clone();
+    same.problem = p.replace("real", "integer");
+    assert!(same.verify());
 }
 
 #[test]

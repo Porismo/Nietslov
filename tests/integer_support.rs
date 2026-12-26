@@ -17,12 +17,8 @@ fn check_both_intermediate_roots_even_if_only_one_lifts() {
         bad.problem = q;
         assert!(!bad.verify())
     }
-    let Answer::Extremum {
-        value,
-        identity: Some(Id::Sublevel),
-        ..
-    } = &c.answer
-    else {
+    // The statement also bounds the sum of real numbers.
+    let Answer::Bound { value, .. } = &c.answer else {
         panic!()
     };
     assert_eq!(value, "152");
