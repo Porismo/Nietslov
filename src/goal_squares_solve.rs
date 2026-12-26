@@ -2,8 +2,8 @@
 use super::{
     guide::Guide,
     ideal::Ideal,
-    lend,
     number::{rational, Field},
+    part,
     point::{Dice, Finder, Region},
     polynomial::{float, simplest, Monomial, Poly},
     round::Certificate,
@@ -12,7 +12,7 @@ use super::{
     steps::{Stage, Step},
     symmetry::Permutation,
     view::{layout, Reach, View},
-    Squares, Statement,
+    Squares, Statement, SPENT,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Zero};
@@ -94,7 +94,7 @@ impl Statement {
         // Later steps may hide what makes unknowns alike, and solved rows hide
         // motions.
         let mut more: Vec<Stage> = vec![];
-        more.extend(stage.sorted(&stage.s.symmetries(left)?, left)?);
+        more.extend(stage.sorted(left)?);
         stage.slide(left)?;
         stage.turn(left)?;
         stage.settle(false, left)?;
@@ -132,6 +132,8 @@ pub(super) struct Climb<'a> {
     last: Vec<(Rc<View>, Reach, Samples)>,
     /// The best bound that is proved without a point.
     below: Option<(Q, Squares)>,
+    /// Whether a program needed more work than it had.
+    short: bool,
 }
 
 /// How long to look for a point that meets a bound.
@@ -152,6 +154,7 @@ impl<'a> Climb<'a> {
             done: BTreeSet::new(),
             last: vec![],
             below: None,
+            short: false,
         }
     }
 
@@ -214,9 +217,10 @@ impl<'a> Climb<'a> {
                 };
                 // A program that needs more than half of the work leaves the
                 // rest to a longer look at the bounds before it.
-                let found = lend(left, 2, |left| {
-                    self.attempt(v, reach, Effort::Even, samples, left)
-                });
+                let mut own = part(*left, 2);
+                let mut spare = *left - own;
+                let found = self.attempt(v, reach, Effort::Even, samples, &mut spare, &mut own);
+                *left = own + spare;
                 match found {
                     Ok((Some(f), _)) => return Ok(Some(f)),
                     Ok((None, true)) => {
@@ -225,7 +229,10 @@ impl<'a> Climb<'a> {
                     }
                     Ok((None, false)) => {}
                     // The next ones are larger still.
-                    Err(_) => *done = true,
+                    Err(e) => {
+                        self.short |= e == SPENT;
+                        *done = true;
+                    }
                 }
             }
         }
@@ -237,18 +244,25 @@ impl<'a> Climb<'a> {
     fn finish(&mut self, left: &mut usize) -> Result<Option<Found>> {
         self.done.clear();
         while let Some((v, reach, samples)) = self.last.pop() {
-            match self.attempt(&v, reach, Effort::All, &samples, left) {
+            match self.attempt(&v, reach, Effort::All, &samples, &mut 0, left) {
                 Ok((Some(f), _)) => return Ok(Some(f)),
                 Ok(_) => {}
-                Err(_) => break,
+                Err(e) => {
+                    self.short |= e == SPENT;
+                    break;
+                }
             }
         }
-        Ok(self.below.take().map(|(value, proof)| Found {
+        let bound = self.below.take().map(|(value, proof)| Found {
             value: Poly::constant(value),
             field: Field::default(),
             point: None,
             proof,
-        }))
+        });
+        if bound.is_none() && self.short {
+            return Err(SPENT.into());
+        }
+        Ok(bound)
     }
 
     /// Any point is optimal if the equations fix the objective.
@@ -284,6 +298,7 @@ impl<'a> Climb<'a> {
         reach: Reach,
         effort: Effort,
         samples: &[Vec<f64>],
+        spare: &mut usize,
         left: &mut usize,
     ) -> Result<(Option<Found>, bool)> {
         let Reach { degree, power, .. } = reach;
@@ -372,6 +387,10 @@ impl<'a> Climb<'a> {
             }
             return Ok((None, true));
         };
+        // Only the proof is missing now. It may use most of the spare work.
+        let more = *spare - *spare / 4;
+        *spare -= more;
+        *left += more;
         let value = field.value(&v.stage.s.objective, &x, left)?;
         let first = (&field, x.as_slice());
         let proof = if let Some(q) = rational(&value) {

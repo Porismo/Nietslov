@@ -105,7 +105,7 @@ impl Stage {
         let mut climb = Climb::new(&question);
         let found = lend(left, 4, |left| {
             for reach in view.reaches().into_iter().take(6) {
-                match climb.attempt(&view, reach, Effort::Even, samples, left) {
+                match climb.attempt(&view, reach, Effort::Even, samples, &mut 0, left) {
                     Ok((Some(f), _)) if f.value.is_zero() => return Some(f.proof),
                     Ok(_) => {}
                     Err(_) => break,

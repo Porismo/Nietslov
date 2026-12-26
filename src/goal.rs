@@ -906,6 +906,11 @@ fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         let mut partial = None;
         let found = squares::discover(problem, &mut partial, &mut left);
         result.work += share - left;
+        let short = found
+            .as_ref()
+            .err()
+            .filter(|e| *e == squares::SPENT)
+            .cloned();
         if let Ok(Some(c)) = found {
             result.settle(c);
         } else if result.certificate.is_none() && budget - result.work > first {
@@ -922,8 +927,9 @@ fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             }
             result.work = budget - left;
         }
-        if result.certificate.is_none() && result.partial.is_none() {
-            result.partial = partial;
+        if result.certificate.is_none() {
+            result.partial = result.partial.or(partial);
+            result.reason = short.or(result.reason);
         }
     }
     usage.limits.work = budget;

@@ -4,7 +4,7 @@ use super::{
     ideal::Ideal,
     numeric::{Aim, Entry, Outcome, Program},
     polynomial::{float, Monomial, Poly},
-    spend, Statement,
+    spend, Statement, SPENT,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed};
@@ -403,7 +403,7 @@ impl Relaxation {
         }
         // No program is solved in fewer rounds.
         if 8 * program.effort() > *left {
-            return Err("budget exhausted".into());
+            return Err(SPENT.into());
         }
         let o = program.solve(Aim::Least, 1e-9, 120, left)?;
         let mut moments = BTreeMap::from([(pivot, 1.0)]);

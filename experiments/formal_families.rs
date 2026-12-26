@@ -85,7 +85,7 @@ pub fn study() -> Result<Value> {
             "goal":{"minimum":"sum(i in I,j in I where i<j: gap(i,j)^4)"}}))?;
         let r = d.discover(DEFAULT_BUDGET)?;
         let c = r.certificate().ok_or("missing minimum")?;
-        if !matches!(&c.proof.answer, Answer::Extremum {value, ..} if *value == expected)
+        if !matches!(&c.proof.answer, Answer::Bound {value, ..} if *value == expected)
             || !c.verify_against(&d, None)?
             || d.discover(0)?.certificate().is_some()
         {

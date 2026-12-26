@@ -67,15 +67,22 @@ const GRAIN: usize = 1024;
 /// Work for a replay without limits.
 const REPLAY: usize = 1 << 20;
 
+pub(super) const SPENT: &str = "budget exhausted";
+
 fn spend(left: &mut usize, n: usize) -> Result<()> {
-    *left = left.checked_sub(n).ok_or("budget exhausted")?;
+    *left = left.checked_sub(n).ok_or(SPENT)?;
     Ok(())
 }
 
-/// Give a try one part of the work that is left. A little work is not divided,
-/// so the work that a short search reports finds the same answer again.
-fn lend<T>(left: &mut usize, part: usize, run: impl FnOnce(&mut usize) -> T) -> T {
-    let all = (*left / part).max(2048 * GRAIN).min(*left);
+/// One part of the work that is left. A little work is not divided, so the
+/// work that a short search reports finds the same answer again.
+fn part(left: usize, of: usize) -> usize {
+    (left / of).max(2048 * GRAIN).min(left)
+}
+
+/// Give a try one part of the work that is left.
+fn lend<T>(left: &mut usize, of: usize, run: impl FnOnce(&mut usize) -> T) -> T {
+    let all = part(*left, of);
     let mut own = all;
     let out = run(&mut own);
     *left -= all - own;

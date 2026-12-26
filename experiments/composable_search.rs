@@ -112,7 +112,7 @@ pub fn study() -> Result<Value> {
             .ok_or_else(|| format!("missing result for {problem}"))?;
         let actual = match &c.answer {
             Answer::Count { count } => count,
-            Answer::Extremum { value, .. } => value,
+            Answer::Extremum { value, .. } | Answer::Bound { value, .. } => value,
             _ => return Err("unexpected answer type".into()),
         };
         if actual != &control || !c.verify_with_resources(Resources::with_work(budget))? {
