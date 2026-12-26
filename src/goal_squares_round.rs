@@ -422,6 +422,26 @@ impl Relaxation {
             program.rows.push(row);
             program.right.push(scalars.float(&system.right[r]) / top);
         }
+        if let Ok(path) = std::env::var("SQUARES_DUMP") {
+            // TEMPORARY: the rows with exact numbers.
+            let show = |v: &S::N| {
+                let l: Vec<_> = scalars.level(v).0.iter().map(|(m, c)| (c.to_string(), m.powers().collect::<Vec<_>>())).collect();
+                format!("({l:?}, {:e})", scalars.float(v))
+            };
+            let mut text = format!("{:?}\n", program.sizes);
+            for (b, basis) in self.blocks.iter().zip(&bases) {
+                let names: Vec<_> = b.basis.iter().map(|m| m.powers().collect::<Vec<_>>()).collect();
+                let list: Vec<_> = basis.iter().map(|r| r.iter().map(|(i, c)| format!("({i}, {})", show(c))).collect::<Vec<_>>().join(", ")).collect();
+                text += &format!("({:?}, {:?}, {names:?}, [{}])\n", b.rows, format!("{:?}", b.table.as_ref().map(|t| (t.zone, t.mean))), list.iter().map(|l| format!("[{l}]")).collect::<Vec<_>>().join(", "));
+            }
+            let monomials: Vec<Monomial> = table.keys().copied().collect();
+            for &r in &order.rows {
+                let cells: Vec<String> = lists[r].iter().map(|((k, i, j), v)| format!("({k}, {i}, {j}, {})", show(v))).collect();
+                text += &format!("({:?}, {}, [{}])\n", monomials[r].powers().collect::<Vec<_>>(), show(&system.right[r]), cells.join(", "));
+            }
+            let count = std::fs::read_dir(&path).map_or(0, Iterator::count);
+            std::fs::write(format!("{path}/{count}-{depth}.txt"), text).ok();
+        }
         let mut o = program.solve(Aim::Centre, 1e-10, 80, left)?;
         if o.miss > 1e-6 {
             // Without a cost the certificates may run off to infinity.

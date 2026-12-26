@@ -107,26 +107,28 @@ impl Tied {
         };
         let Some(m) = self.crowd.mixed(&p, degree, &self.tuples, left)? else { return Ok(None) };
         trace!("sum {m:?}");
-        for part in [0.1, 0.03, 0.01, 0.003, 0.001] {
-            let mut sums = vec![];
-            for p in self.crowd.around(&m, &self.x, part) {
-                trace!("around {}", p.write(&self.crowd.s.names));
-                sums.extend(self.crowd.settled(&p, left)?);
+        let mut sums = vec![];
+        for corner in self.crowd.corners(&m, &self.x, &self.tuples) {
+            let mut found = None;
+            for p in &corner {
+                trace!("corner {}", p.write(&self.crowd.s.names));
+                found = self.crowd.settled(p, left)?;
+                if found.is_some() {
+                    break;
+                }
             }
-            trace!("settled {} of {}, left {left}", sums.len(), m.len());
-            if sums.is_empty() {
-                continue;
-            }
-            let next = c.tied(Some(&self.size), &sums, left)?;
-            let Some(p) = next.program(reach, &self.plain, goal, &[], left)? else { continue };
-            let Some(mut proof) = next.prove(&p, degree, &self.placed, value, left)? else { continue };
-            trace!("proved, left {left}");
-            if let Some(a) = &mut proof.averages {
-                (a.weights, a.sums) = (Some(self.size.to_string()), sums);
-            }
-            return Ok(Some(proof));
+            trace!("settled {}, left {left}", found.is_some());
+            let Some(found) = found else { return Ok(None) };
+            sums.push(found);
         }
-        Ok(None)
+        let next = c.tied(Some(&self.size), &sums, left)?;
+        let Some(p) = next.program(reach, &self.plain, goal, &[], left)? else { return Ok(None) };
+        let Some(mut proof) = next.prove(&p, degree, &self.placed, value, left)? else { return Ok(None) };
+        trace!("proved, left {left}");
+        if let Some(a) = &mut proof.averages {
+            (a.weights, a.sums) = (Some(self.size.to_string()), sums);
+        }
+        Ok(Some(proof))
     }
 }
 
@@ -369,32 +371,50 @@ impl Crowd {
         Ok(Some(powers.into_iter().zip(c.iter().zip(&large).map(|(c, l)| c / l)).collect()))
     }
 
-    /// Rational sums that vanish for these weights and have this one between
-    /// them: its exact coefficients may be irrational. Each has one of its
-    /// large coefficients raised by this part of the largest.
-    fn around(&self, m: &Mixed, x: &[Q], part: f64) -> Vec<Poly> {
+    /// Rational sums that vanish for these weights and have this one inside
+    /// the cone between them: its exact coefficients may be irrational. They
+    /// share the coefficient of the largest power, the others point to the
+    /// corners of a simplex. Each corner has a list of sums. The first goes
+    /// almost as far as these tuples allow, the next ones stay closer.
+    fn corners(&self, m: &Mixed, x: &[Q], tuples: &[Vec<f64>]) -> Vec<Vec<Poly>> {
         let own = self.kinds[0].own[0][0];
-        let reach = |k: u32| x.iter().map(|x| float(x).abs().powi(k as i32)).sum::<f64>();
-        let sizes = m.iter().filter(|p| p.0 > 0).map(|(k, c)| c.abs() * reach(*k));
-        let top = sizes.fold(0.0, f64::max);
-        let large: Vec<&(u32, f64)> = m
-            .iter()
-            .filter(|(k, c)| *k > 0 && c.abs() * reach(*k) > 1e-4 * top)
-            .collect();
-        let one = |raised: usize| {
-            let (mut out, mut sum) = (Poly::default(), Q::zero());
-            for (i, (k, c)) in large.iter().enumerate() {
-                let step = part * top / reach(*k);
-                let c = if i == raised { c + step * c.signum() } else { *c };
-                let c = simplest(c - step / 5.0, c + step / 5.0)?;
-                sum += x.iter().map(|x| num_traits::Pow::pow(x, *k)).sum::<Q>() * &c;
-                out.add(Monomial::power(own, *k), c);
-            }
-            out.add(Monomial::ONE, -sum / Self::number(x.len()));
-            (!out.is_zero()).then_some(out)
+        let known: Vec<f64> = x.iter().map(float).collect();
+        let total = |x: &[f64], k: u32| x.iter().map(|x| x.powi(k as i32)).sum::<f64>();
+        let reach = |k: u32| known.iter().map(|x| x.abs().powi(k as i32)).sum::<f64>();
+        let mut large: Vec<(u32, f64, f64)> =
+            m.iter().filter(|p| p.0 > 0).map(|(k, c)| (*k, *c, c.abs() * reach(*k))).collect();
+        large.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let Some(&(first, lead, top)) = large.first() else { return vec![] };
+        large.retain(|p| p.2 > 1e-4 * top);
+        let near = |c: f64, by: f64| simplest(c - by, c + by);
+        let Some(whole) = near(lead, lead.abs() / 50.0) else { return vec![] };
+        let by = float(&whole) / lead;
+        let start: Vec<(u32, f64)> = large.iter().map(|(k, c, _)| (*k, c * by)).collect();
+        // What a sum gains between the known weights and others.
+        let gain = |p: &[(u32, f64)], y: &[f64]| -> f64 { p.iter().map(|(k, c)| c * (total(y, *k) - total(&known, *k))).sum() };
+        let corner = |at: usize| -> Vec<Poly> {
+            let step = |i: usize| match at {
+                0 => -1.0,
+                _ => f64::from(u8::from(at == i)),
+            };
+            let way: Vec<(u32, f64)> =
+                (start.iter().enumerate().skip(1)).map(|(i, (k, _))| (*k, step(i) * top * by / reach(*k))).collect();
+            let limit = |y: &Vec<f64>| Some(gain(&way, y)).filter(|d| *d < -1e-9 * top).map(|d| gain(&start, y) / -d);
+            let far = tuples.iter().filter_map(limit).fold(1.0, f64::min).max(1e-3);
+            let one = |part: &f64| {
+                let mut out = Poly::term(Monomial::power(own, first), whole.clone());
+                for ((k, c), (_, w)) in start[1..].iter().zip(&way) {
+                    let fine = far * part * top * by / reach(*k) / (20 * start.len()) as f64;
+                    out.add(Monomial::power(own, *k), near(c + far * part * w, fine)?);
+                }
+                let sum = |(m, c): (&Monomial, &Q)| x.iter().map(|x| num_traits::Pow::pow(x, m.degree())).sum::<Q>() * c;
+                let sum = out.0.iter().map(sum).sum::<Q>();
+                out.add(Monomial::ONE, -sum / Self::number(x.len()));
+                Some(out)
+            };
+            [0.9, 0.6, 0.3, 0.1, 0.03].iter().filter_map(one).collect()
         };
-        let count = if large.len() > 1 { large.len() } else { 1 };
-        (0..count).filter_map(one).collect()
+        (0..start.len()).map(corner).collect()
     }
 
     /// Prove that a sum over all elements is nonnegative.

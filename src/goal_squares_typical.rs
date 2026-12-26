@@ -134,6 +134,7 @@ impl Crowd {
         }
         let mut tied = Tied::new(self, &placed, &mut dice, left)?;
         let lowest = self.s.objective.degree().max(2);
+        let lowest = std::env::var("SQUARES_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(lowest); // TEMPORARY
         for degree in lowest..=TOP {
             for level in 1..=2 {
                 let mut proof = None;
