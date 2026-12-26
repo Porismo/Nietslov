@@ -9,7 +9,7 @@ use std::cmp::Reverse;
 pub(super) const SHARE: u8 = 2;
 /// The rules in turn, each with a limit on the cost or without one.
 pub(super) const TURNS: [(u8, bool); 5] =
-    [(0, false), (0, true), (1, false), (1, true), (SHARE, true)];
+    [(0, false), (SHARE, true), (0, true), (1, false), (1, true)];
 const EVENT: u64 = 1;
 const ONE: u64 = 2;
 const FEW: u64 = 3;

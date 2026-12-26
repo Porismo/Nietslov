@@ -1607,7 +1607,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         let mut slice = SLICE;
         let (plain, mut shared) = (st, None);
         loop {
-            for way in 0..=name::SHARE {
+            for way in [0, name::SHARE, 1] {
                 let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
                     continue;
                 };
@@ -1644,8 +1644,8 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.stop = usize::MAX;
             *shared = Some(self.shared(plain)?);
         }
-        // Where it applies it is the most likely to get through.
-        self.stop = self.steps + 4 * slice;
+        // Where it applies, it is the most likely to settle a long search.
+        self.stop = self.steps + if slice > SLICE { 4 * slice } else { slice };
         Ok(shared.as_ref().unwrap().as_ref())
     }
 
