@@ -8,6 +8,7 @@ use super::{Answer, Domain, Goal, Graph, Id, Node, Problem, Result, EXHAUSTED};
 use crate::{
     goal::{
         rules::{may, Rule},
+        squares::metered,
         BoundDirection, BoundIdentity, ResourceUsage,
     },
     Rational,
@@ -28,6 +29,10 @@ type Row = (Id, &'static str, Id);
 const FIRST: i128 = 7;
 /// The most values of one unknown that a finite question lists.
 const WIDEST: i128 = 1 << 16;
+/// A box is listed row by row at once if that takes at most so many choices
+/// and so much work.
+const QUICK: i128 = 1 << 16;
+const SHORT: usize = 1 << 12;
 const ROUNDS: usize = 64;
 /// So many products that have to be zero split one question at most.
 const SPLITS: usize = 8;
@@ -78,7 +83,7 @@ impl Graph {
             return Ok(Some(Answer::Empty));
         };
         if self.bounded(&all) {
-            return self.finite(p, nodes, &rows, &all, left, usage).map(Some);
+            return self.searched(p, nodes, &rows, &all, left, usage).map(Some);
         }
         if let Some((a, b)) = zero_product(nodes, &all).filter(|_| splits > 0) {
             let zero = nodes.insert_full(Node::Num(0)).0;
@@ -109,7 +114,7 @@ impl Graph {
                     stuck = Some(reach);
                     break;
                 }
-                Ok(Some(s)) => match self.finite(p, nodes, &capped, &s, left, usage) {
+                Ok(Some(s)) => match self.searched(p, nodes, &capped, &s, left, usage) {
                     Ok(a @ Answer::Extremum { .. }) => return Ok(Some(a)),
                     Ok(_) => {}
                     Err(e) => return Err(stopped(e, max, cap, past, usage)),
@@ -142,7 +147,7 @@ impl Graph {
                         break;
                     }
                     if let a @ Answer::Extremum { .. } =
-                        self.finite(p, nodes, &fixed, &s, left, usage)?
+                        self.searched(p, nodes, &fixed, &s, left, usage)?
                     {
                         return Ok(Some(a));
                     }
@@ -164,16 +169,12 @@ impl Graph {
             }
         }
         match stuck {
-            Some(stuck) if may(Rule::Join) => self.joined(
-                p,
-                nodes,
-                &rows,
-                side,
-                (searched, stuck, past),
-                splits,
-                left,
-                usage,
-            ),
+            Some(stuck) if may(Rule::Join) => {
+                let from = (searched, stuck, past);
+                metered(left, |left| {
+                    self.joined(p, nodes, &rows, side, from, splits, left, usage)
+                })
+            }
             _ => Ok(None),
         }
     }
@@ -283,7 +284,34 @@ impl Graph {
             .collect()
     }
 
-    /// The best value in a box, or Empty.
+    /// The best value in a box, or Empty. An unknown that a row gives, such as
+    /// n in n = a^4 + b^4, need not be listed, so a short list of the others
+    /// goes first.
+    fn searched(
+        &self,
+        p: &Problem,
+        nodes: &IndexSet<Node>,
+        rows: &[Row],
+        span: &[Span],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Result<Answer> {
+        if may(Rule::Join) {
+            if let join::Planned::Ready(plan) = self.plan(nodes, rows, span) {
+                let all = SHORT.min(*left / 4);
+                let mut own = if plan.size() <= QUICK { all } else { 0 };
+                *left -= own;
+                let found = metered(&mut own, |own| self.join(p, nodes, &plan, own, usage));
+                *left += own;
+                if let Ok(Some(a)) = found {
+                    return Ok(a);
+                }
+            }
+        }
+        self.finite(p, nodes, rows, span, left, usage)
+    }
+
+    /// The same as one finite question.
     fn finite(
         &self,
         p: &Problem,
