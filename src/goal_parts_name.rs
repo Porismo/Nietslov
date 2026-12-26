@@ -94,6 +94,9 @@ pub(super) struct Net {
     heft: Vec<i64>,
     /// Unknowns that can change places look the same here.
     look: Vec<u64>,
+    /// Unknowns with weights to add up. Without them the others are often
+    /// alike.
+    weighs: Vec<bool>,
 }
 
 impl Net {
@@ -158,11 +161,13 @@ impl Net {
             }));
             looks.sort_unstable();
             looks.dedup();
+            let weighs = |&e: &u32| self.weighs[self.event[e as usize].0 as usize];
             let n = events.len() as u64;
             let heft = (events.iter()).fold(0i64, |h, &e| h.saturating_add(self.heft[e as usize]));
             (
                 !events.iter().all(|&e| first(self.event[e as usize].0)),
                 looks.len(),
+                !events.iter().all(weighs),
                 Reverse(load / n),
                 Reverse(heft / n as i64),
                 seat,
@@ -363,6 +368,7 @@ impl<W: Weight> Solver<'_, W> {
         net.look = (st.dom.iter().zip(&st.gain))
             .map(|(&m, g)| mix(mix(m as u64, (m >> 64) as u64), g.is_some().into()))
             .collect();
+        net.weighs = (st.gain.iter()).map(|g| g.is_some() && !W::LEAST).collect();
         let at = |v: u32| self.place[v as usize] as usize;
         let spot = |i: usize, p: usize| base[i] + (st.dom[i] & ((1 << p) - 1)).count_ones();
         for (i, &m) in st.dom.iter().enumerate() {

@@ -1,14 +1,16 @@
 //! Read a graph of expressions over finite lists as one question about
 //! positions. Every way to ask about finitely many choices ends here.
 use super::{
-    super::scalar_value, assignment, compare, Domain, Goal, Graph, Id, Measure, Node, Problem,
-    EXHAUSTED,
+    super::scalar_value, assignment, compare, products::Factors, Domain, Goal, Graph, Id, Measure,
+    Node, Problem, EXHAUSTED,
 };
 use crate::{
     goal::{
         parts::{
-            reach, small, value, Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND,
+            reach, small, value, Factor, Form, Link, Links, List, Look, Op, Question, Step, BASE,
+            BOUND,
         },
+        rules::{may, Rule},
         Answer, ResourceUsage,
     },
     Int, Rational as Q, Result,
@@ -31,6 +33,10 @@ const ROOM: usize = 1 << 24;
 /// So many of them are a unit of work. A value of a function counts more often.
 const TOIL: usize = 1 << 14;
 const CALL: usize = 256;
+/// The place of a number that is too large to hold.
+const LARGE: (Id, i64) = (Id::MAX, 1);
+/// So much work goes into one way to add up before another gets its turn.
+const TURN: usize = 1 << 12;
 
 /// A whole number of the question, made of earlier ones.
 enum Part {
@@ -155,8 +161,8 @@ fn ends(v: &Value) -> (i64, i64) {
 }
 
 impl<'a> Reader<'a> {
-    /// None: some number is too large.
-    fn new(graph: &'a Graph, left: &mut usize) -> Result<Option<Self>> {
+    /// None: some number is too large. An idle one may be.
+    fn new(graph: &'a Graph, idle: &[bool], left: &mut usize) -> Result<Option<Self>> {
         let lists = graph.domains.iter().map(|d| match d {
             Domain::Finite(xs) => (xs.iter())
                 .map(|&x| Some(x).filter(|&x| small(x)))
@@ -179,10 +185,13 @@ impl<'a> Reader<'a> {
             first: vec![],
             holes: vec![],
         };
-        for n in &graph.nodes {
-            let place = r.reduced(n);
+        for (i, n) in graph.nodes.iter().enumerate() {
+            let mut known = true;
+            n.args(|j| known &= r.place[j] != LARGE);
+            let place = if known { r.reduced(n) } else { None };
             r.pay(left)?;
-            let Some(place) = place else {
+            let spare = idle.get(i).is_some_and(|idle| *idle);
+            let Some(place) = place.or(spare.then_some(LARGE)) else {
                 return Ok(None);
             };
             r.place.push(place);
@@ -823,6 +832,96 @@ impl<'a> Reader<'a> {
         Some(q)
     }
 
+    /// Products over the unknowns of the search. None: a list is too long.
+    fn factors(&self, terms: &BTreeMap<Factors, Q>) -> Option<Vec<(Q, Vec<Factor>)>> {
+        let mut out = vec![];
+        for (of, k) in terms {
+            let (mut k, mut factors) = (k.clone(), vec![]);
+            for (&i, &p) in of {
+                let (at, by) = self.place[i];
+                k /= Q::from_integer(by.into()).pow(p as i32);
+                match &self.values[at] {
+                    Value::Known(n) => k *= Q::from_integer((*n).into()).pow(p as i32),
+                    Value::One(v, xs) => match &self.reads(*v, xs)?[..] {
+                        [(v, xs)] => factors.push((*v, xs[..].into(), p)),
+                        _ => return None,
+                    },
+                    Value::Many(..) => return None,
+                }
+            }
+            if !k.is_zero() {
+                out.push((k, factors));
+            }
+        }
+        Some(out)
+    }
+
+    /// How many choices there are and what the target adds up to. It can be
+    /// one number of the search or a sum of products. Both ways take turns
+    /// if either can be the shorter one.
+    fn added(
+        &self,
+        q: &mut Question,
+        apart: Option<&(BTreeMap<Factors, Q>, bool)>,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<(Q, Q)>> {
+        let (target, by) = self.place[self.graph.target];
+        let mut terms = apart.and_then(|a| self.factors(&a.0));
+        let steps = || self.steps(&[(1, target)]);
+        let steps = Some(target).filter(|&t| t != LARGE.0).and_then(|_| steps());
+        let mut whole = steps.map(|s| q.target = s).is_some();
+        if whole {
+            terms = terms.filter(|_| apart.is_some_and(|a| a.1));
+            whole = terms.as_ref().is_none_or(|t| t.len() > 1);
+        }
+        let mut turn = TURN;
+        loop {
+            for way in [true, false] {
+                let ready = if way { whole } else { terms.is_some() };
+                if !ready {
+                    continue;
+                }
+                let both = whole && terms.is_some();
+                let mut own = if both { turn.min(*left) } else { *left };
+                *left -= own;
+                let found = match &terms {
+                    Some(terms) if !way => self.apart(q, terms, &mut own, usage),
+                    _ => (q.total(&mut own, usage))
+                        .map(|t| t.map(|t| (Q::from_integer(t.0.into()), Q::new(t.1, by.into())))),
+                };
+                *left += own;
+                match found {
+                    Some(Err(e)) if both && e == EXHAUSTED && *left > 0 => {}
+                    None | Some(Err(_)) if both => {
+                        // The other way goes on alone.
+                        whole &= !way;
+                        terms = terms.filter(|_| way);
+                    }
+                    found => return found,
+                }
+            }
+            turn *= 4;
+        }
+    }
+    fn apart(
+        &self,
+        q: &Question,
+        terms: &[(Q, Vec<Factor>)],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<(Q, Q)>> {
+        // Without a factor each choice counts once.
+        let mut lists = vec![vec![]];
+        lists.extend(terms.iter().map(|t| t.1.clone()));
+        Some(q.products(&lists, left, usage)?.map(|sums| {
+            let mut sums = sums.into_iter().map(Q::from_integer);
+            let count = sums.next().unwrap();
+            let sum = sums.zip(terms).map(|(s, t)| s * &t.0).sum();
+            (count, sum)
+        }))
+    }
+
     fn links(&self, q: &mut Question, event: bool) -> Option<()> {
         let mut known: HashMap<Id, u32> = HashMap::new();
         for p in self.graph.paths.iter().filter(|p| event || !p.event) {
@@ -918,7 +1017,13 @@ impl Graph {
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<Answer>> {
-        let mut r = match Reader::new(self, left) {
+        let apart = match self.measure {
+            Some(Measure::Sum | Measure::Expectation) => self.products(),
+            _ => None,
+        };
+        let apart = apart.filter(|_| may(Rule::Products));
+        let idle = apart.as_ref().map(|a| self.idle(&a.0));
+        let mut r = match Reader::new(self, &idle.unwrap_or_default(), left) {
             Ok(r) => r?,
             Err(e) => return Some(Err(e)),
         };
@@ -1010,16 +1115,21 @@ impl Graph {
                 false => Err("quantity varies".into()),
             });
         }
-        let sign = if p.task == Goal::Maximum { -1 } else { 1 };
-        q.target = r.steps(&[(sign, target)])?;
         if self.measure.is_some() {
-            return Some(match q.total(left, usage)? {
+            let known = |v: Q| {
+                Ok(Answer::Value {
+                    value: v.to_string(),
+                })
+            };
+            return Some(match r.added(&mut q, apart.as_ref(), left, usage)? {
                 Err(e) => Err(e),
-                Ok(t) if matches!(self.measure, Some(Measure::Sum)) => value(Q::from_integer(t.1)),
-                Ok(t) if t.0 == Default::default() => none(self),
-                Ok(t) => value(Q::new(t.1, t.0.into())),
+                Ok((_, sum)) if matches!(self.measure, Some(Measure::Sum)) => known(sum),
+                Ok((count, _)) if count.is_zero() => none(self),
+                Ok((count, sum)) => known(sum / count),
             });
         }
+        let sign = if p.task == Goal::Maximum { -1 } else { 1 };
+        q.target = r.steps(&[(sign, target)])?;
         // The search only knows how to make a whole number small.
         let stopped = |e, usage: &mut ResourceUsage| {
             usage.proved = usage.proved.take().map(|(side, v)| match sign {

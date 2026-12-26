@@ -34,6 +34,8 @@ mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
 #[path = "goal_paths.rs"]
 mod paths;
+#[path = "goal_products.rs"]
+mod products;
 #[path = "goal_ranges.rs"]
 mod ranges;
 #[path = "goal_rows_lean.rs"]

@@ -1,0 +1,20 @@
+{
+  "title": "The squares of the products of all sets of numbers up to 20 without neighbours, added up",
+  "source": "21 factorial, if no numbers have the product 1. Sets without n, and sets with n and so without n-1, give S(n) = S(n-1) + n^2*S(n-2).",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 20, "N": "1..n", "I": "1..n-1"},
+    "unknowns": {"take": {"type": "function", "from": "N", "to": "0..1"}},
+    "constraints": [{"forall": {"i": "I"}, "require": "take(i)+take(i+1)<=1"}],
+    "goal": {"sum": "product(i in N: 1+(i^2-1)*take(i))"}
+  },
+  "expected": "51090942171709440000",
+  "changed": [
+    {"change": "thirty numbers", "set": {"n": 30}, "expected": "8222838654177922817725562880000000"},
+    {
+      "change": "sets of five numbers",
+      "add": ["sum(i in N: take(i))=5"],
+      "expected": "71288783425860"
+    }
+  ]
+}

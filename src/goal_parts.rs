@@ -46,7 +46,7 @@ mod thin;
 pub(super) use det::{reach, value};
 pub(super) use form::{Form, Look, Step};
 pub(super) use links::{Link, Links};
-pub(super) use setup::{Question, BASE};
+pub(super) use setup::{Factor, Question, BASE};
 
 /// A set of positions in the value list of one unknown.
 pub(super) type Mask = u128;
@@ -211,6 +211,57 @@ impl Weight for Total {
         out.push(digits.len() as u64 * 2 + u64::from(self.1 < Int::zero()));
         out.extend(digits);
         out.extend(self.1.iter_u64_digits());
+    }
+}
+
+/// What all choices are worth together, if each is worth the product of its
+/// weights.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Product(pub Int);
+impl Weight for Product {
+    const PRICED: bool = false;
+    fn unit() -> Self {
+        Self(One::one())
+    }
+    fn none() -> Self {
+        Self(Zero::zero())
+    }
+    fn is_none(&self) -> bool {
+        self.0.is_zero()
+    }
+    fn add(&mut self, other: &Self) {
+        self.0 += &other.0;
+    }
+    fn times(&self, other: &Self) -> Self {
+        Self(&self.0 * &other.0)
+    }
+    fn repeat(&self, n: u32) -> Self {
+        Self(&self.0 * n)
+    }
+    fn worth(x: i64) -> Self {
+        Self(x.into())
+    }
+    fn level(xs: &mut [Self]) -> Self {
+        let mut g = xs.iter().fold(Int::zero(), |g, x| g.gcd(&x.0));
+        if xs
+            .iter()
+            .find(|x| !x.is_none())
+            .is_some_and(|x| x.0 < Int::zero())
+        {
+            g = -g;
+        }
+        for x in xs.iter_mut() {
+            *x = if g.is_zero() {
+                Self::unit()
+            } else {
+                Self(&x.0 / &g)
+            };
+        }
+        Self(g)
+    }
+    fn words(&self, out: &mut Vec<u64>) {
+        out.push(u64::from(self.0 < Int::zero()));
+        out.extend(self.0.iter_u64_digits());
     }
 }
 

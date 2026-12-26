@@ -1408,13 +1408,20 @@ Some general facts shorten this.
   choice costs less than that sum. The prices are whole numbers, so the bound is
   exact. The search looks just above this bound first, then further and further
   (`raise`).
+- A sum over all choices is the sum of its parts, and so is an average
+  (`products`). The target is taken apart into products of expressions that each
+  read one unknown. Every factor goes along with its unknown. So a product needs
+  no unknown of its own, and what independent parts add up to multiplies. If the
+  target has several products, this way takes turns with carrying the target as
+  one number.
 - The size of a determinant is the product of the distances of each row from
   the span of the rows before it (`volume`). This bounds what the free rows can
   add, and some free row has at least the average share. Exchanging or negating
   rows and columns changes no size, so one of each kind is enough.
 
-Every number on the way stays below 2⁵². If a question needs larger ones,
-the search visits all choices and calculates with exact fractions. `work`
+Every number on the way stays below 2⁵². Counts, totals and the products of a
+sum have no limit. If a question needs other larger numbers, the search visits
+all choices and calculates with exact fractions. `work`
 counts parts, listed choices and other steps in like units. `table_bytes`
 limits what steps 4 and 5 remember, which only saves time. With no memory at all
 the same answer comes later or not at all.

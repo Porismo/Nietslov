@@ -289,8 +289,8 @@ the search nor the check succeeds. See
 nietslov run finite-questions --output finite
 ```
 
-No external dependencies. [The study](finite_questions.rs) asks 166 questions
-of 21 kinds. Small ones are checked by a list of all choices and large
+No external dependencies. [The study](finite_questions.rs) asks 182 questions
+of 23 kinds. Small ones are checked by a list of all choices and large
 ones by a calculation made for their kind. Each question is asked again with
 other names, in another order and with a condition that is always true, and
 the small ones with one value fixed. Every answer must replay with exactly
@@ -300,19 +300,21 @@ its own work. One unit less must stop, and a changed answer must fail.
 | --- | ---: | ---: | --- | ---: | ---: |
 | Colors of a ring | 8 | 10⁵⁰ | (k − 1)ⁿ + k − 1 for even n | 488736… (47 digits) | 10 |
 | Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 5 |
-| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 472 |
+| Products of a set | 8 | 10¹⁸ | (n + 1)! | 507580… (84 digits) | 3 |
+| Products of neighbours | 8 | 10¹⁰ | The average of all pairs | 770 | 4,274 |
+| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 4,114 |
 | Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 704 |
 | Trees inside a board | 6 | 10³ | List only | 192 | 100 |
-| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 346 |
+| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 792 |
 | Two joined points | 8 | 10¹² | (3/4)ⁿ for n steps with two sides each | 3486784401/1099511627776 | 3 |
-| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 22,400 |
-| The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 4 |
+| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 10,110 |
+| The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 6 |
 | The total of dice | 8 | 10³¹ | Count by total | a fraction | 4,244 |
-| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 115 |
+| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 162 |
 | The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 5 |
 | The largest determinant | 6 | 10⁴ | List only | 16 | 5 |
-| Partial orders | 8 | 10⁶ | List only | 4,231 | 489 |
-| Squares with equal sums | 6 | 10⁵ | List only | 8 | 11 |
+| Partial orders | 8 | 10⁶ | List only | 4,231 | 505 |
+| Squares with equal sums | 6 | 10⁵ | List only | 8 | 18 |
 | Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,662 |
 | Rings of beads | 6 | 10⁷ | Average over the turns | 1,398,500 | 25 |
 | Arrays of different labels | 9 | 10⁷⁷ | Fill cell by cell, a published number for 9 by 9 | 6,670,903,752,021,072,936,960 | 40,096 |
@@ -321,11 +323,11 @@ its own work. One unit less must stop, and a changed answer must fail.
 | Maps by a rule | 9 | 10³ | List only | 196 | 2 |
 
 On 4c90d09 about thirty solvers each recognised one kind of finite question.
-Together they answered 100 of these 166 questions, 39 of 69 as stated,
-35 of 60 in another order and 26 of 37 with a fixed value. In their place
+Together they answered 112 of these 182 questions, 43 of 75 as stated,
+39 of 66 in another order and 30 of 41 with a fixed value. In their place
 [one method](../docs/reference.md#how-finite-questions-are-answered) knows no
 kind. It splits a question into parts and remembers each part by its shape.
-It answers all 166.
+It answers all 182.
 
 It visits far fewer cases, but each one costs more. The studies of the removed
 solvers ask the same questions as before. The table gives processor seconds
