@@ -9,6 +9,8 @@ use std::{
 
 pub(in crate::goal) const WIDTH: usize = 32;
 pub(in crate::goal) const DEGREE: u32 = 60;
+/// The longest polynomial.
+const TERMS: usize = 1 << 18;
 const SIDE: usize = 16;
 // Every second byte.
 const LANES: u128 = u128::MAX / 0xffff * 0xff;
@@ -89,6 +91,32 @@ pub(in crate::goal) fn float(q: &Q) -> f64 {
     q.to_f64().unwrap_or(f64::NAN)
 }
 
+/// Operations for all products of two lists of numbers. Long numbers take
+/// time with the square of their length.
+pub(super) fn price<'a>(a: impl Iterator<Item = &'a Q>, b: impl Iterator<Item = &'a Q>) -> usize {
+    // The count, the length and the squared length in words.
+    let add = |s: [usize; 3], q: &Q| {
+        let w = ((q.numer().bits() + q.denom().bits()) / 64) as usize;
+        [s[0] + 1, s[1] + w, s[2] + w * w]
+    };
+    let (a, b) = (a.fold([0; 3], add), b.fold([0; 3], add));
+    let parts = [
+        a[0].saturating_mul(b[0]),
+        a[2].saturating_mul(b[0]),
+        a[1].saturating_mul(b[1]).saturating_mul(2),
+        a[0].saturating_mul(b[2]),
+    ];
+    parts.into_iter().fold(0, usize::saturating_add)
+}
+
+/// Refuse what would fill the memory.
+pub(super) fn bounded(terms: usize) -> Result<()> {
+    if terms > TERMS {
+        return Err("polynomial length limit".into());
+    }
+    Ok(())
+}
+
 impl Poly {
     pub fn constant(q: Q) -> Self {
         Self::term(Monomial::ONE, q)
@@ -145,9 +173,9 @@ impl Poly {
         p.combine(o, &-Q::one());
         p
     }
-    /// Only for degrees that the caller has bounded.
+    /// Only for degrees that the caller has bounded. Every power has a byte.
     pub fn times(&self, o: &Self) -> Self {
-        debug_assert!(self.degree() + o.degree() <= DEGREE);
+        debug_assert!(self.degree() + o.degree() < 256);
         let mut p = Self::default();
         for (m, c) in &self.0 {
             p.shifted(o, *m, c);
@@ -158,8 +186,13 @@ impl Poly {
         if self.degree() + o.degree() > DEGREE {
             return Err("polynomial degree limit".into());
         }
-        super::spend(left, self.0.len() * o.0.len())?;
-        Ok(self.times(o))
+        super::spend(left, price(self.0.values(), o.0.values()))?;
+        let mut p = Self::default();
+        for (m, c) in &self.0 {
+            p.shifted(o, *m, c);
+            bounded(p.0.len())?;
+        }
+        Ok(p)
     }
     pub fn uses(&self, i: usize) -> bool {
         self.0.keys().any(|m| m.get(i) > 0)

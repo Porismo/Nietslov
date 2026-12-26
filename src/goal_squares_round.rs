@@ -365,8 +365,11 @@ impl Relaxation {
                         .collect()
                 };
                 let gram: Vec<_> = bases.iter().enumerate().map(gram).collect();
-                spend(left, bases.iter().map(|b| b.len().pow(3)).sum())?;
-                if !gram.iter().all(|g| scalars.positive(g)) {
+                let mut positive = true;
+                for g in &gram {
+                    positive = positive && scalars.positive(g, left)?;
+                }
+                if !positive {
                     continue;
                 }
                 let polynomial = |b: &Block, row: &Row<S::N>| {

@@ -4,7 +4,7 @@ use super::{
     number::{rational, Field},
     place::{spans, Placed, Seeker},
     point::{Dice, Finder},
-    polynomial::{Monomial, Poly},
+    polynomial::{bounded, price, Monomial, Poly},
     round::{Certificate, Piece},
     scalar::{Extension, Rationals, Scalars},
     search::{Numeric, Relaxation},
@@ -318,10 +318,16 @@ impl Crowd {
                 let mut entry = Poly::default();
                 for (b, w) in second {
                     for (a, m) in first {
+                        let both = price(m.0.values(), w.0.values());
                         let part = match row {
-                            None => self.entry(zone, (*a, m), (*b, w)),
+                            None => {
+                                let size = zone as usize + 1;
+                                spend(left, size * (size + both))?;
+                                self.entry(zone, (*a, m), (*b, w))
+                            }
                             Some(k) => {
                                 let row = self.means.get(k).filter(|m| !m.equal).ok_or(BAD)?;
+                                spend(left, row.size() * both)?;
                                 let own =
                                     (a == b).then(|| self.mean(row, *a, &m.times(w))).flatten();
                                 own.ok_or(BAD)?
@@ -372,9 +378,13 @@ impl Crowd {
             let Some(sum) = stage.block(block, left)? else {
                 return Ok(false);
             };
-            rest = rest.minus(&sum);
+            rest.combine(&sum, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for t in &averages.tables {
+            if t.zone > DEGREE {
+                return Ok(false);
+            }
             let mut basis = vec![];
             for b in &t.basis {
                 let mut line = BTreeMap::new();
@@ -404,11 +414,12 @@ impl Crowd {
                 return Ok(false);
             }
             let gram = symmetric(&t.gram, basis.len(), &s.names)?;
-            spend(left, basis.len().pow(3))?;
-            if t.zone > 0 && self.dimension < 2 || !stage.positive(&gram) {
+            if t.zone > 0 && self.dimension < 2 || !stage.positive(&gram, left)? {
                 return Ok(false);
             }
-            rest = rest.minus(&self.table(t.zone, t.row, &basis, &gram, left)?);
+            let sum = self.table(t.zone, t.row, &basis, &gram, left)?;
+            rest.combine(&sum, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for (k, a, w) in &averages.rows {
             let w = Poly::read(w, &s.names)?;
@@ -426,11 +437,14 @@ impl Crowd {
             {
                 return Ok(false);
             }
-            rest = rest.minus(&self.mean(row, *a, &w).ok_or(BAD)?);
+            spend(left, row.size() * w.0.len())?;
+            rest.combine(&self.mean(row, *a, &w).ok_or(BAD)?, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for (i, w) in &proof.equations {
-            let w = Poly::read(w, &s.names)?;
-            rest = rest.minus(&w.product(s.equal.get(*i).ok_or(BAD)?, left)?);
+            let w = Poly::read(w, &s.names)?.product(s.equal.get(*i).ok_or(BAD)?, left)?;
+            rest.combine(&w, &-Q::one());
+            bounded(rest.0.len())?;
         }
         if !small(&rest) {
             return Ok(false);

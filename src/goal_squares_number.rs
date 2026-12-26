@@ -1,7 +1,10 @@
 //! Real numbers made from rational ones by square roots and by roots of
 //! polynomials. A number is a polynomial in the roots it needs, reduced by
 //! their equations, so equality is exact. Signs come from outward rounding.
-use super::polynomial::{Monomial, Poly, Terms};
+use super::{
+    polynomial::{price, Monomial, Poly, Terms},
+    spend,
+};
 use crate::{Int, Rational as Q, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::cmp::Ordering;
@@ -76,12 +79,16 @@ fn evaluate(p: &Poly, x: &[Interval], bits: u64) -> Interval {
     sum
 }
 
-fn horner(p: &[Poly], x: &Interval, earlier: &[Interval], bits: u64) -> Interval {
-    let mut sum = Interval(Int::zero(), Int::zero());
-    for c in p.iter().rev() {
-        sum = sum.times(x, bits).plus(&evaluate(c, earlier, bits));
-    }
-    sum
+/// Enclosures of the coefficients of a polynomial in one more root.
+fn enclosed(p: &[Poly], earlier: &[Interval], bits: u64) -> Vec<Interval> {
+    p.iter().map(|c| evaluate(c, earlier, bits)).collect()
+}
+
+fn horner(p: &[Interval], x: &Interval, bits: u64) -> Interval {
+    let zero = Interval(Int::zero(), Int::zero());
+    p.iter()
+        .rev()
+        .fold(zero, |sum, c| sum.times(x, bits).plus(c))
 }
 
 /// n = s * s * d. Only squares of small primes and of the rest are found, so
@@ -123,7 +130,8 @@ impl Field {
             return Some(Interval(root(low), root(high) + 1));
         }
         let (mut low, mut high) = (Interval::of(lower, FINE).0, Interval::of(upper, FINE).1);
-        let at = |v: &Int| horner(p, &Interval(v.clone(), v.clone()), &x, FINE).sign();
+        let p = enclosed(p, &x, FINE);
+        let at = |v: &Int| horner(&p, &Interval(v.clone(), v.clone()), FINE).sign();
         let up = at(&high)?;
         while &high - &low > Int::one() {
             let middle: Int = (&low + &high) >> 1;
@@ -148,43 +156,56 @@ impl Field {
         [64, 192, FINE].into_iter().find_map(at)
     }
 
-    pub fn reduce(&self, mut p: Poly) -> Poly {
+    fn reduced(&self, mut p: Poly, left: &mut usize) -> Result<Poly> {
         for (i, r) in self.roots.iter().enumerate().rev() {
             let d = r.polynomial.len() as u32 - 1;
             while let Some(k) = p.0.keys().map(|m| m.get(i)).max().filter(|k| *k >= d) {
+                spend(left, p.0.len())?;
                 let mut next = Poly::default();
+                let mut top = Poly::default();
                 for (m, c) in std::mem::take(&mut p.0) {
                     if m.get(i) < k {
-                        next.add(m, c);
-                        continue;
+                        next.0.insert(m, c);
+                    } else {
+                        top.0.insert(m.over(Monomial::power(i, d)), -c);
                     }
-                    for (j, q) in r.polynomial[..d as usize].iter().enumerate() {
-                        let m = m.over(Monomial::power(i, d - j as u32));
-                        next.shifted(q, m, &-&c);
-                    }
+                }
+                for (j, q) in r.polynomial[..d as usize].iter().enumerate() {
+                    spend(left, price(top.0.values(), q.0.values()))?;
+                    let part = top.times(q);
+                    next.shifted(&part, Monomial::power(i, j as u32), &Q::one());
                 }
                 p = next;
             }
         }
-        p
+        Ok(p)
     }
 
+    /// A product within the budget.
+    pub fn product(&self, a: &Poly, b: &Poly, left: &mut usize) -> Result<Poly> {
+        spend(left, price(a.0.values(), b.0.values()))?;
+        self.reduced(a.times(b), left)
+    }
+
+    pub fn reduce(&self, p: Poly) -> Poly {
+        self.reduced(p, &mut { usize::MAX }).expect("no limit")
+    }
+
+    /// Only for numbers that a search made. A text can name longer ones.
     pub fn times(&self, a: &Poly, b: &Poly) -> Poly {
         self.reduce(a.times(b))
-    }
-
-    pub fn power(&self, a: &Poly, k: u32) -> Poly {
-        (0..k).fold(Poly::constant(Q::one()), |p, _| self.times(&p, a))
     }
 
     /// The value of a polynomial at a point.
     pub fn value(&self, p: &impl Terms, x: &[Poly], left: &mut usize) -> Result<Poly> {
         let mut sum = Poly::default();
         for (m, c) in p.terms() {
-            super::spend(left, 16)?;
+            spend(left, 16)?;
             let mut y = Poly::constant(c.clone());
             for (i, k) in m {
-                y = self.times(&y, &self.power(&x[i], k));
+                for _ in 0..k {
+                    y = self.product(&y, &x[i], left)?;
+                }
             }
             sum.combine(&y, &Q::one());
         }
@@ -266,11 +287,7 @@ impl Field {
         let top = evaluate(&inside, &self.enclosures(bits), bits).1;
         let upper = Q::new(top, Int::one() << bits) + Q::from_integer(2.into());
         let polynomial = vec![inside.scaled(&-Q::one()), Poly::default(), one()];
-        let i = self.adjoin(Root {
-            near: self.enclose(&polynomial, &Q::zero(), &upper)?,
-            text,
-            polynomial,
-        })?;
+        let i = self.adjoin(text, polynomial, &Q::zero(), &upper)?;
         Some(Poly::term(Monomial::power(i, 1), outside))
     }
 
@@ -284,12 +301,13 @@ impl Field {
         // The ends have opposite signs and the slope keeps one sign between.
         let bits = 256;
         let x = self.enclosures(bits);
-        let at = |q: &Q| horner(&polynomial, &Interval::of(q, bits), &x, bits).sign();
+        let near = enclosed(&polynomial, &x, bits);
+        let at = |q: &Q| horner(&near, &Interval::of(q, bits), bits).sign();
         let slope: Vec<_> = (1..=d)
             .map(|k| polynomial[k].scaled(&Q::from_integer(k.into())))
             .collect();
         let all = Interval(Interval::of(&lower, bits).0, Interval::of(&upper, bits).1);
-        let steep = horner(&slope, &all, &x, bits).sign()?;
+        let steep = horner(&enclosed(&slope, &x, bits), &all, bits).sign()?;
         let ends = (at(&lower)?, at(&upper)?);
         if steep == Ordering::Equal
             || !matches!(
@@ -301,22 +319,30 @@ impl Field {
         }
         let list: Vec<_> = polynomial.iter().map(|p| self.write(p)).collect();
         let text = format!("root([{}], {lower}, {upper})", list.join(", "));
-        let i = self.adjoin(Root {
-            near: self.enclose(&polynomial, &lower, &upper)?,
-            text,
-            polynomial,
-        })?;
+        let i = self.adjoin(text, polynomial, &lower, &upper)?;
         Some(Poly::unknown(i))
     }
 
-    fn adjoin(&mut self, r: Root) -> Option<usize> {
-        if let Some(i) = self.roots.iter().position(|o| o.text == r.text) {
+    /// The place of a root, which is enclosed only once.
+    fn adjoin(
+        &mut self,
+        text: String,
+        polynomial: Vec<Poly>,
+        lower: &Q,
+        upper: &Q,
+    ) -> Option<usize> {
+        if let Some(i) = self.roots.iter().position(|o| o.text == text) {
             return Some(i);
         }
         if self.roots.len() == ROOTS {
             return None;
         }
-        self.roots.push(r);
+        let near = self.enclose(&polynomial, lower, upper)?;
+        self.roots.push(Root {
+            text,
+            polynomial,
+            near,
+        });
         Some(self.roots.len() - 1)
     }
 
@@ -390,7 +416,7 @@ impl Field {
 
     /// Whether a symmetric matrix of numbers is positive. Rational bounds
     /// decide, so a matrix at the edge can be refused.
-    pub fn positive(&self, a: &[Vec<Poly>]) -> bool {
+    pub fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
         let n = a.len();
         let bits = 192;
         let x = self.enclosures(bits);
@@ -408,9 +434,11 @@ impl Field {
                 near[i][j] += Q::from_integer(low + high) * &unit;
             }
         }
-        super::semidefinite(&near)
+        super::semidefinite(&near, left)
     }
 
+    /// Only sums of products of different roots, each below the power that
+    /// its equation reduces. So nothing grows while a text is read.
     pub fn read(&mut self, text: &str) -> Result<Poly> {
         if text.len() > 65536 {
             return Err(BAD.into());
@@ -430,7 +458,14 @@ impl Field {
             *rest = tail;
             p.combine(&self.term(rest, depth)?, &Q::one());
         }
-        Ok(self.reduce(p))
+        Ok(p)
+    }
+
+    /// Whether the equations of the roots change nothing.
+    fn short(&self, p: Poly) -> Result<Poly> {
+        let low = |(i, k): (usize, u32)| k + 1 < self.roots[i].polynomial.len() as u32;
+        let short = p.0.keys().all(|m| m.powers().all(low));
+        short.then_some(p).ok_or_else(|| BAD.into())
     }
 
     fn term(&mut self, rest: &mut &str, depth: usize) -> Result<Poly> {
@@ -438,7 +473,7 @@ impl Field {
         while let Some(tail) = rest.strip_prefix('*') {
             *rest = tail;
             let q = self.factor(rest, depth)?;
-            p = self.times(&p, &q);
+            p = self.short(p.times(&q))?;
         }
         Ok(p)
     }
@@ -483,10 +518,10 @@ impl Field {
         let n = tail.bytes().take_while(u8::is_ascii_digit).count();
         let k: u32 = tail[..n].parse().map_err(|_| BAD)?;
         *rest = &tail[n..];
-        if k > 15 {
+        if k == 0 || k as usize > TALLEST {
             return Err(BAD.into());
         }
-        Ok(self.power(&p, k))
+        self.short((1..k).fold(p.clone(), |q, _| q.times(&p)))
     }
 }
 
@@ -541,7 +576,13 @@ mod tests {
     fn cubic_root_and_refusals() {
         let mut f = Field::default();
         let x = f.read("root([-2, 0, 0, 1], 1, 2)").unwrap();
-        assert_eq!(rational(&f.power(&x, 3)), Some(q(2, 1)));
+        // A power that the equation reduces is not a spelling of `write`.
+        for bad in ["^0", "^3", "^2*root([-2, 0, 0, 1], 1, 2)"] {
+            let text = format!("0 + 1*root([-2, 0, 0, 1], 1, 2){bad}");
+            assert!(f.read(&text).is_err(), "{text}");
+        }
+        let cube = f.times(&f.times(&x, &x), &x);
+        assert_eq!(rational(&cube), Some(q(2, 1)));
         assert!((f.float(&x) - 2f64.cbrt()).abs() < 1e-15);
         for bad in [
             "root([-2, 0, 0, 1], 2, 3)",

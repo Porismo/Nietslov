@@ -114,11 +114,11 @@ impl Statement {
     }
 }
 
-/// The search for one question.
 type Samples = Rc<Vec<Vec<f64>>>;
 /// The numbers of a point: its unknowns in the view and in the question.
 type Optimum = (Field, Vec<Poly>, Vec<Poly>);
 
+/// The search for one question.
 pub(super) struct Climb<'a> {
     question: &'a Statement,
     /// A point that may be optimal.

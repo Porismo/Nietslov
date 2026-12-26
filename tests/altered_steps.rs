@@ -184,6 +184,68 @@ fn a_name_for_a_number_keeps_its_value() {
 }
 
 #[test]
+fn powers_beyond_every_degree_are_refused_at_once() {
+    // Such a power of the factor would overflow 32 bits and pass as constant.
+    let q = "Model real x; x>0; x^4>=1/1000; minimum x^4";
+    let scale = |k: i64| json!([{"scale":{"powers":{"x":k},"sum":["x"]}}]);
+    let sum = json!([[0, "1 + 1*x + 1*x^2 + 1*x^3"]]);
+    for k in [1, 1 << 30, i64::from(i32::MIN)] {
+        let proof = json!({"steps":scale(k),"squares":[],"equations":sum});
+        assert!(
+            !certificate(q, "1", json!({"x":"1"}), proof).verify(),
+            "{k}"
+        );
+    }
+    let zero = json!({"x":"0"});
+    let q = "Model real x; minimum x^2";
+    let square = json!([unit(json!([]), "1*x")]);
+    assert!(certificate(q, "0", zero.clone(), json!({"squares":square})).verify());
+    for k in [u32::MAX, 1 << 31, 61] {
+        let proof = json!({"power":k,"squares":square});
+        assert!(!certificate(q, "0", zero.clone(), proof).verify(), "{k}");
+        let q = "Model real x; x*0=0; minimum x^2";
+        let steps = json!([{"express":{"terms":[["1", [[0, k]]]]}}]);
+        let proof = json!({"steps":steps,"squares":square});
+        assert!(!certificate(q, "0", zero.clone(), proof).verify(), "{k}");
+    }
+}
+
+#[test]
+fn long_numbers_are_paid_for() {
+    let roots = |k: usize| {
+        let one = |c: &usize| format!("root([-{c}, 0, 0, 0, 0, 0, 0, 0, 1], 1, 2)");
+        let all: Vec<String> = [2, 3, 5, 7, 11, 13, 17].iter().map(one).collect();
+        let powers = |r: &String| (1..=k).map(|k| format!(" + 1*{r}^{k}")).collect::<String>();
+        format!("1{}", all.iter().map(powers).collect::<String>())
+    };
+    let q = "Model real x; minimum (x-x)^2+x^2-x^2";
+    let zero = |x: String| certificate(q, "0", json!({"x":x}), json!({"squares":[]}));
+    assert!(zero("1 + 1*sqrt(2)*sqrt(3)".into()).verify());
+    // The powers of these sums have thousands of terms.
+    for x in [
+        format!("0 + 1*sqrt({})^14", roots(7)),
+        format!("0 + 1*sqrt({0})^2*sqrt({0})^2", roots(7)),
+        "0 + 1*sqrt(2)*sqrt(2)".into(),
+        "0 + 1*sqrt(2)^2".into(),
+    ] {
+        assert!(!zero(x).verify());
+    }
+    // Every step makes the numbers longer than the certificate is.
+    let long = |k: u32| format!("{}/{}", 7u128.pow(k), 5u128.pow(k + 9));
+    let all = json!({"x":long(43),"y":long(44),"z":long(42),"w":long(41)});
+    let q = "Model real x,y,z,w; minimum (x+y+z+w)^30";
+    let zero = json!({"x":"0","y":"0","z":"0","w":"0"});
+    let c = certificate(
+        q,
+        "0",
+        zero,
+        json!({"steps":[{"shift":{"from":all}}],"squares":[]}),
+    );
+    let request = json!({"operation":"verify","certificate":c,"budget":2_000});
+    assert_eq!(execute(&request).unwrap_err(), "budget exhausted");
+}
+
+#[test]
 fn hidden_equations_and_squared_rows_are_found_and_replayed() {
     for (problem, expected) in [
         ("Model real x,y; x^2+y^2=1; x>=1; find y", "0"),

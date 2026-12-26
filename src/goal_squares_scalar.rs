@@ -5,7 +5,7 @@ use super::{
     polynomial::{self, Monomial, Poly},
     semidefinite,
 };
-use crate::{Int, Rational as Q};
+use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ pub(super) trait Scalars {
     fn split(&self, own: &Field, a: &Poly) -> Option<BTreeMap<Monomial, Self::N>>;
     /// A number in terms of the unknowns that stand for its roots.
     fn level(&self, a: &Self::N) -> Poly;
-    fn positive(&self, a: &[Vec<Self::N>]) -> bool;
+    fn positive(&self, a: &[Vec<Self::N>], left: &mut usize) -> Result<bool>;
 
     fn times(&self, a: &Self::N, b: &Self::N) -> Self::N {
         let mut out = self.number(&Q::zero());
@@ -72,8 +72,8 @@ impl Scalars for Rationals {
     fn level(&self, a: &Q) -> Poly {
         Poly::constant(a.clone())
     }
-    fn positive(&self, a: &[Vec<Q>]) -> bool {
-        semidefinite(a)
+    fn positive(&self, a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+        semidefinite(a, left)
     }
 }
 
@@ -197,8 +197,8 @@ impl Scalars for Extension {
         }
         out
     }
-    fn positive(&self, a: &[Vec<Poly>]) -> bool {
-        self.field.positive(a)
+    fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
+        self.field.positive(a, left)
     }
 }
 

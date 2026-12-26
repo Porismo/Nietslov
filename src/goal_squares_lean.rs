@@ -637,9 +637,9 @@ impl Writer {
                 let found = self.vanish(squares, equations, left)?;
                 let before = self.stage.s.equal.len();
                 self.stage.apply(step.clone(), left)?;
-                for p in self.stage.s.equal[before..].to_vec() {
-                    let shown = found.iter().find(|x| x.0 == p).ok_or(BAD)?;
-                    let (k, own) = (self.claims.len(), tree(&p, 0));
+                for p in &self.stage.s.equal[before..] {
+                    let shown = found.iter().find(|x| x.0 == *p).ok_or(BAD)?;
+                    let (k, own) = (self.claims.len(), tree(p, 0));
                     let text = format!("{} = (0 : K)", own.text(&self.texts())?);
                     self.script += &format!(
                         "    have m{k} := eq {}\n    have h{k} : {text} := m{k}\n",

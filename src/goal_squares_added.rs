@@ -4,7 +4,7 @@
 use super::{
     number::Field,
     point::{Dice, Finder},
-    polynomial::{float, read, write, Poly, Ring, Term},
+    polynomial::{bounded, float, read, write, Poly, Ring, Term},
     semidefinite,
     solve::Found,
     spend,
@@ -281,8 +281,7 @@ impl Statement<Wide> {
             let gram: Vec<Vec<Q>> = (0..n)
                 .map(|i| (0..n).map(|j| half[i.max(j)][i.min(j)].clone()).collect())
                 .collect();
-            spend(left, n * n * n)?;
-            if !semidefinite(&gram) {
+            if !semidefinite(&gram, left)? {
                 return Ok(false);
             }
             let basis = block
@@ -300,10 +299,12 @@ impl Statement<Wide> {
                 sum = sum.product(self.least.get(*r).ok_or(BAD)?, left)?;
             }
             rest.combine(&sum, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for (i, w) in &proof.equations {
             let p = polynomial(w)?.product(self.equal.get(*i).ok_or(BAD)?, left)?;
             rest.combine(&p, &-Q::one());
+            bounded(rest.0.len())?;
         }
         Ok(rest.0.is_empty())
     }

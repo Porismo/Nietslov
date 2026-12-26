@@ -54,7 +54,7 @@ mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
 pub(in crate::goal) use number::{rational, Field};
-use polynomial::Terms;
+use polynomial::{bounded, price, Terms};
 pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
 use steps::Stage;
 pub use steps::{Move, Step};
@@ -625,8 +625,10 @@ impl Statement {
             return Ok(false);
         };
         let s = &stage.s;
-        let top = s.weight(1).degree() * proof.power;
-        if top + s.objective.degree().max(level.degree()) > DEGREE {
+        if proof.power > DEGREE
+            || s.weight(1).degree() * proof.power + s.objective.degree().max(level.degree())
+                > DEGREE
+        {
             return Ok(false);
         }
         let mut rest = s.objective.minus(&level).times(&s.weight(proof.power));
@@ -634,11 +636,13 @@ impl Statement {
             let Some(sum) = stage.block(block, left)? else {
                 return Ok(false);
             };
-            rest = rest.minus(&sum);
+            rest.combine(&sum, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for (i, w) in &proof.equations {
-            let w = Poly::read(w, &s.names)?;
-            rest = rest.minus(&w.product(s.equal.get(*i).ok_or(BAD)?, left)?);
+            let w = Poly::read(w, &s.names)?.product(s.equal.get(*i).ok_or(BAD)?, left)?;
+            rest.combine(&w, &-Q::one());
+            bounded(rest.0.len())?;
         }
         Ok(rest.is_zero())
     }
@@ -667,8 +671,8 @@ impl Stage {
             .map(|b| Poly::read(b, &s.names))
             .collect::<Result<Vec<_>>>()?;
         let gram = typical::symmetric(&block.gram, n, &s.names)?;
-        spend(left, n * n * n)?;
-        Ok(self.positive(&gram).then_some((factor, basis, gram)))
+        let positive = self.positive(&gram, left)?;
+        Ok(positive.then_some((factor, basis, gram)))
     }
 }
 
@@ -678,17 +682,20 @@ fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
     for (b, row) in basis.iter().zip(gram) {
         let mut r = Poly::default();
         for (c, q) in basis.iter().zip(row) {
-            spend(left, c.0.len() * q.0.len())?;
+            spend(left, price(c.0.values(), q.0.values()))?;
             q.0.iter().for_each(|(m, q)| r.shifted(c, *m, q));
+            bounded(r.0.len())?;
         }
         sum.combine(&b.product(&r, left)?, &Q::one());
+        bounded(sum.0.len())?;
     }
     Ok(sum)
 }
 
 /// Decide exactly whether a symmetric matrix is positive semidefinite.
-pub(super) fn semidefinite(a: &[Vec<Q>]) -> bool {
-    dominated(a) || eliminated(a)
+pub(super) fn semidefinite(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+    spend(left, a.len().saturating_pow(3))?;
+    Ok(dominated(a) || eliminated(a, left)?)
 }
 
 // Subtract the product of a rounded triangular factor with itself. What is
@@ -756,13 +763,13 @@ fn dominated(a: &[Vec<Q>]) -> bool {
     false
 }
 
-fn eliminated(a: &[Vec<Q>]) -> bool {
+fn eliminated(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
     let n = a.len();
     let mut a = a.to_vec();
     for k in 0..n {
         if a[k][k].is_negative() || a[k][k].is_zero() && a[k][k + 1..].iter().any(|v| !v.is_zero())
         {
-            return false;
+            return Ok(false);
         }
         if a[k][k].is_zero() {
             continue;
@@ -774,13 +781,15 @@ fn eliminated(a: &[Vec<Q>]) -> bool {
                 continue;
             }
             let t = &row[k] / &top[k];
+            // The numbers grow with every step.
+            spend(left, price([&t].into_iter(), top[k..].iter()))?;
             for j in k..n {
                 let v = &t * &top[j];
                 row[j] -= v;
             }
         }
     }
-    true
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -838,8 +847,8 @@ mod tests {
             (matrix(&[&[0, 0], &[0, 9]]), true),
             (matrix(&[&[1_000_000, 999_999], &[999_999, 999_998]]), false),
         ] {
-            assert_eq!(semidefinite(&rows), yes, "{rows:?}");
-            assert_eq!(eliminated(&rows), yes, "{rows:?}");
+            assert_eq!(semidefinite(&rows, &mut 999), Ok(yes), "{rows:?}");
+            assert_eq!(eliminated(&rows, &mut 999), Ok(yes), "{rows:?}");
         }
         assert!(dominated(&matrix(&[&[2, 1], &[1, 2]])));
         assert!(!dominated(&matrix(&[&[1, 2], &[2, 1]])));

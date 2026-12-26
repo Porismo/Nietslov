@@ -85,16 +85,21 @@ impl Pair<'_> {
         Ok(out)
     }
 
-    /// Sums and largest values over all points or pairs.
+    /// Sums and largest values over all points or pairs. A pair stands for
+    /// their average, so the objective must be linear in them.
     fn objective(&mut self, s: &str, maximum: bool) -> Result<String> {
-        let mut out = String::new();
+        let (mut out, mut outline) = (String::new(), String::new());
+        let mut names: Vec<String> = vec![];
         let mut rest = s;
         while let Some(c) = rest.chars().next() {
             if !c.is_ascii_alphabetic() {
                 out.push(c);
+                outline.push(c);
                 rest = &rest[c.len_utf8()..];
                 continue;
             }
+            names.push(format!("s{}", names.len()));
+            outline += &names[names.len() - 1];
             let (id, _) = rest.split_once('(').ok_or(SYNTAX)?;
             let (body, tail) = call(&rest[id.len()..])?;
             rest = tail;
@@ -118,7 +123,14 @@ impl Pair<'_> {
                 _ => return Err(SYNTAX.into()),
             }
         }
-        Ok(out)
+        let all = names.join(",");
+        let p = input::algebra(&format!("Model real {all}; minimum {outline}"))?;
+        let linear = match &p.space {
+            Some(input::Space::Factored(g)) => g.statement::<Poly>(&p, &mut { 1 << 20 })?,
+            _ => None,
+        };
+        let linear = linear.is_some_and(|s| s.names == names && s.objective.degree() == 1);
+        linear.then_some(out).ok_or_else(|| SYNTAX.into())
     }
 }
 

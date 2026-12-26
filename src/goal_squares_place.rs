@@ -318,7 +318,7 @@ pub(super) fn spans(
         .iter()
         .map(|&i| chosen.iter().map(|&j| table[i][j].clone()).collect())
         .collect();
-    if !field.positive(&part) {
+    if !field.positive(&part, left)? {
         return Ok(false);
     }
     // The inverse of the part, then every entry from the chosen rows.
@@ -337,14 +337,16 @@ pub(super) fn spans(
         let Some(by) = field.inverse(&rows[k][k]) else {
             return Ok(false);
         };
-        rows[k].iter_mut().for_each(|x| *x = field.times(x, &by));
+        for x in &mut rows[k] {
+            *x = field.product(x, &by, left)?;
+        }
         let pivot = rows[k].clone();
         for (i, row) in rows.iter_mut().enumerate() {
             if i != k && !row[k].is_zero() {
                 let c = row[k].scaled(&-Q::one());
-                row.iter_mut()
-                    .zip(&pivot)
-                    .for_each(|(x, y)| x.combine(&field.times(&c, y), &Q::one()));
+                for (x, y) in row.iter_mut().zip(&pivot) {
+                    x.combine(&field.product(&c, y, left)?, &Q::one());
+                }
             }
         }
     }
@@ -399,23 +401,19 @@ pub(super) fn spans(
             return Ok(ok);
         }
     }
+    let mut along = |x: &[Poly], i: usize, mut sum: Poly| -> Result<Poly> {
+        spend(left, 4 * r)?;
+        for (x, k) in x.iter().zip(&chosen) {
+            sum.combine(&field.product(x, &table[*k][i], left)?, &Q::one());
+        }
+        Ok(sum)
+    };
     for j in 0..n {
         let own: Vec<Poly> = (inverse.iter())
-            .map(|r| {
-                let mut sum = Poly::default();
-                r.iter()
-                    .zip(&chosen)
-                    .for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][j]), &Q::one()));
-                sum
-            })
-            .collect();
-        for i in 0..=j {
-            spend(left, 8 * r)?;
-            let mut sum = table[i][j].scaled(&-Q::one());
-            own.iter()
-                .zip(&chosen)
-                .for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][i]), &Q::one()));
-            if !field.reduce(sum).is_zero() {
+            .map(|r| along(r, j, Poly::default()))
+            .collect::<Result<_>>()?;
+        for (i, row) in table.iter().enumerate().take(j + 1) {
+            if !along(&own, i, row[j].scaled(&-Q::one()))?.is_zero() {
                 return Ok(false);
             }
         }

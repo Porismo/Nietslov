@@ -6,7 +6,7 @@ use super::{
     scalar::{invert, multiply, Rationals, Scalars},
     spend,
     symmetry::{orbit, Permutation},
-    weave, SquareBlock, Statement, BAD, WIDTH,
+    weave, SquareBlock, Statement, BAD, DEGREE, WIDTH,
 };
 use crate::{goal::projection::number, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
@@ -202,7 +202,8 @@ impl Stage {
             Step::Express { terms } => {
                 for (c, powers) in terms {
                     let mut p = Poly::constant(number(c)?);
-                    if powers.iter().all(|x| x.1 == 0) {
+                    let some = powers.iter().any(|x| x.1 > 0);
+                    if !some || powers.iter().any(|x| x.1 > DEGREE) {
                         return Err(BAD.into());
                     }
                     for (i, k) in powers {
@@ -531,7 +532,9 @@ impl Stage {
 
     /// Whether every row only gains a factor, and the objective gains none.
     fn scales(&self, by: &[i32]) -> bool {
-        let degree = |m: &Monomial| m.powers().map(|(i, k)| by[i] * k as i32).sum::<i32>();
+        // The powers come from the proof. They must not overflow.
+        let one = |(i, k): (usize, u32)| i64::from(by[i]) * i64::from(k);
+        let degree = |m: &Monomial| m.powers().map(one).sum::<i64>();
         let mut rows = self
             .s
             .equal
@@ -618,7 +621,7 @@ impl Stage {
         };
         let mut w = value.scaled(c);
         w.add(Monomial::ONE, d.clone());
-        self.field.reduce(w.times(&w))
+        self.field.times(&w, &w)
     }
 
     /// A number in terms of the unknowns that stand for its roots.
@@ -627,12 +630,12 @@ impl Stage {
     }
 
     /// Whether a symmetric matrix of such numbers is positive semidefinite.
-    pub fn positive(&self, a: &[Vec<Poly>]) -> bool {
+    pub fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
         let back = self.named.iter().map(|(r, i)| (*i, *r)).collect();
         let number = |p: &Poly| renamed(p, &back);
         let line = |r: &Vec<Poly>| r.iter().map(number).collect::<Option<Vec<_>>>();
         let a: Option<Vec<_>> = a.iter().map(line).collect();
-        a.is_some_and(|a| self.field.positive(&a))
+        a.map_or(Ok(false), |a| self.field.positive(&a, left))
     }
 
     /// Remove continuous symmetries of the unknowns.
@@ -785,7 +788,7 @@ impl Stage {
                 let a = unit(*pair);
                 let mut sum = Poly::default();
                 for i in [pair.0, pair.1] {
-                    if slopes[&i].degree() + 1 <= super::DEGREE {
+                    if slopes[&i].degree() < DEGREE {
                         sum.combine(&slopes[&i].product(&velocity(&a, i), left)?, &Q::one());
                     }
                 }

@@ -39,6 +39,14 @@ pub(super) struct Mean {
     double: BTreeMap<(usize, usize), Poly>,
 }
 
+impl Mean {
+    /// The number of its terms.
+    pub fn size(&self) -> usize {
+        let parts = self.single.iter().chain(self.double.values());
+        self.constant.0.len() + parts.map(|p| p.0.len()).sum::<usize>()
+    }
+}
+
 /// The rows of the question in dot products, to check a point.
 pub(super) struct Whole {
     pub s: Statement<Wide>,
@@ -671,12 +679,12 @@ impl Whole {
                 for (i, k) in m {
                     let Some(x) = at.get(i) else { return Ok(None) };
                     for _ in 0..*k {
-                        v = field.times(&v, x);
+                        v = field.product(&v, x, left)?;
                     }
                 }
                 sum.combine(&v, &Q::one());
             }
-            Ok(Some(field.reduce(sum)))
+            Ok(Some(sum))
         };
         use std::cmp::Ordering::{Equal, Greater};
         for p in &rows.equal {

@@ -1,7 +1,7 @@
 //! Polynomials in any number of unknowns, and the points among the unknowns:
 //! coordinates that matter only through dot products.
 use super::{
-    polynomial::{Ring, Term, Terms},
+    polynomial::{bounded, price, Ring, Term, Terms},
     spend, Statement,
 };
 use crate::{Rational as Q, Result};
@@ -72,10 +72,11 @@ impl Ring for Wide {
         o.0.iter().for_each(|(m, v)| self.add(m.clone(), v * c));
     }
     fn product(&self, o: &Self, left: &mut usize) -> Result<Self> {
-        spend(left, 4 * self.0.len() * o.0.len())?;
+        spend(left, 4 * price(self.0.values(), o.0.values()))?;
         let mut p = Self::default();
         for (a, x) in &self.0 {
             o.0.iter().for_each(|(b, y)| p.add(join(a, b), x * y));
+            bounded(p.0.len())?;
         }
         Ok(p)
     }

@@ -993,7 +993,7 @@ mod tests {
         let p = recognise(&mut field, &v, &mut { 1 << 24 })
             .unwrap()
             .unwrap();
-        assert_eq!(field.power(&p, 3), {
+        assert_eq!(field.times(&field.times(&p, &p), &p), {
             let mut q = p.clone();
             q.add(Monomial::ONE, Q::one());
             q
