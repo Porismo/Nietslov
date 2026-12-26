@@ -76,7 +76,7 @@ fn crossed_partitions_with_disjoint_transversals() {
             .unwrap()
             .lean_source()
             .unwrap_err(),
-        "Lean draw limit"
+        "Lean table limit"
     );
 }
 

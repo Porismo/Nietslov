@@ -326,6 +326,9 @@ impl Con {
     fn implied(&self) -> bool {
         matches!(self, Con::Row(r) if r.implied)
     }
+    fn is_det(&self) -> bool {
+        matches!(self, Con::Form(f) if f.steps.iter().any(Step::is_det))
+    }
     fn size(&self) -> usize {
         match self {
             Con::Pair(_) => 1,
@@ -1237,7 +1240,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         let goal = b.goal(cap - 1);
         let (low, rounds) = b.climb(goal, ROUNDS);
         b.keep(cons());
-        let toil = b.size() * rounds >> 14;
+        let toil = (b.size() * rounds) >> 14;
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
     }
 
@@ -1558,7 +1561,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             Some(mut b) => {
                 let (low, rounds) = b.climb(b.goal(b.top), rounds);
                 b.keep(p.cons.iter());
-                self.toil += b.size() * rounds >> 14;
+                self.toil += (b.size() * rounds) >> 14;
                 b.up(low)
             }
         }
@@ -1582,7 +1585,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                     continue;
                 };
                 let result = loop {
-                    let cap = Some(low + gap).filter(|_| !free);
+                    let cap = (!free).then_some(low + gap);
                     match self.solve(st.clone(), cap, None) {
                         Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
                             low += gap;
@@ -1788,8 +1791,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         for (i, &v) in st.vars.iter().enumerate() {
             self.place[v as usize] = i as u32;
         }
-        let det = |c: &Con| matches!(c, Con::Form(f) if f.steps.iter().any(Step::is_det));
-        if W::LEAST && st.cons.iter().any(det) {
+        if W::LEAST && st.cons.iter().any(Con::is_det) {
             if let Some(w) = self.spread(&st, cap)? {
                 return Ok(w);
             }
@@ -1811,7 +1813,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         let (key, rank) = if small.is_some() {
             (None, vec![])
         } else {
-            self.spend(1 + net.size() / 1024)?;
+            self.spend(net.size() / 1024)?;
             let (key, rank) = net.name(None, &[]);
             if let Some(k) = self.memo.get(&key[..]) {
                 let v = k.value.cost();
@@ -1832,7 +1834,11 @@ impl<'a, W: Weight> Solver<'a, W> {
             Some((_, i)) if self.way == 0 => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
             _ => {
                 let step = |i: u32| self.first[st.vars[i as usize] as usize];
-                let all = 0..if self.way == name::SHARE { st.vars.len() as u32 } else { 0 };
+                let all = 0..if self.way == name::SHARE {
+                    st.vars.len() as u32
+                } else {
+                    0
+                };
                 let now = all.map(step).min();
                 net.choose(&rank, self.way, |i| now.is_none_or(|n| step(i) == n))
             }

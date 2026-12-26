@@ -136,6 +136,10 @@ impl<W: Weight> Solver<'_, W> {
         let mut first = vec![GONE; self.place.len()];
         let (mut any, mut tries) = (false, TRIES);
         for p in self.split(st.clone(), &mut W::unit()) {
+            // A determinant has a search of its own.
+            if p.cons.iter().any(Con::is_det) {
+                continue;
+            }
             for (i, &v) in p.vars.iter().enumerate() {
                 self.place[v as usize] = i as u32;
             }

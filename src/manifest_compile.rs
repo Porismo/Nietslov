@@ -1227,10 +1227,7 @@ impl Compiler {
             .cells
             .get(id)
             .and_then(|f| f.get(key))
-            .ok_or_else(|| match key {
-                [] => format!("unknown name {id}"),
-                _ => format!("undeclared coordinate {id}{key:?}"),
-            })?;
+            .ok_or_else(|| format!("undeclared coordinate {id}{key:?}"))?;
         self.used.insert(v.clone());
         Ok(v.clone())
     }

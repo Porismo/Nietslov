@@ -606,7 +606,7 @@ impl<'a> Reader<'a> {
             match &def {
                 Def::Sum(s) => open.extend(s.rest.iter().map(|r| (r.1, ()))),
                 Def::Op => {
-                    let mut need = |i: Id| open.extend(Some((i, ())).filter(|_| deep(i)));
+                    let mut need = |i: Id| open.extend(deep(i).then_some((i, ())));
                     match &self.parts[i] {
                         Part::Var(_) | Part::Num(_) => {}
                         Part::Power(a, _) => need(*a),

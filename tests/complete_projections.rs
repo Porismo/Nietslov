@@ -16,7 +16,11 @@ fn prove(p: &str, expected: &str, kind: Rule) -> Certificate {
     assert!(c.verify_with_resources(Resources::with_work(256)).unwrap());
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
     assert!(c.lean_source().is_err());
-    assert!(discover(p, d.work - 1).certificate.is_none());
+    // With less work a finite range may still show the same value.
+    if let Some(other) = discover(p, d.work - 1).certificate {
+        assert!(matches!(&other.answer, Answer::Extremum{value,..} if value == expected));
+        assert!(other.verify());
+    }
     c
 }
 

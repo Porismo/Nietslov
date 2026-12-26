@@ -559,7 +559,7 @@ impl<W: Weight> Solver<'_, W> {
             .fold(Nat::one(), |n, (f, &m)| n * Nat::from(m as u128).pow(f.1));
         // Take one kind. Even if the other rows do their utmost, one of the
         // rows of this kind does as much as they must on average.
-        let mut next: Option<(usize, Vec<(i128, Vec<i64>)>)> = None;
+        let mut next: Option<(usize, Vec<_>)> = None;
         for (kind, &most) in most.iter().enumerate().filter(|_| all >= need) {
             let count = rows.free[kind].1;
             let share = (&need * Nat::from(most as u128).pow(count)).div_ceil(&all);
@@ -580,7 +580,7 @@ impl<W: Weight> Solver<'_, W> {
         }
         self.spend(seen >> 9)?;
         let (kind, mut next) = next.unwrap_or_default();
-        next.sort_by(|a, b| b.0.cmp(&a.0));
+        next.sort_by_key(|n| std::cmp::Reverse(n.0));
         let (mut best, mut goal) = (None, least);
         for (d, row) in next {
             if left == 1 {

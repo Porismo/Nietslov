@@ -169,7 +169,10 @@ fn reject_unsupported_conditions() {
             "expected a natural number for the point (0-2)",
         ),
         ("loop_free(1-2 if y(1)=1)", "undeclared coordinate y[1]"),
-        ("loop_free((i in 1..3: i-4 if x(j)=1))", "unknown name j"),
+        (
+            "loop_free((i in 1..3: i-4 if x(j)=1))",
+            "undeclared coordinate j",
+        ),
     ] {
         let d = declaration(json!({"unknowns":x,"constraints":[rule],"goal":{"count":"x"}}));
         assert_eq!(
