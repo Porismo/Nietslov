@@ -16,6 +16,8 @@ mod bound;
 mod det;
 #[path = "goal_parts_form.rs"]
 mod form;
+#[path = "goal_parts_line.rs"]
+mod line;
 #[path = "goal_parts_links.rs"]
 mod links;
 #[path = "goal_parts_name.rs"]
@@ -1027,6 +1029,8 @@ pub(super) struct Solver<'a, W> {
     rank: Vec<u32>,
     /// Which unknowns the last rule of choice settles first.
     first: Vec<u32>,
+    /// The question with conditions on few unknowns left whole.
+    whole: Option<State<W>>,
     memo: HashMap<Box<[u8]>, Known<W>>,
     live: usize,
     steps: usize,
@@ -1048,6 +1052,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             place: vec![GONE; count],
             rank: vec![],
             first: vec![],
+            whole: None,
             memo: HashMap::new(),
             live: 0,
             steps: 0,
@@ -1578,9 +1583,15 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
-        let (plain, mut shared) = (st, None);
+        let (plain, mut shared, mut line) = (st, None, Some(0));
         loop {
             for (way, free) in name::TURNS {
+                if way == name::LINE {
+                    match self.lined(&plain, None, &mut line, slice)? {
+                        None => continue,
+                        Some(w) => return Ok(w),
+                    }
+                }
                 let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
                     continue;
                 };
@@ -1608,10 +1619,16 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let mut slice = SLICE;
-        let (plain, mut shared) = (st, None);
-        let mut ways = [0, name::SHARE, 1];
+        let (plain, mut shared, mut line) = (st, None, Some(0));
+        let mut ways = [0, name::LINE, name::SHARE, 1];
         loop {
             for way in ways {
+                if way == name::LINE {
+                    match self.lined(&plain, cap, &mut line, slice)? {
+                        None => continue,
+                        Some(w) => return Ok(w),
+                    }
+                }
                 let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
                     continue;
                 };
@@ -1630,6 +1647,36 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Start the turn of a rule of choice with the question as it sees it,
     /// if that rule can help.
+    /// Settle all unknowns along one line. None if that takes too long, or
+    /// if it cannot be done, and then it is not tried again.
+    fn lined(
+        &mut self,
+        st: &State<W>,
+        cap: Option<i64>,
+        turn: &mut Option<usize>,
+        slice: usize,
+    ) -> Result<Option<W>> {
+        let Some(n) = *turn else {
+            return Ok(None);
+        };
+        self.stop = self.steps + slice;
+        let whole = self.whole.take();
+        let found = self.along(whole.as_ref().unwrap_or(st), cap, n);
+        self.whole = whole;
+        let found = match found {
+            Err(e) if e == TURN => {
+                *turn = Some(n + 1);
+                return Ok(None);
+            }
+            found => found?,
+        };
+        if found.is_none() {
+            *turn = None;
+        }
+        self.stop = usize::MAX;
+        Ok(found)
+    }
+
     fn version<'s>(
         &mut self,
         plain: &'s State<W>,

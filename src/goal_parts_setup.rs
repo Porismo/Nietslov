@@ -24,6 +24,10 @@ pub(crate) struct Question {
 /// Tables with more entries or more values stay expressions.
 const ENTRIES: usize = 1 << 14;
 const VALUES: usize = 128;
+/// A condition with at most so many combinations is not taken apart.
+const SMALL: usize = 1 << 12;
+/// Along a line one on at most so many unknowns stays whole as well.
+const FEW: usize = 6;
 /// Longer lists and larger numbers are split into digits up to this.
 pub(crate) const BASE: i64 = 64;
 
@@ -33,6 +37,19 @@ struct Setup {
     rows: Vec<Row>,
     known: HashMap<(Vec<u32>, Vec<i64>), (u32, List)>,
     tables: HashMap<(Vec<usize>, Vec<u8>), Rc<Fun>>,
+    /// Leave conditions on few unknowns whole. Would that make a difference?
+    whole: bool,
+    few: bool,
+}
+
+/// A question as the search takes it.
+struct Setting<W> {
+    state: State<W>,
+    /// The same with fewer new unknowns, if that is not the same.
+    whole: Option<State<W>>,
+    count: usize,
+    base: W,
+    digits: Vec<Digit>,
 }
 
 impl Setup {
@@ -226,8 +243,14 @@ impl Setup {
             self.rows.push(row);
             return None;
         }
-        if size <= 4096 {
+        if size <= SMALL {
             return Some(Con::Form(Rc::new(form.clone())));
+        }
+        if form.scope.len() <= FEW && size <= 1 << 24 {
+            self.few = true;
+            if self.whole {
+                return Some(Con::Form(Rc::new(form.clone())));
+            }
         }
         let keep = (self.sizes.len(), self.funs.len(), self.rows.len());
         let last = form.steps.len() as u32 - 1;
@@ -692,14 +715,22 @@ impl Question {
     }
 
     /// None: some value or some list is beyond what the search can hold.
-    #[allow(clippy::type_complexity)]
-    fn state<W: Weight>(&self) -> Option<(State<W>, usize, W, Vec<Digit>)> {
+    fn state<W: Weight>(&self) -> Option<Setting<W>> {
         if self.sizes.iter().any(|&n| n == 0 || n > VALUES) {
             return None;
         }
         let (tied, digits) = self.tied();
-        let (state, count, base) = tied.plain()?;
-        Some((state, count, base, digits))
+        let (state, base, few) = tied.plain(false)?;
+        let whole = if few { tied.plain(true) } else { None }.map(|p| p.0);
+        let sizes = [Some(&state), whole.as_ref()];
+        let count = sizes.into_iter().flatten().map(|s| s.vars.len()).max()?;
+        Some(Setting {
+            state,
+            whole,
+            count,
+            base,
+            digits,
+        })
     }
 
     /// Determinants as sums of products.
@@ -747,13 +778,15 @@ impl Question {
         })
     }
 
-    fn plain<W: Weight>(&self) -> Option<(State<W>, usize, W)> {
+    fn plain<W: Weight>(&self, whole: bool) -> Option<(State<W>, W, bool)> {
         let mut s = Setup {
             sizes: self.sizes.clone(),
             funs: vec![],
             rows: vec![],
             known: HashMap::new(),
             tables: HashMap::new(),
+            whole,
+            few: false,
         };
         let mut cons: Vec<Con> = self
             .links
@@ -813,7 +846,7 @@ impl Question {
             cons,
             pairs: vec![],
         };
-        Some((state, count, W::worth(base)))
+        Some((state, W::worth(base), s.few))
     }
 
     fn run<W: Weight + Send>(
@@ -823,11 +856,12 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<W>> {
         self.within(|| {
-            let (state, count, base, _) = self.state::<W>()?;
-            let mut s = Solver::new(count, left, usage);
-            let w = s.start(state, cap).map(|w| w.times(&base));
+            let set = self.state::<W>()?;
+            let mut s = Solver::new(set.count, left, usage);
+            s.whole = set.whole;
+            let w = s.start(set.state, cap).map(|w| w.times(&set.base));
             if w.is_err() {
-                s.leave(base.cost());
+                s.leave(set.base.cost());
             }
             Some(w)
         })
@@ -850,8 +884,15 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<Option<(i64, Vec<usize>)>>> {
         self.within(|| {
-            let (mut state, count, base, digits) = self.state::<Cost>()?;
+            let Setting {
+                mut state,
+                mut whole,
+                count,
+                base,
+                digits,
+            } = self.state::<Cost>()?;
             let mut s = Solver::new(count, left, usage);
+            s.whole = whole.clone();
             let found = (|| {
                 let Some(v) = s.start(state.clone(), None)?.0 else {
                     return Ok(None);
@@ -864,8 +905,13 @@ impl Question {
                     for p in 0..all {
                         let mut next = state.clone();
                         next.dom[of] &= d.mask(128, p);
+                        s.whole = whole.clone();
+                        if let Some(w) = &mut s.whole {
+                            w.dom[of] &= d.mask(128, p);
+                        }
                         if p + 1 == all || s.turns(next.clone(), Some(v + 1))?.0.is_some() {
                             state = next;
+                            whole = s.whole.take();
                             at[i] = p;
                             break;
                         }

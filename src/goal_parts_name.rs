@@ -7,9 +7,16 @@ use std::cmp::Reverse;
 /// The rule to pick the next set that adds conditions some cheapest choice
 /// meets.
 pub(super) const SHARE: u8 = 2;
+pub(super) const LINE: u8 = 3;
 /// The rules in turn, each with a limit on the cost or without one.
-pub(super) const TURNS: [(u8, bool); 5] =
-    [(0, false), (SHARE, true), (0, true), (1, false), (1, true)];
+pub(super) const TURNS: [(u8, bool); 6] = [
+    (0, false),
+    (LINE, true),
+    (SHARE, true),
+    (0, true),
+    (1, false),
+    (1, true),
+];
 const EVENT: u64 = 1;
 const ONE: u64 = 2;
 const FEW: u64 = 3;

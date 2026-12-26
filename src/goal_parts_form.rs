@@ -1,6 +1,8 @@
 //! A condition on an exact integer expression. Whatever becomes known is
 //! put in, and an expression of one unknown becomes a list of its values.
-use super::{add, bits, det, first, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row};
+use super::{
+    add, bits, det, first, name::mix, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row,
+};
 use num_integer::Integer;
 use std::sync::Arc;
 
@@ -86,6 +88,43 @@ impl Form {
             .collect();
         self.scope.sort_unstable();
         self.scope.dedup();
+    }
+
+    /// Which part every unknown plays: the way from it to the result.
+    pub(super) fn roles(&self, mut add: impl FnMut(u32, u64)) {
+        let mut way = vec![0u64; self.steps.len()];
+        *way.last_mut().unwrap() = 1;
+        for (i, s) in self.steps.iter().enumerate().rev() {
+            let own = way[i];
+            let kind = match s {
+                Step::Read(v, xs) => {
+                    add(*v, xs.iter().fold(own, |h, &x| mix(h, x as u64)));
+                    continue;
+                }
+                Step::Sum(_, ts) => {
+                    for &(k, j) in ts {
+                        let j = &mut way[j as usize];
+                        *j = j.wrapping_add(mix(own, k as u64));
+                    }
+                    continue;
+                }
+                Step::Times(..) => 1,
+                Step::Power(_, k) => 16 + u64::from(*k),
+                Step::Most(..) => 2,
+                Step::Fewest(..) => 3,
+                Step::Rest(..) => 4,
+                Step::Look(_, l) => u64::from(l.id) << 32 | 5,
+                Step::Det(_) => 6,
+            };
+            // The arguments of these functions differ by their place.
+            let apart = matches!(s, Step::Rest(..) | Step::Look(..));
+            let mut slot = 0;
+            s.args(|j| {
+                let j = &mut way[j as usize];
+                *j = j.wrapping_add(mix(mix(own, kind), slot));
+                slot += u64::from(apart);
+            });
+        }
     }
 
     /// The value of every step at one choice of positions.
