@@ -266,7 +266,7 @@ leaves **21**. In the third an unknown function
 splits a question into parts that share no condition and remembers each part
 by its shape, so equal parts are settled once. The
 [experiment](../experiments/README.md#can-one-method-answer-finite-questions-of-every-kind)
-compares 141 questions of 18 kinds with independent calculations and changes
+compares 166 questions of 21 kinds with independent calculations and changes
 each question to see that the answer changes only when it should.
 
 ## Can one definition work in every direction?
