@@ -262,6 +262,20 @@ impl Program {
         out
     }
 
+    fn costs(&self) -> Vec<Matrix> {
+        let mut out: Vec<_> = self.sizes.iter().map(|n| vec![0.0; n * n]).collect();
+        for (b, entries) in &self.cost {
+            let n = self.sizes[*b];
+            for &(i, j, v) in entries {
+                out[*b][i * n + j] += v;
+                if i != j {
+                    out[*b][j * n + i] += v;
+                }
+            }
+        }
+        out
+    }
+
     fn apply(&self, x: &[Matrix]) -> Vec<f64> {
         self.rows.iter().map(|r| inner(r, x, &self.sizes)).collect()
     }
@@ -352,16 +366,7 @@ impl Program {
             sizes.iter().map(|n| one(n).collect()).collect()
         };
         let (mut x, mut y, mut z) = (identity(big), vec![0.0; m], identity(high));
-        let mut cost = identity(0.0);
-        for (b, entries) in &self.cost {
-            let n = sizes[*b];
-            for &(i, j, v) in entries {
-                cost[*b][i * n + j] += v;
-                if i != j {
-                    cost[*b][j * n + i] += v;
-                }
-            }
-        }
+        let cost = self.costs();
         let (right, scale) = (1.0 + largest(&self.right), 1.0 + norm(&self.cost));
         let mut best: Option<(f64, Outcome)> = None;
         let mut settled = 0;
@@ -483,6 +488,79 @@ impl Program {
             }
         }
         best.map(|b| b.1).ok_or_else(|| "no numerical result".into())
+    }
+}
+
+impl Program {
+    /// The matrices of y with more digits, where their ranks are known and
+    /// `right` * y has this value. Gives a basis of the range of each.
+    pub fn sharpen(&self, y: &[f64], ranks: &[usize], value: f64, left: &mut usize) -> Result<Option<Vec<Vec<Vec<f64>>>>> {
+        let (m, sizes, cost) = (self.rows.len(), &self.sizes, self.costs());
+        let count = |b: usize| (sizes[b] - ranks[b]) * (sizes[b] - ranks[b] + 1) / 2;
+        let all = 1 + (0..sizes.len()).map(count).sum::<usize>();
+        let entries = |(b, list): &(usize, Vec<Entry>)| list.len() * count(*b);
+        let effort = self.rows.iter().flatten().map(entries).sum::<usize>() + all * m * all.min(m);
+        let unit = norm(&[(0, self.right.iter().map(|v| (0, 0, *v)).collect())]).max(1e-300);
+        let mut y = y.to_vec();
+        let mut best: Option<(f64, Vec<Vec<Vec<f64>>>)> = None;
+        for _ in 0..10 {
+            spend(left, effort / 1024 + 1)?;
+            let back = self.adjoint(&y);
+            let matrix = |b: usize| -> Matrix { cost[b].iter().zip(&back[b]).map(|(c, a)| c - a).collect() };
+            let list: Vec<_> = (0..sizes.len()).map(|b| spectrum(&matrix(b), sizes[b])).collect();
+            let top = list.iter().flatten().map(|v| v.0.abs()).fold(1e-300, f64::max);
+            // The eigenvalues that have to vanish, and the value.
+            let mut open = vec![(value - dot(&self.right, &y)) / unit];
+            let mut table = vec![self.right.iter().map(|v| v / unit).collect::<Vec<f64>>()];
+            let mut miss = open[0].abs() / top;
+            for (b, own) in list.iter().enumerate() {
+                let low = &own[..sizes[b] - ranks[b]];
+                miss = low.iter().fold(miss, |a, v| a.max(v.0.abs() / top));
+                let first = table.len();
+                for (q, v) in low.iter().enumerate() {
+                    open.extend((0..=q).map(|p| if p == q { v.0 } else { 0.0 }));
+                    table.extend((0..=q).map(|_| vec![0.0; m]));
+                }
+                for (r, row) in self.rows.iter().enumerate() {
+                    for (i, j, v) in row.iter().filter(|x| x.0 == b).flat_map(|x| x.1.iter().copied()) {
+                        let mut at = first;
+                        for (q, (_, second)) in low.iter().enumerate() {
+                            for (_, one) in &low[..=q] {
+                                let both = one[i] * second[j] + if i == j { 0.0 } else { one[j] * second[i] };
+                                table[at][r] += v * both;
+                                at += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if best.as_ref().is_some_and(|b| miss.is_nan() || miss > 0.5 * b.0) {
+                break;
+            }
+            let range = |(own, r): (Vec<(f64, Vec<f64>)>, &usize)| own.into_iter().rev().take(*r).map(|x| x.1).collect();
+            best = Some((miss, list.into_iter().zip(ranks).map(range).collect()));
+            if miss < 1e-15 {
+                break;
+            }
+            // The shortest step that makes them vanish to first order.
+            let step = if all <= m {
+                let square = |i: usize| table.iter().map(|b| dot(&table[i], b)).collect::<Vec<_>>();
+                let w = Factor::new((0..all).flat_map(square).collect(), all).solve(&open);
+                let mut step = vec![0.0; m];
+                table.iter().zip(w).for_each(|(row, w)| axpy(&mut step, w, row));
+                step
+            } else {
+                let mut square = vec![0.0; m * m];
+                let mut right = vec![0.0; m];
+                for (row, e) in table.iter().zip(&open) {
+                    axpy(&mut right, *e, row);
+                    (0..m).filter(|i| row[*i] != 0.0).for_each(|i| axpy(&mut square[i * m..i * m + m], row[i], row));
+                }
+                Factor::new(square, m).solve(&right)
+            };
+            axpy(&mut y, 1.0, &step);
+        }
+        Ok(best.filter(|b| b.0 < 1e-11).map(|b| b.1))
     }
 }
 

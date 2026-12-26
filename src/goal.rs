@@ -853,6 +853,27 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         _ => true,
     };
     if able && !result.certificate.as_ref().is_some_and(plain) {
+        // Many unknowns make squares slow. With work to spare they get a
+        // short look first, and then splitting, which takes many quick steps.
+        let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
+        if result.certificate.is_none() && budget - result.work > 4 * first && many() {
+            let mut left = first / 3;
+            let mut found = squares::discover(problem, &mut None, &mut left).unwrap_or(None);
+            result.work += first / 3 - left;
+            if found.is_none() {
+                let share = (budget - result.work) / 4;
+                let mut left = share;
+                found = split(problem, &mut left);
+                result.work += share - left;
+            }
+            if found.is_some() {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = found;
+                usage.limits.work = budget;
+                return result;
+            }
+        }
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;

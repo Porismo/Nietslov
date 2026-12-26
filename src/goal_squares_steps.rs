@@ -458,22 +458,23 @@ impl Stage {
         let (size, mut all) = best;
         if !all.is_empty() {
             let mut moves = vec![];
-            let mut fixed = vec![];
+            // Velocities that are zero already.
+            let mut zero: Vec<BTreeMap<usize, Q>> = vec![];
             while !all.is_empty() {
-                // The unknown whose velocities give the most equations.
-                let rank = |i: &usize| {
-                    let rows = all.iter().map(|a| a.get(i).cloned().unwrap_or_default());
-                    independent(rows.collect()).len()
+                let row = |a: &Matrix, i: usize| a.get(&i).cloned().unwrap_or_default();
+                let fresh = |i: usize| -> Vec<usize> {
+                    let rows = zero.iter().cloned().chain(all.iter().map(|a| row(a, i)));
+                    independent(rows.collect()).into_iter().filter_map(|k| k.checked_sub(zero.len())).collect()
                 };
-                let free = (0..n).filter(|i| !fixed.contains(i));
-                let Some(i) = free.max_by_key(|i| (rank(i), std::cmp::Reverse(*i))) else {
+                // The unknown whose velocities give the most new equations.
+                let Some(i) = (0..n).max_by_key(|i| (fresh(*i).len(), std::cmp::Reverse(*i))) else {
                     break;
                 };
-                let row = |a: &Matrix| a.get(&i).cloned().unwrap_or_default();
-                let chosen = independent(all.iter().map(row).collect());
+                let chosen = fresh(i);
                 if chosen.is_empty() {
                     break;
                 }
+                zero.extend(chosen.iter().map(|k| row(&all[*k], i)));
                 let motion = |k: &usize| -> Motion {
                     let name = |i: &usize| self.s.names[*i].clone();
                     let line = |r: &BTreeMap<usize, Q>| r.iter().map(|(k, c)| (name(k), c.to_string())).collect();
@@ -483,7 +484,6 @@ impl Stage {
                     unknown: self.s.names[i].clone(),
                     motions: chosen.iter().map(motion).collect(),
                 });
-                fixed.push(i);
                 all = fixing(all, i);
             }
             if !moves.is_empty() {

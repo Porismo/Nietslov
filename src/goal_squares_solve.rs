@@ -32,7 +32,7 @@ impl Statement {
         if !stage.express(left)? {
             return Ok(None);
         }
-        let mut climb = Climb::new(self, vec![]);
+        let mut climb = Climb::new(self);
         climb.constant(&stage, left)
     }
 
@@ -65,7 +65,7 @@ impl Statement {
     }
 
     fn search(&self, point: Option<(Field, Vec<Poly>)>, left: &mut usize) -> Result<Option<Found>> {
-        let mut climb = Climb::new(self, self.symmetries(left)?);
+        let mut climb = Climb::new(self);
         climb.point = point;
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
@@ -95,8 +95,8 @@ struct Climb<'a> {
     question: &'a Statement,
     /// A point that may be optimal.
     point: Option<(Field, Vec<Poly>)>,
-    /// Permutations that keep the question.
-    group: Vec<Permutation>,
+    /// Permutations that keep the question, once they are needed.
+    group: Option<Vec<Permutation>>,
     dice: Dice,
     /// The programs that were solved without success.
     done: BTreeSet<u64>,
@@ -115,11 +115,11 @@ enum Effort {
 }
 
 impl<'a> Climb<'a> {
-    fn new(question: &'a Statement, group: Vec<Permutation>) -> Self {
+    fn new(question: &'a Statement) -> Self {
         Self {
             question,
             point: None,
-            group,
+            group: None,
             dice: Dice::new(1),
             done: BTreeSet::new(),
             last: vec![],
@@ -240,17 +240,19 @@ impl<'a> Climb<'a> {
         if !self.done.insert(r.print()) {
             return Ok((None, false));
         }
-        trace!("degree {degree} level {level} power {power}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), start.elapsed());
+        trace!("degree {degree} level {level} power {power}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), (*left, before - *left, start.elapsed()));
         let mut size = v.size.clone();
         let Some(mut n) = r.numeric(&size, left)? else {
             return Ok((None, false));
         };
-        trace!("  bound {} other {} converged {} {:?}", n.bound, n.other, n.converged, start.elapsed());
+        trace!("  bound {} other {} converged {} miss {:.1e} slack {:.1e} gap {:.1e} {:?}", n.bound, n.other, n.converged, n.outcome.miss, n.outcome.slack, n.outcome.gap, start.elapsed());
         let better = n.typical(&size);
         if better.iter().zip(&size).any(|(a, b)| !(0.4..2.5).contains(&(a / b))) {
             if let Some(m) = r.numeric(&better, left)? {
-                trace!("  rescaled bound {} other {} converged {} {:?}", m.bound, m.other, m.converged, start.elapsed());
-                if m.converged || !n.converged {
+                trace!("  rescaled bound {} other {} converged {} miss {:.1e} slack {:.1e} gap {:.1e} {:?}", m.bound, m.other, m.converged, m.outcome.miss, m.outcome.slack, m.outcome.gap, start.elapsed());
+                // Two solutions that disagree are not equally good.
+                let same = (m.bound - n.bound).abs() < 1e-5 * n.bound.abs().max(1.0);
+                if !n.converged || m.converged && (same || m.error() < n.error()) {
                     (n, size) = (m, better);
                 }
             }
@@ -258,6 +260,8 @@ impl<'a> Climb<'a> {
         if !n.converged {
             return Ok((None, false));
         }
+        // Exact numbers are found best where all unknowns have size one.
+        let fit = n.typical(&size);
         // A point whose value meets the bound shows that the bound is tight.
         let around = v.region(&n.moments, samples, &mut ideal, left)?;
         let mut hunt = Hunt {
@@ -291,15 +295,15 @@ impl<'a> Climb<'a> {
         let Some((field, x, point)) = found else {
             trace!("  point None after {} tries {:?}", hunt.tries, start.elapsed());
             if effort == Effort::All {
-                self.below(v, reach, &ideal, &r, &n, &size, left)?;
+                self.below(v, reach, &ideal, &r, &n, &fit, left)?;
             }
             return Ok((None, true));
         };
         let value = field.value(&v.stage.s.objective, &x, left)?;
-        trace!("  point {:?} value {} {:?}", point.iter().map(|x| field.write(x)).collect::<Vec<_>>(), field.write(&value), start.elapsed());
+        trace!("  point {:?} value {} {:?}", point.iter().map(|x| field.write(x)).collect::<Vec<_>>(), field.write(&value), (before - *left, start.elapsed()));
         let first = (&field, x.as_slice());
         let proof = if let Some(q) = rational(&value) {
-            let c = self.certificate(&Rationals, &q, first, &mut hunt, v, &r, &n, &size, left)?;
+            let c = self.certificate(&Rationals, &q, first, &mut hunt, v, &r, &n, &fit, left)?;
             let level = Poly::constant(q);
             c.map(|c| v.write(&level, c, power, &ideal, left)).transpose()?.flatten()
         } else {
@@ -316,7 +320,7 @@ impl<'a> Climb<'a> {
             let own = own.filter(|v| v.len() == 1).and_then(|mut v| v.remove(&Monomial::ONE));
             match (next, numbers, own) {
                 (Some(next), Some(k), Some(q)) => {
-                    let c = self.certificate(&k, &q, first, &mut hunt, v, &r, &n, &size, left)?;
+                    let c = self.certificate(&k, &q, first, &mut hunt, v, &r, &n, &fit, left)?;
                     let write = |c| {
                         let ideal = next.ideal(degree, left)?;
                         next.write(&k.level(&q), c, power, &ideal, left)
@@ -326,10 +330,10 @@ impl<'a> Climb<'a> {
                 _ => None,
             }
         };
-        trace!("  certificate {} {:?}", proof.is_some(), start.elapsed());
+        trace!("  certificate {} {:?} work {}", proof.is_some(), start.elapsed(), before - *left);
         let Some(proof) = proof else { return Ok((None, true)) };
         let ok = self.question.proves(field.clone(), &value, &proof, left)?;
-        trace!("  proved {ok} {:?}", start.elapsed());
+        trace!("  proved {ok} {:?} work {}", start.elapsed(), before - *left);
         let point = Some(point);
         Ok((ok.then_some(Found { value, field, point, proof }), true))
     }
@@ -354,9 +358,9 @@ impl<'a> Climb<'a> {
             if self.below.as_ref().is_some_and(|b| b.0 >= q) {
                 return Ok(());
             }
-            let mut c = r.within(&Rationals, &q, &r.faces(), size, left)?;
+            let mut c = r.within(&Rationals, &q, &r.faces(), n, size, left)?;
             if c.is_none() && near < 0.0 {
-                c = r.exact(&Rationals, &q, n, size, left)?;
+                c = r.exact(&Rationals, &q, n, size, false, left)?;
             }
             let Some(c) = c else { continue };
             let value = Poly::constant(q.clone());
@@ -385,6 +389,14 @@ impl<'a> Climb<'a> {
         size: &[f64],
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
+        // Often the numbers show all of it.
+        if let Some(c) = r.exact(scalars, value, n, size, true, left)? {
+            return Ok(Some(c));
+        }
+        let group = match self.group.take() {
+            Some(group) => group,
+            None => self.question.symmetries(left)?,
+        };
         let mut faces = r.faces();
         let mut near = Some((first.0.clone(), first.1.to_vec()));
         let mut idle = 0;
@@ -409,7 +421,7 @@ impl<'a> Climb<'a> {
                     hunt.note(&field, &full);
                     if v.meets(&field, &x, left)? && r.touch(scalars, &mut faces, &field, &x, left)? {
                         idle = 0;
-                        for g in &self.group {
+                        for g in &group {
                             let mut next = full.clone();
                             full.iter().zip(g).for_each(|(x, i)| next[*i] = x.clone());
                             open.push(next);
@@ -419,10 +431,11 @@ impl<'a> Climb<'a> {
             }
             near = hunt.next(&mut self.dice, left)?;
         }
-        if let Some(c) = r.within(scalars, value, &faces, size, left)? {
+        self.group = Some(group);
+        if let Some(c) = r.within(scalars, value, &faces, n, size, left)? {
             return Ok(Some(c));
         }
-        r.exact(scalars, value, n, size, left)
+        r.exact(scalars, value, n, size, false, left)
     }
 }
 
@@ -497,6 +510,11 @@ impl Hunt<'_> {
 }
 
 impl Numeric {
+    /// How far the solution is from meeting its conditions.
+    fn error(&self) -> f64 {
+        self.outcome.miss.max(self.outcome.slack).max(self.outcome.gap)
+    }
+
     /// Sizes of the unknowns under the moments.
     pub fn typical(&self, size: &[f64]) -> Vec<f64> {
         let one = |(i, old): (usize, &f64)| {

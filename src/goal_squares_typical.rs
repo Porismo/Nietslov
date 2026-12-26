@@ -199,10 +199,10 @@ impl Crowd {
             Ok(sum)
         };
         r.touch_tables(scalars, &mut faces, &placed.field, &mut average, left)?;
-        if let Some(c) = r.within(scalars, value, &faces, size, left)? {
+        if let Some(c) = r.within(scalars, value, &faces, n, size, left)? {
             return Ok(Some(c));
         }
-        r.exact(scalars, value, n, size, left)
+        r.exact(scalars, value, n, size, false, left)
     }
 
     fn write(&self, stage: &Stage, value: &Poly, blocks: Certificate, degree: u32, left: &mut usize) -> Result<Option<Squares>> {

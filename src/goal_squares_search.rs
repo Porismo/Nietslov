@@ -62,6 +62,9 @@ pub(super) struct Numeric {
     pub moments: BTreeMap<Monomial, f64>,
     pub outcome: Outcome,
     pub scale: Vec<Vec<f64>>,
+    pub program: Program,
+    /// The bound where the program has the value zero.
+    pub start: f64,
 }
 
 /// Vectors over the integers modulo two that leave every row unchanged when
@@ -393,6 +396,8 @@ impl Relaxation {
             moments,
             outcome: o,
             scale,
+            program,
+            start,
         }))
     }
 
