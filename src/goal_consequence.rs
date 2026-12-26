@@ -2,7 +2,7 @@
 //! alone never supplies a witness or an exact answer.
 use super::{Domain, Graph, Node};
 use crate::{
-    goal::{input, Goal},
+    goal::{input, squares, squares::Squares, Goal},
     Nat, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -30,21 +30,59 @@ pub enum Direction {
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
     OrderedDifferences,
-    SumWindow { width: usize },
+    SumWindow {
+        width: usize,
+    },
     Parity,
     NonnegativePowers,
     Border,
     Hadamard,
-    MaximumFace { row: usize },
+    MaximumFace {
+        row: usize,
+    },
     PermutationOrbits,
+    /// The difference is a sum of squares, times the given rows.
+    Squares {
+        proof: Box<Squares>,
+    },
 }
 
 impl Bound {
+    /// The value bounds the objective from below, or from above if the task
+    /// asks for a maximum.
+    pub(in crate::goal) fn squares(
+        problem: &str,
+        task: Goal,
+        value: String,
+        proof: Squares,
+    ) -> Self {
+        Self {
+            schema: SCHEMA.into(),
+            problem: problem.into(),
+            direction: if task == Goal::Maximum {
+                Direction::Upper
+            } else {
+                Direction::Lower
+            },
+            value,
+            steps: vec![Step::Squares {
+                proof: Box::new(proof),
+            }],
+        }
+    }
+
     /// Check only the specified mathematical deductions, without running the
     /// search for a good window, coordinate, or ordering.
     pub fn verify(&self, work: usize) -> Result<bool> {
         if self.schema != SCHEMA {
             return Ok(false);
+        }
+        if let [Step::Squares { proof }] = &self.steps[..] {
+            let task = match self.direction {
+                Direction::Lower => Goal::Minimum,
+                Direction::Upper => Goal::Maximum,
+            };
+            return squares::bounds(&self.problem, task, &self.value, proof, work);
         }
         let Ok(p) = input::parse(&self.problem) else {
             return Ok(false);

@@ -2,7 +2,14 @@
 //! simultaneous polynomial constraints. Domains restrict witnesses. A direct
 //! guard may also exclude a factor of a proved covering polynomial.
 use super::{binary, list, scalar, Check, Expr, Goal, Problem, Reader, LIMIT, Q, SYNTAX};
-use crate::{goal::Answer, polynomial::Terms, Int, Result};
+use crate::{
+    goal::{
+        squares::{self, Monomial, Poly, Statement},
+        Answer,
+    },
+    polynomial::Terms,
+    Int, Result,
+};
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
@@ -25,6 +32,7 @@ mod reductions;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;
+pub(in crate::goal) use real::real_roots;
 
 const INVALID: &str = "invalid model declaration";
 const DOMAIN: &str = "model domain violation";
@@ -187,6 +195,78 @@ enum Test {
     Integer,
 }
 
+impl Problem {
+    /// The question as polynomials, if its unknowns are real numbers.
+    pub(in crate::goal) fn statement(&self) -> Option<Statement> {
+        // Every field is named here, so that no condition is left out. The
+        // target of a quotient is only its numerator.
+        let Problem {
+            real_coordinates: _,
+            rational: 0,
+            space: None,
+            periodic: None,
+            sum: None,
+            matrix: None,
+            calculus: None,
+            finite: None,
+            positive_rows: None,
+            quotient: None,
+            objective: None,
+            clauses: _,
+            unit: _,
+            interpretation: _,
+            checks: _,
+            original: _,
+            guards,
+            task,
+            target: Some((_, terms, den)),
+            vars,
+            rows,
+        } = self
+        else {
+            return None;
+        };
+        let known = matches!(task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || vars.len() > squares::WIDTH {
+            return None;
+        }
+        let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
+            let mut p = Poly::default();
+            for (m, c) in terms {
+                if m.iter().sum::<usize>() > squares::DEGREE as usize {
+                    return None;
+                }
+                let mut k = Monomial::ONE;
+                for (i, n) in m.iter().enumerate().filter(|x| *x.1 > 0) {
+                    k = k.times(Monomial::power(i, *n as u32));
+                }
+                p.add(k, Q::new(c.clone(), den.clone()));
+            }
+            Some(p)
+        };
+        let mut s = Statement {
+            names: vars.clone(),
+            ..Statement::default()
+        };
+        s.objective = poly(terms, den)?.scaled(&squares::sign(*task));
+        for (terms, den) in rows {
+            s.equal.push(poly(terms, den)?);
+        }
+        for g in guards {
+            let p = poly(&g.terms, &g.den)?;
+            match g.test {
+                Test::Integer => return None,
+                Test::Nonzero => s.apart.push(p),
+                _ => {
+                    s.least.push(p);
+                    s.strict.push(matches!(g.test, Test::Positive));
+                }
+            }
+        }
+        Some(s)
+    }
+}
+
 pub(in crate::goal) struct Guard {
     expr: Expr,
     test: Test,
@@ -256,6 +336,17 @@ impl Guard {
             Test::Nonzero => !q.is_zero(),
             Test::Integer => q.is_integer(),
         }
+    }
+    /// The expression that is not negative, positive if true, or else not
+    /// zero. A whole number is no such row.
+    pub(in crate::goal) fn row(&self) -> Option<(&Expr, Option<bool>)> {
+        let strict = match self.test {
+            Test::Positive => Some(true),
+            Test::Nonnegative => Some(false),
+            Test::Nonzero => None,
+            Test::Integer => return None,
+        };
+        Some((&self.expr, strict))
     }
     pub(in crate::goal) fn claim(&self) -> String {
         let e = self.expr.lean_over("Rat");

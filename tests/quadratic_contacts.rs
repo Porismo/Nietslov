@@ -1,6 +1,6 @@
 use nietslov::{
     api,
-    goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+    goal::{discover, Answer, BoundProof, Resources, DEFAULT_BUDGET},
     lean,
 };
 
@@ -16,34 +16,44 @@ fn the_contacts_and_the_center_are_independently_checked() {
     let q = triangle();
     let result = discover(&q, DEFAULT_BUDGET);
     let c = result.certificate.unwrap();
-    let Answer::Extremum {
+    let Answer::Bound {
         value,
-        weights,
-        identity: Some(BoundIdentity::Contacts),
+        example,
+        proof: BoundProof::Squares(proof),
         ..
     } = &c.answer
     else {
         panic!()
     };
     assert_eq!(value, "5");
-    assert_eq!(weights.len(), 3);
+    assert_eq!((&example["x"][..], &example["y"][..]), ("0", "0"));
+    // The square of the radius is bounded by all three contacts.
+    let row = |i: usize| vec![i];
+    let used: Vec<_> = proof.squares.iter().map(|b| b.rows.clone()).collect();
+    assert!((1..=3).all(|i| used.contains(&row(i))), "{used:?}");
     assert!(c
-        .verify_with_resources(Resources::with_work(result.work - 1))
+        .verify_with_resources(Resources::with_work(result.work))
         .unwrap());
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    let short = discover(&q, result.work - 1);
-    assert!(short.certificate.is_none() && short.partial.is_none());
-    assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
     assert_eq!(
         discover(&q, result.work).certificate.unwrap().answer,
         c.answer
     );
-    for edit in 0..11 {
+    // Less work gives nothing or a proof of the same value.
+    for work in [result.work - 1, result.work / 2, 1] {
+        let short = discover(&q, work);
+        assert!(short.work <= work);
+        assert!(short.certificate.is_none_or(
+            |a| a.verify() && matches!(a.answer, Answer::Bound { value, .. } if value == "5")
+        ));
+    }
+    let contact = |i: usize| proof.squares.iter().position(|b| b.rows == [i]).unwrap();
+    for edit in 0..12 {
         let mut bad = c.clone();
-        let Answer::Extremum {
+        let Answer::Bound {
             value,
             example,
-            weights,
+            proof: BoundProof::Squares(p),
             ..
         } = &mut bad.answer
         else {
@@ -54,23 +64,30 @@ fn the_contacts_and_the_center_are_independently_checked() {
             1 => {
                 example.insert("x".into(), "1".into());
             }
-            2 => weights[0].0 = usize::MAX,
+            2 => p.squares[contact(1)].rows[0] = usize::MAX,
             3 => {
-                weights.pop();
+                p.squares.remove(contact(3));
             }
-            4 => weights[1].1 = "-5/16".into(),
-            5 => weights.swap(1, 2),
+            4 => {
+                let entry = &mut p.squares[contact(2)].gram[0][0];
+                *entry = format!("-{entry}");
+            }
+            5 => {
+                p.squares[contact(1)].rows[0] = 9;
+            }
             6 => {
-                weights[1].1 = "1/16".into();
-                weights[2].1 = "9/16".into();
+                let entry = p.squares[contact(2)].gram.clone();
+                p.squares[contact(1)].gram = entry;
             }
             7 => bad.problem = q.replace("minimum", "maximum"),
             8 => bad.problem = q.replace("minimum", "x>0; minimum"),
             9 => bad.problem = q.replace("y^2<=", "y^2<"),
-            _ => bad.problem = q.replace("(x-5)^2", "(x-5)^2+x*y"),
+            10 => bad.problem = q.replace("(x-5)^2", "(x-5)^2+x*y"),
+            // Without this step the identity bounds another objective.
+            _ => p.steps.clear(),
         }
         assert!(!bad.verify(), "{edit}");
-        assert!(bad.lean_source().is_err());
+        assert!(bad.lean_source().is_err(), "{edit}");
     }
 }
 
@@ -78,7 +95,7 @@ fn the_contacts_and_the_center_are_independently_checked() {
 fn a_nonnegative_radius_alone_can_leave_a_second_branch() {
     let q = "Model real x,r; r>=4; (x+2)^2<=(r-4)^2; (x-2)^2<=(r-4)^2; minimum r";
     let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
-    assert!(matches!(&c.answer,Answer::Extremum{value,..} if value=="6"));
+    assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="6"));
     // With r>=2, the center x=0 also works at r=2. A zero second
     // factor is insufficient for the claimed lower bound.
     for floor in ["r>=2", "r>=0", "r<=8"] {
@@ -87,7 +104,7 @@ fn a_nonnegative_radius_alone_can_leave_a_second_branch() {
         assert!(!bad.verify());
         let reply = discover(&bad.problem, DEFAULT_BUDGET);
         assert!(reply.certificate.is_none_or(
-            |a| matches!(a.answer, Answer::Extremum{value,..} if value=="2"||value=="0")
+            |a| matches!(a.answer, Answer::Extremum{value,..}|Answer::Bound{value,..} if value=="2"||value=="0")
         ));
     }
 }
@@ -100,7 +117,7 @@ fn redundant_centers_signed_observations_and_exact_tangency() {
     ]{
         let c=discover(p,DEFAULT_BUDGET).certificate.unwrap();
         assert!(c.verify());
-        assert!(matches!(c.answer,Answer::Extremum{value,..} if value=="-4"));
+        assert!(matches!(c.answer,Answer::Bound{value,..} if value=="-4"));
     }
 }
 

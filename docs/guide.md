@@ -37,6 +37,7 @@ This leaves out the published experiments and the worked examples of the interfa
 | Solve congruences over long ranges | [How much of a billion integers must we examine?](#how-much-of-a-billion-integers-must-we-examine) |
 | Certify an attained minimum or maximum | [How far can the observation go?](#how-far-can-the-observation-go) |
 | Minimize a function of one unknown | [Where does a function turn?](#where-does-a-function-turn) |
+| Find a best value over many real unknowns | [Can squares prove a best value?](#can-squares-prove-a-best-value) |
 | Prove that an equation has no whole solution | [Which remainder rules out every solution?](#which-remainder-rules-out-every-solution) |
 | Settle an answer despite several cases | [Can several possible values force one answer?](#can-several-possible-values-force-one-answer) |
 | Describe a null space or a determinant | [What can a matrix tell us about all solutions?](#what-can-a-matrix-tell-us-about-all-solutions) |
@@ -399,7 +400,8 @@ Nietslov finds **205**, attained at (8, 2). It derives an identity
 expressing the objective minus 205 as a multiple of the given equality
 plus six times the unused margin 16 − ab. Every feasible point therefore
 scores at least 205. Change `<=` to `<` and the value can be approached
-but never reached. The solver withholds an answer.
+but never reached. The solver then withholds an answer and returns the
+proved bound as `partial`.
 The [experiment](../experiments/README.md#which-bounds-on-the-observation-can-be-attained)
 also uses inequalities to select among possible roots.
 
@@ -421,6 +423,29 @@ The second minimum is **2√6**. An irrational value comes with its
 polynomial and two rational numbers around it. The
 [experiment](../experiments/README.md#can-ordinary-questions-be-settled-without-a-special-method)
 compares 1,129 questions of this and the next kind with independent answers.
+
+## Can squares prove a best value?
+
+```sh
+nietslov construct '{"problem":"Model real a,b,c; a^2+b^2+c^2=6; a+b+c=0; maximum a^2*b+b^2*c+c^2*a"}'
+nietslov construct '{"problem":"Model points v[12] in 3; all i: norm2(v(i))=1; all i<j: distance2(v(i),v(j))>0; minimum sum(i<j: 1/distance2(v(i),v(j)))"}'
+nietslov run coefficient-bounds --output coefficients
+```
+
+The first maximum is **6**. A square is never negative, so it is enough
+to write 6 minus the objective as a sum of squares plus multiples of the
+two equations. Nietslov searches for such an identity with floating point,
+rounds it and [keeps it only if it holds exactly](reference.md#bounds-by-sums-of-squares).
+It also names a point that reaches the bound. Its coordinates are the
+roots of x³ − 3x + 1.
+
+The second question asks how twelve points on a sphere keep the sum of
+their reciprocal squared distances small. The answer is **39**, reached
+by the corners of an icosahedron. The proof speaks of
+[one typical pair](reference.md#points-as-a-whole) and never needs
+coordinates. The
+[experiment](../experiments/README.md#can-squares-prove-a-sharp-bound-on-one-coefficient)
+asks for bounds in systems with up to 27 unknowns.
 
 ## Which remainder rules out every solution?
 

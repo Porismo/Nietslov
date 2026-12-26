@@ -61,7 +61,7 @@ pub fn study() -> Result<Value> {
             .certificate
             .as_ref()
             .ok_or_else(|| format!("no certificate for {problem}"))?;
-        if !matches!(&c.answer,Answer::GramExtremum{value,..} if *value==expected)
+        if !matches!(&c.answer,Answer::Bound { value, .. } if *value==expected)
             || c.problem != problem
             || !c.verify_with_resources(Resources::with_work(r.work))?
         {

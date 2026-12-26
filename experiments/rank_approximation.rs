@@ -1,7 +1,7 @@
 //! Compare against independently known column lengths. Nothing about
 //! the matrix shape or the candidate subspace is passed to discovery.
 use crate::{
-    goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+    goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
@@ -48,7 +48,7 @@ pub fn study() -> Result<Value> {
             let result = discover(&problem, DEFAULT_BUDGET);
             let mut c = result.certificate.ok_or("no rank bound")?;
             if c.problem != problem
-                || !matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::RankFit{..}),value,..} if value==&expected)
+                || !matches!(&c.answer,Answer::Bound { value, .. } if value == &expected)
                 || c.verify_with_resources(Resources::with_work(result.work))
                     .is_err()
             {
@@ -57,7 +57,7 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
             );
-            if let Answer::Extremum { value, example, .. } = &mut c.answer {
+            if let Answer::Bound { value, example, .. } = &mut c.answer {
                 for q in example.values_mut() {
                     *q = "0".into()
                 }

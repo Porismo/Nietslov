@@ -39,7 +39,6 @@ fn refusal(certificate: &Value) -> String {
 fn every_closed_measure_says_it_has_no_export() {
     let examples = api::specification("manifest").unwrap();
     let mut requests = [
-        "spherical_example",
         "cyclic_example",
         "order_example",
         "cut_example",
@@ -47,16 +46,10 @@ fn every_closed_measure_says_it_has_no_export() {
     ]
     .map(|name| examples[name].clone())
     .to_vec();
-    // Two more kinds have no worked example.
+    // One more kind has no worked example.
     requests.push(
         json!({"operation":"manifest","manifest":{"version":1,"goal":{"measure":{
         "domain":{"vertex_sets":{"grid":[2,2]}},"probability":{"connected_sides":["west","east"]}}}}}),
-    );
-    requests.push(
-        json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
-        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
-        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"}],
-        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}}),
     );
     for request in requests {
         let c = solved(&request);
@@ -92,10 +85,31 @@ fn rules_and_laws_say_that_they_have_no_export() {
 }
 
 #[test]
+fn a_bound_on_averages_says_it_has_no_export() {
+    let request = json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
+        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
+        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"},
+            {"forall":{"a":"J","b":"J"},"where":"b>a","require":"distance2(w(a),w(b))>0"}],
+        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}});
+    let c = solved(&request);
+    assert_eq!(c["proof"]["answer"]["value"], "12");
+    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
+    assert_eq!(execute(&native).unwrap()["valid"], true);
+    let expected = "a bound on averages has no Lean export";
+    let source = json!({"operation":"lean_source","certificate":c});
+    assert_eq!(execute(&source).unwrap_err(), expected);
+    assert_eq!(refusal(&c), expected);
+}
+
+#[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
     let examples = api::specification("construct").unwrap();
+    let c = solved(&json!({"operation":"construct",
+        "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
+    assert_eq!(refusal(&c), "an irrational best value has no Lean export");
+    // The proof of this one is a plain identity.
     let c = solved(&examples["principal_minors_example"]);
-    assert_eq!(refusal(&c), "ordered polynomial bound has no Lean export");
+    assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));
     // Native replay never stands in for the pinned Lean.
     let mut c =
         solved(&json!({"operation":"construct","problem":"Determine (r+s)^2 given r+s=13"}));

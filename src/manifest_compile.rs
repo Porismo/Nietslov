@@ -2,8 +2,6 @@
 use super::*;
 #[path = "manifest_bindings.rs"]
 mod bindings;
-#[path = "manifest_design.rs"]
-mod design;
 #[path = "manifest_functionals.rs"]
 mod functionals;
 #[path = "manifest_identity.rs"]
@@ -12,6 +10,8 @@ mod identity;
 mod matrix;
 #[path = "manifest_permutations.rs"]
 pub(super) mod permutations;
+#[path = "manifest_points.rs"]
+mod points;
 #[path = "manifest_power_series.rs"]
 mod power_series;
 #[path = "manifest_random.rs"]
@@ -717,6 +717,33 @@ pub(super) fn call(s: &str) -> Result<(&str, &str)> {
     Err("unclosed parenthesis".into())
 }
 
+type Quantified<'a> = (Vec<(&'a str, &'a str)>, Option<&'a str>, &'a str);
+
+/// Indices with their domains, a filter, and the term they range over.
+fn quantified(body: &str) -> Result<Option<Quantified<'_>>> {
+    let Some((head, term)) = body
+        .split_once(':')
+        .filter(|(h, _)| h.split_once(" in ").is_some_and(|(v, _)| !v.contains('(')))
+    else {
+        return Ok(None);
+    };
+    let (bindings, filter) = head
+        .split_once(" where ")
+        .map_or((head, None), |(x, y)| (x, Some(y)));
+    let vars = goal::parts(bindings, ',')?
+        .into_iter()
+        .map(|s| {
+            s.split_once(" in ")
+                .map(|(x, y)| (x.trim(), y.trim()))
+                .ok_or("expected an index domain")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if vars.len() > 8 {
+        return Err(LIMIT.into());
+    }
+    Ok(Some((vars, filter, term)))
+}
+
 impl Compiler {
     // Put the supplied unary functions before a request.
     fn mapped(&self, request: String) -> String {
@@ -1391,26 +1418,9 @@ impl Compiler {
     }
 
     fn aggregate(&mut self, body: &str, depth: usize) -> Result<Option<Vec<String>>> {
-        let Some((head, term)) = body
-            .split_once(':')
-            .filter(|(h, _)| h.split_once(" in ").is_some_and(|(v, _)| !v.contains('(')))
-        else {
+        let Some((vars, filter, term)) = quantified(body)? else {
             return Ok(None);
         };
-        let (bindings, filter) = head
-            .split_once(" where ")
-            .map_or((head, None), |(x, y)| (x, Some(y)));
-        let vars = goal::parts(bindings, ',')?
-            .into_iter()
-            .map(|s| {
-                s.split_once(" in ")
-                    .map(|(x, y)| (x.trim(), y.trim()))
-                    .ok_or("expected an index domain")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        if vars.len() > 8 {
-            return Err(LIMIT.into());
-        }
         let mut terms = vec![];
         self.for_indices(&vars, filter, &mut |c| {
             terms.push(c.expr(term, depth)?);
@@ -1508,9 +1518,6 @@ fn lower(
         };
     }
     c.givens(d)?;
-    if let Some(s) = c.sphere(d) {
-        return s.compile();
-    }
     if !d.definitions.is_empty()
         && d.unknowns.values().any(|u| {
             matches!(
@@ -1545,6 +1552,9 @@ fn lower(
     }
     if let Some((id, Unknown::Object(Object::Sequence(seq)))) = d.unknowns.first() {
         return c.sequence(d, id, seq);
+    }
+    if let Some(text) = points::compile(&c, d)? {
+        return Ok(text);
     }
     let (mut rows, mut finite) = c.declare(d)?;
     let integral = d.unknowns.values().all(|u| {

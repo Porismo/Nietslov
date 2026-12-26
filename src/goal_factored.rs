@@ -2,7 +2,10 @@
 //! polynomial coordinates would exceed the dense reader's limits.
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
-    goal::{Answer, ResourceUsage, Trial},
+    goal::{
+        squares::{self, Ring, Statement},
+        Answer, ResourceUsage, Trial,
+    },
     Result,
 };
 use indexmap::IndexSet;
@@ -12,7 +15,7 @@ use std::collections::HashSet;
 
 #[path = "goal_attainment.rs"]
 mod attainment;
-pub(in crate::goal) use attainment::cone;
+pub(in crate::goal) use attainment::cheapest;
 #[path = "goal_consequence.rs"]
 mod consequence;
 pub use consequence::{
@@ -34,6 +37,11 @@ mod orders;
 mod posets;
 #[path = "goal_rectangles.rs"]
 mod rectangles;
+#[path = "goal_rows_lean.rs"]
+mod rows_lean;
+pub(in crate::goal) use rows_lean::Tree;
+#[path = "goal_signs.rs"]
+mod signs;
 #[path = "goal_sublevel.rs"]
 mod sublevel;
 #[path = "goal_table_lean.rs"]
@@ -93,6 +101,8 @@ pub(in crate::goal) struct Graph {
     images: Option<images::Images>,
     count: Option<Counting>,
     cover: Option<frontier::Board>,
+    /// Real algebra only: fractions, quotients and traces are welcome.
+    algebra: bool,
 }
 
 impl Graph {
@@ -100,16 +110,6 @@ impl Graph {
         self.domains
             .iter()
             .all(|d| matches!(d,Domain::Finite(v) if matches!(v.as_slice(),[0,1]|[1,0])))
-    }
-
-    pub(in crate::goal) fn retry_extremum(&self, task: Goal) -> bool {
-        self.geometric_candidate(task)
-            || self.support_candidate()
-            || self.fit_candidate(task)
-            || task == Goal::Maximum
-                && (self.coefficient_candidate()
-                    || self.trace_candidate()
-                    || self.action_candidate())
     }
 
     fn intern(&mut self, e: &Expr, axes: bool) -> Result<Id> {
@@ -146,40 +146,123 @@ impl Graph {
                     .map(|x| self.intern(x, axes))
                     .collect::<Result<_>>()?,
             ),
+            Expr::Number(q) if self.algebra => {
+                let part = |n: &crate::Int| Ok::<_, String>(Node::Num(n.to_i128().ok_or(LIMIT)?));
+                let a = self.nodes.insert_full(part(q.numer())?).0;
+                Node::Binary('/', a, self.nodes.insert_full(part(q.denom())?).0)
+            }
+            Expr::Apply('/', a, b) if self.algebra => {
+                Node::Binary('/', self.intern(a, axes)?, self.intern(b, axes)?)
+            }
+            Expr::Scalar(op, xs) if self.algebra && op == "trace" => {
+                let Some((Expr::Number(k), xs)) = xs.split_first() else {
+                    return Err(SYNTAX.into());
+                };
+                let ids = xs
+                    .iter()
+                    .map(|x| self.intern(x, axes))
+                    .collect::<Result<Vec<_>>>()?;
+                return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
+            }
             _ => return Err(SYNTAX.into()),
         };
         Ok(self.nodes.insert_full(n).0)
     }
 
-    fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
-        let result = self.summand(s, symbols);
-        // A long outer sum need not create a deeply nested syntax tree.
-        // Each summand keeps the normal depth and atom limits.
-        if result.as_ref().is_err_and(|e| e == LIMIT) && !s.contains(['{', '}']) {
-            let parts = space::parts(s, '+')?;
-            // Indexed aggregates enclose the sum as a whole. Splitting
-            // the interior still checks that every term is balanced.
-            let group = (parts.len() == 1)
-                .then(|| s.trim().strip_prefix('('))
-                .flatten();
-            let square = group.and_then(|t| t.strip_suffix(")^2"));
-            let parts = match square.or_else(|| group?.strip_suffix(')')) {
-                Some(inner) => space::parts(inner, '+')?,
-                None => parts,
-            };
-            if parts.len() > 1 {
-                let mut sum = self.summand(parts[0], symbols)?;
-                for term in &parts[1..] {
-                    let x = self.summand(term, symbols)?;
-                    sum = self.nodes.insert_full(Node::Binary('+', sum, x)).0;
-                }
-                if square.is_some() {
-                    sum = self.nodes.insert_full(Node::Power(sum, 2)).0;
-                }
-                return Ok(sum);
+    fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
+        ids.into_iter()
+            .reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
+    }
+
+    /// The trace of a power of a square matrix, from products of its lower
+    /// powers.
+    fn trace_power(&mut self, a: &[Id], k: u32) -> Result<Id> {
+        let n = a.len().isqrt();
+        let entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
+            let terms: Vec<Id> = (0..n)
+                .map(|r| {
+                    g.nodes
+                        .insert_full(Node::Binary('*', a[i * n + r], b[r * n + j]))
+                        .0
+                })
+                .collect();
+            g.sum(terms).ok_or_else(|| SYNTAX.to_string())
+        };
+        let mut powers = vec![a.to_vec()];
+        for _ in 1..k.div_ceil(2) {
+            let last = powers.last().unwrap().clone();
+            let next = (0..n * n).map(|c| entry(self, &last, a, c / n, c % n));
+            powers.push(next.collect::<Result<_>>()?);
+            if self.nodes.len() > 65536 {
+                return Err(LIMIT.into());
             }
         }
-        result
+        let half = powers.last().unwrap().clone();
+        let diagonal: Vec<Id> = match k as usize - powers.len() {
+            0 => (0..n).map(|i| a[i * n + i]).collect(),
+            rest => (0..n)
+                .map(|i| entry(self, &half, &powers[rest - 1], i, i))
+                .collect::<Result<_>>()?,
+        };
+        self.sum(diagonal).ok_or_else(|| SYNTAX.into())
+    }
+
+    fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
+        self.pieces(s, symbols, 0)
+    }
+
+    // A long text need not create a deeply nested syntax tree. It is taken
+    // apart at its outermost operations, and each piece keeps the normal
+    // depth and atom limits.
+    fn pieces(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Id> {
+        let whole = self.summand(s, symbols);
+        if !whole.as_ref().is_err_and(|e| e == LIMIT) || s.contains(['{', '}']) || depth > 32 {
+            return whole;
+        }
+        self.apart(s.trim(), symbols, depth + 1)?.map_or(whole, Ok)
+    }
+
+    fn apart(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Option<Id>> {
+        for ops in [['+', '-'], ['*', '/']] {
+            let parts = outermost(s, ops);
+            if parts.iter().any(|p| p.0 == '/') && !self.algebra {
+                return Ok(None);
+            }
+            if parts.len() > 1 {
+                let mut all = self.pieces(parts[0].1, symbols, depth)?;
+                for (op, part) in &parts[1..] {
+                    let next = self.pieces(part, symbols, depth)?;
+                    all = self.nodes.insert_full(Node::Binary(*op, all, next)).0;
+                }
+                return Ok(Some(all));
+            }
+        }
+        if let Some(rest) = s.strip_prefix('-') {
+            let zero = self.nodes.insert_full(Node::Num(0)).0;
+            let rest = self.pieces(rest, symbols, depth)?;
+            return Ok(Some(
+                self.nodes.insert_full(Node::Binary('-', zero, rest)).0,
+            ));
+        }
+        let (base, power) = match outermost(s, ['^', '^'])[..] {
+            [(_, a)] => (a, None),
+            [(_, a), (_, k)] => match k.trim().parse::<u32>() {
+                Ok(k) if k <= 32 => (a, Some(k)),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(inner) = base
+            .trim()
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+        else {
+            return Ok(None);
+        };
+        let inner = self.pieces(inner, symbols, depth)?;
+        Ok(Some(power.map_or(inner, |k| {
+            self.nodes.insert_full(Node::Power(inner, k)).0
+        })))
     }
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
@@ -418,24 +501,6 @@ impl Graph {
         if let Some(a) = self.linear_answer(p, left, usage)? {
             return Ok(a);
         }
-        if let Some(a) = self.projector(p.task, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.quadrature(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.rank_fit(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.cubic_support(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.centered_trace(p, left)? {
-            return Ok(a);
-        }
-        if let Some(a) = self.coefficient_bound(p, left)? {
-            return Ok(a);
-        }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {
             "no bounded integer factorization"
         } else {
@@ -456,19 +521,32 @@ pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
 }
 
 pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
+    read_as(s, false)
+}
+
+/// A model over the reals. Fractions, quotients and traces may occur, and
+/// `find` may ask for any expression.
+pub(in crate::goal) fn algebra(s: &str) -> Result<Problem> {
+    read_as(s, true)
+}
+
+fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     if s.len() > 2_097_152 || s.contains('@') || (s.contains('|') && !s.starts_with("Space ")) {
         return Err(LIMIT.into());
     }
     let (kind, body) = s.split_once(' ').ok_or(SYNTAX)?;
     let finite = match kind {
         "Model" => false,
-        "Space" => true,
+        "Space" if !algebra => true,
         _ => return Err(SYNTAX.into()),
     };
     let (facts, query) = body.rsplit_once(';').ok_or(SYNTAX)?;
     let mut names = vec![];
     let mut symbols = model::Symbols::new();
-    let mut g = Graph::default();
+    let mut g = Graph {
+        algebra,
+        ..Graph::default()
+    };
     let register = |symbols: &mut model::Symbols, key: &str, id| -> Result<()> {
         if symbols.len() >= 4096
             || symbols
@@ -551,6 +629,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
             // Keep a determinant scale on the root. Do not pull a
             // denominator out of a sum or permit integer division.
             g.target = if op == "maximum"
+                && !algebra
                 && target.contains('/')
                 && g.domains.iter().all(|d| *d == Domain::Real)
             {
@@ -580,7 +659,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
                 }
                 "minimum" => Goal::Minimum,
                 "maximum" => Goal::Maximum,
-                "find" if !finite && g.linear_candidate() => Goal::Determine,
+                "find" if !finite && (algebra || g.linear_candidate()) => Goal::Determine,
                 "sum" | "expectation" if finite => {
                     g.measure = Some(if op == "sum" {
                         frontier::Measure::Sum
@@ -697,6 +776,203 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
         Some(())
     })
     .ok_or_else(|| OVERFLOW.into())
+}
+
+impl Graph {
+    /// The question as polynomials over the reals, if it is one. An unknown
+    /// stands for the inverse of a divisor that is nowhere zero, and one for a
+    /// largest value that has to be small.
+    pub(in crate::goal) fn statement<P: Ring>(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+    ) -> Result<Option<Statement<P>>> {
+        use crate::Rational as Q;
+        use num_traits::One;
+        let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
+            return Ok(None);
+        }
+        let constant = |n: i128| P::constant(Q::from_integer(n.into()));
+        let mut s = Statement::<P> {
+            names: p.vars.clone(),
+            ..Statement::default()
+        };
+        for (i, d) in self.domains.iter().enumerate() {
+            let x = P::unknown(i);
+            match d {
+                Domain::Real => {}
+                Domain::Nonnegative | Domain::Positive => {
+                    s.least.push(x);
+                    s.strict.push(*d == Domain::Positive);
+                }
+                Domain::Finite(v) if v.len() <= 8 => {
+                    let mut p = P::constant(Q::one());
+                    for v in v {
+                        let mut f = x.clone();
+                        f.combine(&constant((*v).into()), &-Q::one());
+                        p = p.product(&f, left)?;
+                    }
+                    s.equal.push(p);
+                }
+                _ => return Ok(None),
+            }
+        }
+        // A largest value is only read at the top of the objective.
+        let end = if p.task == Goal::Maximum { '<' } else { '>' };
+        let mut ends = vec![self.target];
+        while let Some(at) = ends
+            .iter()
+            .position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end))
+        {
+            let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
+                unreachable!()
+            };
+            ends.extend([a, b]);
+        }
+        ends.sort_unstable();
+        ends.dedup();
+        let mut done: Vec<Option<P>> = vec![];
+        let mut divisors = vec![];
+        let mut value = |s: &mut Statement<P>, id: Id, left: &mut usize| -> Result<Option<P>> {
+            while done.len() <= id {
+                let get = |i: Id| done[i].as_ref();
+                let next = match &self.nodes[done.len()] {
+                    Node::Var(i) => Some(P::unknown(*i)),
+                    Node::Num(n) => Some(constant(*n)),
+                    Node::Binary(op, a, b_id) => match (get(*a), op, get(*b_id)) {
+                        (Some(a), '+' | '-', Some(b)) => {
+                            let mut p = a.clone();
+                            let one = Q::one();
+                            p.combine(b, &if *op == '+' { one } else { -one });
+                            Some(p)
+                        }
+                        (Some(a), '*', Some(b)) => fit(a.product(b, left))?,
+                        (Some(a), '/', Some(_)) => {
+                            divisors.push(*b_id);
+                            let mut open = vec![(*b_id, 1)];
+                            let mut out = Some(a.clone());
+                            while let (Some((i, k)), Some(p)) = (open.pop(), &out) {
+                                match &self.nodes[i] {
+                                    Node::Binary('*', x, y) => open.extend([(*x, k), (*y, k)]),
+                                    Node::Power(x, j) => open.push((*x, k * j)),
+                                    _ => {
+                                        let by = get(i)
+                                            .map(|b| s.inverse(b, left))
+                                            .map_or(Ok(None), fit)?;
+                                        let all = by.map(|by| {
+                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left))
+                                        });
+                                        out = all.map_or(Ok(None), fit)?;
+                                    }
+                                }
+                            }
+                            out
+                        }
+                        _ => None,
+                    },
+                    Node::Power(a, k) => {
+                        let one = P::constant(Q::one());
+                        let all = get(*a).map(|a| (0..*k).try_fold(one, |p, _| p.product(a, left)));
+                        all.map_or(Ok(None), fit)?
+                    }
+                    Node::Det(ids) => {
+                        let one = P::constant(Q::one());
+                        let mut last = Ok(None);
+                        let all = minors(ids, one, |sum: &mut P, i, minor, plus| {
+                            last = fit(get(i)?.product(minor, left));
+                            let part = last.as_ref().ok()?.as_ref()?;
+                            sum.combine(part, &if plus { Q::one() } else { -Q::one() });
+                            Some(())
+                        });
+                        last?;
+                        all
+                    }
+                };
+                done.push(next);
+            }
+            Ok(done[id].clone())
+        };
+        let sign = squares::sign(p.task);
+        let mut all = vec![];
+        for id in ends {
+            let Some(v) = value(&mut s, id, left)? else {
+                return Ok(None);
+            };
+            let mut p = P::default();
+            p.combine(&v, &sign);
+            all.push(p);
+        }
+        if all.len() == 1 {
+            s.objective = all.remove(0);
+        } else {
+            s.objective = s.fresh()?;
+            for v in all {
+                let mut row = s.objective.clone();
+                row.combine(&v, &-Q::one());
+                s.least.push(row);
+                s.strict.push(false);
+            }
+        }
+        for &(a, op, b) in &self.rows {
+            let (Some(a), Some(b)) = (value(&mut s, a, left)?, value(&mut s, b, left)?) else {
+                return Ok(None);
+            };
+            let mut row = a;
+            row.combine(&b, &-Q::one());
+            match op {
+                "=" => s.equal.push(row),
+                "!=" => s.apart.push(row),
+                ">=" | ">" | "<=" | "<" => {
+                    let mut p = P::default();
+                    p.combine(
+                        &row,
+                        &if op.starts_with('>') {
+                            Q::one()
+                        } else {
+                            -Q::one()
+                        },
+                    );
+                    s.least.push(p);
+                    s.strict.push(op.len() == 1);
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+    }
+}
+
+// The parts between two-sided operations outside all brackets, each with the
+// operation before it.
+fn outermost(s: &str, ops: [char; 2]) -> Vec<(char, &str)> {
+    let mut out = vec![];
+    let (mut from, mut op, mut depth, mut last) = (0, ' ', 0i32, None);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            // A sign after another operation belongs to its number.
+            _ if depth == 0 && ops.contains(&c) && last.is_some_and(|l| !"+-*/^,".contains(l)) => {
+                out.push((op, &s[from..i]));
+                (from, op) = (i + 1, c);
+            }
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            last = Some(c);
+        }
+    }
+    out.push((op, &s[from..]));
+    out
+}
+
+// A value that is too large is left out. Without work nothing is known.
+fn fit<T>(value: Result<T>) -> Result<Option<T>> {
+    match value {
+        Err(e) if e == EXHAUSTED => Err(e),
+        value => Ok(value.ok()),
+    }
 }
 
 // The same signed cofactor recurrence applies to scalars and polynomials.

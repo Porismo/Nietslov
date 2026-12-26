@@ -1,0 +1,342 @@
+//! The numbers of a certificate: rational ones, or those of a field that the
+//! best value needs. Linear systems over either have the same solver.
+use super::{
+    number::Field,
+    polynomial::{self, Monomial, Poly},
+    semidefinite,
+};
+use crate::{Int, Rational as Q, Result};
+use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
+use std::collections::BTreeMap;
+
+pub(super) trait Scalars {
+    type N: Clone + std::fmt::Debug + PartialEq;
+    fn number(&self, q: &Q) -> Self::N;
+    fn vanishes(&self, a: &Self::N) -> bool;
+    /// a += b * c.
+    fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N);
+    fn inverse(&self, a: &Self::N) -> Option<Self::N>;
+    fn float(&self, a: &Self::N) -> f64;
+    /// A short number near this value that is hardly there by chance.
+    fn near(&self, v: f64, tolerance: f64) -> Option<Self::N>;
+    /// A prime, and the image of a number modulo this prime.
+    fn prime(&self) -> u64;
+    fn image(&self, a: &Self::N) -> Option<u64>;
+    /// Coordinates of a number of a larger field.
+    fn split(&self, own: &Field, a: &Poly) -> Option<BTreeMap<Monomial, Self::N>>;
+    /// A number in terms of the unknowns that stand for its roots.
+    fn level(&self, a: &Self::N) -> Poly;
+    fn positive(&self, a: &[Vec<Self::N>], left: &mut usize) -> Result<bool>;
+
+    fn times(&self, a: &Self::N, b: &Self::N) -> Self::N {
+        let mut out = self.number(&Q::zero());
+        self.gather(&mut out, a, b);
+        out
+    }
+}
+
+pub(super) struct Rationals;
+
+impl Scalars for Rationals {
+    type N = Q;
+    fn number(&self, q: &Q) -> Q {
+        q.clone()
+    }
+    fn vanishes(&self, a: &Q) -> bool {
+        a.is_zero()
+    }
+    fn gather(&self, a: &mut Q, b: &Q, c: &Q) {
+        *a += b * c;
+    }
+    fn inverse(&self, a: &Q) -> Option<Q> {
+        (!a.is_zero()).then(|| a.recip())
+    }
+    fn float(&self, a: &Q) -> f64 {
+        polynomial::float(a)
+    }
+    fn near(&self, v: f64, tolerance: f64) -> Option<Q> {
+        let t = tolerance * v.abs().max(1.0);
+        let q = polynomial::simplest(v - t, v + t)?;
+        let d = polynomial::float(&Q::from_integer(q.denom().clone()));
+        (d * d * tolerance < 0.05).then_some(q)
+    }
+    fn prime(&self) -> u64 {
+        (1 << 61) - 1
+    }
+    fn image(&self, a: &Q) -> Option<u64> {
+        modulo(a, self.prime())
+    }
+    fn split(&self, _: &Field, a: &Poly) -> Option<BTreeMap<Monomial, Q>> {
+        Some(a.0.clone())
+    }
+    fn level(&self, a: &Q) -> Poly {
+        Poly::constant(a.clone())
+    }
+    fn positive(&self, a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+        semidefinite(a, left)
+    }
+}
+
+/// The numbers that some roots generate.
+pub(super) struct Extension {
+    field: Field,
+    basis: Vec<Poly>,
+    // The unknown that stands for each root.
+    named: Vec<usize>,
+    prime: u64,
+    images: Vec<u64>,
+}
+
+impl Extension {
+    pub fn new(field: Field, named: Vec<usize>) -> Option<Self> {
+        let basis = field.basis();
+        if basis.len() > 16 || named.len() != field.len() {
+            return None;
+        }
+        // A prime that has a root for every equation.
+        let odd = (1u64 << 59..1 << 61).rev().step_by(2);
+        let (prime, images) = odd.filter(|p| prime(*p)).take(400).find_map(|p| {
+            let mut images = vec![];
+            for i in 0..field.len() {
+                let f: Option<Vec<u64>> = field
+                    .equation(i)
+                    .iter()
+                    .map(|c| image(c, &images, p))
+                    .collect();
+                images.push(zero(f?, p)?);
+            }
+            Some((p, images))
+        })?;
+        Some(Self {
+            field,
+            basis,
+            named,
+            prime,
+            images,
+        })
+    }
+}
+
+impl Scalars for Extension {
+    type N = Poly;
+    fn number(&self, q: &Q) -> Poly {
+        Poly::constant(q.clone())
+    }
+    fn vanishes(&self, a: &Poly) -> bool {
+        a.is_zero()
+    }
+    fn gather(&self, a: &mut Poly, b: &Poly, c: &Poly) {
+        a.combine(&self.field.times(b, c), &Q::one());
+    }
+    fn inverse(&self, a: &Poly) -> Option<Poly> {
+        self.field.inverse(a)
+    }
+    fn float(&self, a: &Poly) -> f64 {
+        self.field.float(a)
+    }
+    fn near(&self, v: f64, tolerance: f64) -> Option<Poly> {
+        if let Some(q) = Rationals.near(v, tolerance) {
+            return Some(self.number(&q));
+        }
+        let unit = tolerance * v.abs().max(1.0);
+        let list = [v]
+            .into_iter()
+            .chain(self.basis.iter().map(|b| self.field.float(b)));
+        let list: Vec<Int> = list
+            .map(|x| Int::from_f64((x / unit).round()))
+            .collect::<Option<_>>()?;
+        let n = list.len();
+        let row = |i: usize| {
+            (0..n)
+                .map(move |j| Int::from(u8::from(i == j)))
+                .chain([list[i].clone()])
+        };
+        let mut rows: Vec<Vec<Int>> = (0..n).map(|i| row(i).collect()).collect();
+        super::point::reduce(&mut rows);
+        let c = rows.swap_remove(0);
+        let top = c[..n]
+            .iter()
+            .map(|c| c.to_f64().unwrap_or(f64::MAX).abs())
+            .fold(0.0, f64::max);
+        if c[0].is_zero() || 8.0 * top.powi(n as i32 - 1) * tolerance > 0.05 {
+            return None;
+        }
+        let mut out = Poly::default();
+        for (b, k) in self.basis.iter().zip(&c[1..]) {
+            out.combine(b, &-Q::new(k.clone(), c[0].clone()));
+        }
+        Some(out)
+    }
+    fn prime(&self) -> u64 {
+        self.prime
+    }
+    fn image(&self, a: &Poly) -> Option<u64> {
+        image(a, &self.images, self.prime)
+    }
+    fn split(&self, own: &Field, a: &Poly) -> Option<BTreeMap<Monomial, Poly>> {
+        let place: Vec<usize> = (0..self.field.len())
+            .map(|i| own.find(&self.field, i))
+            .collect::<Option<_>>()?;
+        let mut out: BTreeMap<Monomial, Poly> = BTreeMap::new();
+        for (m, c) in &a.0 {
+            let (mut inner, mut rest) = (Monomial::ONE, *m);
+            for (i, k) in place.iter().enumerate() {
+                let power = m.get(*k);
+                inner = inner.times(Monomial::power(i, power));
+                rest = rest.over(Monomial::power(*k, power));
+            }
+            out.entry(rest).or_default().add(inner, c.clone());
+        }
+        Some(out)
+    }
+    fn level(&self, a: &Poly) -> Poly {
+        let mut out = Poly::default();
+        for (m, c) in &a.0 {
+            let name = |n: Monomial, (i, k)| n.times(Monomial::power(self.named[i], k));
+            out.add(m.powers().fold(Monomial::ONE, name), c.clone());
+        }
+        out
+    }
+    fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
+        self.field.positive(a, left)
+    }
+}
+
+fn modulo(q: &Q, p: u64) -> Option<u64> {
+    let big = Int::from(p);
+    let part = |n: &Int| (((n % &big) + &big) % &big).to_u64();
+    let (a, b) = (part(q.numer())?, part(q.denom())?);
+    (b != 0).then(|| multiply(a, invert(b, p), p))
+}
+
+pub(super) fn multiply(a: u64, b: u64, p: u64) -> u64 {
+    (u128::from(a) * u128::from(b) % u128::from(p)) as u64
+}
+
+fn power(mut b: u64, mut k: u64, p: u64) -> u64 {
+    let mut out = 1;
+    while k > 0 {
+        if k & 1 == 1 {
+            out = multiply(out, b, p);
+        }
+        b = multiply(b, b, p);
+        k >>= 1;
+    }
+    out
+}
+
+pub(super) fn invert(a: u64, p: u64) -> u64 {
+    power(a, p - 2, p)
+}
+
+fn prime(p: u64) -> bool {
+    let twos = (p - 1).trailing_zeros();
+    // These bases decide every number below 2^64.
+    [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
+        .into_iter()
+        .all(|b| {
+            let mut x = power(b, (p - 1) >> twos, p);
+            x == 1
+                || (0..twos).any(|_| {
+                    let hit = x == p - 1;
+                    x = multiply(x, x, p);
+                    hit
+                })
+        })
+}
+
+fn image(a: &Poly, x: &[u64], p: u64) -> Option<u64> {
+    a.0.iter().try_fold(0, |sum, (m, c)| {
+        let at = |v, (i, k): (usize, u32)| multiply(v, power(x[i], u64::from(k), p), p);
+        Some((sum + m.powers().fold(modulo(c, p)?, at)) % p)
+    })
+}
+
+/// A root of a monic polynomial modulo a prime, coefficients ascending.
+fn zero(f: Vec<u64>, p: u64) -> Option<u64> {
+    let trim = |mut f: Vec<u64>| {
+        while f.last() == Some(&0) {
+            f.pop();
+        }
+        f
+    };
+    let rest = |mut f: Vec<u64>, g: &[u64]| {
+        while f.len() >= g.len() {
+            let c = multiply(*f.last().unwrap(), invert(*g.last().unwrap(), p), p);
+            let at = f.len() - g.len();
+            for (i, v) in g.iter().enumerate() {
+                f[at + i] = (f[at + i] + p - multiply(c, *v, p)) % p;
+            }
+            f = trim(f);
+        }
+        f
+    };
+    let common = |mut f: Vec<u64>, mut g: Vec<u64>| {
+        while !g.is_empty() {
+            (f, g) = (g.clone(), rest(f, &g));
+        }
+        f
+    };
+    // b^k - c modulo g.
+    let raised = |mut b: Vec<u64>, mut k: u64, c: Vec<u64>, g: &[u64]| {
+        let product = |a: &[u64], b: &[u64]| {
+            let mut out = vec![0; a.len() + b.len()];
+            for (i, x) in a.iter().enumerate() {
+                for (j, y) in b.iter().enumerate() {
+                    out[i + j] = (out[i + j] + multiply(*x, *y, p)) % p;
+                }
+            }
+            rest(trim(out), g)
+        };
+        let mut out = vec![1];
+        while k > 0 {
+            if k & 1 == 1 {
+                out = product(&out, &b);
+            }
+            b = product(&b, &b);
+            k >>= 1;
+        }
+        out.resize(out.len().max(c.len()), 0);
+        out.iter_mut()
+            .zip(&c)
+            .for_each(|(x, y)| *x = (*x + p - y) % p);
+        trim(out)
+    };
+    // Keep the linear factors, then split them until one is left.
+    let mut g = common(f.clone(), raised(vec![0, 1], p, vec![0, 1], &f));
+    for shift in 1..64 {
+        match g.len() {
+            0 | 1 => return None,
+            2 => return Some(multiply(p - g[0], invert(g[1], p), p) % p),
+            _ => {}
+        }
+        let h = common(g.clone(), raised(vec![shift, 1], (p - 1) / 2, vec![1], &g));
+        if h.len() > 1 && h.len() < g.len() {
+            g = h;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arithmetic_in_an_extension() {
+        let mut f = Field::default();
+        f.read("0 + 1*sqrt(3)").unwrap();
+        f.read("root([-2, 0, 0, 1], 1, 2)").unwrap();
+        let k = Extension::new(f, vec![5, 6]).unwrap();
+        let mut a = Poly::unknown(0);
+        a.add(Monomial::power(1, 2), Q::new(2.into(), 3.into()));
+        a.add(Monomial::ONE, Q::from_integer(7.into()));
+        let b = k.inverse(&a).unwrap();
+        assert_eq!(k.times(&a, &b), Poly::constant(Q::one()));
+        let (x, y) = (k.image(&a).unwrap(), k.image(&b).unwrap());
+        assert_eq!(multiply(x, y, k.prime()), 1);
+        assert!((k.float(&a) * k.float(&b) - 1.0).abs() < 1e-12);
+        let r = k.images[0];
+        assert_eq!(multiply(r, r, k.prime), 3);
+        assert!(k.inverse(&Poly::default()).is_none());
+    }
+}

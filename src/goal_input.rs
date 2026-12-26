@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 
 #[path = "goal_factored.rs"]
 mod factored;
-pub(in crate::goal) use factored::cone;
-pub(super) use factored::{read as factored_model, sublevel};
+pub(super) use factored::{algebra, cheapest, read as factored_model, sublevel, Tree};
 pub use factored::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
 mod list;
@@ -33,6 +32,7 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
 pub(crate) use space::parts;
@@ -894,8 +894,6 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
             if err == "nonconstant divisor" {
                 let guarded = || body.contains("!=").then(|| rational_model(body))?;
                 model::quotient(body).or_else(guarded).ok_or(err)
-            } else if body.contains("trace(") {
-                matrix::trace_model(body).map_err(|_| err)
             } else {
                 Err(err)
             }

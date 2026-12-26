@@ -1,6 +1,6 @@
 //! Can a convolution determine a sharp bound on one column of coefficients?
 use crate::{
-    goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+    goal::{discover, Answer, BoundProof, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
@@ -49,7 +49,7 @@ pub fn study() -> Result<Value> {
             let result = discover(&problem, DEFAULT_BUDGET);
             let mut c = result.certificate.ok_or("no coefficient bound")?;
             if c.problem != problem
-                || !matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Hankel),value,..} if value==&expected)
+                || !matches!(&c.answer, Answer::Bound { value, .. } if value == &expected)
                 || c.verify_with_resources(Resources::with_work(result.work))
                     .is_err()
             {
@@ -58,8 +58,12 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
             );
-            if let Answer::Extremum { weights, .. } = &mut c.answer {
-                weights.clear();
+            if let Answer::Bound {
+                proof: BoundProof::Squares(p),
+                ..
+            } = &mut c.answer
+            {
+                p.squares.clear();
             }
             if c.verify() {
                 return Err("accepted a missing upper bound".into());

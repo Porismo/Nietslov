@@ -1,5 +1,5 @@
 use nietslov::{
-    goal::{discover, Answer, BoundIdentity, DEFAULT_BUDGET},
+    goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
@@ -14,12 +14,7 @@ fn residuals_can_occur_inside_squares() {
         let mut c = discover(s, DEFAULT_BUDGET).certificate.unwrap();
         assert!(c.verify());
         assert!(lean::verify_goal(&c).unwrap());
-        let Answer::Extremum {
-            identity: Some(BoundIdentity::Tangent),
-            value,
-            ..
-        } = &mut c.answer
-        else {
+        let (Answer::Bound { value, .. } | Answer::Extremum { value, .. }) = &mut c.answer else {
             panic!()
         };
         *value = "1000".into();

@@ -25,7 +25,16 @@ fn solve(q: &str) -> Certificate {
     assert!(c.verify(), "{q}");
     assert_eq!(c.problem, q);
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
-    assert!(discover(q, d.work - 1).certificate.is_none(), "{q}");
+    // Less work may still find a shorter way to the same value.
+    for work in [d.work - 1, d.work / 2] {
+        let less = discover(q, work);
+        assert!(less.work <= work, "{q}");
+        if let Some(other) = less.certificate {
+            assert!(other.verify(), "{q}");
+            assert_eq!(json!(other.answer)["value"], json!(c.answer)["value"]);
+        }
+    }
+    assert!(discover(q, 0).certificate.is_none(), "{q}");
     c
 }
 
@@ -38,12 +47,14 @@ fn exact_answers_and_tampered_witnesses() {
         assert_eq!(execute(req).unwrap()["certificate"], json!(c));
         let mut bad = json!(c);
         match *key {
-            "tangent" | "discriminant" => bad["answer"]["identity"] = Value::Null,
+            "tangent" | "discriminant" => {
+                bad["answer"]["proof"]["squares"]["squares"] = json!([]);
+            }
             "quotient" => bad["projection"] = Value::Null,
             "quotient_power" => bad["projection"]["quadratic"]["square"] = json!("11"),
             "nested" => bad["answer"]["offsets"][1] = json!("4"),
             "absolute" => bad["answer"]["branches"][1][0] = json!("1/2"),
-            "trace_power" => bad["answer"]["example"]["d"] = json!("7"),
+            "trace_power" => bad["answer"]["example"]["a"] = json!("7"),
             "pick_filter" => bad["answer"]["count"] = json!("9"),
             _ => bad["answer"]["value"] = json!("0"),
         }
@@ -78,7 +89,6 @@ fn preserve_domains_and_observation() {
     for changed in [
         trace.replace("real ", "positive "),
         trace.replacen("g,h,k]]", "g,h,h]]", 1),
-        trace.replace("; find", "; a=0; find"),
         trace.replace("=-6", "=c"),
     ] {
         assert!(
@@ -86,6 +96,13 @@ fn preserve_domains_and_observation() {
             "{changed}"
         );
     }
+    // The invariants still fix the trace of a matrix whose corner is zero.
+    let corner = solve(&trace.replace("; find", "; a=0; find"));
+    assert_eq!(
+        json!(corner.answer)["value"],
+        json!(solve(trace).answer)["value"]
+    );
+    assert_eq!(json!(corner.answer)["example"]["a"], "0");
     assert_eq!(
         json!(solve("Solve t^2=abs(-3)+abs(-1) over the reals").answer)["roots"],
         json!([["-2", 1], ["2", 1]])

@@ -20,6 +20,6 @@ pub fn study() -> Result<Value> {
     ("Model real u,v,w; u+v+w=15; u^2+v^2+w^2=5; find u*v+v*w+w*u",None),
     ("Model real u,v,w,z,r; u^2=2; u*v=3; v^2+w^2=11; w*z=5; z^2+r^2=1; find (u*w*r)^2",None),
     ("Space draw a,b,c from 1..4; where a<b; expectation max(a,b)/(a-4)",None),
-    ("Model nonnegative u,v,w,r,s; real z; u+v+w+r+s=1; z<=2*u+3*v+w+5*r+4*s; z<=2*v+3*w+r+5*s+4*u; z<=2*w+3*r+s+5*u+4*v; z<=2*r+3*s+u+5*v+4*w; z<=2*s+3*u+v+5*w+4*r; maximum z",None),
+    ("Model nonnegative u,v,w,r,s; real z; u+v+w+r+s=1; z<=2*u+3*v+w+5*r+4*s; z<=2*v+3*w+r+5*s+4*u; z<=2*w+3*r+s+5*u+4*v; z<=2*r+3*s+u+5*v+4*w; z<=2*s+3*u+v+5*w+4*r; maximum z",Some("3")),
     ])
 }

@@ -58,9 +58,6 @@ pub(super) fn nonnegative(
             least: s.least.iter().filter(inside).cloned().collect(),
         };
         if !piece.holds(s, left, 0)? {
-            if std::env::var_os("NIETSLOV_TRACE").is_some() {
-                eprintln!("open piece {:?}", piece.poly);
-            }
             return Ok(false);
         }
     }

@@ -12,30 +12,12 @@ use crate::{
 use indexmap::IndexSet;
 use num_traits::{One, Signed, Zero};
 
-#[path = "goal_balance.rs"]
-mod balance;
 #[path = "goal_cardinality.rs"]
 mod cardinality;
-#[path = "goal_contacts.rs"]
-mod contacts;
-#[path = "goal_curved.rs"]
-pub(in crate::goal::input) mod curved;
-#[path = "goal_fibre.rs"]
-mod fibre;
-#[path = "goal_ordered.rs"]
-mod ordered;
 #[path = "goal_sections.rs"]
 mod sections;
-#[path = "goal_separation.rs"]
-mod separation;
-#[path = "goal_simplex.rs"]
-mod simplex;
-#[path = "goal_sos.rs"]
-mod sos;
 #[path = "goal_support.rs"]
 mod support;
-#[path = "goal_symmetric.rs"]
-mod symmetric;
 
 const LIMIT: &str = "bound projection limit";
 const INVALID: &str = "invalid observation bound";
@@ -386,40 +368,7 @@ impl Problem {
             let answer = self.turning_point(left)?;
             return answer.ok_or_else(|| "a quotient needs a single free coordinate".into());
         }
-        if let Some(bound) = simplex::derive(self, left)? {
-            return Ok(bound.answer(self));
-        }
-        if let Some(a) = contacts::derive(self, left)? {
-            return Ok(a);
-        }
-        // Avoid lifting every product into the linear relaxation when
-        // the equations are already affine and a tangent proves the bound.
-        if self.real_coordinates
-            && self.affine()
-            && self.target.as_ref().is_some_and(|(_, terms, _)| {
-                terms
-                    .iter()
-                    .filter(|(m, c)| {
-                        m.contains(&2) && c.is_positive() == (self.task == Goal::Minimum)
-                    })
-                    .count()
-                    == self.vars.len()
-                    && terms.iter().all(|(m, _)| m.iter().sum::<usize>() <= 2)
-            })
-        {
-            let bound = if self.guards.is_empty() {
-                curved::derive(self, left)
-            } else {
-                curved::faces(self, left, None)
-            };
-            match bound.and_then(|b| b.answer(self, left)) {
-                Ok(a) => return Ok(a),
-                Err(e) if e == "budget exhausted" => return Err(e),
-                _ => (),
-            }
-        }
-        // Preserve existing proofs for quartics, including Lean square
-        // identities. For quadratic forms project before lifting products.
+        // For quadratic forms project before lifting products.
         let quadratic = self
             .target
             .as_ref()
@@ -431,9 +380,6 @@ impl Problem {
         }
         match self.endpoint(left, trace, None) {
             Err(e) if e != "budget exhausted" => {
-                if let Some(answer) = ordered::derive(self, left, None)? {
-                    return Ok(answer);
-                }
                 if !quadratic {
                     if let Some(a) = sections::derive(self, left)? {
                         return Ok(a);
@@ -459,9 +405,6 @@ impl Problem {
         trace: &mut Vec<Trial>,
         opposite: Option<&mut Vec<(usize, String)>>,
     ) -> Result<Answer> {
-        if let Some(v) = separation::derive(self, left)? {
-            return Ok(v.answer(self));
-        }
         let f = Frame::new(self, left)?;
         let rows = f.constraints(left)?;
         let n = f.query.len();
@@ -518,19 +461,7 @@ impl Problem {
             if let Some(answer) = f.vertex(left)? {
                 return Ok(answer);
             }
-            if let Some(v) = fibre::derive(self, left)? {
-                return Ok(v.answer(self));
-            }
-            if let Some(v) = balance::derive(self, left)? {
-                return Ok(v.answer(self));
-            }
-            if let Some(v) = symmetric::vertex(self, left)? {
-                return Ok(v.answer(self));
-            }
-            if let Some(v) = sos::derive(self, left)? {
-                return Ok(v.answer(self));
-            }
-            return curved::derive(self, left)?.answer(self, left);
+            return Err(MISSING.into());
         }
         let value = &point[1];
         let xs = &point[2..2 + self.vars.len()];
@@ -541,18 +472,7 @@ impl Problem {
                 .zip(xs.iter().map(ToString::to_string))
                 .collect()
         } else {
-            match projection::attain(self, value, left) {
-                Ok(point) => point,
-                // A loose relaxation can hide a genuine stationary point.
-                Err(e)
-                    if e != "budget exhausted"
-                        && self.affine()
-                        && !affine(&self.target.as_ref().ok_or(INVALID)?.1) =>
-                {
-                    return curved::derive(self, left)?.answer(self, left);
-                }
-                Err(e) => return Err(e),
-            }
+            projection::attain(self, value, left)?
         };
         let a = Answer::Extremum {
             value: value.to_string(),
@@ -586,56 +506,21 @@ impl Problem {
             return sections::check(self, a, left);
         }
         let Answer::Extremum {
-            identity: Some(id),
-            weights,
-            ..
+            identity: Some(id), ..
         } = a
         else {
             return Frame::new(self, left)?.check(a, left);
         };
         let expected = match id {
-            BoundIdentity::Contacts => return contacts::check(self, a, left).map(drop),
             BoundIdentity::Constant
             | BoundIdentity::Critical
-            | BoundIdentity::Hankel
-            | BoundIdentity::RankFit { .. }
-            | BoundIdentity::CenteredTrace
-            | BoundIdentity::SphericalSelection
-            | BoundIdentity::KissingBound { .. }
-            | BoundIdentity::CubicSupport
             | BoundIdentity::Linear
             | BoundIdentity::Determinant
-            | BoundIdentity::Sublevel
-            | BoundIdentity::RatioSum { .. }
-            | BoundIdentity::Capacity { .. }
-            | BoundIdentity::Spectral { .. } => return Err(INVALID.into()),
-            BoundIdentity::OrderedGaps | BoundIdentity::PrincipalMinors => {
-                ordered::derive(self, left, Some(a))?.ok_or(INVALID)?
-            }
-            BoundIdentity::Separation => {
-                separation::derive(self, left)?.ok_or(INVALID)?.answer(self)
-            }
-            BoundIdentity::SimplexSquares => {
-                simplex::derive(self, left)?.ok_or(INVALID)?.answer(self)
-            }
-            BoundIdentity::SumOfSquares => sos::derive(self, left)?.ok_or(INVALID)?.answer(self),
+            | BoundIdentity::Sublevel => return Err(INVALID.into()),
             BoundIdentity::Support { .. } => support::derive(self, left)?.ok_or(INVALID)?,
             BoundIdentity::Mediants => cardinality::mediants(self, left)?.ok_or(INVALID)?,
             BoundIdentity::CompleteProjection { .. } => {
                 cardinality::derive(self, left, Some(*id))?.ok_or(INVALID)?
-            }
-            BoundIdentity::FiniteImage => fibre::derive(self, left)?.ok_or(INVALID)?.answer(self),
-            BoundIdentity::BalancedProduct => {
-                balance::derive(self, left)?.ok_or(INVALID)?.answer(self)
-            }
-            BoundIdentity::SymmetricVertex => {
-                symmetric::vertex(self, left)?.ok_or(INVALID)?.answer(self)
-            }
-            BoundIdentity::Tangent if !weights.is_empty() => {
-                curved::faces(self, left, Some(weights))?.answer(self, left)?
-            }
-            BoundIdentity::Tangent | BoundIdentity::Discriminant => {
-                curved::derive(self, left)?.answer(self, left)?
             }
         };
         if &expected != a {
@@ -721,24 +606,8 @@ impl Problem {
         } else {
             self.extremum(left, trace)?
         };
-        // Only identities with a proof over the same ordered field and a
-        // rational witness can share one implication and existence check.
-        let compatible = |bound: &Answer| match bound {
-            Answer::Extremum {
-                value: v, identity, ..
-            } => {
-                v == value
-                    && matches!(
-                        identity,
-                        None | Some(
-                            BoundIdentity::Tangent
-                                | BoundIdentity::Discriminant
-                                | BoundIdentity::SumOfSquares
-                        )
-                    )
-            }
-            _ => false,
-        };
+        // Only linear bounds share one implication and existence check.
+        let compatible = |bound: &Answer| matches!(bound, Answer::Extremum { value: v, identity: None, .. } if v == value);
         if !compatible(&lower) || !compatible(&upper) {
             return Err(MISSING.into());
         }
@@ -783,17 +652,6 @@ impl Problem {
         }
         if matches!(
             identity,
-            Some(BoundIdentity::OrderedGaps | BoundIdentity::PrincipalMinors)
-        ) {
-            return Err("ordered polynomial bound has no Lean export".into());
-        }
-        if matches!(identity, Some(BoundIdentity::Separation)) {
-            return Ok(separation::derive(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
-        }
-        if matches!(
-            identity,
             Some(
                 BoundIdentity::CompleteProjection { .. }
                     | BoundIdentity::Mediants
@@ -801,19 +659,6 @@ impl Problem {
             )
         ) {
             return Err("integer projection has no Lean export".into());
-        }
-        if matches!(identity, Some(BoundIdentity::FiniteImage)) {
-            return Ok(fibre::derive(self, &mut left)?.ok_or(INVALID)?.proof(self));
-        }
-        if matches!(identity, Some(BoundIdentity::BalancedProduct)) {
-            return Ok(balance::derive(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
-        }
-        if matches!(identity, Some(BoundIdentity::SymmetricVertex)) {
-            return Ok(symmetric::vertex(self, &mut left)?
-                .ok_or(INVALID)?
-                .proof(self));
         }
         let (params, mut claim, intro) = self.bound_context();
         let (diff, steps) = self.bound_steps(a, left)?;
@@ -845,7 +690,7 @@ impl Problem {
         let Answer::Extremum {
             value,
             weights,
-            identity,
+            identity: None,
             ..
         } = a
         else {
@@ -857,24 +702,6 @@ impl Problem {
         } else {
             format!("({value} : K) - {target}")
         };
-        if let Some(id) = identity {
-            let steps = match id {
-                BoundIdentity::Contacts => {
-                    contacts::check(self, a, &mut left)?.proof(self, weights)
-                }
-                BoundIdentity::SimplexSquares => simplex::derive(self, &mut left)?
-                    .ok_or(INVALID)?
-                    .proof(&diff),
-                BoundIdentity::SumOfSquares => sos::derive(self, &mut left)?
-                    .ok_or(INVALID)?
-                    .proof(self, &diff),
-                BoundIdentity::Tangent if !weights.is_empty() => {
-                    curved::faces(self, &mut left, Some(weights))?.proof(self, &diff)
-                }
-                _ => curved::derive(self, &mut left)?.proof(self, &diff),
-            };
-            return Ok((diff, steps));
-        }
         let f = Frame::new(self, &mut left)?;
         let mut rhs = "(0 : K)".to_string();
         let mut replacements = vec![];

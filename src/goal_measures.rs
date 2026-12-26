@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 pub mod circulant;
 #[path = "goal_cycles.rs"]
 mod cycles;
-#[path = "goal_design.rs"]
-pub(crate) mod design;
 #[path = "goal_graph_fields.rs"]
 pub mod fields;
 #[path = "goal_transfers.rs"]
@@ -163,12 +161,6 @@ impl Meter<'_> {
 }
 
 pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
-    if let Some(p) = problem.strip_prefix(design::MIN) {
-        return Some((Goal::Minimum, p));
-    }
-    if let Some(p) = problem.strip_prefix(design::MAX) {
-        return Some((Goal::Maximum, p));
-    }
     if problem.starts_with(circulant::PREFIX) || problem.starts_with(transfers::PREFIX) {
         return Some((Goal::Measure, problem));
     }
@@ -184,10 +176,6 @@ pub(super) fn request(problem: &str) -> Option<(Goal, &str)> {
 fn evaluate((task, text): (Goal, &str), meter: &mut Meter) -> Result<Answer> {
     if text.len() > 2_097_152 {
         return Err("measure size limit".into());
-    }
-    if matches!(task, Goal::Minimum | Goal::Maximum) {
-        let s: design::Sphere = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        return s.evaluate(task, meter);
     }
     let text = if task == Goal::Measure {
         if let Some(raw) = text.strip_prefix(circulant::PREFIX) {

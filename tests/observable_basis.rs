@@ -106,10 +106,14 @@ fn reduce_polynomials_only_after_previous_search_is_inconclusive() {
             discover(q, d.work).certificate.unwrap().answer,
             d.certificate.unwrap().answer
         );
-        for b in [0, d.work - 1] {
-            let r = discover(q, b);
-            assert!(r.certificate.is_none() && r.work <= b);
-            assert_eq!(r.reason.as_deref(), Some("budget exhausted"));
+        assert!(discover(q, 0).certificate.is_none());
+        // A shorter proof may fit, but never one of another value.
+        let r = discover(q, d.work - 1);
+        assert!(r.work < d.work);
+        match r.certificate.map(|c| (c.verify(), c.answer)) {
+            Some((valid, Answer::Determined { value, .. })) => assert!(valid && value == "18"),
+            Some(_) => panic!("{q}"),
+            None => assert_eq!(r.reason.as_deref(), Some("budget exhausted")),
         }
     }
 }

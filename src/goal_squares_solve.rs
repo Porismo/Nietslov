@@ -1,0 +1,645 @@
+//! Try relaxations of growing size until one of them proves a value.
+use super::{
+    guide::Guide,
+    ideal::Ideal,
+    lend,
+    number::{rational, Field},
+    point::{Dice, Finder, Region},
+    polynomial::{float, simplest, Monomial, Poly},
+    round::Certificate,
+    scalar::{Extension, Rationals, Scalars},
+    search::{cliques, Numeric, Relaxation},
+    steps::{Stage, Step},
+    symmetry::Permutation,
+    view::{layout, Reach, View},
+    Squares, Statement,
+};
+use crate::{Rational as Q, Result};
+use num_traits::{One, Zero};
+use std::{collections::BTreeSet, rc::Rc};
+
+/// A proved value. Without a point it is only a bound.
+pub(in crate::goal) struct Found {
+    pub value: Poly,
+    pub field: Field,
+    pub point: Option<Vec<Poly>>,
+    pub proof: Squares,
+}
+
+impl Statement {
+    /// Show that the equations fix the objective.
+    pub fn determine(&self, left: &mut usize) -> Result<Option<Found>> {
+        let mut stage = Stage::new(self.clone(), Field::default());
+        if !stage.express(left)? {
+            let samples = Finder::plain(self).samples(&mut Dice::new(1), left)?;
+            if !stage.tighten(&samples, left)? {
+                return Ok(None);
+            }
+            stage.settle(false, left)?;
+            if !stage.express(left)? {
+                return Ok(None);
+            }
+        }
+        let mut climb = Climb::new(self);
+        climb.constant(&stage, left)
+    }
+
+    /// The least and the largest value of the objective, if they agree.
+    pub fn between(&self, left: &mut usize) -> Result<Option<(Found, Squares)>> {
+        // Points with different values show at once that they do not.
+        let samples = Finder::plain(self).samples(&mut Dice::new(1), left)?;
+        let values: Vec<f64> = samples.iter().map(|x| self.objective.at(x)).collect();
+        let (low, high) = values
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        if high < low || high - low > 1e-6 * low.abs().max(1.0) {
+            return Ok(None);
+        }
+        let Some(low) = self.solve(left)?.filter(|f| f.point.is_some()) else {
+            return Ok(None);
+        };
+        let mut back = self.clone();
+        back.objective = back.objective.scaled(&-Q::one());
+        // The point that has the least value should have the largest one too.
+        let point = low.point.clone().map(|x| (low.field.clone(), x));
+        let Some(high) = back.search(point, left)?.filter(|f| f.point.is_some()) else {
+            return Ok(None);
+        };
+        let same = low.field.write(&low.value) == high.field.write(&high.value.scaled(&-Q::one()));
+        Ok(same.then_some((low, high.proof)))
+    }
+
+    /// The least value, or else a proved bound without a point.
+    pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
+        self.search(None, left)
+    }
+
+    fn search(&self, point: Option<(Field, Vec<Poly>)>, left: &mut usize) -> Result<Option<Found>> {
+        let mut climb = Climb::new(self);
+        climb.point = point;
+        let mut stage = Stage::new(self.clone(), Field::default());
+        stage.settle(true, left)?;
+        let mut samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        if stage.tighten(&samples, left)? {
+            stage.settle(true, left)?;
+            samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        }
+        let groups = cliques(&stage.s);
+        let largest = groups.iter().map(Vec::len).max().unwrap_or(0);
+        if groups.len() > 1 && largest <= 4 {
+            if let Some(f) = climb.run(&stage, groups, samples, vec![], left)? {
+                return Ok(Some(f));
+            }
+        }
+        // Later steps may hide what makes unknowns alike, and solved rows hide
+        // motions.
+        let mut more: Vec<Stage> = vec![];
+        more.extend(stage.sorted(&stage.s.symmetries(left)?, left)?);
+        stage.slide(left)?;
+        stage.turn(left)?;
+        stage.settle(false, left)?;
+        stage.scale(left)?;
+        stage.settle(false, left)?;
+        if let Some(row) = stage.floor() {
+            let mut next = stage.clone();
+            next.apply(Step::Square { row }, left)?;
+            more.push(next);
+        }
+        let live = stage.s.live();
+        let samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        if let Some(f) = climb.run(&stage, vec![live], samples, more, left)? {
+            return Ok(Some(f));
+        }
+        climb.finish(left)
+    }
+}
+
+type Samples = Rc<Vec<Vec<f64>>>;
+/// The numbers of a point: its unknowns in the view and in the question.
+type Optimum = (Field, Vec<Poly>, Vec<Poly>);
+
+/// The search for one question.
+pub(super) struct Climb<'a> {
+    question: &'a Statement,
+    /// A point that may be optimal.
+    point: Option<(Field, Vec<Poly>)>,
+    /// Permutations that keep the question, once they are needed.
+    group: Option<Vec<Permutation>>,
+    dice: Dice,
+    /// The programs that were solved without success.
+    done: BTreeSet<u64>,
+    /// The last bound in each view, with points that meet its rows.
+    last: Vec<(Rc<View>, Reach, Samples)>,
+    /// The best bound that is proved without a point.
+    below: Option<(Q, Squares)>,
+}
+
+/// How long to look for a point that meets a bound.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Effort {
+    /// As long as it took to find the bound.
+    Even,
+    All,
+}
+
+impl<'a> Climb<'a> {
+    pub fn new(question: &'a Statement) -> Self {
+        Self {
+            question,
+            point: None,
+            group: None,
+            dice: Dice::new(1),
+            done: BTreeSet::new(),
+            last: vec![],
+            below: None,
+        }
+    }
+
+    /// Try the stage in several coordinates, and then the others as they are.
+    fn run(
+        &mut self,
+        stage: &Stage,
+        groups: Vec<Vec<usize>>,
+        samples: Vec<Vec<f64>>,
+        more: Vec<Stage>,
+        left: &mut usize,
+    ) -> Result<Option<Found>> {
+        let s = &stage.s;
+        if s.objective.degree() == 0 {
+            return self.constant(stage, left);
+        }
+        let (centre, plain, inner) = layout(&samples, s.names.len(), &s.symmetries(left)?);
+        let mut views = vec![];
+        if groups.len() == 1 {
+            views.extend(View::merged(stage.clone(), &samples));
+        }
+        views.push(View::shifted(
+            stage.clone(),
+            groups.clone(),
+            vec![],
+            plain,
+            left,
+        )?);
+        if !centre.iter().all(Q::is_zero) {
+            let next = View::shifted(stage.clone(), groups, centre, inner, left)?;
+            // An origin that removes terms is the better one.
+            let terms = |v: &View| v.s.rows().map(|p| p.0.len()).sum::<usize>();
+            if views.last().is_some_and(|v| terms(&next) < terms(v)) {
+                views.pop();
+            }
+            views.push(next);
+        }
+        let samples = Rc::new(samples);
+        let mut all: Vec<_> = views.into_iter().map(|v| (v, samples.clone())).collect();
+        for stage in more {
+            let samples = Finder::plain(&stage.s).samples(&mut self.dice, left)?;
+            let (_, size, _) = layout(&samples, stage.s.names.len(), &[]);
+            let live = vec![stage.s.live()];
+            all.push((
+                View::shifted(stage, live, vec![], size, left)?,
+                Rc::new(samples),
+            ));
+        }
+        let views: Vec<(Rc<View>, Vec<Reach>, Samples)> = all
+            .into_iter()
+            .map(|(v, samples)| (v.reaches(), Rc::new(v), samples))
+            .map(|(r, v, samples)| (v, r, samples))
+            .collect();
+        let steps = views.iter().map(|v| v.1.len()).max().unwrap_or(0);
+        let mut done = vec![false; views.len()];
+        for step in 0..steps {
+            for ((v, reaches, samples), done) in views.iter().zip(&mut done) {
+                let Some(&reach) = reaches.get(step).filter(|_| !*done) else {
+                    continue;
+                };
+                // A program that needs more than half of the work leaves the
+                // rest to a longer look at the bounds before it.
+                let found = lend(left, 2, |left| {
+                    self.attempt(v, reach, Effort::Even, samples, left)
+                });
+                match found {
+                    Ok((Some(f), _)) => return Ok(Some(f)),
+                    Ok((None, true)) => {
+                        self.last.retain(|x| !Rc::ptr_eq(&x.0, v));
+                        self.last.push((v.clone(), reach, samples.clone()));
+                    }
+                    Ok((None, false)) => {}
+                    // The next ones are larger still.
+                    Err(_) => *done = true,
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Look longer for points that meet the best bounds. Without one, a
+    /// bound is all there is.
+    fn finish(&mut self, left: &mut usize) -> Result<Option<Found>> {
+        self.done.clear();
+        while let Some((v, reach, samples)) = self.last.pop() {
+            match self.attempt(&v, reach, Effort::All, &samples, left) {
+                Ok((Some(f), _)) => return Ok(Some(f)),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        Ok(self.below.take().map(|(value, proof)| Found {
+            value: Poly::constant(value),
+            field: Field::default(),
+            point: None,
+            proof,
+        }))
+    }
+
+    /// Any point is optimal if the equations fix the objective.
+    fn constant(&mut self, stage: &Stage, left: &mut usize) -> Result<Option<Found>> {
+        let value = stage.s.objective.get(Monomial::ONE);
+        let mut hunt = Hunt {
+            question: self.question,
+            stage,
+            finder: Finder::plain(&stage.s),
+            bound: float(&value),
+            around: Region::even(stage.s.names.len()),
+            guide: None,
+            tries: 20,
+            known: vec![],
+            again: 0,
+        };
+        let point = hunt.first(usize::MAX, &mut self.dice, left)?;
+        Ok(point.map(|(field, _, x)| Found {
+            value: Poly::constant(value),
+            field,
+            point: Some(x),
+            proof: Squares {
+                steps: stage.steps.clone(),
+                ..Squares::default()
+            },
+        }))
+    }
+
+    /// The answer, if this program proves it, and whether it gave a bound.
+    pub fn attempt(
+        &mut self,
+        v: &View,
+        reach: Reach,
+        effort: Effort,
+        samples: &[Vec<f64>],
+        left: &mut usize,
+    ) -> Result<(Option<Found>, bool)> {
+        let Reach { degree, power, .. } = reach;
+        let before = *left;
+        let mut ideal = v.ideal(degree, left)?;
+        let Some(r) = v.relax(reach, &mut ideal, left)? else {
+            return Ok((None, false));
+        };
+        if !self.done.insert(r.print()) {
+            return Ok((None, false));
+        }
+        let mut size = v.size.clone();
+        let Some(mut n) = r.numeric(&size, left)? else {
+            return Ok((None, false));
+        };
+        let better = n.typical(&size);
+        if better
+            .iter()
+            .zip(&size)
+            .any(|(a, b)| !(0.4..2.5).contains(&(a / b)))
+        {
+            if let Some(m) = r.numeric(&better, left)? {
+                // Two solutions that disagree are not equally good.
+                let same = (m.bound - n.bound).abs() < 1e-5 * n.bound.abs().max(1.0);
+                if !n.converged || m.converged && (same || m.error() < n.error()) {
+                    (n, size) = (m, better);
+                }
+            }
+        }
+        if !n.converged {
+            return Ok((None, false));
+        }
+        // Exact numbers are found best where all unknowns have size one.
+        let fit = n.typical(&size);
+        // A point whose value meets the bound shows that the bound is tight.
+        let around = v.region(&n.moments, samples, &mut ideal, left)?;
+        let mut hunt = Hunt {
+            question: self.question,
+            stage: &v.stage,
+            finder: Finder::new(&v.stage.s, &around.size()),
+            bound: n.bound,
+            around,
+            guide: Some(Guide::new(
+                v.stage.s.names.len(),
+                &v.places(),
+                &r,
+                &n,
+                &size,
+            )),
+            tries: 0,
+            known: vec![],
+            again: 0,
+        };
+        let share = if effort == Effort::All {
+            usize::MAX
+        } else {
+            before - *left
+        };
+        let mut found = None;
+        if let Some((field, x)) = &self.point {
+            let s = &v.stage.s;
+            if s.names.len() == x.len() && s.attained(field, x, left)? {
+                hunt.note(field, x);
+                found = Some((field.clone(), x.clone(), x.clone()));
+            }
+        }
+        if found.is_none() {
+            // The last look keeps some work for a bound without a point.
+            let own = if effort == Effort::All {
+                *left - *left / 8
+            } else {
+                *left
+            };
+            let mut rest = own;
+            let next = hunt.first(share, &mut self.dice, &mut rest);
+            *left -= own - rest;
+            found = if effort == Effort::All {
+                next.unwrap_or(None)
+            } else {
+                next?
+            };
+        }
+        let Some((field, x, point)) = found else {
+            if effort == Effort::All {
+                self.below(v, reach, &ideal, &r, &n, &fit, left)?;
+            }
+            return Ok((None, true));
+        };
+        let value = field.value(&v.stage.s.objective, &x, left)?;
+        let first = (&field, x.as_slice());
+        let proof = if let Some(q) = rational(&value) {
+            let c = self.certificate(&Rationals, &q, first, &mut hunt, v, &r, &n, &fit, left)?;
+            let level = Poly::constant(q);
+            c.map(|c| v.write(&level, c, power, &ideal, left))
+                .transpose()?
+                .flatten()
+        } else {
+            // The certificate needs the roots in the value. They get names.
+            let mut stage = v.stage.clone();
+            stage.field = Field::default();
+            for number in field.roots_of(&value) {
+                stage.apply(Step::Root { number }, left)?;
+            }
+            let roots = stage.field.clone();
+            let next = v.again(stage, left)?;
+            let numbers = next.as_ref().and_then(|n| Extension::new(roots, n.roots()));
+            let own = numbers.as_ref().and_then(|k| k.split(&field, &value));
+            let own = own
+                .filter(|v| v.len() == 1)
+                .and_then(|mut v| v.remove(&Monomial::ONE));
+            match (next, numbers, own) {
+                (Some(next), Some(k), Some(q)) => {
+                    let c = self.certificate(&k, &q, first, &mut hunt, v, &r, &n, &fit, left)?;
+                    let write = |c| {
+                        let ideal = next.ideal(degree, left)?;
+                        next.write(&k.level(&q), c, power, &ideal, left)
+                    };
+                    c.map(write).transpose()?.flatten()
+                }
+                _ => None,
+            }
+        };
+        let Some(proof) = proof else {
+            return Ok((None, true));
+        };
+        let value = field.value(&self.question.objective, &point, left)?;
+        let ok = self.question.proves(field.clone(), &value, &proof, left)?;
+        let point = Some(point);
+        Ok((
+            ok.then_some(Found {
+                value,
+                field,
+                point,
+                proof,
+            }),
+            true,
+        ))
+    }
+
+    /// Prove a simple bound that is as good as the numerical one, or almost.
+    #[allow(clippy::too_many_arguments)]
+    fn below(
+        &mut self,
+        v: &View,
+        reach: Reach,
+        ideal: &Ideal,
+        r: &Relaxation,
+        n: &Numeric,
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<()> {
+        let unit = n.bound.abs().max(1.0);
+        for (far, near) in [(1e-6, -1e-6), (1e-5, 1e-6), (1e-3, 1e-4), (3e-2, 1e-2)] {
+            let (low, high) = (n.bound - far * unit, n.bound - near * unit);
+            // A bound on the square of a row has to be a square.
+            let pair = if let Some((c, d)) = &v.stage.squared {
+                let root = |x: f64| x.max(0.0).sqrt();
+                simplest(root(low), root(high)).map(|w| (&w * &w, (w - d) / c))
+            } else {
+                simplest(low, high).map(|q| (q.clone(), q))
+            };
+            let Some((q, asked)) = pair else {
+                return Ok(());
+            };
+            if self.below.as_ref().is_some_and(|b| b.0 >= asked) {
+                return Ok(());
+            }
+            let mut c = r.within(&Rationals, &q, &r.faces(), n, size, left)?;
+            if c.is_none() && near < 0.0 {
+                c = r.exact(&Rationals, &q, n, size, false, left)?;
+            }
+            let Some(c) = c else { continue };
+            let value = Poly::constant(q.clone());
+            if let Some(proof) = v.write(&value, c, reach.power, ideal, left)? {
+                let value = Poly::constant(asked.clone());
+                if self
+                    .question
+                    .proves(Field::default(), &value, &proof, left)?
+                {
+                    self.below = Some((asked, proof));
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every square vanishes at every optimal point. Together they give the
+    /// face that holds the certificates.
+    #[allow(clippy::too_many_arguments)]
+    fn certificate<S: Scalars>(
+        &mut self,
+        scalars: &S,
+        value: &S::N,
+        first: (&Field, &[Poly]),
+        hunt: &mut Hunt,
+        v: &View,
+        r: &Relaxation,
+        n: &Numeric,
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        // Often the numbers show all of it.
+        if let Some(c) = r.exact(scalars, value, n, size, true, left)? {
+            return Ok(Some(c));
+        }
+        let group = match self.group.take() {
+            Some(group) => group,
+            None => self.question.symmetries(left)?,
+        };
+        let mut faces = r.faces();
+        let mut near = Some((first.0.clone(), first.1.to_vec()));
+        let mut idle = 0;
+        while idle < 8 && hunt.tries < 200 {
+            idle += 1;
+            if let Some((field, x)) = near {
+                let own = field.value(&v.stage.s.objective, &x, left)?;
+                let mut own = scalars.split(&field, &own).unwrap_or_default();
+                let at = own.remove(&Monomial::ONE);
+                // Every symmetry of the question moves optimal points to
+                // optimal points.
+                let mut open = vec![];
+                if own.is_empty() && at.unwrap_or_else(|| scalars.number(&Q::zero())) == *value {
+                    open.push(hunt.whole(&field, &x, left)?);
+                }
+                while let Some(full) = open.pop() {
+                    // Equations that were solved and rows that a step added
+                    // must hold there too.
+                    if hunt.whole(&field, &full, left)? != full
+                        || !v.stage.s.attained(&field, &full, left)?
+                    {
+                        continue;
+                    }
+                    let x = v.inward(&field, &full, left)?;
+                    hunt.note(&field, &full);
+                    if !v.meets(&field, &x, left)? {
+                        continue;
+                    }
+                    let tight = v.tight(&field, &x, left)?;
+                    if r.touch(scalars, &mut faces, (&field, &x), &tight, left)? {
+                        idle = 0;
+                        for g in &group {
+                            let mut next = full.clone();
+                            full.iter().zip(g).for_each(|(x, i)| next[*i] = x.clone());
+                            open.push(next);
+                        }
+                    }
+                }
+            }
+            near = hunt.next(&mut self.dice, left)?;
+        }
+        self.group = Some(group);
+        if let Some(c) = r.within(scalars, value, &faces, n, size, left)? {
+            return Ok(Some(c));
+        }
+        r.exact(scalars, value, n, size, false, left)
+    }
+}
+
+/// Exact points whose value is the numerical bound.
+struct Hunt<'a> {
+    question: &'a Statement,
+    stage: &'a Stage,
+    finder: Finder,
+    bound: f64,
+    around: Region,
+    guide: Option<Guide>,
+    tries: u32,
+    /// Points that need no second look, and how often they came up again.
+    known: Vec<Vec<f64>>,
+    again: u32,
+}
+
+impl Hunt<'_> {
+    /// Start near the middle, later farther away, and in every second round
+    /// where the unknowns fit together.
+    fn next(&mut self, dice: &mut Dice, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+        let start = if self.tries % 2 == 1 {
+            self.around.together(dice)
+        } else {
+            self.around
+                .apart((0.05 * f64::from(self.tries)).min(1.0), dice)
+        };
+        let guide = self.guide.as_ref().filter(|_| self.tries % 4 > 1);
+        self.tries += 1;
+        let Some(x) = self.finder.approach(start, self.bound, guide, left)? else {
+            return Ok(None);
+        };
+        let live = self.stage.s.live();
+        let same = |k: &&Vec<f64>| {
+            live.iter()
+                .all(|&i| (k[i] - x[i]).abs() < 1e-4 * x[i].abs().max(1.0))
+        };
+        if self.known.iter().any(|k| same(&k)) {
+            self.again += 1;
+            return Ok(None);
+        }
+        self.finder.exact(&x, self.bound, left)
+    }
+
+    /// Take note of a point, given with all unknowns of the stage.
+    fn note(&mut self, field: &Field, x: &[Poly]) {
+        self.known.push(x.iter().map(|v| field.float(v)).collect());
+    }
+
+    /// All unknowns of the stage, also those that were solved for.
+    fn whole(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<Vec<Poly>> {
+        let mut x = x.to_vec();
+        self.stage.complete(field, &mut x, left)?;
+        Ok(x)
+    }
+
+    /// The first point, and all of its declared unknowns. A few tries are
+    /// always made, more only up to the given work.
+    fn first(
+        &mut self,
+        share: usize,
+        dice: &mut Dice,
+        left: &mut usize,
+    ) -> Result<Option<Optimum>> {
+        let start = *left;
+        for k in 0..60 {
+            if k >= 12 && start - *left > share || self.again > 4 {
+                break;
+            }
+            if let Some((field, x)) = self.next(dice, left)? {
+                let mut full = self.whole(&field, &x, left)?;
+                self.note(&field, &full);
+                full.truncate(self.question.names.len());
+                if self.question.attained(&field, &full, left)? {
+                    return Ok(Some((field, x, full)));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Numeric {
+    /// How far the solution is from meeting its conditions.
+    fn error(&self) -> f64 {
+        self.outcome
+            .miss
+            .max(self.outcome.slack)
+            .max(self.outcome.gap)
+    }
+
+    /// Sizes of the unknowns under the moments.
+    pub fn typical(&self, size: &[f64]) -> Vec<f64> {
+        let one = |(i, old): (usize, &f64)| {
+            let second = self.moments.get(&Monomial::power(i, 2)).copied();
+            let first = self.moments.get(&Monomial::power(i, 1)).copied();
+            let v = second.map_or_else(|| first.map(f64::abs), |s| Some(s.max(0.0).sqrt()));
+            v.filter(|v| v.is_finite() && *v > 1e-3)
+                .map_or(*old, |v| v.min(1e4))
+        };
+        size.iter().enumerate().map(one).collect()
+    }
+}

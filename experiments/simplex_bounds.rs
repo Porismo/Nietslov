@@ -1,4 +1,4 @@
-//! Can a candidate on a one-dimensional face certify the global bound?
+//! Where is a quadratic greatest on a simplex: on an edge or inside?
 use crate::Result;
 use serde_json::Value;
 
@@ -32,15 +32,16 @@ pub fn study() -> Result<Value> {
             "Model nonnegative a,b,c,d,e,f; 3*a+b+c+d+e+f=5; maximum 3*a*b+b*c+c*d+d*e+e*f+3*f*a",
             Some("25/4"),
         ),
-        // Better interior point, excluded maximizer, missing sign and integer restriction.
+        // A better interior point and an excluded maximizer.
         (
             "Model nonnegative x,y,z; x+y+z=1; maximum x*y+y*z+z*x",
-            None,
+            Some("1/3"),
         ),
         (
             "Model nonnegative x,y,z; x+y+z=1; x<=1/3; maximum 4*x*y+2*x*z",
-            None,
+            Some("8/9"),
         ),
+        // Missing sign and integer restriction.
         (
             "Model real x,y,z; x+y+z=1; x>=0; y>=0; maximum 4*x*y+2*x*z",
             None,
