@@ -1,0 +1,18 @@
+{
+  "title": "Ways to make every street between five places one-way so that no one can drive in circles",
+  "source": "Every order of the places gives one such choice.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 5, "P": "1..n"},
+    "unknowns": {"up": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      "loop_free((a in P, b in P where a<b: a->b if up(a,b)=1), (a in P, b in P where a<b: b->a if up(a,b)=0))"
+    ],
+    "goal": {"count": "up"}
+  },
+  "expected": "120",
+  "changed": [
+    {"change": "four places", "set": {"n": 4}, "expected": "24"},
+    {"change": "the first street is given", "add": ["up(1,2)=1"], "expected": "60"}
+  ]
+}

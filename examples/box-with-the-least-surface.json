@@ -1,0 +1,13 @@
+{
+  "title": "Least surface of an open box with a given volume",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,h; x^2*h=32; x>0; minimum x^2+4*x*h",
+  "expected": "48",
+  "changed": [
+    {
+      "change": "a larger volume",
+      "problem": "Model real x,h; x^2*h=108; x>0; minimum x^2+4*x*h",
+      "expected": "108"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "Width of a rectangle from its area and height",
+  "source": "Worked out by hand.",
+  "problem": "Theory type Rectangle(width:positive,height:positive,area:positive)=area=width*height; R:Rectangle; R.area=21; R.height=3; find R.width",
+  "expected": "7",
+  "changed": [
+    {
+      "change": "a larger area",
+      "problem": "Theory type Rectangle(width:positive,height:positive,area:positive)=area=width*height; R:Rectangle; R.area=24; R.height=4; find R.width",
+      "expected": "6"
+    }
+  ]
+}

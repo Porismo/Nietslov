@@ -1,0 +1,13 @@
+{
+  "title": "Sets of three numbers up to 8 without 1, 4 and 7",
+  "source": "Three of the five numbers left.",
+  "problem": "Space pick u,v,w from 1..8; where u!=1 & v!=1 & w!=1 & u!=4 & v!=4 & w!=4 & u!=7 & v!=7 & w!=7; count",
+  "expected": "10",
+  "changed": [
+    {
+      "change": "two numbers without 1 and 4",
+      "problem": "Space pick u,v from 1..8; where u!=1 & v!=1 & u!=4 & v!=4; count",
+      "expected": "15"
+    }
+  ]
+}

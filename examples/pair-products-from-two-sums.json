@@ -1,0 +1,13 @@
+{
+  "title": "Sum of the products of pairs from a sum and a sum of squares",
+  "source": "The square of the sum has the squares and twice the products.",
+  "problem": "Model real u,v,w; u+v+w=15; u^2+v^2+w^2=77; find u*v+v*w+w*u",
+  "expected": "74",
+  "changed": [
+    {
+      "change": "other sums",
+      "problem": "Model real u,v,w; u+v+w=9; u^2+v^2+w^2=35; find u*v+v*w+w*u",
+      "expected": "23"
+    }
+  ]
+}

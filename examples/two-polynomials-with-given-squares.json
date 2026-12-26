@@ -1,0 +1,13 @@
+{
+  "title": "Largest coefficient of two cubic polynomials whose squares have a given sum",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b,c,d,e,f,g,h; a^2+e^2=1; a*b+b*a+e*f+f*e=0; a*c+c*a+b*b+e*g+g*e+f*f=14; a*d+d*a+b*c+c*b+e*h+h*e+f*g+g*f=0; b*d+d*b+c*c+f*h+h*f+g*g=49; c*d+d*c+g*h+h*g=0; d*d+h*h=36; maximum b^2+f^2",
+  "expected": "36",
+  "changed": [
+    {
+      "change": "quadratic polynomials",
+      "problem": "Model real a,b,c,d,e,f; a^2+d^2=1; 2*a*b+2*d*e=0; 2*a*c+b^2+2*d*f+e^2=5; 2*b*c+2*e*f=0; c^2+f^2=4; maximum b^2+e^2",
+      "expected": "9"
+    }
+  ]
+}

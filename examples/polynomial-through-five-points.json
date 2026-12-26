@@ -1,0 +1,13 @@
+{
+  "title": "Value of a polynomial that is given at five points",
+  "source": "The polynomial is t^4+1.",
+  "problem": "Model poly f <=4; f(0)=1; f(1)=2; f(2)=17; f(-1)=2; f(-2)=17; find f(3)",
+  "expected": "82",
+  "changed": [
+    {
+      "change": "degree 3 and four points",
+      "problem": "Model poly f <=3; f(0)=1; f(1)=2; f(2)=9; f(-1)=0; find f(3)",
+      "expected": "28"
+    }
+  ]
+}

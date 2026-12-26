@@ -1,0 +1,13 @@
+{
+  "title": "Least sum of cubes for given x*y and x^2+y^2",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y; x^2+y^2=41; x*y=20; x>0; minimum x^3+y^3",
+  "expected": "189",
+  "changed": [
+    {
+      "change": "the product is negative",
+      "problem": "Model real x,y; x^2+y^2=41; x*y=-20; x>0; minimum x^3+y^3",
+      "expected": "-61"
+    }
+  ]
+}

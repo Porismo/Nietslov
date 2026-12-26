@@ -1,0 +1,7 @@
+{
+  "title": "Ordered ways to write 1/4 as a sum of two unit fractions",
+  "source": "Counted one by one.",
+  "problem": "Count 1/u+1/v=1/4 over positive integers",
+  "expected": "5",
+  "changed": [{"change": "1/6", "problem": "Count 1/u+1/v=1/6 over positive integers", "expected": "9"}]
+}

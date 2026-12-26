@@ -1,0 +1,13 @@
+{
+  "title": "Largest determinant of a 4 by 4 table of zeros and ones",
+  "source": "Hadamard's bound for a table of zeros and ones.",
+  "problem": "Space t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15 in 0..1; maximum det([[t0,t1,t2,t3],[t4,t5,t6,t7],[t8,t9,t10,t11],[t12,t13,t14,t15]])",
+  "expected": "3",
+  "changed": [
+    {
+      "change": "3 by 3",
+      "problem": "Space t0,t1,t2,t3,t4,t5,t6,t7,t8 in 0..1; maximum det([[t0,t1,t2],[t3,t4,t5],[t6,t7,t8]])",
+      "expected": "2"
+    }
+  ]
+}

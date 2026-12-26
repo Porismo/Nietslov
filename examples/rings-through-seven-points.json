@@ -1,0 +1,19 @@
+{
+  "title": "Closed tours through seven points",
+  "source": "Every order of the points gives a tour, 14 orders the same one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 7, "P": "1..n"},
+    "unknowns": {"edge": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      {"forall": {"a": "P"}, "require": "sum(b in P where b!=a: edge(a,b))=2"},
+      "joined(P, (a in P, b in P where a<b: a-b if edge(a,b)=1))"
+    ],
+    "goal": {"count": "edge"}
+  },
+  "expected": "360",
+  "changed": [
+    {"change": "six points", "set": {"n": 6}, "expected": "60"},
+    {"change": "the first two are neighbours", "add": ["edge(1,2)=1"], "expected": "120"}
+  ]
+}

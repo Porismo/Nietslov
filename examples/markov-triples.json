@@ -1,0 +1,13 @@
+{
+  "title": "Triples up to 96 with a^2+b^2+c^2=3abc",
+  "source": "Counted one by one.",
+  "problem": "Space a,b,c in 1..96; where a^2+b^2+c^2=3*a*b*c; count",
+  "expected": "34",
+  "changed": [
+    {
+      "change": "triples up to 200",
+      "problem": "Space a,b,c in 1..200; where a^2+b^2+c^2=3*a*b*c; count",
+      "expected": "46"
+    }
+  ]
+}

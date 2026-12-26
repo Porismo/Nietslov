@@ -21,6 +21,12 @@ const LEAN: &[&str] = &["Lean 4.37.1"];
 
 pub const CATALOG: &[Experiment] = &[
     Experiment {
+        name: "examples",
+        title: "Do general rules answer every worked example, also in other words?",
+        requires: &[],
+        native: Some(experiments::examples),
+    },
+    Experiment {
         name: "formal-families",
         title: "Do scoped expressions and subset domains preserve exact counts?",
         requires: &[],

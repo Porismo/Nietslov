@@ -1,0 +1,13 @@
+{
+  "title": "Sum of fourth powers from a sum of squares and two products",
+  "source": "The numbers are 1, 2 and 3.",
+  "problem": "Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z=3; find x^4+y^4+z^4",
+  "expected": "98",
+  "changed": [
+    {
+      "change": "the numbers 1, 3, 4",
+      "problem": "Model real x,y,z; x^2+y^2+z^2=26; x*y+y*z=15; x*z=4; find x^4+y^4+z^4",
+      "expected": "338"
+    }
+  ]
+}

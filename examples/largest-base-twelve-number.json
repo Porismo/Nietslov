@@ -1,0 +1,13 @@
+{
+  "title": "Largest number with four digits in base 12",
+  "source": "Every digit is 11.",
+  "problem": "Space a,b,c,d in 0..11; maximum 1728*a+144*b+12*c+d",
+  "expected": "20735",
+  "changed": [
+    {
+      "change": "digits that add up to at most 20",
+      "problem": "Space a,b,c,d in 0..11; where a+b+c+d<=20; maximum 1728*a+144*b+12*c+d",
+      "expected": "20304"
+    }
+  ]
+}

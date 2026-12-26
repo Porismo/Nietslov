@@ -1,0 +1,13 @@
+{
+  "title": "Height at which two equal circles cross",
+  "source": "Pythagoras: 9-2^2.",
+  "problem": "Model real x,y; nonnegative d; d=4; x^2+y^2=9; (x-d)^2+y^2=9; find y^2",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "closer circles",
+      "problem": "Model real x,y; nonnegative d; d=2; x^2+y^2=9; (x-d)^2+y^2=9; find y^2",
+      "expected": "8"
+    }
+  ]
+}

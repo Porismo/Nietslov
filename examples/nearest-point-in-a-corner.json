@@ -1,0 +1,13 @@
+{
+  "title": "Point nearest to the origin behind two lines",
+  "source": "Worked out by hand.",
+  "problem": "Model real u,v; u+2*v>=8; u<=1; minimum u^2+v^2",
+  "expected": "53/4",
+  "changed": [
+    {
+      "change": "the second line does not matter",
+      "problem": "Model real u,v; u+2*v>=8; u<=2; minimum u^2+v^2",
+      "expected": "64/5"
+    }
+  ]
+}

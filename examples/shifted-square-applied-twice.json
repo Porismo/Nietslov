@@ -1,0 +1,23 @@
+{
+  "title": "All w with g(g(w))=0 for g(z)=(z+2)^2-9",
+  "source": "Worked out by hand.",
+  "problem": "Let g(z)=(z+2)^2-9. Solve g(g(w))=0 for w",
+  "expected": {
+    "kind": "square_preimages",
+    "variable": "w",
+    "center": "-2",
+    "squares": [["4", 1], ["10", 1]]
+  },
+  "changed": [
+    {
+      "change": "another shift",
+      "problem": "Let g(z)=(z+1)^2-4. Solve g(g(w))=0 for w",
+      "expected": {
+        "kind": "square_preimages",
+        "variable": "w",
+        "center": "-1",
+        "squares": [["1", 1], ["5", 1]]
+      }
+    }
+  ]
+}

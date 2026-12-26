@@ -1,0 +1,13 @@
+{
+  "title": "An unknown whose two limits meet",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y; x+y=10; x>=5; y>=5; find x",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "uneven limits",
+      "problem": "Model real x,y; x+y=10; x>=3; y>=7; find x",
+      "expected": "3"
+    }
+  ]
+}

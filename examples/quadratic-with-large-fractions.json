@@ -1,0 +1,13 @@
+{
+  "title": "Least value of a sum of squares with awkward fractions",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b,c; a=0; b+c=1; minimum (a+b/3+c/4)^2+(3/7)*(b-2*c)^2+(1/5)*c^2",
+  "expected": "2359/20483",
+  "changed": [
+    {
+      "change": "twice the sum",
+      "problem": "Model real a,b,c; a=0; b+c=2; minimum (a+b/3+c/4)^2+(3/7)*(b-2*c)^2+(1/5)*c^2",
+      "expected": "9436/20483"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "No three cubes add up to 4",
+  "source": "Cubes leave 0, 1 or 8 after division by 9.",
+  "problem": "Model integer x,y,z; x^3+y^3+z^3=4; impossible",
+  "expected": {"kind": "empty"},
+  "changed": [
+    {
+      "change": "no two cubes add up to 3",
+      "problem": "Model integer x,y; x^3+y^3=3; impossible",
+      "expected": {"kind": "empty"}
+    }
+  ]
+}

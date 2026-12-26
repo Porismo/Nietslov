@@ -1,0 +1,13 @@
+{
+  "title": "Value of a game where every move is as good as the others",
+  "source": "All shares are 1/4.",
+  "problem": "Model nonnegative u,v,w,r; real z; u+v+w+r=1; z<=4*u-3*v+1*w-1*r; z<=4*v-3*w+1*r-1*u; z<=4*w-3*r+1*u-1*v; z<=4*r-3*u+1*v-1*w; maximum z",
+  "expected": "1/4",
+  "changed": [
+    {
+      "change": "three moves",
+      "problem": "Model nonnegative u,v,w; real z; u+v+w=1; z<=2*u-v; z<=2*v-w; z<=2*w-u; maximum z",
+      "expected": "1/3"
+    }
+  ]
+}

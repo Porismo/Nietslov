@@ -1,0 +1,13 @@
+{
+  "title": "Mean of a difference when all seven numbers are drawn in order",
+  "source": "The only order is 1 to 7.",
+  "problem": "Space draw a,b,c,d,e,f,g from 1..7; where a<b & b<c & c<d & d<e & e<f & f<g; expectation max(a,g)-min(b,c)",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "three of five numbers",
+      "problem": "Space draw a,b,c from 1..5; where a<b & b<c; expectation c-a",
+      "expected": "3"
+    }
+  ]
+}

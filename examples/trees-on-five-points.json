@@ -1,0 +1,13 @@
+{
+  "title": "Trees that connect five numbered points",
+  "source": "Cayley's formula: 5^3.",
+  "problem": "Space e0,e3,e9,e2,e7,e8,e4,e5,e6,e1 in 0..1; where e3+e2+e0+e5>0 & e5+e6+e9+e1>0 & e0+e7+e4+e9>0 & e6+e1+e0+e5+e7+e4>0 & e9+e3+e4+e8+e5+e1>0 & e7+e2+e4+e6+e3+e1>0 & e7+e6+e4+e0+e8+e3+e2+e5+e9+e1=4 & e9+e5+e3+e2+e4+e7>0 & e1+e2+e8+e7>0 & e2+e6+e4+e0+e5+e8>0 & e9+e2+e3+e1+e0+e6>0 & e8+e0+e4+e1+e2+e9>0 & e4+e8+e6+e3>0 & e5+e2+e9+e8+e6+e7>0 & e8+e5+e0+e3+e1+e7>0 & e3+e6+e7+e9+e8+e0>0; count",
+  "expected": "125",
+  "changed": [
+    {
+      "change": "four points",
+      "problem": "Space a,b,c,d,e,f in 0..1; where a+b+c+d+e+f=3 & a+b+c>0 & a+d+e>0 & b+d+f>0 & c+e+f>0 & b+c+d+e>0 & a+c+d+f>0 & a+b+e+f>0; count",
+      "expected": "16"
+    }
+  ]
+}

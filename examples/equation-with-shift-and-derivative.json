@@ -1,0 +1,23 @@
+{
+  "title": "A polynomial from f(x+2)-f(x)+f'(x)=2+9x^2",
+  "source": "Worked out by hand.",
+  "problem": {
+    "operator": [{"weight": "1", "shift": "2"}, {"weight": "-1"}, {"weight": "1", "derivative": 1}],
+    "rhs": ["2", "0", "9"],
+    "given": [{"terms": [{"weight": "1"}], "value": "1"}],
+    "find": [{"shift": "4", "weight": "1"}]
+  },
+  "expected": "107/3",
+  "changed": [
+    {
+      "change": "the right side is 1+x",
+      "problem": {
+        "operator": [{"weight": "1", "shift": "2"}, {"weight": "-1"}, {"weight": "1", "derivative": 1}],
+        "rhs": ["1", "1"],
+        "given": [{"terms": [{"weight": "1"}], "value": "0"}],
+        "find": [{"shift": "1", "weight": "1"}]
+      },
+      "expected": "5/18"
+    }
+  ]
+}

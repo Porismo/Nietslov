@@ -1,0 +1,13 @@
+{
+  "title": "Largest mean square of a value between -2 and 3 with mean 1",
+  "source": "Only the two ends of the range are used.",
+  "problem": "Model real x,y; nonnegative u,v; x>=-2; x<=3; y>=-2; y<=3; u+v=1; u*x+v*y=1; maximum u*x^2+v*y^2",
+  "expected": "7",
+  "changed": [
+    {
+      "change": "mean 0",
+      "problem": "Model real x,y; nonnegative u,v; x>=-2; x<=3; y>=-2; y<=3; u+v=1; u*x+v*y=0; maximum u*x^2+v*y^2",
+      "expected": "6"
+    }
+  ]
+}

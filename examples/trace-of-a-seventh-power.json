@@ -1,0 +1,13 @@
+{
+  "title": "Trace of M^7 from a determinant and two traces",
+  "source": "The eigenvalues are -1, 2 and 3.",
+  "problem": "Model real a,b,c,d,e,f,g,h,k; det([[a,b,c],[d,e,f],[g,h,k]])=-6; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; trace([[a,b,c],[d,e,f],[g,h,k]])=4; find trace([[a,b,c],[d,e,f],[g,h,k]]^7)",
+  "expected": "2314",
+  "changed": [
+    {
+      "change": "eigenvalues 1, 2, 3 and the fourth power",
+      "problem": "Model real a,b,c,d,e,f,g,h,k; det([[a,b,c],[d,e,f],[g,h,k]])=6; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; trace([[a,b,c],[d,e,f],[g,h,k]])=6; find trace([[a,b,c],[d,e,f],[g,h,k]]^4)",
+      "expected": "98"
+    }
+  ]
+}

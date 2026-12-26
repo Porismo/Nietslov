@@ -1,0 +1,14 @@
+{
+  "title": "Time of a second trip at the same speed",
+  "source": "Worked out by hand.",
+  "include": ["relations"],
+  "problem": "Model positive speed,t; rate(18,4,speed); rate(27,t,speed); find t",
+  "expected": "6",
+  "changed": [
+    {
+      "change": "other trips",
+      "problem": "Model positive speed,t; rate(20,5,speed); rate(36,t,speed); find t",
+      "expected": "9"
+    }
+  ]
+}

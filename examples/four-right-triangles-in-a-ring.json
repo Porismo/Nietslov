@@ -1,0 +1,13 @@
+{
+  "title": "Smallest four numbers where neighbours are the legs of whole right triangles",
+  "source": "3, 4, 3, 4, and no whole right triangle is smaller.",
+  "problem": "Model natural a,b,c,d,p,q,r,s,t; a>0; b>0; c>0; d>0; a^2+b^2=p^2; b^2+c^2=q^2; c^2+d^2=r^2; d^2+a^2=s^2; a<=t; b<=t; c<=t; d<=t; minimum t",
+  "expected": "4",
+  "changed": [
+    {
+      "change": "the first is smaller than the third",
+      "problem": "Model natural a,b,c,d,p,q,r,s,t; a>0; b>0; c>0; d>0; a<c; a^2+b^2=p^2; b^2+c^2=q^2; c^2+d^2=r^2; d^2+a^2=s^2; a<=t; b<=t; c<=t; d<=t; minimum t",
+      "expected": "12"
+    }
+  ]
+}

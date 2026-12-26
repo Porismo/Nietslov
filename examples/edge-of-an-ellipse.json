@@ -1,0 +1,13 @@
+{
+  "title": "Least value of 4x on an ellipse",
+  "source": "The ellipse ends at x=-3.",
+  "problem": "Model real x,y; 4*x^2+9*y^2=36; minimum 4*x",
+  "expected": "-12",
+  "changed": [
+    {
+      "change": "a slanted line",
+      "problem": "Model real x,y; 4*x^2+9*y^2=36; minimum 8*x+9*y",
+      "expected": "-30"
+    }
+  ]
+}

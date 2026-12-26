@@ -1,0 +1,33 @@
+{
+  "title": "Two ways to pair six points without crossings that together make one ring",
+  "source": "Closed meanders, counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 6, "P": "1..n"},
+    "unknowns": {
+      "above": {"type": "function", "from": "subsets(P,2)", "to": "0..1"},
+      "below": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}
+    },
+    "constraints": [
+      {"forall": {"a": "P"}, "require": "sum(b in P where b!=a: above(a,b))=1"},
+      {"forall": {"a": "P"}, "require": "sum(b in P where b!=a: below(a,b))=1"},
+      {
+        "forall": {"a": "P", "b": "P", "c": "P", "d": "P"},
+        "where": "a<b & b<c & c<d",
+        "require": "above(a,c)+above(b,d)<=1"
+      },
+      {
+        "forall": {"a": "P", "b": "P", "c": "P", "d": "P"},
+        "where": "a<b & b<c & c<d",
+        "require": "below(a,c)+below(b,d)<=1"
+      },
+      "joined(P, (a in P, b in P where a<b: a-b if above(a,b)=1), (a in P, b in P where a<b: a-b if below(a,b)=1))"
+    ],
+    "goal": {"count": "all"}
+  },
+  "expected": "8",
+  "changed": [
+    {"change": "four points", "set": {"n": 4}, "expected": "2"},
+    {"change": "the first two are a pair above", "add": ["above(1,2)=1"], "expected": "3"}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "All u with f(f(f(u)))=0 for f(x)=x^2-3",
+  "source": "Worked out by hand.",
+  "problem": "Let f(x)=x^2-3. Solve f(f(f(u)))=0 for u",
+  "expected": {"kind": "nested_preimages", "variable": "u", "center": "0", "offsets": ["3", "3", "3"]},
+  "changed": [
+    {
+      "change": "x^2-2, applied twice",
+      "problem": "Let f(x)=x^2-2. Solve f(f(u))=0 for u",
+      "expected": {"kind": "nested_preimages", "variable": "u", "center": "0", "offsets": ["2", "2"]}
+    }
+  ]
+}

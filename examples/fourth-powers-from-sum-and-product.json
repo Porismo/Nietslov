@@ -1,0 +1,13 @@
+{
+  "title": "a^4+b^4 from a+b and a*b",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b; a+b=7; a*b=11; find a^4+b^4",
+  "expected": "487",
+  "changed": [
+    {
+      "change": "cubes",
+      "problem": "Model real a,b; a+b=7; a*b=11; find a^3+b^3",
+      "expected": "112"
+    }
+  ]
+}

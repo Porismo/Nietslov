@@ -1,0 +1,13 @@
+{
+  "title": "Sets of five numbers up to 17 whose sum leaves 3 after division by 17",
+  "source": "Counted one by one.",
+  "problem": "Space pick a,b,c,d,e from 1..17; where mod(a+b+c+d+e,17)=3; count",
+  "expected": "364",
+  "changed": [
+    {
+      "change": "four numbers up to 12, sum divisible by 6",
+      "problem": "Space pick a,b,c,d from 1..12; where mod(a+b+c+d,6)=0; count",
+      "expected": "85"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "Numbers in a long range that meet a condition on remainders",
+  "source": "Counted one by one.",
+  "problem": "Space k in 17..100016; where mod(k^2+2*k+1,12)=4 | mod(k,9)>7; count",
+  "expected": "44445",
+  "changed": [
+    {
+      "change": "squares that leave 2 after division by 7",
+      "problem": "Space k in 1..1000000; where mod(k^2,7)=2; count",
+      "expected": "285714"
+    }
+  ]
+}

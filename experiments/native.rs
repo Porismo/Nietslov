@@ -264,6 +264,8 @@ pub(crate) mod declarations;
 mod definition_closure;
 #[path = "determinant_bounds.rs"]
 mod determinant_bounds;
+#[path = "disguises.rs"]
+mod disguises;
 #[path = "edge_counts.rs"]
 mod edge_counts;
 #[path = "edge_partitions.rs"]
@@ -278,6 +280,8 @@ mod exact_covers;
 mod exact_observations;
 #[path = "exact_scalars.rs"]
 mod exact_scalars;
+#[path = "examples.rs"]
+mod examples;
 #[path = "execution_plans.rs"]
 mod execution_plans;
 #[path = "exploration.rs"]
@@ -478,6 +482,7 @@ pub use equivalence::study as equivalence;
 pub use exact_covers::study as exact_covers;
 pub use exact_observations::study as exact_observations;
 pub use exact_scalars::study as exact_scalars;
+pub use examples::study as examples;
 pub use execution_plans::study as execution_plans;
 pub use exploration::exploration;
 pub use expression_closure::study as expression_closure;

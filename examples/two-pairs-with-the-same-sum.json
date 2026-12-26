@@ -1,0 +1,13 @@
+{
+  "title": "Ways for two pairs of numbers below 80 to have the same sum",
+  "source": "Counted one by one.",
+  "problem": "Space x,y,z,w in 0..79; where x+y=z+w; count",
+  "expected": "341360",
+  "changed": [
+    {
+      "change": "numbers below 100",
+      "problem": "Space x,y,z,w in 0..99; where x+y=z+w; count",
+      "expected": "666700"
+    }
+  ]
+}

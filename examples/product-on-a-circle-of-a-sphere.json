@@ -1,0 +1,13 @@
+{
+  "title": "Largest square of a product where a plane cuts a sphere",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b,c; a+b=0; a^2+b^2+c^2=2; maximum (3*b*c)^2",
+  "expected": "9/2",
+  "changed": [
+    {
+      "change": "a larger sphere",
+      "problem": "Model real a,b,c; a+b=0; a^2+b^2+c^2=4; maximum (3*b*c)^2",
+      "expected": "18"
+    }
+  ]
+}

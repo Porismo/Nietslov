@@ -1,0 +1,22 @@
+{
+  "title": "Most knights on a 6 by 6 board that do not attack each other",
+  "source": "One colour of the board is best from 3 by 3 on.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 6, "N": "1..n"},
+    "unknowns": {"knight": {"type": "function", "from": ["N", "N"], "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "N", "b": "N", "c": "N", "d": "N"},
+        "where": "a<c & (a-c)^2*(b-d)^2=4",
+        "require": "knight(a,b)+knight(c,d)<=1"
+      }
+    ],
+    "goal": {"maximum": "sum(a in N, b in N: knight(a,b))"}
+  },
+  "expected": "18",
+  "changed": [
+    {"change": "5 by 5", "set": {"n": 5}, "expected": "13"},
+    {"change": "4 by 4", "set": {"n": 4}, "expected": "8"}
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "title": "Ways to cover an 8 by 8 board with dominoes",
+  "source": "Counted by a separate program. Kasteleyn's formula gives the same number.",
+  "manifest": {
+    "version": 1,
+    "given": {"m": 8, "n": 8, "R": "1..m", "C": "1..n"},
+    "unknowns": {
+      "right": {"type": "function", "from": ["R", "C"], "to": "0..1"},
+      "down": {"type": "function", "from": ["R", "C"], "to": "0..1"}
+    },
+    "constraints": [
+      {
+        "forall": {"r": "R", "c": "C"},
+        "require": "right(r,c)+down(r,c)+sum(k in C where k=c-1: right(r,k))+sum(k in R where k=r-1: down(k,c))=1"
+      },
+      {"forall": {"r": "R"}, "require": "right(r,n)=0"},
+      {"forall": {"c": "C"}, "require": "down(m,c)=0"}
+    ],
+    "goal": {"count": "all"}
+  },
+  "expected": "12988816",
+  "changed": [
+    {"change": "4 by 7", "set": {"m": 4, "n": 7}, "expected": "781"},
+    {
+      "change": "the first corner lies along the row",
+      "add": ["right(1,1)=1"],
+      "expected": "6494408"
+    },
+    {"change": "5 by 5", "set": {"m": 5, "n": 5}, "expected": "0"}
+  ]
+}

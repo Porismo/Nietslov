@@ -1,0 +1,13 @@
+{
+  "title": "Chance that two cards drawn from five are equal",
+  "source": "Counted one by one.",
+  "problem": "Space draw x,y from [1,1,1,2,2]; probability x=y",
+  "expected": "2/5",
+  "changed": [
+    {
+      "change": "three pairs",
+      "problem": "Space draw x,y from [1,1,2,2,3,3]; probability x=y",
+      "expected": "1/5"
+    }
+  ]
+}

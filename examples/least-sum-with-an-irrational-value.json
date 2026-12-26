@@ -1,0 +1,13 @@
+{
+  "title": "Least value of 2x+3/x",
+  "source": "Worked out by hand.",
+  "problem": "Model positive x; minimum 2*x+3/x",
+  "expected": "2*sqrt(6)",
+  "changed": [
+    {
+      "change": "5 instead of 3",
+      "problem": "Model positive x; minimum 2*x+5/x",
+      "expected": "2*sqrt(10)"
+    }
+  ]
+}

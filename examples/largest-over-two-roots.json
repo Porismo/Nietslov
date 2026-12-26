@@ -1,0 +1,13 @@
+{
+  "title": "Largest value when a cube has two choices",
+  "source": "Worked out by hand.",
+  "problem": "Model natural x,y; (x^3-27)*(x^3-125)=0; y=x^2+2; maximum 3*y-x",
+  "expected": "76",
+  "changed": [
+    {
+      "change": "the least value",
+      "problem": "Model natural x,y; (x^3-27)*(x^3-125)=0; y=x^2+2; minimum 3*y-x",
+      "expected": "30"
+    }
+  ]
+}
