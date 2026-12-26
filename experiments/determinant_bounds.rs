@@ -11,7 +11,7 @@ pub fn study() -> Result<Value> {
     let binary = [1i64, 1, 1, 2, 3, 5, 9, 32, 56, 144, 320, 1458];
     let limits = Resources::with_work(500_000_000);
     let mut cases = vec![];
-    for n in 4..=11 {
+    for n in 4..=12 {
         let vars = (0..n * n).map(|i| format!("a{i}")).collect::<Vec<_>>();
         let names = vars.join(",");
         let matrix = vars
@@ -19,15 +19,25 @@ pub fn study() -> Result<Value> {
             .map(|r| format!("[{}]", r.join(",")))
             .collect::<Vec<_>>()
             .join(",");
+        // A determinant is linear in every cell, so cells of 0..9 are 0 or 9.
+        let own = binary.get(n).copied();
         for (domain, op, expected) in [
-            ("0..1", "maximum", binary[n]),
-            ("[-1,1]", "minimum", -(binary[n - 1] << (n - 1))),
+            ("0..1", "maximum", own),
+            ("[-1,1]", "minimum", Some(-(binary[n - 1] << (n - 1)))),
+            (
+                "0..9",
+                "maximum",
+                own.filter(|_| n < 8).map(|b| b * 9i64.pow(n as u32)),
+            ),
         ] {
+            let Some(expected) = expected else {
+                continue;
+            };
             let p = format!("Space {names} in {domain}; {op} det([{matrix}])");
             let d = discover_with_resources(&p, limits);
             let c = d.certificate.as_ref().ok_or("missing determinant")?;
             if c.problem != p
-                || !matches!(&c.answer,Answer::Extremum{value,..} if value==&expected.to_string())
+                || !matches!(&c.answer,Answer::Value{value} if value==&expected.to_string())
                 || !c.verify_with_resources(limits)?
             {
                 return Err("determinant control mismatch".into());

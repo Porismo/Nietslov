@@ -39,6 +39,8 @@ pub(super) type List = Arc<[i64]>;
 pub(super) const BOUND: i64 = 1 << 52;
 /// The first turn of a rule of choice.
 const SLICE: usize = 1 << 12;
+/// More choices than this are not listed to find the sums they have.
+const MEET: i64 = 1 << 20;
 /// So often the prices of conditions are improved.
 const ROUNDS: usize = 24;
 const EXHAUSTED: &str = "budget exhausted";
@@ -376,6 +378,7 @@ impl Field<'_> {
 struct Out {
     cons: Vec<Con>,
     pairs: Vec<Pair>,
+    toil: usize,
 }
 
 fn ends(xs: &[i64], m: Mask) -> (i64, i64) {
@@ -448,6 +451,9 @@ impl Row {
                 Some(true) => {}
             }
         }
+        if self.op == Op::Equal && open.len() > 2 && !self.meet(&open, rhs, f, out) {
+            return false;
+        }
         match open[..] {
             [(at, _, _)] => {
                 let (v, xs) = &self.terms[at];
@@ -516,6 +522,60 @@ impl Row {
             }
         }
         Some(true)
+    }
+
+    /// Fewer choices than sums between the ends: most sums do not occur. List
+    /// the sums of either half and keep the values that some pair needs.
+    fn meet(&self, open: &[(usize, i64, i64)], rhs: i64, f: &mut Field, out: &mut Out) -> bool {
+        let count = |o: &(usize, i64, i64)| f.get(self.terms[o.0].0).count_ones();
+        let ways = (open.iter()).fold(1i64, |n, o| n.saturating_mul(count(o).into()));
+        if ways >= open.iter().map(|o| o.2 - o.1).sum() || ways > MEET {
+            return true;
+        }
+        let mut order: Vec<_> = open.iter().map(|o| (count(o), o.0)).collect();
+        order.sort_unstable();
+        // The terms of either half and how many sums the earlier ones have.
+        let mut halves = [vec![], vec![]];
+        let mut sums = [vec![0i64], vec![0]];
+        for (_, t) in order.into_iter().rev() {
+            let h = usize::from(sums[1].len() < sums[0].len());
+            let (v, xs) = &self.terms[t];
+            let old = std::mem::take(&mut sums[h]);
+            halves[h].push((t, old.len()));
+            sums[h].extend(bits(f.get(*v)).flat_map(|p| old.iter().map(move |s| s + xs[p])));
+        }
+        out.toil += (sums[0].len() + sums[1].len()) >> 10;
+        let [a, b] = sums.map(|xs| {
+            let mut xs: Vec<(i64, usize)> = xs.into_iter().zip(0..).collect();
+            xs.sort_unstable();
+            xs
+        });
+        let mut used = [vec![], vec![]];
+        let mut end = b.len();
+        for (i, &(x, at)) in a.iter().enumerate() {
+            while end > 0 && b[end - 1].0 > rhs - x {
+                end -= 1;
+            }
+            if end > 0 && b[end - 1].0 == rhs - x {
+                used[0].push(at);
+                if i == 0 || a[i - 1].0 != x {
+                    let same = b[..end].iter().rev().take_while(|y| y.0 == rhs - x);
+                    used[1].extend(same.map(|y| y.1));
+                }
+            }
+        }
+        halves.iter().zip(used).all(|(terms, mut used)| {
+            terms.iter().rev().all(|&(t, stride)| {
+                let v = self.terms[t].0;
+                let mut hit = 0u128;
+                for at in &mut used {
+                    hit |= 1 << (*at / stride);
+                    *at %= stride;
+                }
+                let keep = bits(f.get(v)).zip(0..).filter(|(_, i)| hit >> i & 1 == 1);
+                f.keep(v, keep.fold(0, |s, (p, _)| s | 1 << p))
+            })
+        })
     }
 
     /// Write the row so that equal conditions look equal: weights start at
@@ -1055,6 +1115,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                         Con::Form(x) => x.revise(&mut f, &mut out),
                         Con::Links(l) => l.revise(&mut f, &mut out),
                     };
+                    self.toil += std::mem::take(&mut out.toil);
                     if !sound {
                         return false;
                     }
