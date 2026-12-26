@@ -1,0 +1,13 @@
+{
+  "title": "Pairs of a number up to 100 and one of its multiples up to a thousand million",
+  "source": "d divides one number of every d.",
+  "problem": "Space d in 1..100; n in 1..1000000000; where mod(n,d)=0; count",
+  "expected": "5187377472",
+  "changed": [
+    {
+      "change": "one more than a multiple, up to 10^12",
+      "problem": "Space d in 2..60; n in 1..1000000000000; where mod(n,d)=1; count",
+      "expected": "3679870412980"
+    }
+  ]
+}

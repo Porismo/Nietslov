@@ -1,0 +1,27 @@
+{
+  "title": "Most lines between nine points without a ring of three or four",
+  "source": "Garnick, Kwong and Lazebnik: 6, 8, 10, 12, 15 lines for 6 to 10 points.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 9, "P": "1..n"},
+    "unknowns": {"e": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "P", "b": "P", "c": "P"},
+        "where": "a<b & b<c",
+        "require": "e(a,b)+e(a,c)+e(b,c)<=2"
+      },
+      {
+        "forall": {"a": "P", "b": "P", "c": "P", "d": "P"},
+        "where": "a<b & a<c & a<d & b<d & b!=c & c!=d",
+        "require": "e(a,b)+e(b,c)+e(c,d)+e(a,d)<=3"
+      }
+    ],
+    "goal": {"maximum": "sum(a in P, b in P where a<b: e(a,b))"}
+  },
+  "expected": "12",
+  "changed": [
+    {"change": "ten points", "set": {"n": 10}, "expected": "15"},
+    {"change": "eight points", "set": {"n": 8}, "expected": "10"}
+  ]
+}

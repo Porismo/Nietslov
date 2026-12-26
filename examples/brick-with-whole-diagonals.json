@@ -1,0 +1,13 @@
+{
+  "title": "Smallest longest side of a brick whose sides and face diagonals are whole",
+  "source": "Halcke 1719: the sides 44, 117 and 240.",
+  "problem": "Model natural a,b,c,d,e,f; a>0; b>a; c>b; a^2+b^2=d^2; a^2+c^2=e^2; b^2+c^2=f^2; minimum c",
+  "expected": "240",
+  "changed": [
+    {
+      "change": "the least sum of the sides",
+      "problem": "Model natural a,b,c,d,e,f; a>0; b>a; c>b; a^2+b^2=d^2; a^2+c^2=e^2; b^2+c^2=f^2; minimum a+b+c",
+      "expected": "401"
+    }
+  ]
+}

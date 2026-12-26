@@ -54,6 +54,9 @@ struct Change {
     change: String,
     #[serde(default)]
     problem: Value,
+    /// A declaration of its own.
+    #[serde(default)]
+    manifest: Value,
     /// More conditions for the declaration of the example.
     #[serde(default)]
     add: Vec<Value>,
@@ -138,9 +141,10 @@ fn versions(e: &Example) -> Result<Vec<Version<'_>>> {
         out.push(Version {
             name: &c.change,
             problem: c.problem.clone(),
-            manifest: match e.manifest {
-                Value::Null => Value::Null,
-                _ => changed(&e.manifest, c)?,
+            manifest: match (&c.manifest, &e.manifest) {
+                (Value::Null, Value::Null) => Value::Null,
+                (Value::Null, whole) => changed(whole, c)?,
+                (own, _) => own.clone(),
             },
             expected: &c.expected,
             open: c.open.as_deref(),

@@ -5,8 +5,10 @@
 Run `nietslov run examples --output answers` outside the checkout with the
 standard installation. The [study](examples.rs) asks every question in
 [`examples`](../examples). Each file holds one question, its known answer,
-where that answer comes from and at least one changed version. The engine has
-no code of its own for any of them.
+where that answer comes from and at least one changed version. A change is a
+`problem` or `manifest` of its own, or it adds conditions to the declaration
+with `add` and gives other values or ranges with `set`. The engine has no code
+of its own for any of them.
 
 `nietslov examples` lists them. Give a name to read one and to ask it:
 

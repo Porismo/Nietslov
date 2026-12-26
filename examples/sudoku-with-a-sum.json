@@ -1,0 +1,41 @@
+{
+  "title": "9 by 9 sudoku squares in which the first three cells have a sum of at least 6",
+  "source": "Felgenhauer and Jarvis counted all of them; three different numbers always have such a sum.",
+  "budget": 65536,
+  "manifest": {
+    "version": 1,
+    "given": {"n": 9, "N": "1..n", "A": "0..2", "B": "0..2"},
+    "unknowns": {"cell": {"type": "function", "from": ["N", "N"], "to": "1..9"}},
+    "constraints": [
+      {"forall": {"r": "N"}, "require": "all_different(c in N: cell(r,c))"},
+      {"forall": {"c": "N"}, "require": "all_different(r in N: cell(r,c))"},
+      {
+        "forall": {"a": "A", "b": "B"},
+        "require": "all_different(i in 1..3, j in 1..3: cell(3*a+i,3*b+j))"
+      },
+      "cell(1,1)+cell(1,2)+cell(1,3)>=6"
+    ],
+    "goal": {"count": "cell"}
+  },
+  "expected": "6670903752021072936960",
+  "changed": [
+    {
+      "change": "no sum is given",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 9, "N": "1..n", "A": "0..2", "B": "0..2"},
+        "unknowns": {"cell": {"type": "function", "from": ["N", "N"], "to": "1..9"}},
+        "constraints": [
+          {"forall": {"r": "N"}, "require": "all_different(c in N: cell(r,c))"},
+          {"forall": {"c": "N"}, "require": "all_different(r in N: cell(r,c))"},
+          {
+            "forall": {"a": "A", "b": "B"},
+            "require": "all_different(i in 1..3, j in 1..3: cell(3*a+i,3*b+j))"
+          }
+        ],
+        "goal": {"count": "cell"}
+      },
+      "expected": "6670903752021072936960"
+    }
+  ]
+}

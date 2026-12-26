@@ -1,0 +1,22 @@
+{
+  "title": "Ways to give 127 people of a tree a height up to 40 with at most seven between parent and child",
+  "source": "Counted a second time from the leaves to the root.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 127, "N": "1..n"},
+    "unknowns": {"v": {"type": "function", "from": "N", "to": "1..40"}},
+    "constraints": [
+      {"forall": {"i": "N"}, "where": "2*i<=n", "require": "abs(v(i)-v(2*i))<=7"},
+      {"forall": {"i": "N"}, "where": "2*i+1<=n", "require": "abs(v(i)-v(2*i+1))<=7"}
+    ],
+    "goal": {"count": "v"}
+  },
+  "expected": "27094645229692338406101968534380436937130263872562370103119522271472177645331645595730290677631529321590022700638724567306995189504038443461590907476",
+  "changed": [
+    {
+      "change": "63 people",
+      "set": {"n": 63},
+      "expected": "55775296320405332227014173660019471738053302385067279595584937726774634184"
+    }
+  ]
+}

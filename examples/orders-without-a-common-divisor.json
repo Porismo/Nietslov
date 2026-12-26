@@ -1,0 +1,13 @@
+{
+  "title": "Orders of 1 to 28 in which no number shares a divisor with its place",
+  "source": "Counted a second time place by place, with a table for the numbers that have the same primes.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 28, "N": "1..n"},
+    "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+    "constraints": [{"forall": {"i": "N"}, "require": "gcd(p(i),i)=1"}],
+    "goal": {"count": "p"}
+  },
+  "expected": "18445871071806160896",
+  "changed": [{"change": "up to 24", "set": {"n": 24}, "expected": "1142807773593600"}]
+}
