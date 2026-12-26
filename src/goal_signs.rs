@@ -274,7 +274,7 @@ mod tests {
                 panic!("{q}")
             };
             let s = g.statement::<squares::Poly>(&p, &mut 1_000_000).unwrap();
-            assert_eq!(s.is_some_and(|s| s.open.is_empty()), yes, "{q}");
+            assert_eq!(s.is_some(), yes, "{q}");
         }
     }
 }

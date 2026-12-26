@@ -180,11 +180,16 @@ impl<P: Ring> Statement<P> {
     }
 }
 
-/// Read a model. Search and replay share this reading.
+/// Read a model where no divisor needs a proof.
 pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
+    Ok(draft(text, left)?.filter(|x| x.1.open.is_empty()))
+}
+
+/// Read a model. Search and replay share this reading.
+fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
     if let Ok(p) = input::algebra(text.trim()) {
         if let Some(input::Space::Factored(g)) = &p.space {
-            if let Some(mut s) = g.statement::<Poly>(&p, left)? {
+            if let Some(mut s) = g.draft::<Poly>(&p, left)? {
                 s.exclude(left)?;
                 return Ok(Some((p, s)));
             }
@@ -200,7 +205,7 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
 pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> bool {
     let all = left.saturating_mul(GRAIN);
     let mut own = all;
-    let short = |left: &mut usize| match read(text, left) {
+    let short = |left: &mut usize| match draft(text, left) {
         Ok(Some((_, s))) => matches!(s.sides(left), Ok(Some(_))),
         _ => false,
     };
@@ -276,7 +281,7 @@ fn direct(
     if !may(Rule::Squares) {
         return Ok(None);
     }
-    let Some((p, mut s)) = read(text, left)? else {
+    let Some((p, mut s)) = draft(text, left)? else {
         return Ok(None);
     };
     let Some(divisors) = lend(left, 2, |left| s.divisors(left))? else {
@@ -338,7 +343,7 @@ pub(in crate::goal) fn bounds(
             return Ok(false);
         }
         let short = |left: &mut usize| -> Result<bool> {
-            let Some((_, mut s)) = read(text, left)?.filter(|x| x.0.task == task) else {
+            let Some((_, mut s)) = draft(text, left)?.filter(|x| x.0.task == task) else {
                 return Ok(false);
             };
             let value = Poly::constant(value.clone());
@@ -401,8 +406,7 @@ fn long(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide:
     let Some(input::Space::Factored(g)) = &p.space else {
         return Ok(None);
     };
-    let s = g.statement(&p, left)?.filter(|s| s.open.is_empty());
-    Ok(s.map(|s| (p, s)))
+    Ok(g.statement(&p, left)?.map(|s| (p, s)))
 }
 
 fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>> {
@@ -730,7 +734,7 @@ fn check_short(
     proofs: &[Squares],
     left: &mut usize,
 ) -> Result<Problem> {
-    let (p, mut s) = read(text, left)?.ok_or(BAD)?;
+    let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
     let mut field = Field::default();
     let x = example_point(&p, example, proof, &mut field)?;
