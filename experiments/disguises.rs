@@ -1,6 +1,6 @@
 //! The same question in other words: other names, another order, and one more
-//! condition that always holds. Only the declaration is read. A disguise that
-//! changes the answer or loses it shows a rule that looks at the wording.
+//! condition that changes nothing. Only the declaration is read. A disguise
+//! that changes the answer or loses it shows a rule that looks at the wording.
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -119,6 +119,29 @@ fn always(name: &str, dice: &mut Dice) -> String {
     }
 }
 
+/// A limit with room to spare.
+fn weaker(row: &str) -> Option<String> {
+    let outside = |op: &str| cut(row, '=').windows(2).any(|w| w[0].ends_with(op));
+    match (outside("<"), outside(">")) {
+        (true, false) => Some(format!("{row}+1")),
+        (false, true) => Some(format!("{row}-1")),
+        _ => None,
+    }
+}
+
+/// One of the conditions again, or a weaker one.
+fn again(rows: &[&str], dice: &mut Dice) -> Option<String> {
+    let rows: Vec<_> = rows.iter().filter(|r| !r.starts_with("let ")).collect();
+    if rows.is_empty() || dice.below(2) == 0 {
+        return None;
+    }
+    let row = rows[dice.below(rows.len())];
+    match dice.below(2) {
+        0 => Some((*row).to_owned()),
+        _ => weaker(row),
+    }
+}
+
 /// `keep` leaves the order of the names, where the answer lists them.
 pub(crate) fn text(question: &str, keep: bool, dice: &mut Dice) -> (String, Names) {
     if let Some(body) = question.strip_prefix("Model ") {
@@ -170,9 +193,9 @@ fn model(body: &str, keep: bool, dice: &mut Dice) -> (String, Names) {
     }
     own.extend(numbers.iter().cloned());
     own.extend(rows.iter().filter_map(|r| defined(r)));
-    let extra = (!numbers.is_empty()).then(|| {
-        let at = dice.below(numbers.len());
-        always(&numbers[at], dice)
+    let extra = again(&rows, dice).or_else(|| {
+        let at = (!numbers.is_empty()).then(|| dice.below(numbers.len()))?;
+        Some(always(&numbers[at], dice))
     });
     rows.extend(extra.as_deref());
     // A definition has to come before its use.
@@ -213,7 +236,9 @@ fn space(body: &str, dice: &mut Dice) -> (String, Names) {
                 [_] => cut(&body, '&').into_iter().map(str::to_owned).collect(),
                 _ => vec![format!("({body})")],
             };
-            rows.push(extra);
+            let own: Vec<_> = rows.iter().map(String::as_str).collect();
+            let more = again(&own, dice);
+            rows.push(more.unwrap_or(extra));
             dice.shuffle(&mut rows);
             *row = format!("where {}", rows.join(" & "));
         }
@@ -360,7 +385,9 @@ pub(crate) fn declaration(question: &Value, dice: &mut Dice) -> (Value, Names) {
             q["constraints"] = json!([]);
         }
         let rows = q["constraints"].as_array_mut().unwrap();
-        rows.extend(extra);
+        let own: Vec<_> = rows.iter().filter_map(Value::as_str).collect();
+        let more = again(&own, dice).map(Value::from);
+        rows.extend(more.or(extra));
         dice.shuffle(rows);
     }
     collect(&q, &mut own);

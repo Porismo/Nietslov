@@ -15,7 +15,7 @@ use std::{
 
 const FILES: &str = include_str!(concat!(env!("OUT_DIR"), "/examples.json"));
 /// Disguises of every version.
-const DISGUISES: u64 = 2;
+const DISGUISES: u64 = 3;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

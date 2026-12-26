@@ -1,5 +1,23 @@
 # Learning from observations
 
+## Worked examples
+
+Run `nietslov run examples --output answers` outside the checkout with the
+standard installation. The [study](examples.rs) asks every question in
+[`examples`](../examples). Each file holds one question, its known answer,
+where that answer comes from and at least one changed version. The engine has
+no code of its own for any of them.
+
+Every version is asked as it is written and in three
+[disguises](disguises.rs). A disguise gives the unknowns other names and other
+places, puts the conditions in another order and adds one condition that
+changes nothing: one that holds for every number, one of the others again, or
+a weaker one. The answer has to stay the same, and every certificate has to
+replay.
+
+A question that no rule answers yet says why under `open`. It stays in the
+study. Once a rule answers it, the study fails until the mark is gone.
+
 ## Shared integer impossibility declarations
 
 Run `nietslov run impossible-manifests --output results` anywhere with the
