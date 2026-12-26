@@ -1,0 +1,13 @@
+{
+  "title": "Largest sum of cubes of ten numbers with a given sum and sum of squares",
+  "source": "Worked out by hand: nine numbers are equal at the best point, here nine zeros and a 10.",
+  "problem": "Model real x0,x1,x2,x3,x4,x5,x6,x7,x8,x9; x0+x1+x2+x3+x4+x5+x6+x7+x8+x9=10; x0^2+x1^2+x2^2+x3^2+x4^2+x5^2+x6^2+x7^2+x8^2+x9^2=100; maximum x0^3+x1^3+x2^3+x3^3+x4^3+x5^3+x6^3+x7^3+x8^3+x9^3",
+  "expected": "1000",
+  "changed": [
+    {
+      "change": "one number 11 and nine ones",
+      "problem": "Model real x0,x1,x2,x3,x4,x5,x6,x7,x8,x9; x0+x1+x2+x3+x4+x5+x6+x7+x8+x9=20; x0^2+x1^2+x2^2+x3^2+x4^2+x5^2+x6^2+x7^2+x8^2+x9^2=130; maximum x0^3+x1^3+x2^3+x3^3+x4^3+x5^3+x6^3+x7^3+x8^3+x9^3",
+      "expected": "1340"
+    }
+  ]
+}

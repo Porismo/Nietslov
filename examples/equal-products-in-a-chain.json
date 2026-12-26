@@ -1,0 +1,13 @@
+{
+  "title": "Difference of two products that the equations force to be equal",
+  "source": "Divide by x: t is x*y^2, and so is y*z.",
+  "problem": "Model positive x,y,z,t; x*y=z; x*t=z^2; find t-y*z",
+  "expected": "0",
+  "changed": [
+    {
+      "change": "a cube in place of the square",
+      "problem": "Model positive x,y,z,t; x*y=z; x*t=z^3; find t-y*z^2",
+      "expected": "0"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "title": "The values that x can take when x+3 divides 1",
+  "source": "Every other value has its own y.",
+  "problem": "Image x given (x+3)*y=1",
+  "expected": {
+    "kind": "cofinite",
+    "excluded": [
+      "-3"
+    ]
+  },
+  "changed": [
+    {
+      "change": "two values are left out",
+      "problem": "Image t given (t+2)^2*u=1; (t+7)*v=1",
+      "expected": {
+        "kind": "cofinite",
+        "excluded": [
+          "-7",
+          "-2"
+        ]
+      }
+    }
+  ]
+}
