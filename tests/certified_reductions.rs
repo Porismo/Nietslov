@@ -55,7 +55,9 @@ fn check_reductions_against_the_input() {
         let mut bad = json!(c);
         match key {
             "four-numbers-from-power-sums" => bad["answer"]["example"]["a"] = json!("0"),
-            "fourth-powers-from-three-products" => bad["composition"]["plan"] = json!("moments"),
+            "fourth-powers-from-three-products" => {
+                bad["projection"]["identity"][0]["steps"] = json!([])
+            }
             "reachable-product" => bad["answer"]["example"]["b"] = json!("3"),
             "nested-square-roots" => bad["answer"]["roots"][1]["multiplicity"] = json!(2),
             "equations-whose-squares-cancel" => bad["answer"]["values"][0] = json!("99"),

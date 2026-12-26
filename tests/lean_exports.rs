@@ -119,10 +119,10 @@ fn a_refusal_does_not_wait_for_a_replay() {
         .collect();
     let cover = json!({"operation":"construct","problem":format!(
         "Space {} in 0..1; where {}; count", names.join(","), once.join(" & "))});
-    let determinant = "factored search has no Lean export";
+    let missing = "factored search has no Lean export";
     for (request, reason) in [
-        (worked::request("markov-triples"), "Lean table limit"),
-        (worked::request("largest-determinant-of-bits"), determinant),
+        (worked::request("markov-triples"), missing),
+        (worked::request("largest-determinant-of-bits"), missing),
         (cover, "Lean table limit"),
         // This table has a proof, so its replay comes first.
         (worked::request("trees-on-five-points"), "budget exhausted"),
