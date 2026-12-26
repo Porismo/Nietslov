@@ -36,6 +36,8 @@ const TYPES: [&str; 6] = [
     "poly",
 ];
 
+const ASSUMED: &str = "assume ";
+
 /// The parts between a sign outside all brackets.
 fn cut(s: &str, by: char) -> Vec<&str> {
     let (mut out, mut from, mut depth) = (vec![], 0, 0i32);
@@ -90,6 +92,14 @@ impl Names {
         words(s).into_iter().map(word).collect()
     }
 
+    /// The source of an assumed statement keeps its own name.
+    fn part(&self, s: &str) -> String {
+        match s.split_once(':') {
+            Some((source, row)) if s.starts_with(ASSUMED) => format!("{source}:{}", self.write(row)),
+            _ => self.write(s),
+        }
+    }
+
     /// The names in every text of a value, also where they are keys.
     fn inside(&self, v: &Value) -> Value {
         match v {
@@ -131,7 +141,8 @@ fn weaker(row: &str) -> Option<String> {
 
 /// One of the conditions again, or a weaker one.
 fn again(rows: &[&str], dice: &mut Dice) -> Option<String> {
-    let rows: Vec<_> = rows.iter().filter(|r| !r.starts_with("let ")).collect();
+    let plain = |r: &&&str| !r.starts_with("let ") && !r.starts_with(ASSUMED);
+    let rows: Vec<_> = rows.iter().filter(plain).collect();
     if rows.is_empty() || dice.below(2) == 0 {
         return None;
     }
@@ -207,7 +218,7 @@ fn model(body: &str, keep: bool, dice: &mut Dice) -> (String, Names) {
     }
     let names = Names::fresh(own, dice);
     let all = lists.iter().map(String::as_str).chain(rows).chain([goal]);
-    let text: Vec<_> = all.map(|p| names.write(p)).collect();
+    let text: Vec<_> = all.map(|p| names.part(p)).collect();
     (format!("Model {}", text.join("; ")), names)
 }
 
@@ -218,7 +229,7 @@ fn space(body: &str, dice: &mut Dice) -> (String, Names) {
     for part in &parts {
         if let Some(name) = defined(part) {
             own.push(name);
-        } else if !part.starts_with("where ") {
+        } else if !part.starts_with("where ") && !part.starts_with(ASSUMED) {
             let list = ["draw ", "pick "]
                 .iter()
                 .fold(part.as_str(), |p, head| p.strip_prefix(head).unwrap_or(p));
@@ -246,7 +257,7 @@ fn space(body: &str, dice: &mut Dice) -> (String, Names) {
     }
     parts.push(goal);
     let names = Names::fresh(own, dice);
-    let text: Vec<_> = parts.iter().map(|p| names.write(p)).collect();
+    let text: Vec<_> = parts.iter().map(|p| names.part(p)).collect();
     (format!("Space {}", text.join("; ")), names)
 }
 
