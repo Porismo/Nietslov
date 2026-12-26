@@ -4,11 +4,14 @@ use super::{
     ideal::Ideal,
     numeric::{Aim, Entry, Outcome, Program},
     polynomial::{float, Monomial, Poly},
-    Statement,
+    spend, Statement,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
+};
 
 /// Rows and products of the largest program that is still tried.
 const ROWS: usize = 1500;
@@ -41,99 +44,10 @@ pub(super) struct Table {
 impl Block {
     /// Typical sizes of the basis.
     pub fn scale(&self, size: &[f64]) -> Vec<f64> {
-        let one = |(i, m): (usize, &Monomial)| m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i]);
+        let one = |(i, m): (usize, &Monomial)| {
+            m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i])
+        };
         self.basis.iter().enumerate().map(one).collect()
-    }
-
-    /// Keep these places of the basis.
-    fn retain(&mut self, keep: &[usize]) {
-        if keep.len() == self.basis.len() {
-            return;
-        }
-        let mut products = vec![];
-        for (at, &j) in keep.iter().enumerate() {
-            for &i in &keep[..=at] {
-                products.push(std::mem::take(&mut self.products[index(i, j)]));
-            }
-        }
-        self.products = products;
-        self.basis = keep.iter().map(|&i| self.basis[i]).collect();
-        if let Some(t) = &mut self.table {
-            t.kinds = keep.iter().map(|&i| t.kinds[i]).collect();
-            t.heavy = keep.iter().map(|&i| t.heavy[i]).collect();
-        }
-    }
-
-    /// Rows over all elements can make one row of a table a combination of
-    /// the rows before it. Without it the table says the same.
-    fn drop_dependent(&mut self) {
-        let n = self.basis.len();
-        // Work modulo a prime. An unlucky number only costs a basis element.
-        const P: u128 = (1 << 61) - 1;
-        let power = |mut b: u128, mut e: u128| {
-            let mut out = 1;
-            while e > 0 {
-                if e & 1 == 1 {
-                    out = out * b % P;
-                }
-                b = b * b % P;
-                e >>= 1;
-            }
-            out
-        };
-        let small = |c: &Q| {
-            let part = |x: &crate::Int| {
-                let r = x % crate::Int::from(P as u64);
-                let r = num_traits::ToPrimitive::to_i128(&r).unwrap_or(0);
-                r.rem_euclid(P as i128) as u128
-            };
-            part(c.numer()) * power(part(c.denom()), P - 2) % P
-        };
-        // Entry (i, j) of each monomial, by monomial and i.
-        let mut rows: BTreeMap<(Monomial, usize), Vec<(usize, u128)>> = BTreeMap::new();
-        for j in 0..n {
-            for i in 0..=j {
-                for (m, c) in &self.products[index(i, j)].0 {
-                    let c = small(c);
-                    rows.entry((*m, i)).or_default().push((j, c));
-                    if i != j {
-                        rows.entry((*m, j)).or_default().push((i, c));
-                    }
-                }
-            }
-        }
-        // Columns of low degree lead, so that high ones depend on them.
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by_key(|i| self.basis[*i].degree());
-        let mut leaders: Vec<Option<Vec<u128>>> = vec![None; n];
-        let mut open = n;
-        for list in rows.into_values() {
-            if open == 0 {
-                return;
-            }
-            let mut row = vec![0u128; n];
-            list.into_iter().for_each(|(j, c)| row[j] = c);
-            for &k in &order {
-                if row[k] == 0 {
-                    continue;
-                }
-                match &leaders[k] {
-                    Some(l) => {
-                        let by = P - row[k];
-                        row.iter_mut().zip(l).for_each(|(x, y)| *x = (*x + by * y) % P);
-                    }
-                    None => {
-                        let by = power(row[k], P - 2);
-                        row.iter_mut().for_each(|x| *x = *x * by % P);
-                        leaders[k] = Some(row);
-                        open -= 1;
-                        break;
-                    }
-                }
-            }
-        }
-        let keep: Vec<usize> = (0..n).filter(|k| leaders[*k].is_some()).collect();
-        self.retain(&keep);
     }
 }
 
@@ -145,11 +59,13 @@ pub(super) struct Relaxation {
 
 pub(super) struct Numeric {
     pub bound: f64,
-    pub other: f64,
     pub converged: bool,
     pub moments: BTreeMap<Monomial, f64>,
     pub outcome: Outcome,
     pub scale: Vec<Vec<f64>>,
+    pub program: Program,
+    /// The bound where the program has the value zero.
+    pub start: f64,
 }
 
 /// Vectors over the integers modulo two that leave every row unchanged when
@@ -196,16 +112,24 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u32> {
 /// cycle of them stays open. Equations only couple the unknowns of each term.
 pub(super) fn cliques(s: &Statement) -> Vec<Vec<usize>> {
     let live = s.live();
-    let mut near: BTreeMap<usize, BTreeSet<usize>> = live.iter().map(|&i| (i, BTreeSet::new())).collect();
+    let mut near: BTreeMap<usize, BTreeSet<usize>> =
+        live.iter().map(|&i| (i, BTreeSet::new())).collect();
     let mut couple = |group: Vec<usize>| {
         for i in &group {
-            near.get_mut(i).unwrap().extend(group.iter().filter(|k| *k != i));
+            near.get_mut(i)
+                .unwrap()
+                .extend(group.iter().filter(|k| *k != i));
         }
     };
     for p in &s.least {
         couple(live.iter().filter(|i| p.uses(**i)).copied().collect());
     }
-    for m in s.equal.iter().chain([&s.objective]).flat_map(|p| p.0.keys()) {
+    for m in s
+        .equal
+        .iter()
+        .chain([&s.objective])
+        .flat_map(|p| p.0.keys())
+    {
         couple(m.powers().map(|x| x.0).collect());
     }
     let mut out: Vec<Vec<usize>> = vec![];
@@ -315,6 +239,7 @@ impl Relaxation {
             for j in 0..b.basis.len() {
                 for i in 0..=j {
                     let m = b.basis[i].times(b.basis[j]);
+                    spend(left, 2 * b.factor.0.len())?;
                     let mut p = Poly::default();
                     p.shifted(&b.factor, m, &Q::one());
                     let p = ideal.reduce(&p, left)?;
@@ -331,7 +256,6 @@ impl Relaxation {
                 *p = ideal.reduce(p, left)?;
                 seen.extend(p.0.keys().copied());
             }
-            b.drop_dependent();
             blocks.push(b);
         }
         if seen.len() > ROWS {
@@ -339,7 +263,12 @@ impl Relaxation {
         }
         let claim = ideal.reduce(&s.objective.times(&weight), left)?;
         let unit = ideal.reduce(&weight, left)?;
-        if claim.0.keys().chain(unit.0.keys()).any(|m| !seen.contains(m)) {
+        if claim
+            .0
+            .keys()
+            .chain(unit.0.keys())
+            .any(|m| !seen.contains(m))
+        {
             return Ok(None);
         }
         let mut out = Self {
@@ -360,7 +289,9 @@ impl Relaxation {
                 for i in 0..=j {
                     for (m, c) in &b.products[index(i, j)].0 {
                         if !self.claim.0.contains_key(m) && !self.unit.0.contains_key(m) {
-                            rows.entry(*m).or_default().push(((k, i, j), c.is_positive()));
+                            rows.entry(*m)
+                                .or_default()
+                                .push(((k, i, j), c.is_positive()));
                         }
                     }
                 }
@@ -370,7 +301,9 @@ impl Relaxation {
         loop {
             let before = dead.len();
             for cells in rows.values_mut() {
-                cells.retain(|((k, i, j), _)| !dead.contains(&(*k, *i)) && !dead.contains(&(*k, *j)));
+                cells.retain(|((k, i, j), _)| {
+                    !dead.contains(&(*k, *i)) && !dead.contains(&(*k, *j))
+                });
                 let one = cells.iter().all(|c| c.0 .1 == c.0 .2 && c.1 == cells[0].1);
                 if one {
                     dead.extend(cells.iter().map(|c| (c.0 .0, c.0 .1)));
@@ -381,15 +314,25 @@ impl Relaxation {
             }
         }
         for (k, b) in self.blocks.iter_mut().enumerate() {
-            let keep: Vec<_> = (0..b.basis.len()).filter(|i| !dead.contains(&(k, *i))).collect();
-            b.retain(&keep);
+            let keep: Vec<_> = (0..b.basis.len())
+                .filter(|i| !dead.contains(&(k, *i)))
+                .collect();
+            if keep.len() < b.basis.len() {
+                let mut products = vec![];
+                for (at, &j) in keep.iter().enumerate() {
+                    for &i in &keep[..=at] {
+                        products.push(std::mem::take(&mut b.products[index(i, j)]));
+                    }
+                }
+                b.products = products;
+                b.basis = keep.iter().map(|&i| b.basis[i]).collect();
+                if let Some(t) = &mut b.table {
+                    t.kinds = keep.iter().map(|&i| t.kinds[i]).collect();
+                    t.heavy = keep.iter().map(|&i| t.heavy[i]).collect();
+                }
+            }
         }
         self.blocks.retain(|b| !b.basis.is_empty());
-    }
-
-    pub fn rows(&self) -> usize {
-        let keys = self.blocks.iter().flat_map(|b| &b.products);
-        keys.flat_map(|p| p.0.keys()).collect::<BTreeSet<_>>().len()
     }
 
     /// Solve for the best bound. `size` is a typical size of each unknown.
@@ -451,10 +394,16 @@ impl Relaxation {
             let by = m.at(size);
             let mut row = gather(&row, by);
             let top = (row.iter().flat_map(|r| &r.1)).fold(0.0f64, |a, e| a.max(e.2.abs()));
-            row.iter_mut().flat_map(|r| &mut r.1).for_each(|e| e.2 /= top);
+            row.iter_mut()
+                .flat_map(|r| &mut r.1)
+                .for_each(|e| e.2 /= top);
             program.rows.push(row);
             program.right.push(right * by / top);
             keys.push((m, top / by));
+        }
+        // No program is solved in fewer rounds.
+        if 8 * program.effort() > *left {
+            return Err("budget exhausted".into());
         }
         let o = program.solve(Aim::Least, 1e-9, 120, left)?;
         let mut moments = BTreeMap::from([(pivot, 1.0)]);
@@ -463,12 +412,23 @@ impl Relaxation {
         }
         Ok(Some(Numeric {
             bound: start - o.primal,
-            other: start - o.dual,
             converged: o.miss < 1e-4 && o.slack < 1e-4 && o.gap < 1e-3,
             moments,
             outcome: o,
             scale,
+            program,
+            start,
         }))
+    }
+
+    /// A number that tells programs apart.
+    pub fn print(&self) -> u64 {
+        let mut h = std::hash::DefaultHasher::new();
+        for b in &self.blocks {
+            (&b.rows, &b.basis, &b.products).hash(&mut h);
+        }
+        (&self.claim, &self.unit).hash(&mut h);
+        h.finish()
     }
 
     pub fn sizes(&self) -> Vec<usize> {

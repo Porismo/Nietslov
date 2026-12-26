@@ -75,7 +75,9 @@ pub fn study() -> Result<Value> {
             );
             // Without one of its points the example misses a moment.
             if let Answer::Bound { example, .. } = &mut c.answer {
-                let used = example.iter().find(|(k, x)| k.starts_with('w') && *x != "0");
+                let used = example
+                    .iter()
+                    .find(|(k, x)| k.starts_with('w') && *x != "0");
                 let used = used.ok_or("no points")?.0.clone();
                 example.insert(used, "0".into());
             }

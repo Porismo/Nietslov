@@ -1,19 +1,20 @@
 //! Coordinates for one relaxation. A shift brings the points near zero, and
-//! merged monomials lower the degree. Neither changes what is proved, so a
-//! certificate is written in the coordinates of its stage.
+//! merged monomials lower the degree. A certificate is written after the
+//! shift, but without merged monomials.
 use super::{
     ideal::Ideal,
     number::Field,
-    point::Finder,
+    point::{Finder, Region},
     polynomial::{float, simplest, Monomial, Poly},
     round::{Certificate, Piece},
     search::Relaxation,
-    steps::Stage,
+    steps::{Stage, Step},
     symmetry::{orbit, Permutation},
     SquareBlock, Squares, Statement,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Zero};
+use std::collections::BTreeMap;
 
 /// The size of one relaxation.
 #[derive(Clone, Copy)]
@@ -57,11 +58,7 @@ impl View {
         centre.resize(stage.s.names.len(), Q::zero());
         let mut s = stage.s.clone();
         for (i, c) in centre.iter().enumerate().filter(|c| !c.1.is_zero()) {
-            let mut by = Poly::unknown(i);
-            by.add(Monomial::ONE, c.clone());
-            for p in s.rows_mut() {
-                *p = p.substitute(i, &by, left)?;
-            }
+            s.shift(i, c, left)?;
         }
         Ok(Self {
             stage,
@@ -122,7 +119,8 @@ impl View {
             from.push(Origin::Row(k));
         }
         let typical = |m: &Monomial| {
-            let v = samples.iter().map(|x| m.at(x).powi(2)).sum::<f64>() / samples.len().max(1) as f64;
+            let v =
+                samples.iter().map(|x| m.at(x).powi(2)).sum::<f64>() / samples.len().max(1) as f64;
             safe(v.sqrt())
         };
         let own = Statement {
@@ -153,32 +151,38 @@ impl View {
         })
     }
 
-    /// Back to the coordinates of the stage.
+    /// Without merged monomials.
     fn outward(&self, p: &Poly, left: &mut usize) -> Result<Poly> {
-        match &self.map {
-            Map::Shift(centre) => {
-                let mut p = p.clone();
-                for (i, c) in centre.iter().enumerate().filter(|c| !c.1.is_zero()) {
-                    let mut by = Poly::unknown(i);
-                    by.add(Monomial::ONE, -c);
-                    p = p.substitute(i, &by, left)?;
+        let Map::Merge(base, _) = &self.map else {
+            return Ok(p.clone());
+        };
+        let mut out = Poly::default();
+        for (m, c) in &p.0 {
+            let mut q = Poly::constant(c.clone());
+            for (j, k) in m.powers() {
+                for _ in 0..k {
+                    q = q.product(&Poly::term(base[j], Q::one()), left)?;
                 }
-                Ok(p)
             }
-            Map::Merge(base, _) => {
-                let mut out = Poly::default();
-                for (m, c) in &p.0 {
-                    let mut q = Poly::constant(c.clone());
-                    for (j, k) in m.powers() {
-                        for _ in 0..k {
-                            q = q.product(&Poly::term(base[j], Q::one()), left)?;
-                        }
-                    }
-                    out.combine(&q, &Q::one());
-                }
-                Ok(out)
+            out.combine(&q, &Q::one());
+        }
+        Ok(out)
+    }
+
+    /// The steps before the identity.
+    fn steps(&self) -> Vec<Step> {
+        let mut steps = self.stage.steps.clone();
+        if let Map::Shift(centre) = &self.map {
+            let s = &self.stage.s;
+            let all = s.live().into_iter().filter(|i| !centre[*i].is_zero());
+            let from: BTreeMap<_, _> = all
+                .map(|i| (s.names[i].clone(), centre[i].to_string()))
+                .collect();
+            if !from.is_empty() {
+                steps.push(Step::Shift { from });
             }
         }
+        steps
     }
 
     /// A point of the stage in these coordinates.
@@ -198,23 +202,62 @@ impl View {
         }
     }
 
-    /// Where optimal points may lie, in the coordinates of the stage.
-    pub fn starts(&self, moments: &std::collections::BTreeMap<Monomial, f64>, samples: &[Vec<f64>]) -> Vec<(f64, f64)> {
+    /// These coordinates in terms of the stage.
+    pub fn places(&self) -> Vec<Poly> {
         match &self.map {
             Map::Shift(centre) => {
-                let own = self.s.starts(moments).into_iter().zip(centre);
-                own.map(|((m, d), c)| (m + float(c), d)).collect()
+                let all = centre.iter().enumerate();
+                all.map(|(i, c)| Poly::unknown(i).minus(&Poly::constant(c.clone())))
+                    .collect()
             }
-            Map::Merge(..) => {
-                let count = samples.len().max(1) as f64;
-                let one = |i: usize| {
-                    let m = samples.iter().map(|x| x[i]).sum::<f64>() / count;
-                    let d = samples.iter().map(|x| (x[i] - m).powi(2)).sum::<f64>() / count;
-                    (m, d.sqrt())
-                };
-                (0..self.stage.s.names.len()).map(one).collect()
+            Map::Merge(base, _) => base.iter().map(|m| Poly::term(*m, Q::one())).collect(),
+        }
+    }
+
+    /// Where optimal points may lie, in the coordinates of the stage.
+    pub fn region(
+        &self,
+        moments: &BTreeMap<Monomial, f64>,
+        samples: &[Vec<f64>],
+        ideal: &mut Ideal,
+        left: &mut usize,
+    ) -> Result<Region> {
+        let n = self.stage.s.names.len();
+        let mut joint = vec![0.0; n * n];
+        let Map::Shift(centre) = &self.map else {
+            let mean = |f: &dyn Fn(&Vec<f64>) -> f64| {
+                samples.iter().map(f).sum::<f64>() / samples.len().max(1) as f64
+            };
+            let middle: Vec<f64> = (0..n).map(|i| mean(&|x| x[i])).collect();
+            for i in 0..n {
+                for k in 0..n {
+                    joint[i * n + k] = mean(&|x| (x[i] - middle[i]) * (x[k] - middle[k]));
+                }
+            }
+            return Ok(Region::new(middle, &joint));
+        };
+        // The equations may have replaced a product by other ones.
+        let mut of = |m: Monomial, left: &mut usize| -> Result<Option<f64>> {
+            let p = ideal.form(m, left)?;
+            Ok(p.0
+                .iter()
+                .map(|(m, c)| Some(float(c) * moments.get(m)?))
+                .sum())
+        };
+        let mut own = vec![];
+        for i in 0..n {
+            own.push(of(Monomial::power(i, 1), left)?.unwrap_or(0.0));
+        }
+        for i in 0..n {
+            for k in 0..=i {
+                let m = Monomial::power(i, 1).times(Monomial::power(k, 1));
+                let v = of(m, left)?.map_or(f64::from(u8::from(i == k)), |v| v - own[i] * own[k]);
+                joint[i * n + k] = v;
+                joint[k * n + i] = v;
             }
         }
+        let middle = own.iter().zip(centre).map(|(m, c)| m + float(c)).collect();
+        Ok(Region::new(middle, &joint))
     }
 
     /// Whether a point satisfies the equations.
@@ -227,11 +270,72 @@ impl View {
         Ok(true)
     }
 
+    /// The rows that are zero at a best point. With each of them comes whether
+    /// the slope of the objective is a combination of the slopes of tight rows
+    /// and equations only without it.
+    pub fn tight(
+        &self,
+        field: &Field,
+        x: &[Poly],
+        left: &mut usize,
+    ) -> Result<BTreeMap<usize, bool>> {
+        let s = &self.s;
+        let mut rows = vec![];
+        for (i, p) in s.least.iter().enumerate() {
+            if field.value(p, x, left)?.is_zero() {
+                rows.push(i);
+            }
+        }
+        let mut out: BTreeMap<usize, bool> = rows.iter().map(|i| (*i, false)).collect();
+        // One line for each unknown.
+        let mut lines = vec![];
+        for i in s.live() {
+            let all = rows.iter().map(|r| &s.least[*r]).chain(&s.equal);
+            let slope = |p: &Poly| field.value(&p.derivative(i), x, left);
+            let line: Result<Vec<Poly>> = all.chain([&s.objective]).map(slope).collect();
+            lines.push(line?);
+        }
+        let mut at = 0;
+        for c in 0..rows.len() + s.equal.len() {
+            let Some(k) = (at..lines.len()).find(|&k| !lines[k][c].is_zero()) else {
+                continue;
+            };
+            lines.swap(at, k);
+            let Some(by) = field.inverse(&lines[at][c]) else {
+                return Ok(out);
+            };
+            let own: Vec<Poly> = lines[at].iter().map(|v| field.times(v, &by)).collect();
+            for line in &mut lines {
+                let by = line[c].clone();
+                if !by.is_zero() {
+                    super::spend(left, 16 * own.len())?;
+                    let parts = line.iter_mut().zip(&own);
+                    parts.for_each(|(v, o)| *v = v.minus(&field.times(&by, o)));
+                }
+            }
+            lines[at] = own;
+            at += 1;
+        }
+        // A row whose multiplier can only be zero has a line of its own.
+        for line in &lines[..at] {
+            let mut own = (0..line.len()).filter(|c| !line[*c].is_zero());
+            if let (Some(c), None) = (own.next(), own.next()) {
+                if let Some(r) = rows.get(c) {
+                    out.insert(*r, true);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The unknowns that stand for roots, in the order of the roots.
     pub fn roots(&self) -> Vec<usize> {
         let last = |i: &usize| match &self.map {
             Map::Shift(_) => *i,
-            Map::Merge(base, _) => base.iter().position(|m| *m == Monomial::power(*i, 1)).unwrap_or(*i),
+            Map::Merge(base, _) => base
+                .iter()
+                .position(|m| *m == Monomial::power(*i, 1))
+                .unwrap_or(*i),
         };
         self.stage.named.values().map(last).collect()
     }
@@ -250,9 +354,27 @@ impl View {
         Ideal::new(&self.s.equal, |i| self.local(i), degree, left)
     }
 
-    pub fn relax(&self, reach: Reach, ideal: &mut Ideal, left: &mut usize) -> Result<Option<Relaxation>> {
-        let Reach { degree, level, power } = reach;
-        Relaxation::new(&self.s, &self.groups, vec![], ideal, degree, level, power, left)
+    pub fn relax(
+        &self,
+        reach: Reach,
+        ideal: &mut Ideal,
+        left: &mut usize,
+    ) -> Result<Option<Relaxation>> {
+        let Reach {
+            degree,
+            level,
+            power,
+        } = reach;
+        Relaxation::new(
+            &self.s,
+            &self.groups,
+            vec![],
+            ideal,
+            degree,
+            level,
+            power,
+            left,
+        )
     }
 
     /// Relaxations of growing size.
@@ -261,7 +383,12 @@ impl View {
         let equations = s.equal.iter().any(|p| !p.is_zero());
         let own = s.objective.degree().next_multiple_of(2);
         let rows = s.equal.iter().chain(&s.least);
-        let top = rows.map(Poly::degree).chain([own]).max().unwrap_or(0).next_multiple_of(2);
+        let top = rows
+            .map(Poly::degree)
+            .chain([own])
+            .max()
+            .unwrap_or(0)
+            .next_multiple_of(2);
         let count = s.least.iter().filter(|p| p.degree() > 0).count();
         let levels = match (equations, count) {
             (_, 0) => 0..=0,
@@ -272,7 +399,11 @@ impl View {
         };
         let mut out = vec![];
         for degree in (own..=(top + 4).min(super::DEGREE)).step_by(2) {
-            out.extend(levels.clone().map(|level| Reach { degree, level, power: 0 }));
+            out.extend(levels.clone().map(|level| Reach {
+                degree,
+                level,
+                power: 0,
+            }));
         }
         if count == 0 && !equations {
             let more = (1..=2).map(|power| Reach {
@@ -298,8 +429,17 @@ impl View {
         let names = &self.stage.s.names;
         let mut rest = s.objective.minus(value).times(&s.weight(power));
         let mut squares = vec![];
-        for Piece { rows: own, basis, gram, .. } in blocks {
-            let basis: Vec<Poly> = basis.into_iter().map(|mut b| b.remove(&0).unwrap_or_default()).collect();
+        for Piece {
+            rows: own,
+            basis,
+            gram,
+            ..
+        } in blocks
+        {
+            let basis: Vec<Poly> = basis
+                .into_iter()
+                .map(|mut b| b.remove(&0).unwrap_or_default())
+                .collect();
             let mut sum = super::weave(&basis, &gram, left)?;
             for r in &own {
                 sum = sum.product(&s.least[*r], left)?;
@@ -314,7 +454,9 @@ impl View {
             }
             let mut entries = vec![];
             for (i, row) in gram.iter().enumerate() {
-                let line = row[..=i].iter().map(|p| Ok(self.outward(p, left)?.write(names)));
+                let line = row[..=i]
+                    .iter()
+                    .map(|p| Ok(self.outward(p, left)?.write(names)));
                 entries.push(line.collect::<Result<_>>()?);
             }
             squares.push(SquareBlock {
@@ -332,7 +474,7 @@ impl View {
         }
         Ok(Some(Squares {
             hidden: vec![],
-            steps: self.stage.steps.clone(),
+            steps: self.steps(),
             power,
             squares,
             equations,
@@ -358,7 +500,13 @@ impl View {
         for (i, k) in all.powers() {
             half = half.times(Monomial::power(i, k / 2));
             if k % 2 == 1 {
-                rows.push(self.stage.s.least.iter().position(|p| *p == Poly::unknown(i))?);
+                rows.push(
+                    self.stage
+                        .s
+                        .least
+                        .iter()
+                        .position(|p| *p == Poly::unknown(i))?,
+                );
             }
         }
         Some((rows, Poly::term(half, Q::one())))
@@ -380,7 +528,9 @@ fn express(m: Monomial, base: &[Monomial]) -> Option<Monomial> {
 fn independent(base: &[Monomial]) -> bool {
     let mut done: Vec<(usize, Vec<Q>)> = vec![];
     base.iter().all(|m| {
-        let mut row: Vec<Q> = (0..super::WIDTH).map(|i| Q::from_integer(m.get(i).into())).collect();
+        let mut row: Vec<Q> = (0..super::WIDTH)
+            .map(|i| Q::from_integer(m.get(i).into()))
+            .collect();
         for (p, other) in &done {
             let c = &row[*p] / &other[*p];
             row.iter_mut().zip(other).for_each(|(x, y)| *x -= &c * y);
@@ -403,13 +553,21 @@ fn safe(v: f64) -> f64 {
 
 /// A short centre of some points, and typical sizes around zero and around
 /// that centre. Unknowns that can change places share a centre.
-pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (Vec<Q>, Vec<f64>, Vec<f64>) {
+pub(super) fn layout(
+    samples: &[Vec<f64>],
+    n: usize,
+    group: &[Permutation],
+) -> (Vec<Q>, Vec<f64>, Vec<f64>) {
     let (mut centre, mut plain, mut inner) = (vec![], vec![], vec![]);
     for i in 0..n {
         let orbit = orbit(group, i);
         let count = ((samples.len() * orbit.len()) as f64).max(1.0);
         let mean = |f: &dyn Fn(f64) -> f64| -> f64 {
-            samples.iter().map(|x| orbit.iter().map(|&i| f(x[i])).sum::<f64>()).sum::<f64>() / count
+            samples
+                .iter()
+                .map(|x| orbit.iter().map(|&i| f(x[i])).sum::<f64>())
+                .sum::<f64>()
+                / count
         };
         let m = mean(&|x| x);
         let second = mean(&|x| x * x).sqrt();
@@ -428,27 +586,45 @@ pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (
     (centre, plain, inner)
 }
 
-impl Finder<'_> {
+impl Finder {
     /// Points that meet all rows. Later rounds start around the middle of
     /// the earlier points, so that no side of the domain is preferred.
-    pub fn samples(&self, dice: &mut super::point::Dice) -> Vec<Vec<f64>> {
+    pub fn samples(
+        &self,
+        dice: &mut super::point::Dice,
+        left: &mut usize,
+    ) -> Result<Vec<Vec<f64>>> {
         let n = self.width();
         let mut all: Vec<Vec<f64>> = vec![];
         for round in 0..3 {
             let count = all.len().max(1) as f64;
-            let middle: Vec<f64> = (0..n).map(|i| all.iter().map(|x| x[i]).sum::<f64>() / count).collect();
-            let square = |x: &Vec<f64>| x.iter().zip(&middle).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+            let middle: Vec<f64> = (0..n)
+                .map(|i| all.iter().map(|x| x[i]).sum::<f64>() / count)
+                .collect();
+            let square = |x: &Vec<f64>| {
+                x.iter()
+                    .zip(&middle)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>()
+            };
             let total = all.iter().map(square).sum::<f64>() / count / n.max(1) as f64;
-            let spread = if round == 0 { 1.0 } else { total.sqrt().clamp(0.1, 100.0) };
-            let next = (0..20).filter_map(|k| {
+            let spread = if round == 0 {
+                1.0
+            } else {
+                total.sqrt().clamp(0.1, 100.0)
+            };
+            let mut next = vec![];
+            for k in 0..20 {
                 let far = [0.5, 1.0, 2.0, 4.0][k % 4] * spread;
-                self.meet(middle.iter().map(|m| m + far * dice.normal()).collect())
-            });
-            let next: Vec<_> = next.collect();
+                next.extend(self.meet(
+                    middle.iter().map(|m| m + far * dice.normal()).collect(),
+                    left,
+                )?);
+            }
             if next.len() > 4 {
                 all = next;
             }
         }
-        all
+        Ok(all)
     }
 }

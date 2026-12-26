@@ -7,10 +7,10 @@
 use super::{
     number::Field,
     numeric::spectrum,
-    polynomial::{simplest, Poly, Ring},
+    polynomial::{simplest, Poly, Ring, Term},
     spend,
     table::{inverse, number, plus, times, turned, unit, vanishes, Table},
-    wide::{Term, Wide},
+    wide::Wide,
     Statement,
 };
 use crate::{Rational as Q, Result};
@@ -134,7 +134,7 @@ impl Fit {
         let square = times(field, &miss, &turned(&miss), left)?;
         let zero = vec![vec![Poly::default(); miss.len()]; miss.len()];
         let narrow = plus(field, &plus(field, &zero, cut, &unit(miss.len())), &minus, &square);
-        Ok((field.positive(&wide) && field.positive(&narrow)).then_some(value))
+        Ok((field.positive(&wide, left)? && field.positive(&narrow, left)?).then_some(value))
     }
 
     fn exact(&self) -> Table {

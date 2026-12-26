@@ -5,7 +5,7 @@ use nietslov::{
 };
 use serde_json::json;
 
-const CIRCLE: &str = "Model real x,y; x^2+y^2=25; x>=5; find y";
+const LINES: &str = "Model real x,y,z; x+y=10; x>=5; y>=5; x*z=20; find z";
 const THROUGH: &str = "Model real x,y,z,v; x*y>=7; x*y<=7; z=x^2*y^2; v=3*z+2; maximum v";
 const MIN: &str = "Model real x,y,z; x*y>=3; x*y<=3; z>=-1; z<=2; minimum x^2*y^2+z";
 const MAX: &str = "Model real x,y,z; x*y>=3; x*y<=3; z>=-1; z<=2; maximum 2*x^2*y^2-3*z+1";
@@ -26,10 +26,10 @@ fn proved(p: &str, expected: &str) -> Certificate {
 
 #[test]
 fn follow_dependencies_and_prove_the_original_goal() {
-    let c = proved(CIRCLE, "0");
+    let c = proved(LINES, "4");
     let r = &c.composition.as_ref().unwrap().reductions[0];
     assert_eq!(r.value, "5");
-    assert_eq!(json!(r.terms), json!([[[1, 0], "1"]]));
+    assert_eq!(json!(r.terms), json!([[[1, 0, 0], "1"]]));
     assert_eq!(
         proved(THROUGH, "149").composition.unwrap().reductions[0].value,
         "7"
@@ -81,8 +81,8 @@ fn reject_tampered_chains_and_unattained_endpoints() {
     for p in [
         MIN.replace("z>=", "z>"),
         MIN.replace("<=3", "<=2"),
-        CIRCLE.replace(">=5", ">=4"),
-        CIRCLE.replace(">=5", ">5"),
+        LINES.replace("x>=5", "x>=4"),
+        LINES.replace("x>=5", "x>5"),
     ] {
         assert!(discover(&p, DEFAULT_BUDGET).certificate.is_none());
     }
@@ -92,7 +92,7 @@ fn reject_tampered_chains_and_unattained_endpoints() {
 #[test]
 #[ignore = "requires Lean 4.37.1"]
 fn external_replay_uses_only_original_assumptions() {
-    for p in [CIRCLE, THROUGH, MIN, MAX] {
+    for p in [LINES, THROUGH, MIN, MAX] {
         let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();
         assert!(lean::verify_goal(&c).unwrap());
     }

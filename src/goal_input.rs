@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 #[path = "goal_factored.rs"]
 mod factored;
-pub(super) use factored::{algebra, inner, read as factored_model, sublevel};
+pub(super) use factored::{algebra, cheapest, inner, read as factored_model, sublevel, Tree};
 pub use factored::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
 mod list;
@@ -32,6 +32,7 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
 pub(crate) use space::parts;

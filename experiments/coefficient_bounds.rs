@@ -58,7 +58,11 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
             );
-            if let Answer::Bound { proof: BoundProof::Squares(p), .. } = &mut c.answer {
+            if let Answer::Bound {
+                proof: BoundProof::Squares(p),
+                ..
+            } = &mut c.answer
+            {
                 p.squares.clear();
             }
             if c.verify() {

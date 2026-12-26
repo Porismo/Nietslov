@@ -4,7 +4,9 @@ use super::{
     number::Field,
     polynomial::{Monomial, Poly},
     scalar::{invert, multiply, Rationals, Scalars},
-    spend, Statement, BAD, WIDTH,
+    spend,
+    symmetry::{orbit, Permutation},
+    weave, SquareBlock, Statement, BAD, DEGREE, WIDTH,
 };
 use crate::{goal::projection::number, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
@@ -20,7 +22,9 @@ pub enum Step {
     Solve { equation: usize, unknown: String },
     /// The objective loses these multiples of products of equations, given
     /// by the power of each. All of them are zero.
-    Express { terms: Vec<(String, BTreeMap<usize, u32>)> },
+    Express {
+        terms: Vec<(String, Vec<(usize, u32)>)>,
+    },
     /// A new unknown is the inverse of a row that is never zero.
     Inverse { row: usize },
     /// A new unknown is this irrational number.
@@ -40,6 +44,26 @@ pub enum Step {
         powers: BTreeMap<String, i32>,
         sum: Vec<String>,
     },
+    /// Squares, times rows, and multiples of equations that add up to zero.
+    /// No term is negative, so every one of them is zero.
+    Vanish {
+        squares: Vec<SquareBlock>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        equations: Vec<(usize, String)>,
+    },
+    /// This row is a positive multiple of the objective plus a constant. It
+    /// is not negative, so its square is least where the objective is.
+    Square { row: usize },
+    /// Rows and objective are constant in this direction, so one unknown that
+    /// it moves is zero from now on.
+    Slide {
+        unknown: String,
+        direction: BTreeMap<String, String>,
+    },
+    /// Any two of these unknowns can change places, so they may ascend.
+    Sort { unknowns: Vec<String> },
+    /// These unknowns are measured from here. No step follows this one.
+    Shift { from: BTreeMap<String, String> },
 }
 
 /// Velocities of the unknowns, each a sum of multiples of unknowns.
@@ -52,7 +76,63 @@ pub struct Move {
     pub motions: Vec<Motion>,
 }
 
-type Matrix = BTreeMap<usize, BTreeMap<usize, Q>>;
+type Matrix = BTreeMap<usize, Line<usize>>;
+/// A row of a sparse matrix.
+pub(super) type Line<K> = BTreeMap<K, Q>;
+
+/// Reduced echelon form, by first column. It ends early at full rank.
+pub(super) fn echelon<K: Copy + Ord>(
+    rows: impl Iterator<Item = Line<K>>,
+    width: usize,
+    left: &mut usize,
+) -> Result<BTreeMap<K, Line<K>>> {
+    let mut done = BTreeMap::<K, Line<K>>::new();
+    for mut row in rows {
+        let hits: Vec<K> = row
+            .keys()
+            .filter(|c| done.contains_key(c))
+            .copied()
+            .collect();
+        for c in hits {
+            if let Some(v) = row.get(&c).cloned() {
+                subtract(&mut row, &v, &done[&c]);
+            }
+        }
+        let Some((&c, v)) = row.iter().next() else {
+            continue;
+        };
+        let by = v.recip();
+        row.values_mut().for_each(|v| *v *= &by);
+        spend(left, done.len() * row.len())?;
+        for other in done.values_mut() {
+            if let Some(v) = other.get(&c).cloned() {
+                subtract(other, &v, &row);
+            }
+        }
+        done.insert(c, row);
+        if done.len() == width {
+            break;
+        }
+    }
+    Ok(done)
+}
+
+/// The derivative of p in this direction.
+fn along(p: &Poly, by: &BTreeMap<usize, Q>) -> Poly {
+    let mut sum = Poly::default();
+    for (i, c) in by {
+        sum.combine(&p.derivative(*i), c);
+    }
+    sum
+}
+
+/// c > 0 and d with p = c * f + d.
+fn rising(p: &Poly, f: &Poly) -> Option<(Q, Q)> {
+    let (m, v) = f.0.iter().find(|x| *x.0 != Monomial::ONE)?;
+    let c = p.get(*m) / v;
+    let rest = p.minus(&f.scaled(&c));
+    (c.is_positive() && rest.degree() == 0).then(|| (c, rest.get(Monomial::ONE)))
+}
 
 /// A statement after some steps.
 #[derive(Clone)]
@@ -64,6 +144,9 @@ pub(super) struct Stage {
     /// In this order, each unknown in terms of those that remain.
     pub solved: Vec<(usize, Poly)>,
     pub steps: Vec<Step>,
+    /// The objective is the square of this multiple of the original one plus
+    /// this constant.
+    pub squared: Option<(Q, Q)>,
 }
 
 impl Stage {
@@ -74,12 +157,16 @@ impl Stage {
             named: BTreeMap::new(),
             solved: vec![],
             steps: vec![],
+            squared: None,
         }
     }
 
+    /// An unknown that a step may change. A number stays what it is, and an
+    /// unknown that was solved for has its value elsewhere.
     fn unknown(&self, name: &str) -> Result<usize> {
-        let i = self.s.names.iter().position(|n| n == name);
-        i.ok_or_else(|| BAD.into())
+        let i = self.s.names.iter().position(|n| n == name).ok_or(BAD)?;
+        let fixed = self.named.values().any(|k| *k == i) || self.solved.iter().any(|x| x.0 == i);
+        (!fixed).then_some(i).ok_or_else(|| BAD.into())
     }
 
     fn fresh(&mut self) -> Result<usize> {
@@ -87,15 +174,10 @@ impl Stage {
         Ok(self.s.names.len() - 1)
     }
 
-    fn equation(&mut self, mut p: Poly, left: &mut usize) -> Result<()> {
-        for (i, by) in &self.solved {
-            p = p.substitute(*i, by, left)?;
-        }
-        self.s.equal.push(p);
-        Ok(())
-    }
-
     pub fn apply(&mut self, step: Step, left: &mut usize) -> Result<()> {
+        if matches!(self.steps.last(), Some(Step::Shift { .. })) {
+            return Err(BAD.into());
+        }
         match &step {
             Step::Opposite { first, second } => {
                 let row = |i: &usize| self.s.least.get(*i).ok_or(BAD);
@@ -120,7 +202,8 @@ impl Stage {
             Step::Express { terms } => {
                 for (c, powers) in terms {
                     let mut p = Poly::constant(number(c)?);
-                    if powers.values().all(|k| *k == 0) {
+                    let some = powers.iter().any(|x| x.1 > 0);
+                    if !some || powers.iter().any(|x| x.1 > DEGREE) {
                         return Err(BAD.into());
                     }
                     for (i, k) in powers {
@@ -175,16 +258,15 @@ impl Stage {
                                 to.insert(self.unknown(k)?, number(c)?);
                             }
                         }
-                        if !self.keeps(&a, &size, left)? || fixed.iter().any(|i| a.contains_key(i)) {
+                        if !self.keeps(&a, &size, left)? || fixed.iter().any(|i| a.contains_key(i))
+                        {
                             return Err(BAD.into());
                         }
                         rows.push(velocity(&a, i));
                     }
                     fixed.push(i);
                 }
-                for p in rows {
-                    self.equation(p, left)?;
-                }
+                self.s.equal.extend(rows);
             }
             Step::Scale { powers, sum } => {
                 let mut by = vec![0; self.s.names.len()];
@@ -207,7 +289,79 @@ impl Stage {
                 if !positive || !even || !self.scales(&by) {
                     return Err(BAD.into());
                 }
-                self.equation(p, left)?;
+                self.s.equal.push(p);
+            }
+            Step::Vanish { squares, equations } => {
+                let mut sum = Poly::default();
+                let mut zero = vec![];
+                for block in squares {
+                    let (factor, basis, gram) = self.parts(block, left)?.ok_or(BAD)?;
+                    let all = weave(&basis, &gram, left)?.product(&factor, left)?;
+                    sum.combine(&all, &Q::one());
+                    for row in &gram {
+                        let mut p = Poly::default();
+                        for (c, b) in row.iter().zip(&basis) {
+                            p.combine(&b.product(c, left)?, &Q::one());
+                        }
+                        zero.push(p.product(&factor, left)?);
+                    }
+                }
+                for (i, by) in equations {
+                    let by = Poly::read(by, &self.s.names)?;
+                    let row = self.s.equal.get(*i).ok_or(BAD)?;
+                    sum.combine(&by.product(row, left)?, &Q::one());
+                }
+                if !sum.is_zero() {
+                    return Err(BAD.into());
+                }
+                for p in zero {
+                    let p = p.primitive();
+                    let known = |q: &Poly| *q == p || *q == p.scaled(&-Q::one());
+                    if !p.is_zero() && !self.s.equal.iter().any(known) {
+                        self.s.equal.push(p);
+                    }
+                }
+            }
+            Step::Slide { unknown, direction } => {
+                let i = self.unknown(unknown)?;
+                let mut by = BTreeMap::new();
+                for (n, c) in direction {
+                    by.insert(self.unknown(n)?, number(c)?);
+                }
+                let moves = by.get(&i).is_some_and(|c| !c.is_zero());
+                if !moves || self.s.rows().any(|p| !along(p, &by).is_zero()) {
+                    return Err(BAD.into());
+                }
+                for p in self.s.rows_mut() {
+                    *p = p.substitute(i, &Poly::default(), left)?;
+                }
+                self.solved.push((i, Poly::default()));
+            }
+            Step::Sort { unknowns } => {
+                let all = unknowns
+                    .iter()
+                    .map(|n| self.unknown(n))
+                    .collect::<Result<Vec<_>>>()?;
+                if !self.s.exchanges(&all) {
+                    return Err(BAD.into());
+                }
+                for pair in all.windows(2) {
+                    let gap = Poly::unknown(pair[1]).minus(&Poly::unknown(pair[0]));
+                    self.s.least.push(gap);
+                    self.s.strict.push(false);
+                }
+            }
+            Step::Square { row } => {
+                let p = self.s.least.get(*row).ok_or(BAD)?;
+                let by = rising(p, &self.s.objective).filter(|_| self.squared.is_none());
+                self.squared = Some(by.ok_or(BAD)?);
+                self.s.objective = p.product(p, left)?;
+            }
+            Step::Shift { from } => {
+                for (n, c) in from {
+                    let i = self.unknown(n)?;
+                    self.s.shift(i, &number(c)?, left)?;
+                }
             }
         }
         self.steps.push(step);
@@ -247,7 +401,11 @@ impl Stage {
                 at += 1;
             }
         }
-        let used: BTreeSet<Monomial> = all.into_iter().filter(|x| x.1 == top || !same && x.1 > 0).map(|x| x.0).collect();
+        let used: BTreeSet<Monomial> = all
+            .into_iter()
+            .filter(|x| x.1 == top || !same && x.1 > 0)
+            .map(|x| x.0)
+            .collect();
         let used: Vec<Monomial> = used.into_iter().collect();
         if used.is_empty() || used.len() > TERMS {
             return Ok(false);
@@ -255,22 +413,29 @@ impl Stage {
         // Compare values at small points, modulo a prime.
         let p = Rationals.prime();
         let image = |q: &Poly| -> Option<Vec<(u64, Monomial)>> {
-            q.0.iter().map(|(m, c)| Some((Rationals.image(c)?, *m))).collect()
+            q.0.iter()
+                .map(|(m, c)| Some((Rationals.image(c)?, *m)))
+                .collect()
         };
-        let Some(target) = image(&f) else { return Ok(false) };
+        let Some(target) = image(&f) else {
+            return Ok(false);
+        };
         let Some(parts) = rows.iter().map(|r| image(&r.1)).collect::<Option<Vec<_>>>() else {
             return Ok(false);
         };
         let at = |q: &Vec<(u64, Monomial)>, x: &[u64]| {
             let raise = |v, (i, k): (usize, u32)| (0..k).fold(v, |v, _| multiply(v, x[i], p));
-            q.iter().fold(0, |sum, (c, m)| (sum + m.powers().fold(*c, raise)) % p)
+            q.iter()
+                .fold(0, |sum, (c, m)| (sum + m.powers().fold(*c, raise)) % p)
         };
         let mut seed = 1u64;
         let mut done: Vec<(usize, Vec<u64>)> = vec![];
         let n = used.len();
         for _ in 0..n + 8 {
             let mut next = || {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
                 seed >> 40
             };
             let x: Vec<u64> = s.names.iter().map(|_| next()).collect();
@@ -278,7 +443,7 @@ impl Stage {
             let y: Vec<u64> = parts.iter().map(|q| at(q, &x)).collect();
             let value = |m: &Monomial| at(&vec![(1, *m)], &y);
             let mut row: Vec<u64> = used.iter().map(value).chain([at(&target, &x)]).collect();
-            let mut subtract = |row: &mut [u64], c: u64, other: &[u64]| {
+            let subtract = |row: &mut [u64], c: u64, other: &[u64]| {
                 for (a, b) in row.iter_mut().zip(other) {
                     *a = (*a + p - multiply(c, *b, p)) % p;
                 }
@@ -287,7 +452,9 @@ impl Stage {
                 let by = row[*c];
                 subtract(&mut row, by, other);
             }
-            let Some(c) = row.iter().position(|v| *v != 0) else { continue };
+            let Some(c) = row.iter().position(|v| *v != 0) else {
+                continue;
+            };
             if c == n {
                 return Ok(false);
             }
@@ -302,7 +469,9 @@ impl Stage {
         // The same polynomial in the equations themselves.
         let mut form = Poly::default();
         for (c, row) in &done {
-            let Some(q) = fraction(row[n], p) else { return Ok(false) };
+            let Some(q) = fraction(row[n], p) else {
+                return Ok(false);
+            };
             form.add(used[*c], q);
         }
         for (k, (_, _, c)) in rows.iter().enumerate() {
@@ -310,8 +479,18 @@ impl Stage {
             by.add(Monomial::ONE, -c);
             form = form.substitute(k, &by, left)?;
         }
-        let term = |(m, c): (&Monomial, &Q)| (c.to_string(), m.powers().map(|(k, e)| (rows[k].0, e)).collect());
-        let terms = form.0.iter().filter(|x| *x.0 != Monomial::ONE).map(term).collect();
+        let term = |(m, c): (&Monomial, &Q)| {
+            (
+                c.to_string(),
+                m.powers().map(|(k, e)| (rows[k].0, e)).collect(),
+            )
+        };
+        let terms = form
+            .0
+            .iter()
+            .filter(|x| *x.0 != Monomial::ONE)
+            .map(term)
+            .collect();
         let mut next = self.clone();
         next.apply(Step::Express { terms }, left)?;
         let done = next.s.objective.degree() == 0;
@@ -326,7 +505,11 @@ impl Stage {
     fn keeps(&self, a: &Matrix, size: &[Q], left: &mut usize) -> Result<bool> {
         for (i, row) in a {
             for (k, c) in row {
-                let back = a.get(k).and_then(|r| r.get(i)).cloned().unwrap_or_else(Q::zero);
+                let back = a
+                    .get(k)
+                    .and_then(|r| r.get(i))
+                    .cloned()
+                    .unwrap_or_else(Q::zero);
                 if !(&size[*i] * c + &size[*k] * back).is_zero() {
                     return Ok(false);
                 }
@@ -335,7 +518,10 @@ impl Stage {
         for p in self.s.rows() {
             let mut sum = Poly::default();
             for i in a.keys().filter(|i| p.uses(**i)) {
-                sum.combine(&p.derivative(*i).product(&velocity(a, *i), left)?, &Q::one());
+                sum.combine(
+                    &p.derivative(*i).product(&velocity(a, *i), left)?,
+                    &Q::one(),
+                );
             }
             if !sum.is_zero() {
                 return Ok(false);
@@ -346,8 +532,15 @@ impl Stage {
 
     /// Whether every row only gains a factor, and the objective gains none.
     fn scales(&self, by: &[i32]) -> bool {
-        let degree = |m: &Monomial| m.powers().map(|(i, k)| by[i] * k as i32).sum::<i32>();
-        let mut rows = self.s.equal.iter().chain(&self.s.least).chain(&self.s.apart);
+        // The powers come from the proof. They must not overflow.
+        let one = |(i, k): (usize, u32)| i64::from(by[i]) * i64::from(k);
+        let degree = |m: &Monomial| m.powers().map(one).sum::<i64>();
+        let mut rows = self
+            .s
+            .equal
+            .iter()
+            .chain(&self.s.least)
+            .chain(&self.s.apart);
         rows.all(|p| {
             let mut all = p.0.keys().map(degree);
             let first = all.next();
@@ -361,7 +554,9 @@ impl Stage {
         for second in 0..self.s.least.len() {
             let p = self.s.least[second].primitive().scaled(&-Q::one());
             spend(left, self.s.least.len())?;
-            let first = self.s.least[..second].iter().position(|q| q.primitive() == p);
+            let first = self.s.least[..second]
+                .iter()
+                .position(|q| q.primitive() == p);
             if let Some(first) = first.filter(|_| !p.is_zero()) {
                 self.apply(Step::Opposite { first, second }, left)?;
             }
@@ -372,12 +567,20 @@ impl Stage {
             let p = &self.s.equal[at];
             let own = p.0.keys().filter(|m| m.degree() == 1);
             let own = own.map(|m| m.powers().next().unwrap().0);
-            let choice = own.filter_map(|i| Some((i, explicit(p, i)?))).max_by_key(|x| x.0);
+            let choice = own
+                .filter_map(|i| Some((i, explicit(p, i)?)))
+                .max_by_key(|x| x.0);
             let choice = choice.filter(|(_, by)| !sparse || by.degree() <= 1 && by.0.len() <= 1);
             if let Some((i, by)) = choice {
                 let mut next = self.clone();
                 let unknown = self.s.names[i].clone();
-                match next.apply(Step::Solve { equation: at, unknown }, left) {
+                match next.apply(
+                    Step::Solve {
+                        equation: at,
+                        unknown,
+                    },
+                    left,
+                ) {
                     Err(e) if e == "budget exhausted" => return Err(e),
                     Ok(()) if by.degree() <= 1 || next.s.rows().all(|p| p.degree() <= top) => {
                         *self = next;
@@ -400,18 +603,39 @@ impl Stage {
         Ok(())
     }
 
+    /// The row whose square can stand for the objective. It holds the best
+    /// constant bound that is given.
+    pub fn floor(&self) -> Option<usize> {
+        let s = &self.s;
+        let rows = s.least.iter().enumerate();
+        rows.filter_map(|(i, p)| rising(p, &s.objective).map(|(c, d)| (d / c, i)))
+            .min()
+            .map(|x| x.1)
+    }
+
+    /// A value of the original objective as a value of this one. A row that
+    /// is not negative is at least any number whose square is no larger.
+    pub fn value(&self, value: &Poly) -> Poly {
+        let Some((c, d)) = &self.squared else {
+            return value.clone();
+        };
+        let mut w = value.scaled(c);
+        w.add(Monomial::ONE, d.clone());
+        self.field.times(&w, &w)
+    }
+
     /// A number in terms of the unknowns that stand for its roots.
     pub fn level(&self, value: &Poly) -> Option<Poly> {
         renamed(value, &self.named)
     }
 
     /// Whether a symmetric matrix of such numbers is positive semidefinite.
-    pub fn positive(&self, a: &[Vec<Poly>]) -> bool {
+    pub fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
         let back = self.named.iter().map(|(r, i)| (*i, *r)).collect();
         let number = |p: &Poly| renamed(p, &back);
         let line = |r: &Vec<Poly>| r.iter().map(number).collect::<Option<Vec<_>>>();
         let a: Option<Vec<_>> = a.iter().map(line).collect();
-        a.is_some_and(|a| self.field.positive(&a))
+        a.map_or(Ok(false), |a| self.field.positive(&a, left))
     }
 
     /// Remove continuous symmetries of the unknowns.
@@ -422,45 +646,66 @@ impl Stage {
         for p in self.s.rows() {
             let square = |i: usize| p.get(Monomial::power(i, 2));
             let w: Vec<Q> = (0..n).map(square).collect();
-            let sign = if w.iter().any(Q::is_negative) { -Q::one() } else { Q::one() };
+            let sign = if w.iter().any(Q::is_negative) {
+                -Q::one()
+            } else {
+                Q::one()
+            };
             let w: Vec<Q> = w.iter().map(|w| w * &sign).collect();
             if w.iter().filter(|w| w.is_positive()).count() > 1 && !w.iter().any(Q::is_negative) {
-                let w: Vec<Q> = w.into_iter().map(|w| if w.is_zero() { Q::one() } else { w }).collect();
+                let w: Vec<Q> = w
+                    .into_iter()
+                    .map(|w| if w.is_zero() { Q::one() } else { w })
+                    .collect();
                 if !sizes.contains(&w) {
                     sizes.push(w);
                 }
             }
         }
         sizes.truncate(6);
+        // The weights that leave the most freedom.
+        let mut best = (vec![], vec![]);
         for size in sizes {
-            let mut all = self.motions(&size, left)?;
+            let all = self.motions(&size, left)?;
+            if all.len() > best.1.len() {
+                best = (size, all);
+            }
+        }
+        let (size, mut all) = best;
+        if !all.is_empty() {
             let mut moves = vec![];
-            let mut fixed = vec![];
+            // Velocities that are zero already.
+            let mut zero: Vec<BTreeMap<usize, Q>> = vec![];
             while !all.is_empty() {
-                // The unknown whose velocities give the most equations.
-                let rank = |i: &usize| {
-                    let rows = all.iter().map(|a| a.get(i).cloned().unwrap_or_default());
-                    independent(rows.collect()).len()
+                let row = |a: &Matrix, i: usize| a.get(&i).cloned().unwrap_or_default();
+                let fresh = |i: usize| -> Vec<usize> {
+                    let rows = zero.iter().cloned().chain(all.iter().map(|a| row(a, i)));
+                    independent(rows.collect())
+                        .into_iter()
+                        .filter_map(|k| k.checked_sub(zero.len()))
+                        .collect()
                 };
-                let free = (0..n).filter(|i| !fixed.contains(i));
-                let Some(i) = free.max_by_key(|i| (rank(i), std::cmp::Reverse(*i))) else {
+                // The unknown whose velocities give the most new equations.
+                let Some(i) = (0..n).max_by_key(|i| (fresh(*i).len(), std::cmp::Reverse(*i)))
+                else {
                     break;
                 };
-                let row = |a: &Matrix| a.get(&i).cloned().unwrap_or_default();
-                let chosen = independent(all.iter().map(row).collect());
+                let chosen = fresh(i);
                 if chosen.is_empty() {
                     break;
                 }
+                zero.extend(chosen.iter().map(|k| row(&all[*k], i)));
                 let motion = |k: &usize| -> Motion {
                     let name = |i: &usize| self.s.names[*i].clone();
-                    let line = |r: &BTreeMap<usize, Q>| r.iter().map(|(k, c)| (name(k), c.to_string())).collect();
+                    let line = |r: &BTreeMap<usize, Q>| {
+                        r.iter().map(|(k, c)| (name(k), c.to_string())).collect()
+                    };
                     all[*k].iter().map(|(i, r)| (name(i), line(r))).collect()
                 };
                 moves.push(Move {
                     unknown: self.s.names[i].clone(),
                     motions: chosen.iter().map(motion).collect(),
                 });
-                fixed.push(i);
                 all = fixing(all, i);
             }
             if !moves.is_empty() {
@@ -471,6 +716,51 @@ impl Stage {
             }
         }
         Ok(())
+    }
+
+    /// Fix one unknown for every direction in which nothing changes.
+    pub fn slide(&mut self, left: &mut usize) -> Result<()> {
+        let live = self.s.live();
+        let mut rows: BTreeMap<(usize, Monomial), BTreeMap<usize, Q>> = BTreeMap::new();
+        for (r, p) in self.s.rows().enumerate() {
+            for &i in &live {
+                for (m, c) in p.derivative(i).0 {
+                    rows.entry((r, m)).or_default().insert(i, c);
+                }
+            }
+        }
+        let done = echelon(rows.into_values(), live.len(), left)?;
+        for i in live.iter().filter(|i| !done.contains_key(i)) {
+            let mut direction = BTreeMap::from([(self.s.names[*i].clone(), "1".to_string())]);
+            for (k, row) in &done {
+                if let Some(c) = row.get(i) {
+                    direction.insert(self.s.names[*k].clone(), (-c).to_string());
+                }
+            }
+            let unknown = self.s.names[*i].clone();
+            self.apply(Step::Slide { unknown, direction }, left)?;
+        }
+        Ok(())
+    }
+
+    /// Let the largest set of alike unknowns ascend. Order tells apart what
+    /// symmetry makes equal on average.
+    pub fn sorted(&self, group: &[Permutation], left: &mut usize) -> Result<Option<Self>> {
+        let alike = self.s.live().into_iter().map(|i| orbit(group, i));
+        let largest = alike.filter(|o| o.len() > 2).max_by_key(Vec::len);
+        let Some(mut all) = largest else {
+            return Ok(None);
+        };
+        all.sort_unstable();
+        if !self.s.exchanges(&all) {
+            return Ok(None);
+        }
+        let unknowns = all.iter().map(|i| self.s.names[*i].clone()).collect();
+        let mut next = self.clone();
+        next.apply(Step::Sort { unknowns }, left)?;
+        next.slide(left)?;
+        next.settle(false, left)?;
+        Ok(Some(next))
     }
 
     /// A basis of all motions that keep the weighted squares, the rows and
@@ -492,12 +782,13 @@ impl Stage {
         // combination of the motions must not produce.
         let mut rows: BTreeMap<(usize, Monomial), BTreeMap<usize, Q>> = BTreeMap::new();
         for (r, p) in self.s.rows().enumerate() {
-            let slopes: BTreeMap<usize, Poly> = live.iter().map(|&i| (i, p.derivative(i))).collect();
+            let slopes: BTreeMap<usize, Poly> =
+                live.iter().map(|&i| (i, p.derivative(i))).collect();
             for (c, pair) in pairs.iter().enumerate() {
                 let a = unit(*pair);
                 let mut sum = Poly::default();
                 for i in [pair.0, pair.1] {
-                    if slopes[&i].degree() + 1 <= super::DEGREE {
+                    if slopes[&i].degree() < DEGREE {
                         sum.combine(&slopes[&i].product(&velocity(&a, i), left)?, &Q::one());
                     }
                 }
@@ -506,29 +797,8 @@ impl Stage {
                 }
             }
         }
-        // Reduced echelon form, then one solution for every free column.
-        let mut done: BTreeMap<usize, BTreeMap<usize, Q>> = BTreeMap::new();
-        for mut row in rows.into_values() {
-            let hits: Vec<usize> = row.keys().filter(|c| done.contains_key(c)).copied().collect();
-            for c in hits {
-                if let Some(v) = row.get(&c).cloned() {
-                    subtract(&mut row, &v, &done[&c]);
-                }
-            }
-            let Some((&c, v)) = row.iter().next() else { continue };
-            let by = v.recip();
-            row.values_mut().for_each(|v| *v *= &by);
-            spend(left, done.len() * row.len())?;
-            for other in done.values_mut() {
-                if let Some(v) = other.get(&c).cloned() {
-                    subtract(other, &v, &row);
-                }
-            }
-            done.insert(c, row);
-            if done.len() == pairs.len() {
-                return Ok(vec![]);
-            }
-        }
+        // One solution for every free column.
+        let done = echelon(rows.into_values(), pairs.len(), left)?;
         let mut out = vec![];
         for free in (0..pairs.len()).filter(|c| !done.contains_key(c)) {
             let mut a = Matrix::new();
@@ -557,9 +827,17 @@ impl Stage {
         // must not see the factor.
         let mut rows: Vec<BTreeMap<usize, Q>> = vec![];
         let line = |m: &Monomial| -> BTreeMap<usize, Q> {
-            m.powers().map(|(i, k)| (i, Q::from_integer(k.into()))).collect()
+            m.powers()
+                .map(|(i, k)| (i, Q::from_integer(k.into())))
+                .collect()
         };
-        for p in self.s.equal.iter().chain(&self.s.least).chain(&self.s.apart) {
+        for p in self
+            .s
+            .equal
+            .iter()
+            .chain(&self.s.least)
+            .chain(&self.s.apart)
+        {
             let mut all = p.0.keys();
             if let Some(first) = all.next() {
                 for m in all {
@@ -577,7 +855,9 @@ impl Stage {
                     subtract(&mut row, &v, other);
                 }
             }
-            let Some((&c, v)) = row.iter().next() else { continue };
+            let Some((&c, v)) = row.iter().next() else {
+                continue;
+            };
             let by = v.recip();
             row.values_mut().for_each(|v| *v *= &by);
             for other in done.values_mut() {
@@ -594,9 +874,17 @@ impl Stage {
                     by.insert(*c, -v);
                 }
             }
-            let common = by.values().fold(crate::Int::one(), |a, v| num_integer::Integer::lcm(&a, v.denom()));
-            let whole = |v: &Q| num_traits::ToPrimitive::to_i32(&(v * Q::from_integer(common.clone())).to_integer());
-            let Some(by) = by.iter().map(|(i, v)| Some((*i, whole(v)?))).collect::<Option<BTreeMap<_, _>>>() else {
+            let common = by.values().fold(crate::Int::one(), |a, v| {
+                num_integer::Integer::lcm(&a, v.denom())
+            });
+            let whole = |v: &Q| {
+                num_traits::ToPrimitive::to_i32(&(v * Q::from_integer(common.clone())).to_integer())
+            };
+            let Some(by) = by
+                .iter()
+                .map(|(i, v)| Some((*i, whole(v)?)))
+                .collect::<Option<BTreeMap<_, _>>>()
+            else {
                 continue;
             };
             // The largest set of nonnegative unknowns with one exponent.
@@ -621,7 +909,7 @@ impl Stage {
     }
 }
 
-fn subtract(row: &mut BTreeMap<usize, Q>, by: &Q, other: &BTreeMap<usize, Q>) {
+fn subtract<K: Copy + Ord>(row: &mut Line<K>, by: &Q, other: &Line<K>) {
     for (c, v) in other {
         let x = row.entry(*c).or_insert_with(Q::zero);
         *x -= by * v;
@@ -655,7 +943,11 @@ fn independent(rows: Vec<BTreeMap<usize, Q>>) -> Vec<usize> {
 fn fixing(mut all: Vec<Matrix>, i: usize) -> Vec<Matrix> {
     let mut out = vec![];
     while let Some(a) = all.pop() {
-        let Some((c, v)) = a.get(&i).and_then(|r| r.iter().next()).map(|(c, v)| (*c, v.clone())) else {
+        let Some((c, v)) = a
+            .get(&i)
+            .and_then(|r| r.iter().next())
+            .map(|(c, v)| (*c, v.clone()))
+        else {
             out.push(a);
             continue;
         };

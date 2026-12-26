@@ -46,6 +46,11 @@ fn spend(left: &mut usize, n: usize) -> Result<()> {
     Ok(())
 }
 
+fn power(field: &Field, a: &Poly, k: u32, left: &mut usize) -> Result<Poly> {
+    let one = Poly::constant(Q::one());
+    (0..k).try_fold(one, |p, _| field.product(&p, a, left))
+}
+
 /// Which ends of the inner range decide one end of the objective.
 fn needed(steps: &[Step], end: usize) -> [bool; 2] {
     let mut need = [end == 0, end == 1];
@@ -59,7 +64,7 @@ fn needed(steps: &[Step], end: usize) -> [bool; 2] {
     need
 }
 
-fn outward(field: &Field, steps: &[Step], mut ends: Ends) -> Ends {
+fn outward(field: &Field, steps: &[Step], mut ends: Ends, left: &mut usize) -> Result<Ends> {
     for step in steps {
         ends = match step {
             Step::Plus(q) => ends.map(|e| {
@@ -77,7 +82,8 @@ fn outward(field: &Field, steps: &[Step], mut ends: Ends) -> Ends {
             Step::Power(k) => {
                 let sign = |e: &Option<Poly>| field.sign(e.as_ref()?);
                 let (low, high) = (sign(&ends[0]), sign(&ends[1]));
-                let mut ends = ends.map(|e| Some(field.power(&e?, *k)));
+                let [low_end, high_end] = ends.map(|e| e.map(|e| power(field, &e, *k, left)).transpose());
+                let mut ends = [low_end?, high_end?];
                 if k % 2 == 1 || low.is_some_and(Ordering::is_ge) {
                     ends
                 } else if high.is_some_and(Ordering::is_le) {
@@ -94,7 +100,7 @@ fn outward(field: &Field, steps: &[Step], mut ends: Ends) -> Ends {
             }
         };
     }
-    ends
+    Ok(ends)
 }
 
 /// The determinant of a table of numbers, or None if the table is not positive.
@@ -135,6 +141,10 @@ pub(in crate::goal) fn reads(text: &str) -> bool {
 }
 
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    squares::metered(left, |left| find(text, left))
+}
+
+fn find(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let p = algebra(text.trim())?;
     let Some(space::Plan::Factored(g)) = &p.space else { return Ok(None) };
     let (inner, steps) = g.wrapped();
@@ -149,7 +159,7 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
     let mut field = Field::default();
     let Some(best) = g.outer(&mut field, &p, text, &weights, &bounds, left)? else { return Ok(None) };
     let value = field.write(&best);
-    let holds = g.reaches(&p, &example, &value, left)?;
+    let holds = g.valued(&p, &example, &value, left)?;
     let proof = BoundProof::Inner { weights, bounds };
     let answer = Answer::Bound { value, example, points: vec![], proof };
     Ok(holds.then(|| Certificate::direct(text, answer)))
@@ -161,11 +171,13 @@ type Found = (BTreeMap<String, String>, Vec<Vec<String>>, Vec<Certificate>);
 fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize) -> Result<Option<Certificate>> {
     // Each way may use half of what is left.
     let half = |left: &mut usize, run: &dyn Fn(&mut usize) -> Result<Option<Certificate>>| {
-        let mut own = *left / 2;
-        let all = own;
-        let found = run(&mut own);
-        *left -= all - own;
-        found.ok().flatten()
+        squares::coarse(left, |left| {
+            let mut own = *left / 2;
+            let all = own;
+            let found = run(&mut own);
+            *left -= all - own;
+            found.ok().flatten()
+        })
     };
     if let Some(x) = known {
         let split = |left: &mut usize| {
@@ -178,13 +190,12 @@ fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize)
             return Ok(Some(c));
         }
     }
-    let share = *left / 2;
-    let found = goal::discover_with_resources(text, Resources::with_work(share));
-    *left -= found.work.min(share);
-    if let Some(c) = found.certificate.filter(|c| matches!(c.answer, Answer::Bound { .. })) {
-        return Ok(Some(c));
-    }
-    Ok(half(left, &|left| squares::discover(text, left)))
+    let general = |left: &mut usize| {
+        let found = goal::discover_with_resources(text, Resources::with_work(*left));
+        *left -= found.work.min(*left);
+        Ok(found.certificate.filter(|c| matches!(c.answer, Answer::Bound { .. })))
+    };
+    Ok(half(left, &general).or_else(|| half(left, &|left| squares::discover(text, &mut None, left))))
 }
 
 impl Graph {
@@ -456,7 +467,7 @@ impl Graph {
             if c.schema != SCHEMA || c.depth != 0 || c.projection.is_some() || c.composition.is_some() {
                 return Ok(None);
             }
-            goal::check_bound(&c.problem, &c.answer, left)?;
+            squares::coarse(left, |left| goal::check_bound(&c.problem, &c.answer, left))?;
             values.push(field.read(value)?);
         }
         let end = usize::from(p.task == Goal::Maximum);
@@ -466,7 +477,7 @@ impl Graph {
                 let place = (0..2).find(|&e| self.range_text(p, text, inner, e).as_ref() == Some(&c.problem));
                 ends[place.ok_or(BAD)?] = Some(value);
             }
-            return Ok(outward(field, &steps, ends)[end].take());
+            return Ok(outward(field, &steps, ends, left)?[end].take());
         }
         let (Node::Det(ids), [c], [sum]) = (&self.nodes[inner], bounds, &values[..]) else {
             return Ok(None);
@@ -480,38 +491,49 @@ impl Graph {
             return Ok(None);
         }
         let mean = sum.scaled(&Q::new(Int::one(), m.into()));
-        let top = field.power(&mean, m as u32).scaled(&det.recip());
+        let top = power(field, &mean, m as u32, left)?.scaled(&det.recip());
         // The bound is on the square of a table that is not positive itself.
-        Ok(match &steps[..] {
-            _ if positive => outward(field, &steps, [Some(Poly::default()), Some(top)]),
+        let ends = match &steps[..] {
+            _ if positive => outward(field, &steps, [Some(Poly::default()), Some(top)], left)?,
             [Step::Power(k), rest @ ..] if k % 2 == 0 => {
-                let own = [Step::Power(k / 2)];
-                outward(field, rest, outward(field, &own, [Some(Poly::default()), Some(top)]))
+                let own = outward(field, &[Step::Power(k / 2)], [Some(Poly::default()), Some(top)], left)?;
+                outward(field, rest, own, left)?
             }
             _ => {
                 let Some(root) = field.sqrt(&top) else { return Ok(None) };
-                outward(field, &steps, [Some(root.scaled(&-Q::one())), Some(root)])
+                outward(field, &steps, [Some(root.scaled(&-Q::one())), Some(root)], left)?
             }
-        }[end]
-            .take())
+        };
+        let [low, high] = ends;
+        Ok(if end == 0 { low } else { high })
     }
 
     pub(in crate::goal) fn check_inner(&self, p: &Problem, text: &str, answer: &Answer, left: &mut usize) -> Result<()> {
         let Answer::Bound { value, example, points, proof: BoundProof::Inner { weights, bounds } } = answer else {
             return Err(BAD.into());
         };
-        let mut field = Field::default();
-        let best = self.outer(&mut field, p, text, weights, bounds, left)?.ok_or(BAD)?;
-        let same = {
-            let value = field.read(value)?;
-            field.reduce(best.minus(&value)).is_zero()
-        };
-        let valid = same && points.is_empty() && self.reaches(p, example, value, left)?;
-        valid.then_some(()).ok_or_else(|| BAD.into())
+        squares::metered(left, |left| {
+            let mut field = Field::default();
+            let best = self.outer(&mut field, p, text, weights, bounds, left)?.ok_or(BAD)?;
+            let best = best.minus(&field.read(value)?);
+            let same = field.reduce(best).is_zero();
+            let valid = same && points.is_empty() && self.valued(p, example, value, left)?;
+            valid.then_some(()).ok_or_else(|| BAD.into())
+        })
     }
 
     /// Whether a point of exact numbers meets every row and has this value.
     pub(in crate::goal) fn reaches(
+        &self,
+        p: &Problem,
+        example: &BTreeMap<String, String>,
+        value: &str,
+        left: &mut usize,
+    ) -> Result<bool> {
+        squares::metered(left, |left| self.valued(p, example, value, left))
+    }
+
+    fn valued(
         &self,
         p: &Problem,
         example: &BTreeMap<String, String>,
@@ -663,7 +685,7 @@ impl Graph {
                 table[i][j] = by.clone();
                 table[j][i] = by;
             }
-            if !squares::semidefinite(&table) {
+            if !squares::semidefinite(&table, left)? {
                 return Ok(false);
             }
         }
@@ -692,14 +714,14 @@ impl Graph {
                     Some(sum)
                 }
                 Node::Binary('-', a, b) => Some(out[*a].minus(&out[*b])),
-                Node::Binary('*', a, b) => Some(field.times(&out[*a], &out[*b])),
+                Node::Binary('*', a, b) => Some(field.product(&out[*a], &out[*b], left)?),
                 Node::Binary('/', a, b) => field.inverse(&out[*b]).map(|b| field.times(&out[*a], &b)),
                 Node::Binary(op @ ('>' | '<'), a, b) => {
                     let sign = field.sign(&out[*a].minus(&out[*b]));
                     sign.map(|s| out[if s.is_ge() == (*op == '>') { *a } else { *b }].clone())
                 }
                 Node::Binary(..) => None,
-                Node::Power(a, k) => Some(field.power(&out[*a], *k)),
+                Node::Power(a, k) => Some(power(field, &out[*a], *k, left)?),
                 Node::Det(ids) => {
                     spend(left, 1 << ids.len().isqrt())?;
                     minors(ids, one.clone(), |sum: &mut Poly, i, minor, plus| {

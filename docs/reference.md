@@ -596,8 +596,8 @@ a result even if the rational image is finite.
 For **one rational variable**, combine a polynomial equation with
 polynomial comparisons `<`, `<=`, `>`, `>=` or `!=` in `constraints`.
 Native replay proves the finite coordinate cover in `projection.preimages`,
-including rejected roots. A residual factor with a positive constant
-and otherwise only nonnegative even-power terms has no real root.
+including rejected roots. A factor without a real root is dropped after an
+exact count of its real roots.
 Replay tests every condition exactly and evaluates
 the polynomial target on the surviving coordinates. It sorts distinct
 outputs and keeps the first surviving witness for each. The result can be
@@ -1351,49 +1351,6 @@ verification repeats the reduction. Lean instead checks [a table](#checking-a-ta
 of the edges, which only small graphs allow.
 See the [installed study](../experiments/edge_counts.rs).
 
-#### Weighted selections on a sphere
-
-For at least three sites with the same positive squared radius, require a
-binary selector per site by `b^2=b` over the reals. Each pair must have a
-squared distance at least `c*b_i*b_j` with common positive integer `c`.
-Maximize a positively weighted sum of all selectors, using integer weights.
-The engine matches coordinate axes and recovers which selector belongs
-to each point from all incident pairs. Repeated, missing or inconsistent
-pairs prevent this reduction.
-
-Normalize the required squared distance by the squared radius to get
-`g`. A selected set of size `m` can carry the largest `m` rewards in any
-order. Unselected sites may repeat a point. The certificate gives
-original coordinates and all selector values. Each coordinate is an
-integer multiple of one fixed square root per axis. This keeps the
-norms and pair distances rational. Native replay reconstructs the
-bound and witness. There is no Lean export.
-
-- For `g > 2`, all off-diagonal inner products are negative. An affine
-  dependence would give disjoint convex combinations with a common
-  value, whose squared norm would be negative. Thus `m <= d+1`. The
-  nonnegative squared norm of the sum gives `m(g-2) <= g`. A centered
-  simplex attains the smaller bound. Beyond the diameter one site fits.
-- For `g <= 2`, signed axes give up to `2d` sites. With
-  `s = 1-g/2`, an off-diagonal product `t` satisfies
-  `t^2 <= s + (s-1)t`. Sum and apply the trace bound
-  `tr(G^2) >= m^2/d` and the nonnegative sum of Gram entries to get
-  `m(1/d-s) <= g`. A bound that leaves room for more sites is insufficient.
-- For `g <= 1`, try a triangle and its antipodes in two dimensions,
-  or signed pairs of coordinate axes divided by the square root of two
-  in higher dimensions. Fitting every site proves optimality immediately.
-  At `g = 1` the circle bound follows by summing consecutive angles.
-  When a higher-dimensional contact bound is needed, the identity
-  `kissing_bound` records the dimension. The verifier assumes the
-  published optimality theorems for [three dimensions](https://arxiv.org/abs/math/0410324)
-  and [four dimensions](https://annals.math.princeton.edu/2008/168-1/p01).
-  It checks the reduction and attainment. It does not reprove those theorems.
-
-Other successful cases use `spherical_selection`. Unsupported separations,
-incomplete matches and exhausted budgets yield no proof from this method.
-See `active_sphere_example` in `nietslov describe construct` and the
-[installed study](../experiments/active_sphere.rs).
-
 #### Counts of order relations
 
 A binary space can encode a relation by one bit for each directed
@@ -2132,72 +2089,17 @@ identity and evaluates every premise and the objective at the witness.
 Lean proves the inequality over an ordered field and checks an exact
 rational assignment including any integer or disequality conditions.
 
-Nonlinear proofs specify an `identity`. Tangent bounds on active
-faces also carry nonnegative guard multipliers in `weights`.
-`tangent` supports an affine objective on a definite ellipsoid,
-including cross terms and affine sections. The engine solves for the
-contact point and factors the quadratic form into positive squares.
-The same factorization proves a minimum of a positive definite quadratic
-or a maximum of a negative definite quadratic subject to affine equalities.
-The stationary point must also satisfy the original guards. Closed
-affine inequalities can [select a boundary](#quadratic-bounds-on-affine-faces).
-`discriminant` bounds an affine function of the product of three
-coordinates when their sum and sum of pairwise products are fixed.
-It uses the squared product of pairwise differences. Both
-require an exact rational endpoint construction and an admissible
-witness. For example, `Model real x,y; 4*x^2+9*y^2=36; minimum 4*x`
-returns −12 at (−3,0).
+An `extremum` can name an `identity` in place of the weights, such as
+`critical` for [one free coordinate](#one-free-coordinate) or `constant` for
+an objective that the rows fix. Each one is described with its method. All
+other polynomial questions go to
+[sums of squares](#bounds-by-sums-of-squares). Their answers have kind
+`bound` instead of `extremum`.
 
-For a homogeneous quartic objective T with one quadratic equality
-B = r, r nonzero, the solver can propose a direction v with zero or one
-in each position. It checks the sign of B(v) against r. A minimum
-requires an exact proof that B(v)² T − T(v) B² is nonnegative everywhere.
-A maximum reverses the sign. This works over real coordinates, including
-individual nonnegativity conditions. The attainable point uses a shared
-scale sqrt(r/B(v)), or scales one linear block by r/B(v). Irrational
-coordinates in `example` use `sqrt(rational)`.
-
-- `ordered_gaps` replaces even powers with powers of squares. For
-  translation-invariant forms it can instead translate the least
-  coordinate to zero. It checks coefficients in all required orders
-  of the resulting coordinates, using one order when symmetry is proved.
-  Multiplying by the sum of the gaps can resolve a mixed sign. That sum
-  is positive away from the zero gap vector, where homogeneity applies.
-- `principal_minors` discovers a block making B linear and T quadratic
-  in that block. It proves all principal minors of the symmetric gap
-  matrix nonnegative using the same coordinate checks.
-
-Native replay reconstructs the direction from the attaining assignment
-and checks its exact scale, value and polynomial sign. Neither identity
-has a Lean exporter. Failure of a sufficient sign test leaves the bound open.
-
-```sh
-nietslov construct '{"problem":"Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4"}'
-```
-
-`symmetric_vertex` reduces a symmetric polynomial of degree at most six
-in three variables to a quadratic in their product when the first two
-elementary symmetric functions are known. The vertex must be the requested
-extremum and attainable at r, r + √d, r − √d with r the mean. The
-certificate includes those coordinates and checks the sign restrictions.
-
-`balanced_product` bounds a scaled and translated product of three
-nonnegative monomials with a fixed positive sum. Each has degree at most
-two. The solver constructs equality in the arithmetic–geometric mean
-inequality using the exponent matrix. It checks all three factors on a
-common square-root scale. This reduction requires three sign-restricted
-variables and a full-rank exponent matrix.
-
-`finite_image` substitutes a chain of polynomial definitions into a
-closing equation. It can remove factors forbidden by disequalities.
-If the observation satisfies a quadratic relation with two rational
-values, the optimum still needs a witness. This reduction uses a cubic
-factor shared with the selected level and coprime to every excluded
-condition. Repeated `root(...)` expressions in an example designate
-the same arbitrary real root of that cubic. The Lean theorem quantifies
-over ordered fields where every monic cubic has a root. As with the
-square-root property for radical witnesses, this real-field property
-is explicit in the theorem parameters.
+The rows may leave an unknown only a few values. In `Model real s,t;
+t=s^3+2*s; (t-4)*(t+1)*t=0; t!=0; minimum 2*t+3` t is −1 or 4. The minimum is
+1 at t = −1. There s is the real root of s³ + 2s + 1, which the example
+gives as an exact number `root([1, 2, 0, 1], lower, upper)`.
 
 For extrema on integer coordinates (including naturals) the reader rounds a
 one-variable affine inequality inward to its equivalent closed integer bound.
@@ -2314,10 +2216,12 @@ provably nonzero monomial coefficient. A constant remainder still requires
 an admissible witness. A pure cube with a rational root determines its
 coordinate over ordered fields.
 
-For a complete autocorrelation on three to five coordinates, `Image` can
-factor the product of the coefficient polynomial and its reversal.
-This path requires distinct rational reciprocal pairs and rational scales.
-It checks both signs for every choice and returns the sorted image.
+`Image` first multiplies the observation by itself and rewrites every power
+with the equations, until the powers depend on each other. The roots of that
+dependence are the only possible values. For each of them the solver adds
+the value as another equation and looks for an assignment. If the powers stay
+independent it eliminates the other unknowns instead. For example,
+`Image b given a^2+b^2+c^2=101; a*b+b*c=54; a*c=8` gives −9, −6, 6 and 9.
 `nietslov run hidden-relations --output relations` exercises both paths.
 
 For unrestricted nonlinear equations, it first tries the original
@@ -2344,14 +2248,20 @@ sumᵢ hᵢ fᵢ = productⱼ (t − valueⱼ)^powersⱼ
 ```
 
 and checks every example against the original equations and observation.
+An optional `positive_factor`, a monic polynomial in t with ascending
+coefficients, also multiplies the right side. It must have no zero on
+the declared domain. Replay accepts nonnegative coefficients with a positive
+constant for a nonnegative observation, the same with only even powers for
+real unknowns, and for the image of one real unknown any polynomial whose
+exact count of real roots is zero.
 The exponents in `powers` belong to this identity. They carry no claim
 about the number of assignments. Lean checks the identity before using
 the givens, then proves coverage and existence for each reported value.
 Projection certificates have depth zero. Verification uses the supplied
 identity and examples without searching for them.
 
-This is a bounded search. Up to 64 rows, 512 terms per polynomial, total
-degree 64 and a final covering polynomial of degree at most 12 are
+This is a bounded search. Up to 64 rows, 4,096 terms per polynomial, total
+degree 64 and a final covering polynomial of degree at most 32 are
 supported. The budget counts term operations, specializations, root
 search and the closing arithmetic checks. Unresolved factors, missing
 rational witnesses and exhausted resources can all give `unknown`.
@@ -3608,21 +3518,14 @@ it creates an evidence directory. Use matching builds from one revision.
 ### Further extremum certificates
 
 `construct` uses the ordinary model grammar for all bounds. Inspect
-`separation_example`, `sum_of_squares_example` and `polar_example` through
-`nietslov describe construct`. The extremum gives an exact value and an
-attaining assignment. Native replay reconstructs the reduction. Lean checks
-the original bound and existence. A finite search for a point never proves
-a global bound on its own.
+`sum_of_squares_example` and `polar_example` through `nietslov describe
+construct`. The answer gives an exact value and an attaining assignment.
+Native replay reconstructs the reduction. Lean checks the original bound and
+existence. A finite search for a point never proves a global bound on its own.
 
-* `separation` treats the scaled squared Vandermonde of four real variables
-  with fixed sum and squared norm. The assignment can contain nested radicals.
-* `sum_of_squares` certifies homogeneous quartics on diagonal ellipsoids
-  when a rational trial point and an exact low-rank square decomposition agree.
-* `tangent` also handles linear observations on two equal-length orthogonal
-  vectors with a nonsingular rational polar factor.
-* For affine problems with many inequalities an active basis can supply the
-  same weighted identity as direct elimination. Strict inequalities and every
-  other domain restriction still hold at the returned point.
+For affine problems with many inequalities an active basis can supply the
+same weighted identity as direct elimination. Strict inequalities and every
+other domain restriction still hold at the returned point.
 
 ### Determining a value from matching bounds
 
@@ -3638,7 +3541,7 @@ satisfies the full model. The answer has kind `determined` and value 5.
 
 After an unresolved projection, a polynomial observation with a non-strict
 inequality can use the remaining search budget to prove both bounds.
-Weighted identities, tangent, discriminant and sum-of-squares proofs can
+Weighted identities and [sums of squares](#bounds-by-sums-of-squares) can
 participate. The two values must agree exactly and be attained. A missing
 bound, unequal values or an infeasible witness leaves the request open.
 The `bounds` composition plan has empty `steps`. Native replay reconstructs
@@ -3943,52 +3846,28 @@ gᵢ(x) ≥ 0, minimize a positive definite quadratic or maximize a negative
 definite one. The example minimizes u² + v² subject to u + 2v ≥ 8 and
 u ≤ 1. Its value is 53/4 at (1, 7/2).
 
-The search starts with the equality constraints. If the stationary
-point violates any inequality, it adds the most negative gᵢ as an
-equality and solves the restricted problem. A `tangent` certificate
-lists the selected inequalities in `weights` as pairs of zero-based
-guard indices and nonnegative rational multipliers. The indices
-include domain guards in declaration order. Replay solves only
-the submitted section, checks all original constraints at the
-witness and recomputes every multiplier.
+The answer is a [sum of squares](#bounds-by-sums-of-squares) of the lowest
+degree. Let f be the objective for a minimum or its negative for a maximum.
+At the best point z some inequalities gᵢ are tight, and
 
-Let f be the objective for a minimum or its negative for a maximum.
-Write f(x) = xᵀHx + bᵀx + c. For the proposed witness z, stationarity
-gives 2Hz + b as a linear combination of the equality normals and
-the selected guard normals. At any feasible x the equality terms
-cancel. Each selected gᵢ vanishes at z, so
+    f(x) − f(z) = Σ squares + Σᵢ wᵢ gᵢ(x) + multiples of the equations
 
-    f(x) − f(z) = (x−z)ᵀH(x−z) + Σᵢ wᵢ gᵢ(x).
+with wᵢ ≥ 0. Every square is zero at z. A block with one row holds the weight
+of that row, here 7/2 and 3/2. A strict inequality that would have to be tight
+leaves the question open.
 
-Exact elimination proves H positive definite. Nonnegative wᵢ make
-this a global bound, and the witness attains it. Lean checks the
-polynomial identity, signs and attainment.
-
-The search follows one sequence of faces. Rescaling inequalities
-can change that sequence. It does not backtrack. A singular system,
-a wrong multiplier sign or insufficient work yields no proof by this
-route. The solver charges for each restricted system and guard scan.
-A structural check skips objectives with too few independent quadratic
-directions for definiteness.
-
-### Verifying rational tangent bounds in Lean
+### Verifying dense rational bounds in Lean
 
 ```sh
 nietslov describe construct | jq '.tangent_arithmetic_example' | nietslov agent
 nietslov run tangent-arithmetic --output tangent-proofs
 ```
 
-For a tangent bound, `Certificate::lean_source` first proves the
-polynomial identity without using the constraints. For rational
-multipliers it takes a common denominator D. Lean checks
-`1/d = (D/d) * (1/D)` for each divisor d, then normalizes the
-polynomial with one shared inverse. Each equality constraint cancels
-its own multiplier term. This preserves identical subexpressions
-inside the squares. The final inequality follows from the sign of
-each weight and nonnegativity of squares.
-
-The theorem still requires the bound for every admissible assignment
-and attainment at the submitted point. The proof limits are unchanged.
+Dense squares have long rational coefficients. The export clears every
+denominator first. Lean's kernel then multiplies polynomials with whole
+coefficients and compares them term by term, so the size of a proof grows
+with the number of terms. The theorem requires the bound for every admissible
+assignment and attainment at the submitted point.
 
 ### Certifying quadratic extrema on linear subspaces
 
@@ -4031,9 +3910,9 @@ These certificates support native replay. Lean export is unavailable.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
-For affine equalities and a definite quadratic objective, the existing
-tangent proof can apply directly, including its Lean export. Budget
-exhaustion or a missing rational endpoint leaves the question open.
+For affine equalities and a definite quadratic objective, one sum of squares
+is enough, including its Lean export. Budget exhaustion leaves the question
+open.
 
 ### Proving bounds from touching quadratic constraints
 
@@ -4047,47 +3926,17 @@ and the center is the origin. All three constraints are tight. With
 weights 3/8, 5/16 and 5/16 their sum gives
 `t² − 25 ≥ x² + y²`. The requirement `t ≥ 0` removes the negative branch.
 
-For a dense model, `goal::discover` can seek the least coordinate r
-through an increasing affine minimum or a decreasing affine maximum.
-It recognizes positive multiples of
-`(r − aᵢ)² − ‖x − cᵢ‖² ≥ 0` from their coefficients. Here the squared
-norm has positive diagonal weights. State the radius restrictions
+So the constraints bound the square of the radius, not the radius. If a row
+says that the objective, or a growing affine expression in it, is not
+negative, the solver can bound the square of that expression. The step
+`square` names the row. With `u = c·objective + d ≥ 0` and c positive, a proof
+of `u² ≥ w²` with `w ≥ 0` gives `u ≥ w`. State the radius restrictions
 explicitly. Squaring a distance comparison alone can admit another branch.
 
-Within a common metric the engine tries affinely independent subsets
-with at most one more contact than spatial dimensions. Write a trial
-center as `c₀ + Σ uᵢ(cᵢ − c₀)` and let `t = r − a₀`. Subtracting the
-first contact equation from the others gives
-
-```text
-G u = b + t h
-Gᵢⱼ = ⟨cᵢ − c₀, cⱼ − c₀⟩
-hᵢ = aᵢ − a₀
-2 bᵢ = Gᵢᵢ − hᵢ²
-```
-
-Factor G once for both right sides. Substitute the resulting affine
-coordinates into `uᵀG u = t²`. Rational roots with positive barycentric
-weights give candidates. Search charges the subset, linear algebra and
-feasibility checks to the work budget. An irrational contact or exhausted
-search can leave the question open.
-
-An extremum with `identity: "contacts"` carries the original assignment
-and positive multipliers indexed by the model's normalized guard order,
-including domain declarations. Native replay skips the subset search.
-It checks all constraints at the point (R, X) and verifies that the
-selected inequalities vanish there. Their weighted polynomial sum must be
-
-```text
-(r − R)(r + R + b) − Σ dⱼ(xⱼ − Xⱼ)²,    dⱼ ≥ 0.
-```
-
-The guard sum is nonnegative on every feasible point. A proven lower
-bound H on r therefore suffices if `H = R` or `H + R + b > 0`. In the
-latter case the second factor is positive, forcing `r ≥ R`. The Lean
-export proves the bound over an ordered field and checks an exact rational
-assignment against the original model. The packaged experiment uses the
-pinned Lean toolchain. Discovery and native replay run without Lean.
+The rest is an ordinary [sum of squares](#bounds-by-sums-of-squares): the
+touching constraints with their weights and the squares of the distances to
+the center. An irrational radius is proved in the same way. Only its Lean
+export is missing.
 
 ### Proving affine bounds by duality
 
@@ -4133,524 +3982,139 @@ rational cells in the normalized system and, during optimization, the
 dictionary. Variable-length integer payloads and temporary storage are
 outside this figure. Replaying a linear extremum needs only the system.
 
-### Certifying inverse-power energy on a sphere
+### Bounds by sums of squares
 
 ```sh
-nietslov describe construct | jq '.energy_example' | nietslov agent
-nietslov run spherical-energy --output energies
-```
-
-The graph must recover a common positive squared radius R, an aligned
-coordinate system in dimension d, and every unordered pair exactly once.
-Each nonnegative auxiliary t satisfies `t^s * squared_distance = K` for
-a common K > 0 and s equal to one or two. The objective must sum powers
-of these variables exactly once with the same effective inverse-distance
-exponent k. Coincidence is impossible. After factoring out
-`(K/R)^(k/2)`, a pair at normalized inner product u costs
-`f(u) = (2−2u)^(−k/2)`.
-
-**Attainment.** Each diagonal block of size m has ones on its diagonal
-and off-diagonal entries −1/(m−1). Its eigenvalues are zero once and
-m/(m−1) with multiplicity m−1. Orthogonal blocks have zero cross entries.
-These data prove realizability whenever the sum of ranks is at most d.
-
-- For n ≤ d+1, the mean inner product is at least −1/(n−1) by the squared
-  norm of the sum. Convexity and monotonicity prove one block optimal.
-- For n = 2d, interpolate f at −1 and match its value and derivative at
-  zero. The quadratic lies below f since the remainder has the sign of
-  `f'''(ξ)(u+1)u²`. Its linear and quadratic coefficients are positive.
-  The sum of all Gram entries is nonnegative and their squared sum is at
-  least n²/d by Cauchy–Schwarz on the eigenvalues. The d blocks of size
-  two attain both bounds and all interpolation equalities.
-
-**Two blocks.** For n = d+2 and k = 1, try sizes p = floor(n/2) and
-q = n−p. This choice needs a global proof. Every feasible Gram matrix
-G has a zero-sum unit vector x in its kernel. For each pair set
-`w = C+B(x_i+x_j)+A x_i x_j`. Choose A, B and C by matching w to f'
-at the three proposed contact products, using the two-level vector x*
-with p entries a = √(q/(np)) and q entries b = −√(p/(nq)). Verify A < 0
-and C > 0. Put z = max(w,1/8)^(1/3). Minimizing f(u)−wu on [−1,1)
-gives `h(w) = z+w(1/(2z²)−1)`. The kernel equation and
-`1ᵀG1 ≥ 0` give the energy lower bound
-
-`H(x) = Σ_{i<j} h(w_ij) − (nC+A)/2`.
-
-The proposed blocks attain equality at x*. It suffices to show
-`max(H(x),H(−x)) ≥ H(x*)` for every zero-sum unit x. No classification
-of optimal configurations is assumed.
-
-**Global coverage.** Sort x. The ordered cone is generated by the n−1
-unit rays having a single step, since the nonnegative successive gaps
-give their coefficients before normalization. Bisecting an edge at the
-normalized sum of its rays covers the original cone by two cones. A cap
-of chord radius r < √2 containing the generators contains each normalized
-positive combination. Indeed, if y is the unit center and
-`y·v_i ≥ c = 1−r²/2 > 0` for all generators, then for any nonzero
-`v = Σ α_i v_i` with α_i ≥ 0, `y·v ≥ c Σ α_i ≥ c ‖v‖`.
-Center each trial cap
-at the normalized sum y of the current rays. Test both orientations.
-
-Let g be the gradient at y, λ = y·g, and P its projection onto the
-orthogonal complement of y and the all-ones vector. For δ = x−y of
-length t ≤ r, `y·δ = −t²/2`. Write `D_i=B+A y_i`. The weight changes
-are `D_i δ_j + D_j δ_i + A δ_i δ_j`. Their Euclidean norm over unordered
-pairs is at most `t(√2 ‖D‖ + |A|r/√2)` by Cauchy–Schwarz and
-`Σ_{i<j} δ_i²δ_j² ≤ t⁴/2`. Here `‖D‖²=A²+nB²`. The linear support
-applied to the quadratic weight changes costs at most
-`|A|(n−1)t²/2` because `|h'| ≤ 1`. The derivative h' is continuous
-at w = 1/8. Below it h'' vanishes and above it
-`|h''| = w^(−5/3)/3 ≤ 32/3`. Thus h' is 32/3-Lipschitz throughout.
-Taylor's inequality gives
-
-`H(x) ≥ H(y) − r‖Pg‖ − (r²/2) max(0, λ + |A|(n−1) + (32/3)(√2 ‖D‖ + |A|r/√2)²)`.
-
-Accept only strict separation from the proposed energy.
-
-**Equality caps.** At x*, g = B1+A x*. For an error δ of length t,
-the block sums are s and −s since δ sums to zero.
-Consequently `(a−b)s = x*·δ = −t²/2`.
-Put `U=B+Aa`, `V=B+Ab` and `ρ=r²/(4(a−b)²)`, so s² ≤ ρt².
-At contact h' equals 1/(p−1), 1/(q−1) or zero, respectively, on
-within-block and cross pairs. For each block I,
-`2 Σ_{i<j in I} δ_i δ_j = s²−‖δ_I‖²`. The first-order support
-terms, including the quadratic part of the weight change, therefore
-give a gain of at least
-
-`(t²/2)|A|[q/(q−1)−ρ(1/(p−1)+1/(q−1))]`.
-
-For a contact w₀ with endpoint derivatives D,E, bound |h''| by
-`M = max(1/8,w₀−r√(D²+E²)−|A|r²/2)^(−5/3)/3`.
-Call the three bounds L, N and X for the first block, second block and
-cross pairs. Summing the squares of the linear changes within and across
-blocks gives the coefficients
-
-```text
-P₁ = L U²(p−2) + X q V²
-P₂ = N V²(q−2) + X p U²
-S  = L U² + N V² − 2XUV
-```
-
-Indeed, for a block of size m, summing `(δ_i+δ_j)²` within it gives
-`(m−2)‖δ_I‖²+s²`. The cross terms sum to
-`qV²‖δ_first‖²+pU²‖δ_second‖²−2UVs²`.
-Since both within-block slopes of f lie strictly below f'(0),
-`(a−b)U = w_first−w_cross < 0` and
-`(a−b)V = w_cross−w_second > 0`. Thus S ≥ 0 and the substitution
-`s² ≤ ρt²` preserves an upper bound. Applying the triangle inequality
-to the curvature-weighted linear and quadratic changes shows that
-the total Taylor loss is at most
-`(t²/2)(√(max(P₁,P₂)+Sρ) + |A|r√(max(L,N,X)/2))²`.
-Halve r until the gain coefficient strictly exceeds this loss coefficient.
-The resulting cap includes equality itself. Reversing the sorted signs
-covers the opposite contact.
-
-All bounds use directed dyadic intervals with 36 fractional bits and
-integer roots. Ambiguous signs cannot close a region. Work charges
-graph recovery, n² for witness preparation and n² per visited cone.
-An incomplete cover yields no certificate. Native replay regenerates
-the cover, the value and the whole Gram matrix from the original model.
-Lean export is unavailable for this graph.
-
-### Certifying bounds on the next moment
-
-```sh
-nietslov describe construct | jq '.moment_quadrature_example' | nietslov agent
-nietslov run moment-quadrature --output quadrature
-```
-
-A real model can describe a probability measure by real sites xᵢ
-in a common closed interval [a,b] and nonnegative masses wᵢ.
-Specify the total mass one and all raw moments μⱼ = Σ wᵢ xᵢʲ
-through degree d−1. Ask for the minimum or maximum of μ_d for
-d ≥ 2. Use integral endpoints with a < b. A nonzero integer scale
-on each moment sum allows rational data with integral equations.
-The reader checks all pairings, powers, intervals and declarations.
-The example maximizes the second moment at mean one on [−2,3]
-and returns 7.
-
-**Reading the answer.** A `quadrature` answer includes the exact
-`value`, two polynomials `nodes` (F) and `numerator` (N) with rational
-coefficients in ascending order, and `slots` giving pairs of site and
-mass names. Assign the distinct real roots t of F in increasing order
-to successive slots. Each has mass N(t)/F′(t). Set any remaining
-sites to a with zero mass. For the example F(t) = t² − t − 6 and
-N(t) = t, giving sites −2 and 3 with masses 2/5 and 3/5.
-
-**The bound.** Write L for expectation on the supplied moments.
-Choose a monic polynomial h from this table.
-
-| Degree | Minimum | Maximum |
-|---|---|---|
-| Even | 1 | (t−a)(t−b) |
-| Odd | t−a | t−b |
-
-Put r = (d − deg h)/2. Discovery solves the r equations
-L(tʲ h g) = 0 for 0 ≤ j < r for a monic polynomial g of degree r.
-Only moments below degree d enter the linear system. The proposed
-node polynomial is F = h g. The monic degree-d polynomial Fg = h g²
-is nonnegative for a minimum and nonpositive for a maximum. Its
-expectation vanishes for a measure supported on F. Since the lower
-moments are fixed, this proves optimality once attainment is checked.
-
-**Attainment.** Replay uses the submitted F directly. It checks the
-degree, leading coefficient, required endpoint roots and available
-slots. For n = deg F, require the recurrence
-
-    μ_{j+n} = −Σ_{i=0}^{n−1} Fᵢ μ_{j+i}.
-
-It must agree with every supplied moment from degree n onward.
-Continue it through degree max(d, 2n−1), including the requested
-value. Form Hᵢⱼ = μ_{i+j} and Kᵢⱼ = μ_{i+j+1} for i,j < n.
-Exact symmetric elimination must prove H positive definite and
-K − aH and bH − K positive semidefinite.
-
-In the basis 1,t,…,tⁿ⁻¹ modulo F, let C multiply by t. The recurrence
-gives HC = K, so C is self-adjoint in the H inner product with
-spectrum in [a,b]. The constant vector is cyclic, hence all n roots
-are distinct and real. Its squared projections onto the eigenspaces
-give positive masses summing to μ₀ = 1. Their moments agree through
-degree n−1 by construction and thereafter by the recurrence.
-Lagrange interpolation gives their explicit values, with
-
-    Nⱼ = Σ_{i=0}^{n−1−j} F_{i+j+1} μᵢ.
-
-Insufficient slots, a singular discovery system, failed positivity
-or exhausted work give no conclusion from this method. The proof
-uses native verification. Lean export is unavailable for this identity.
-
-### Certifying a least-squares matrix fit
-
-```sh
-nietslov describe construct | jq '.rank_approximation_example' | nietslov agent
-nietslov run rank-approximation --output fits
-```
-
-Ask for the minimum of the sum of squared residuals of AB against
-a rectangular integer target T. A and B have independent, unrestricted
-real entries, inner dimension k, and at least two rows of A and two
-columns of B. The advertised rank-one example returns 25.
-
-Each residual is a dot product minus a constant, in either orientation.
-A zero target may be omitted. Within a corner cell the variables of a
-row share an incidence list, as do the variables of a column. Follow
-the pairings across that row and column to order the factors. Require
-distinct coordinates, one occurrence of every cell, and every pairing
-in every cell. These checks cover transposition, renaming and reordered
-terms. An incomplete rectangle or an inconsistent pairing cannot prove
-a bound.
-
-For discovery, pivot on the residual column with greatest squared norm.
-Project that direction out of every column and retain the coefficients.
-Try the transposed problem if necessary. This rational search may miss
-a best fit. The `rank_fit` identity carries the chosen orientation and
-an assignment to the original variables. Replay checks the original
-loss and a global bound independently of pivot selection.
-
-Let G = TTᵀ. A competing product has column space of dimension at
-most k. For the orthogonal projection Q onto that space, its squared
-loss is at least tr(G) − tr(QG). If λ ≥ 0 and R and R + λI − G
-are positive semidefinite, then
-
-    tr(QG) ≤ tr(QR) + λ tr(Q) ≤ tr(R) + kλ.
-
-For a submitted fit Z = AB, a zero loss is already optimal. Otherwise
-require the columns of A to be nonzero and mutually orthogonal. Set
-D = AᵀA and H = BBᵀ. A trial λ uses each diagonal entry minus
-the sum of absolute off-diagonal entries in the same row of HD,
-taking the minimum of these row differences. Exact symmetric
-elimination checks H − λD⁻¹ and R + λI − G, where
-
-    R = A(H − λD⁻¹)Aᵀ = ZZᵀ − λAD⁻¹Aᵀ.
-
-The first check proves R positive semidefinite. Since AD⁻¹Aᵀ has
-trace k, the resulting lower bound is tr(G) − tr(ZZᵀ). The submitted
-loss must equal this bound. A negative trial, failed matrix check
-or work stop gives no conclusion from this orientation. Native
-verification is available. Lean export is unavailable for this identity.
-
-### Certifying symmetric cubic extrema
-
-```sh
-nietslov describe construct | jq '.cubic_moments_example' | nietslov agent
+nietslov construct '{"problem":"Model real x,y; x^2+y^2=1; maximum x*y+x"}'
+nietslov describe construct | jq '.separation_example' | nietslov agent
 nietslov run cubic-moments --output cubics
 ```
 
-The factored reader groups signed products by their sorted triples of
-variables. Multiplicities and integer coefficients must agree across
-the entire polynomial. The two reductions below infer the coordinates
-from a real model. The example uses four centered variables with sum
-of squares 12 and returns 576.
+This is the general method for `minimum` and `maximum` over real unknowns.
+The objective and the rows may use products, powers, `det`, divisors that no
+allowed point makes zero, and a largest value as the whole objective.
+Unknowns with at most eight values, such as `b^2=b`, may take part. The
+certificate is one identity between polynomials. For a minimum it reads
 
-**Centered spectra.** The `centered_trace` identity bounds the square
-of a sum of cubes under a zero sum and a prescribed positive integral
-sum of squares s. It also applies to the square of the trace of the
-cube of a real symmetric matrix A. In this case the two constraints
-specify tr(A) and the squared Frobenius norm. The diagonal is read
-from the linear row. The norm counts each off-diagonal variable twice.
-In tr(A³) the terms containing the square of such a variable identify
-its two endpoints. Replay requires the complete set of distinct edges,
-each diagonal cube once, each incident product three times and each
-triangle six times.
+    objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
-By orthogonal diagonalization, the eigenvalues have the prescribed
-sum and sum of squares. Every feasible spectrum occurs on a diagonal
-matrix. The centered sphere is compact and the gradients of the two
-constraints are independent since s is positive. At each extremum
-of the unsquared sum of cubes, every entry solves the same quadratic
-3x² = a + bx. With multiplicities k and n−k the squared sum of cubes is
+Every term on the right is nonnegative at each allowed point, so the value is
+a lower bound. The `example` reaches it. A maximum uses the negative
+objective. Nothing in the certificate comes from floating point. The solver
+proposes numbers, exact arithmetic decides.
 
-    s³ (n − 2k)² / (n k (n − k)).
+**Reading the proof.** The answer has kind `bound`. Its `proof` is `squares`:
 
-This is greatest when k(n−k) is smallest, at k=1 or n−1. Multiplying
-(n−1, −1, …, −1) by √(s/(n(n−1))) attains it. The two-dimensional
-case has value zero.
+| Field | Contents |
+|---|---|
+| `squares` | Blocks with `rows`, `basis` and `gram`. A block is the product of the listed inequality rows times Σ Gᵢⱼ bᵢ bⱼ. `gram` holds the lower half of the positive semidefinite matrix G. |
+| `equations` | Pairs of an equation row and the polynomial that multiplies it. |
+| `steps` | Changes of the question before the identity, see below. |
+| `power` | The identity is multiplied by this power of one plus all squares. |
+| `hidden` | Values of the example for unknowns that stand for inverses of divisors or for a largest value. |
+| `averages` | Present for [points as a whole](#points-as-a-whole). |
 
-**Square coordinates.** The `cubic_support` identity substitutes
-zᵢ = xᵢ² and restores a final coordinate fixed at one. Up to a constant
-offset, the result must be a symmetric homogeneous cubic. The reader
-checks all three monomial orbits, with exponents (3), (2,1) and
-(1,1,1). The coefficient of the pure cubes fixes the constant offset.
+Rows count from zero, equations and inequalities apart, conditions of the
+declaration first. New rows follow in the order of the steps. Replay repeats
+each step on the original question.
 
-To check the sign on the nonnegative orthant, normalize the coordinate
-sum to one. Choose a minimizer or maximizer with fewest positive
-coordinates. Holding two of them at fixed sum leaves a symmetric
-cubic affine in their product. If they differ, the product can move
-in either direction. At an extremum the affine function must then be
-constant, so moving one coordinate to zero contradicts minimal support.
-Consequently all positive entries are equal. By homogeneity, for each
-support size k it suffices to check k ones and the remaining zeros.
-A bound requires the correct sign at every size and equality at some
-size. Permuting one of those ones onto the fixed coordinate gives an
-example, checked against the original expression.
+| Step | Effect |
+|---|---|
+| `opposite` | Two inequalities p ≥ 0 and −p ≥ 0 become an equation. |
+| `solve` | An equation gives one unknown, which leaves the question. |
+| `express` | The equations rewrite the objective. |
+| `inverse`, `root` | A new unknown stands for one over a row that is never zero, or for an irrational root. |
+| `turn` | Motions that keep the question make some unknowns zero. |
+| `slide` | Nothing changes along a direction, so one unknown becomes zero. |
+| `sort` | Unknowns that can change places ascend. |
+| `scale` | A sum of powers becomes one by a common factor. |
+| `shift` | The origin moves. |
+| `square` | A row grows with the objective. Its square is bounded instead. |
+| `vanish` | A sum of squares, rows and equations is zero everywhere, so each of its squares is zero. That gives new equations. |
 
-Replay reconstructs the identities and their canonical examples
-exactly. Incomplete orbits, insufficient work and failed attainment
-give no conclusion from the reduction. Both identities currently
-support native verification only.
+The last step finds equations that the inequalities hide. Of all points of the
+circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 
-### Certifying bounds on polynomial coefficients
+**Search.** Three attempts share the work.
 
-```sh
-nietslov describe construct | jq '.coefficient_bounds_example' | nietslov agent
-nietslov run coefficient-bounds --output coefficients
-```
+1. Given rows may add up to the bound with constant weights once the equations
+   have rewritten the products. An exact linear program finds the weights. The
+   model may have any number of unknowns. So a published inequality that is
+   given as a row is used as it stands.
+2. Programs of growing degree look for the squares in floating point. Exact
+   points that reach the numerical bound then tell where every square is zero.
+   That leaves a problem with an interior, which can be rounded. Symmetries,
+   motions, groups of unknowns that share rows and an equation basis keep the
+   programs small. At most 32 unknowns, 1,500 monomials and 1,500 rows per
+   program are tried.
+3. Models with many alike unknowns are treated like
+   [points as a whole](#points-as-a-whole).
 
-Consider a vector polynomial P(t) with coefficient vectors c₀ through
-cₙ. Prescribing its squared length F(t) gives 2n+1 equations. Each
-coefficient fₛ of F is the sum of cᵢ·cⱼ over i+j=s. The objective
-is the maximum squared length of one coefficient vector cₖ. Enter
-the equations as real `Model` constraints with both copies of each
-off-diagonal product. The example maximizes the squared length of
-the linear coefficient and returns 36.
+**Irrational values.** The value and the example are exact numbers. They read
+`1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³
+between 1 and 2.
 
-The factored reader needs no names or ordering conventions. An
-endpoint row contains only squares. Its pairing with degree j has
-j+1 terms per component. This recovers the positions up to reversal.
-The engine checks every row, product multiplicity and target term
-against the recovered convolution. It requires at least two real
-components, the complete system, nonnegative integer right hand
-sides and no additional restrictions.
+**Without a point.** A value that is only approached, or whose point was not
+found, is no answer. The proved bound then stands in
+[`partial`](#composing-exact-searches-and-one-sided-deductions).
 
-For discovery, split the even part of F into a square scale and
-factors a²+b²t² with positive integral a,b. The search first tries
-the slope implied by a repeated factor. Otherwise it tests divisors
-of the endpoint square roots under the work budget. The real and
-imaginary parts of the product of a+ibt give a candidate. The
-engine solves for a supporting form that vanishes on both lists
-of coefficients. Missing factors, a failed inequality or exhausted
-work yield no conclusion from this method.
+**Finding a value.** `find` accepts the same proof without squares when the
+equations fix the expression. Otherwise the least and the largest value can be
+proved separately, and `projection.identity` holds both proofs.
 
-A `hankel` identity carries an attaining example and rational
-multipliers in `weights`, indexed by the original rows. Replay
-substitutes the example into the original expression graph and
-checks the bound independently of factor search. Write yₛ for the
-multiplier of the equation at degree s. Form Hᵢⱼ = yᵢ₊ⱼ. For X
-the Gram matrix of the coefficient vectors,
+**Lean.** `lean_source` exports identities with a rational value whose steps
+are `opposite`, `solve`, `express`, `shift`, `slide`, `square` or `vanish`.
+The theorem states the original question over any ordered field, with the real
+roots that the example needs as a premise. The export contains the
+[checker](../lean/Squares.lean), which proves once that such an identity gives
+a bound. The rest is the identity itself as data, and Lean's kernel computes
+that both sides agree. A change of coordinates, sorted unknowns, a common
+multiplier, averages and irrational numbers in the value or the squares give
+`no Lean export` with the reason. So does an example whose rows do not follow
+from the bounds of its roots.
 
-    Σ yₛ fₛ − ‖cₖ‖² = tr((H − eₖ eₖᵀ) X).
+Two more kinds of `proof` serve sums of many independent parts. `split`
+subtracts multiples of the rows until the rest falls apart into pieces without
+common unknowns, and shows that no piece is negative. `powers` balances the
+logarithmic slopes of a sum of powers.
 
-Exact symmetric elimination must prove H − eₖ eₖᵀ positive
-semidefinite. The trace is then nonnegative. The weighted value
-must equal the submitted value, and the example must attain it.
-Rotated examples may therefore verify. This identity has native
-verification only.
-
-### Certifying bounds by Gram projections
+### Points as a whole
 
 ```sh
-nietslov describe construct | jq '.gram_projections_example' | nietslov agent
-nietslov run gram-projections --output projections
+nietslov construct '{"problem":"Model points v[12] in 3; all i: norm2(v(i))=1; all i<j: distance2(v(i),v(j))>0; minimum sum(i<j: 1/distance2(v(i),v(j)))","budget":8000000}'
+nietslov run spherical-energy --output energies
+nietslov run spherical-designs --output designs
 ```
 
-Every answer includes a symmetric normalized Gram matrix G with
-unit diagonal. The shared check is G² = (n/r)G, where n is the
-number of points and r is a positive integer no larger than the
-available dimension d. Its only possible eigenvalues are 0 and n/r.
-The trace is n, so G is positive semidefinite of rank r. Entries
-can be rational or signed square roots of positive rationals. For
-exact products the engine groups radicals whose ratio is rational.
-Multiplying each group by its first radical turns its sum into
-integers after clearing the common denominator.
+A question about all points of a family, or all their pairs, needs no
+coordinates. The head names 3 to 1,024 points in dimension 2 to 64. Rows start
+with `all i:` or `all i<j:`. The terms are `norm2(v(i))`, `dot(v(i),v(j))` and
+`distance2(v(i),v(j))`, combined by polynomials and by divisors that a row
+keeps from zero. The goals are
 
-The engine recovers axes from complete coordinate matchings.
-Coordinates of the same point must remain distinct after following
-every matching. Native replay reconstructs the full bound and the
-canonical witness. The existing separation, energy and volume
-certificates keep their own checks. Lean export is unavailable for
-these Gram bounds.
+    minimum or maximum   sum(i: …), sum(i<j: …) and combinations of them
+    minimum              max(i<j: …)
+    maximum              min(i<j: …)
+    maximum              NUMBER*product(i<j: …), if the term is nonnegative
 
-**Sum of squared distances.** Require the same positive integer
-upper bound L on every pair's squared distance and exactly the
-same terms in the objective. For n ≥ 3 the coordinates of each
-point occur in a unique set of comparison rows. Order points by
-their first declared coordinate. With centered Gram matrix C,
-trace T and r = min(d, n−1), the sum of squared distances D over
-unordered pairs is nT. Expanding D² and using zero row sums gives
+`indicator(dot(v(i),v(j))=1/2)` counts pairs in a sum. The
+[manifest](#problem-manifests) has the same form with indexed families, see
+[large families of vectors](#large-families-of-vectors). A model that writes
+out all coordinates of such a question is recognised as well, if its points can
+change places.
 
-    L nT ≥ Σ D² = n Σ Cᵢᵢ² + T² + 2 tr(C²) ≥ 2(1 + 1/r)T².
+**Bound.** The proof speaks of one typical pair. Its identity holds on average
+over all pairs. Besides squares and rows it may use matrices of zonal
+polynomials. Their average over all pairs of points in this dimension is
+nonnegative by the addition theorem for spherical harmonics. `averages.tables`
+lists them by degree `zone`. This theorem is assumed. The rest is replayed.
 
-The last step uses Cauchy–Schwarz on the diagonal and on the
-nonzero eigenvalues. The upper bound Ln²r/(2(r+1)) follows,
-including T = 0. When r+1 divides n, repeat every vertex of a
-regular simplex equally often. The centered Gram is LrG/(2(r+1)).
-Distances squared are 0 or L.
-
-**Sum of squared inner products.** Take n points with common
-positive integer squared norm R in norm-equation order. Require
-each diagonal once and every unordered pair twice. Cauchy–Schwarz
-on the eigenvalues gives a minimum of (nR)²/r for r = min(d,n).
-For n ≤ d take orthonormal directions. For n ≥ 2r build a matrix
-of unit columns with orthogonal rows of squared norm n/r. Fill
-each row with coordinate columns. A remaining fraction t uses two
-columns with entries √(t/2) in this row and ±√(1−t/2) in the next.
-Cross terms cancel, the next row has sufficient capacity and the
-last row has integral capacity. For r < n < 2r use the complementary
-projection of a construction with n−r rows. The Gram identity
-checks equality in the bound.
-
-**Square of a signed sum of inner products.** Each unordered edge
-contributes one entire inner product with a consistent sign. For the
-symmetric signed adjacency matrix A with m edges, let D be the
-diagonal of A² as a diagonal matrix. Require positive degrees,
-constant product h of the endpoint degrees on each edge,
-A³ = λA for λ > 0, and (A²)ᵢⱼ = 0 on every edge.
-
-Then D⁻¹ᐟ² A D⁻¹ᐟ² = A/√h has operator norm √(λ/h). Applied
-to the coordinate columns weighted by D¹ᐟ², this bounds the absolute
-signed sum by mR√(λ/h), since the degree sum is 2m. The candidate
-G = D⁻¹ᐟ² (A² + √λ A) D⁻¹ᐟ² has entries ±√(λ/h) on edges.
-The engine requires the projection identity at integral rank m/λ
-before certifying the squared bound.
-
-### Certifying volume bounds on a sphere
-
-```sh
-nietslov describe construct | jq '.gram_volumes_example' | nietslov agent
-nietslov run gram-volumes --output volumes
-```
-
-The example maximizes the squared area of a triangle on the unit
-circle. The result is 27/16. The same `gram_extremum` certificate
-used for separation gives the value and the matrix of inner products
-divided by the common squared radius R, in norm-equation order.
-
-The engine recovers n points in d real coordinates from disjoint norm
-equations with the same positive integer R. A maximum may have a positive
-integer divisor. The factored reader budgets each matrix row separately
-within the existing size and nesting limits. The engine requires a single
-consistent assignment of coordinates to axes across all entries, including
-any constraint on the sum. Extra restrictions invalidate this reduction.
-
-**Gram determinant.** For n ≤ d, the matrix G must contain every
-pairwise inner product. An optional equation specifies the squared
-norm H of the sum of the points as a nonnegative integer. In an
-orthonormal basis starting with the normalized all-ones vector,
-the first diagonal entry is q = H/n. The remaining entries on the
-diagonal sum to nR − q. Hadamard's inequality for positive semidefinite
-matrices and the arithmetic-geometric mean inequality give
-
-    det G ≤ q ((nR − q)/(n − 1))^(n − 1).
-
-The matrix with diagonal R and constant off-diagonal
-(H − nR)/(n(n − 1)) has eigenvalues q and (nR − q)/(n − 1)
-with multiplicities one and n − 1. Both are nonnegative for
-0 ≤ H ≤ n²R. It therefore exists in dimension d, satisfies the sum
-equation and attains equality. With no sum equation, Hadamard gives
-Rⁿ directly, attained by orthogonal vectors with H = nR.
-
-**Squared edge determinant.** For n = d + 1, each row subtracts the
-same vertex from a different vertex. Write E for the d by n matrix
-of these differences acting on point indices. Its row space is the
-orthogonal complement of ones. Since EEᵀ = I + 11ᵀ has determinant n,
-det(EGEᵀ) equals n times the determinant of the compression of G to
-that space. This compression is positive semidefinite with trace
-nR − H/n ≤ nR. Its eigenvalues give the bound n(nR/d)ᵈ for the
-squared determinant. The preceding constant-entry matrix with H = 0
-has rank d and attains it. Division by (d!)² gives squared simplex volume.
-
-Native replay recovers the axes, rebuilds the bound and attaining
-matrix and checks both against the certificate. These bounds have
-no Lean exporter.
-
-### Certifying optimal separation on a sphere
-
-```sh
-nietslov describe construct
-nietslov construct '{"problem":"Model real a,b,c,d,t; a^2+b^2=1; c^2+d^2=1; (a-c)^2+(b-d)^2>=t; maximum t"}'
-nietslov run spherical-distances --output distances
-```
-
-The example puts two points on a unit circle. The largest possible squared
-separation is 4. A `gram_extremum` answer contains the exact `value` and
-the normalized matrix `gram` of inner products in norm-equation order.
-For squared radius R and normalized inner product u, squared distance is
-2R(1 − u). This representation determines the configuration up to an
-orthogonal transformation. It also covers witnesses requiring radicals.
-
-The model must have n disjoint groups of d real coordinates with the same
-positive integer squared radius. Every pair must supply a sum of squared
-differences bounding the same target from above. Terms can be reordered
-and subtractions reversed. Edges to the first point label each axis.
-Other edges must agree and use each coordinate exactly once. A missing
-pair, an extra restriction or a mismatched axis invalidates this reduction.
-The target can be positive, nonnegative or real and can have a zero
-lower bound. Small dense models can fall back to the factored search
-after an unsuccessful direct attempt.
-
-For n ≤ d + 1 the squared norm of the sum of the unit vectors shows
-that some inner product is at least −1/(n−1). The centered simplex
-attains equality. For d + 1 < n ≤ 2d an affine dependence splits into
-equal convex combinations on disjoint supports. Taking their inner
-product shows that some pair has nonnegative inner product. Signed
-coordinate vectors attain zero as the largest off-diagonal entry.
-
-For n = d(d + 1) the search tries a fourth-degree bound. Write
-s = 1/√(d + 2), F(u) = (u + 1)(u + s)²(u − s), and let Mₖ sum
-the k-th powers of all ordered unit inner products, including the
-diagonal. Mₖ is the squared norm of the sum of the k-fold tensor powers.
-Cauchy–Schwarz against the identity gives M₂ ≥ n²/d. Contracting two
-indices of the cubic tensor gives M₃ ≥ M₁/d. The sum of the three
-pairings of four indices has squared norm 3d(d + 2) and inner product
-3n with the fourth tensor sum, so M₄ ≥ 3n²/(d(d + 2)). Consequently
-
-    Σ F(u) = M₄ + (1+s)(M₃ − s²M₁) + (s−s²)M₂ − s³n²
-           ≥ 2(1+s)n²/(d(d+2)) = n F(1).
-
-If every off-diagonal u were below s, all those terms would be
-nonpositive. Equality would force every such u to be −1 or −s,
-contradicting the affine-dependence argument. This is a special case
-of [polynomial bounds on spheres](https://arxiv.org/abs/math/0607446).
-
-To attain the bound, the engine searches for m = n/2 lines. It tries
-symmetric sign matrices S with zero diagonal and first row positive
-off the diagonal. It checks S² = (m−1)I + (m/d−2)√(d+2) S exactly.
-Then H = I + sS satisfies H² = (m/d)H. Symmetry and trace m give a
-positive semidefinite matrix of rank d. Taking both signs of each vector
-gives the full Gram matrix with largest off-diagonal entry s. The answer
-uses the positive root in strings such as `1/sqrt(5)`. Native replay
-checks the recorded signs, the full matrix and the exact value without
-enumerating alternatives. An exhausted search or missing construction
-leaves the maximum open. These certificates have no Lean export.
+**Example.** `points[0].products` is the matrix of dot products in declared
+order. Replay checks that it is positive semidefinite with the rank that the
+dimension allows, checks all rows and evaluates the goal. Many bounds are known
+to be sharp only for arrangements with much symmetry. The search for them can
+fail although the bound is right. Then the question stays open.
+There is no Lean export for averages.
 
 ### Composing exact searches and one-sided deductions
 
@@ -4687,73 +4151,10 @@ and agent accept the same JSON requests.
   permutation group, at most one assignment per orbit survives. Replay
   checks closure and averages the fixed counts using the cycle counts.
   Other constraints can still exclude entire orbits.
-
-### Attaining a polynomial bound
-
-A `capacity` identity records the first equality of a partition. From the
-nonnegative coordinates, recover two crossing partitions with one variable
-in every intersection. Suppose n row sums equal s and column j sums to
-dⱼs, with dⱼ positive integers summing to n. Check that the objective
-selects one variable from every row and exactly dⱼ from column j.
-Distinctness and the multinomial count establish that every selection
-appears exactly once.
-
-Replace column j by dⱼ copies divided by dⱼs. The resulting square array
-has all margins one. The product of its row linear forms is stable since
-each form has positive real part on the open right half-plane. Weighted
-AM–GM gives capacity at least one, attained at the all-ones vector.
-[Gurvits' coefficient inequality](https://arxiv.org/abs/0711.3496)
-gives the product of ((k−1)/k)^(k−1) for k from n down to 2 as a lower
-bound on the multilinear coefficient. Undoing the copies multiplies this
-by sⁿ times the product of dⱼ^dⱼ/dⱼ!. The candidate xᵢⱼ = sdⱼ/n
-must attain that bound under the original constraints.
-
-A `spectral` identity records a block width. The verifier reshapes the
-slots of squared norms into square blocks and expands their alternating
-products AB−BA. It matches the target's bilinear squares, including signs,
-cancellations and multiplicities, against a submultiset of these entries.
-Extra squares in the dominating form are nonnegative.
-
-For a shared squared norm R, a rational equality example can exist even
-when a sparse pair requires irrational entries. In two blocks try the
-symmetric corners `[[t,t],[t,-t]]` and `[[t,-t],[-t,-t]]`, with all other
-entries zero and t² = R/8. The corners are perpendicular and traceless,
-their total squared norm is 8t² and the squared norm of their commutator
-is 32t⁴. Only an exact rational t is tried. The search substitutes each
-candidate into the original problem, checking repeated coordinates,
-all constraints and the actual objective. The bound proof stays the
-same. Small dense problems can retry the factored representation when
-a sum of squared bilinear forms was expanded away.
-
-For two blocks with individual squared norms r and s the bound is 2rs.
-For fixed A the linear operator B ↦ (AB−BA)ᵀ is skew-adjoint for the
-Frobenius inner product. A nonzero top singular value thus has at least
-two singular directions. With A = UΣVᵀ, write C = VᵀBV and D = UᵀBU.
-Choose a maximizing direction with C₁₁−D₁₁ = 0. For every other pair
-(i,j), (σᵢCᵢⱼ−σⱼDᵢⱼ)² ≤ r(Cᵢⱼ²+Dᵢⱼ²), since the two selected squared
-singular values sum to at most r, including when i=j>1. Summing proves
-the bound. See [Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf).
-
-For symmetric blocks of total squared norm R, the bound is R²/2.
-Orthogonal mixing preserves the sum of squared alternating products and
-diagonalizes the blocks' Gram matrix. Drop zero blocks and normalize the
-rest to orthonormal directions with weights tᵢ summing to one after
-dividing by R. Maximize the weighted pair sum F over that simplex.
-Every positive coordinate has derivative 2F at a maximum. Diagonalize
-the direction of largest weight t, with eigenvalues λ of squared norm one.
-The sum of positive excesses of (λᵢ−λⱼ)² over one, i<j, is at most one.
-Indeed, for e pairs above one, each connected component has at most e+1
-vertices. Completing each component to a clique bounds its sum of squared
-differences by its size times the sum of squares there. Summing gives
-at most e+1. Subtract e. By orthonormality the other directions contribute
-at most t times that excess in total, so 2F ≤ (1−t)+t. Rescale by R².
-See [Lu's symmetric matrix inequality](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf).
-
-The search tries supports of single terms and pairs of terms. Both
-identities require exact substitution into the original expression graph.
-The native verifier checks the selected orientation or width without
-repeating the choice search. These identities and partial bounds have
-no Lean exporter.
+- `squares` carries a [sum of squares](#bounds-by-sums-of-squares) for a real
+  minimum or maximum that no known point reaches. `minimum x` with
+  `x*y=1` over positive numbers gives the lower bound 0. If the bound itself
+  has no short proof, a slightly weaker one is reported.
 
 ### Quadratic extrema on a weighted simplex
 
@@ -4763,17 +4164,13 @@ nietslov run simplex-bounds --output simplex
 nietslov verify --verifier lean - < simplex/certificate0.json
 ```
 
-The public `construct` operation and Rust `goal::discover` return an
-`extremum` with identity `simplex_squares` when a stationary point on
-an edge beats all vertices, satisfies every original restriction and
-admits a global proof. The example gives 73/16 at (5/8, 3/8, 0).
-
-One affine equation must normalize all the nonnegative coordinates
-to a weighted sum of one with strictly positive weights. The objective
-may contain quadratic, linear and constant terms. A weighted sum of
-squares and a polynomial with nonnegative coefficients prove the gap
-on the entire simplex. If that decomposition fails, other strategies
-can still run within the remaining budget.
+The greatest value is 73/16 at (5/8, 3/8, 0), on an edge of the triangle. One
+unknown leaves the question with the equation. A square, zero at the best
+point, and products of the remaining inequalities with nonnegative factors
+[prove the bound](#bounds-by-sums-of-squares) on the whole triangle.
+A better point inside or a further row changes the identity but not the
+method. The same request answers `maximum x*y+y*z+z*x`, which is 1/3 at the
+center.
 
 ### Discovering what is fixed before naming a target
 
@@ -4940,38 +4337,22 @@ theorems are assumptions of the methods and have no Lean proof here.
   by Möbius inversion. The invariant alone makes no assertion about
   the number of embedded curves.
 
-### Large uniform spherical families
+### Large families of vectors
 
-For real vector families exceeding the coordinate model's width the
-compiler can preserve the pair law directly. Inspect
-`spherical_example` under `describe manifest`. Declare one family
-with a common positive squared norm, one equation per vector, and a
-complete unordered pair binder. Reversing the index inequality or the
-arguments of a symmetric form preserves its meaning. An upper bound
-on inner products and a lower bound on squared distances describe the
-same restriction after normalization. Strict endpoints are preserved.
+A manifest can declare a family of real vectors and speak of all of them, or of
+all pairs, without coordinates. Inspect `spherical_example` under `describe
+manifest`. Rows bind one index, or two with `i<j`, `i!=j` or no filter. The
+bound names, the direction of an inequality and the order of the arguments do
+not matter. If the rows and the goal use nothing but `norm2`, `dot`,
+`distance2` and `indicator`, a family with more than 640 products of
+coordinates is compiled to [points as a whole](#points-as-a-whole). Smaller
+families are written out.
 
-Supported objectives are minimum sums of reciprocal positive integer
-powers of squared distances, maximum products of squared distances,
-minimum maximum squared inner product and maximum frequency of a
-specified inner product. The search generates finite reflection
-orbits and signed incidence constructions. Unsuccessful search proves
-nothing. The exact `gram_extremum` witness gives normalized inner
-products in declared order. Entries can involve `sqrt(5)`.
-
-For coherence, the trace inequality on the Gram matrix gives the lower
-bound. For a distribution, a sign-certified zonal polynomial forces
-discrete support and the vanishing moments determine multiplicities.
-For potentials, the solver checks the [sharp configuration
-theorem](https://arxiv.org/abs/math/0607446) or solves an exact
-nonnegative system for a polynomial minorant. The latter factors
-the gap into endpoint and double interior roots times a nonnegative
-Bernstein polynomial. Its remaining zonal coefficients must be
-nonnegative and carried by vanishing moments. The affine optimizer
-and this search share the same rational phase-one dictionary.
-The addition theorem and the sharp configuration theorem are
-mathematical assumptions. Native verification regenerates the bound
-and matrix. There is no Lean export for these proofs.
+The goals are sums over all vectors or pairs, the least largest value, the
+greatest smallest value and the greatest product of a term over all pairs.
+Reciprocal powers of distances, squared dot products and frequencies of one
+dot product are examples. The answer lists the dot products in declared order.
+A search without success proves nothing.
 
 ### Finite transfers
 

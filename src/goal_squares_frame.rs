@@ -1,7 +1,7 @@
 //! Exact coordinates behind computed ones. Dot products do not change when
 //! all points turn together, so they are read first, and the points are then
 //! put into the frame that the longest of them span.
-use super::{number::Field, place, polynomial::Poly, spend, wide};
+use super::{number::Field, place, polynomial::Poly, spend, long};
 use crate::Result;
 
 /// A number that is zero, a short fraction or a root of a short equation.
@@ -16,7 +16,7 @@ pub(in crate::goal) fn settle(
     x: &[f64],
     left: &mut usize,
 ) -> Result<Option<(Field, Vec<Poly>)>> {
-    let Some((_, s)) = wide(text, left)? else {
+    let Some((_, s)) = long(text, left)? else {
         return Ok(None);
     };
     let Some(points) = s.points(left)? else {

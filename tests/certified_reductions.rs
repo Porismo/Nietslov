@@ -2,7 +2,7 @@ use nietslov::{
     api, execute,
     goal::{discover, Certificate, DEFAULT_BUDGET},
 };
-use serde_json::{json, Value};
+use serde_json::json;
 
 fn solve(problem: &str) -> Certificate {
     let d = discover(problem, DEFAULT_BUDGET);
@@ -46,7 +46,7 @@ fn check_reductions_against_the_input() {
             "cancellation" => bad["answer"]["values"][0] = json!("99"),
             "shared_quadratic" => bad["projection"]["quadratic"]["square"] = json!("1"),
             "unit_fractions" | "power_caps" => bad["answer"]["count"] = json!("0"),
-            "section" => bad["answer"]["identity"] = Value::Null,
+            "section" => bad["answer"]["proof"]["squares"]["steps"] = json!([]),
             _ => bad["answer"]["value"] = json!("0"),
         }
         let tampered: Certificate = serde_json::from_value(bad).unwrap();

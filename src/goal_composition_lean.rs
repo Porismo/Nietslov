@@ -135,7 +135,8 @@ impl Proof {
         }
         let identity = step.projection.identity(&eq, n, &step.values, "")?;
         let rhs = alternatives("t", &step.values, "K");
-        self.lemmas += &format!("private theorem cover{id}{FIELD} ({args} t : K){hyps} : {rhs} := by\n  {identity}\n  simp only [*] at ident\n  grind\n");
+        let end = step.projection.conclude(&step.values);
+        self.lemmas += &format!("private theorem cover{id}{FIELD} ({args} t : K){hyps} : {rhs} := by\n  {identity}\n  simp only [*] at ident\n  {end}\n");
         self.covers.push(Cover {
             field: block.fields[index].clone(),
             prefix: prefix.clone(),

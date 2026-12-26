@@ -39,9 +39,11 @@ mod projection;
 mod square_forms;
 #[path = "goal_squares.rs"]
 mod squares;
-pub use squares::{Move as SquareMove, SquareBlock, Squares, Step as SquareStep};
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
+pub use squares::{
+    AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep,
+};
 #[path = "goal_resources.rs"]
 mod resources;
 pub use resources::{ResourceUsage, Resources};
@@ -110,11 +112,6 @@ pub enum ProjectionBound {
 #[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
     Linear,
-    Contacts,
-    Tangent,
-    Discriminant,
-    SumOfSquares,
-    SimplexSquares,
     Mediants,
     Support {
         fourth_powers: bool,
@@ -127,8 +124,6 @@ pub enum BoundIdentity {
     },
     Sublevel,
     Determinant,
-    OrderedGaps,
-    PrincipalMinors,
     Critical,
     Constant,
 }
@@ -824,12 +819,21 @@ pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
 
 /// Check a best value by its own proof.
 fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Problem> {
-    let Answer::Bound { value, example, points, proof } = answer else {
+    let Answer::Bound {
+        value,
+        example,
+        points,
+        proof,
+    } = answer
+    else {
         return Err("missing bound".into());
     };
-    let read = if matches!(proof, BoundProof::Inner { .. }) { input::algebra } else { input::factored_model };
+    let inner = matches!(proof, BoundProof::Inner { .. });
     match proof {
-        BoundProof::Squares(proof) => return squares::check(problem, value, example, points, proof, left),
+        BoundProof::Squares(proof) => {
+            let proof = std::slice::from_ref(&**proof);
+            return squares::check(problem, value, example, points, proof, left);
+        }
         BoundProof::Rank { cut } if points.is_empty() => {
             return squares::check_fit(problem, value, example, cut, left);
         }
@@ -839,11 +843,15 @@ fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Probl
         BoundProof::Rank { .. } | BoundProof::Exchange => return Err("invalid bound".into()),
         BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
     }
-    let p = read(problem.trim())?;
+    let p = if inner {
+        input::algebra(problem.trim())?
+    } else {
+        input::factored_model(problem.trim())?
+    };
     let Some(input::Space::Factored(g)) = &p.space else {
         return Err("invalid bound".into());
     };
-    if matches!(proof, BoundProof::Inner { .. }) {
+    if inner {
         g.check_inner(&p, problem, answer, left)?;
     } else {
         g.check_multipliers(&p, answer, left)?;
@@ -860,53 +868,144 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         return result;
     }
     let budget = usage.limits.work;
-    let (inner, squares) = (input::inner::reads(problem), squares::reads(problem));
-    if budget == 0 || !(inner || squares) {
-        return other_methods(problem, usage);
+    if let Some(goal) = squares::points::goal(problem) {
+        let mut left = budget;
+        let mut partial = None;
+        let found = squares::discover(problem, &mut partial, &mut left);
+        let missing = || "no certified attainable bound".to_string();
+        let certificate = found.and_then(|c| c.ok_or_else(missing));
+        return Discovery {
+            goal: Some(goal),
+            work: budget - left,
+            reason: certificate.as_ref().err().cloned(),
+            certificate: certificate.ok(),
+            partial,
+            ..Discovery::default()
+        };
     }
+    let mut left = budget;
+    let inner = budget > 0 && input::inner::reads(problem);
+    let able = budget > 0 && squares::reads(problem, &mut left) || inner;
+    let read = budget - left;
     // Sums of squares are the strongest method for real polynomials and
     // the slowest one. Give the others a short run before them, and what
     // is left of the budget after them.
-    let first = DEFAULT_BUDGET.min(budget - budget / 4);
+    // Their share does not depend on a small budget, so the work that they
+    // report finds the same answer again.
+    let first = left.min(if able {
+        DEFAULT_BUDGET - DEFAULT_BUDGET / 4
+    } else {
+        left
+    });
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
-    if result.certificate.is_none() {
+    result.work += read;
+    // A turning point with a rational value may have a plainer proof, one
+    // that Lean can check.
+    let plain = |c: &Certificate| match &c.answer {
+        Answer::AlgebraicExtremum { value, .. } => value.polynomial.len() != 2,
+        Answer::Extremum {
+            identity: Some(BoundIdentity::Critical),
+            ..
+        } => c.lean_source().is_ok(),
+        _ => true,
+    };
+    if able && !result.certificate.as_ref().is_some_and(plain) {
+        // Many unknowns make squares slow. With work to spare they get a
+        // short look first, and then splitting, which takes many quick steps.
+        let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
+        if result.certificate.is_none() && budget - result.work > 4 * first && many() {
+            let mut left = first / 3;
+            let mut found = real(problem, inner, &mut None, &mut left).unwrap_or(None);
+            result.work += first / 3 - left;
+            if found.is_none() {
+                let share = (budget - result.work) / 4;
+                let mut left = share;
+                found = split(problem, &mut left);
+                result.work += share - left;
+            }
+            if found.is_some() {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = found;
+                usage.limits.work = budget;
+                return result;
+            }
+        }
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;
-        let mut found = Ok(None);
-        if inner {
-            let mut own = if squares { left / 2 } else { left };
-            let all = own;
-            found = input::inner::discover(problem, &mut own);
-            left -= all - own;
-        }
-        if squares && !matches!(found, Ok(Some(_))) {
-            found = squares::discover(problem, &mut left);
-        }
+        let mut partial = None;
+        let found = real(problem, inner, &mut partial, &mut left);
         result.work += share - left;
         if let Ok(Some(c)) = found {
             result.reason = None;
             result.partial = None;
             result.certificate = Some(c);
-        } else if budget - result.work > first {
+        } else if result.certificate.is_none() && budget - result.work > first {
             usage.limits.work = budget - result.work;
             let spent = result.work;
             result = other_methods(problem, usage);
             result.work += spent;
+        }
+        // Splitting only had a share so far. It gets what the others leave.
+        if result.certificate.is_none() && budget - result.work > first {
+            let mut left = budget - result.work;
+            if let Some(c) = split(problem, &mut left) {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = Some(c);
+            }
+            result.work = budget - left;
+        }
+        if result.certificate.is_none() && result.partial.is_none() {
+            result.partial = partial;
         }
     }
     usage.limits.work = budget;
     result
 }
 
+/// The strong methods for real unknowns. A question about one inner expression
+/// is asked about that expression first.
+fn real(
+    problem: &str,
+    inner: bool,
+    partial: &mut Option<PartialBound>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
+    if inner {
+        let all = *left / 2;
+        let mut own = all;
+        let found = input::inner::discover(problem, &mut own);
+        *left -= all - own;
+        if let Ok(Some(c)) = found {
+            return Ok(Some(c));
+        }
+    }
+    squares::discover(problem, partial, left)
+}
+
+fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
+    let p = input::factored_model(problem.trim()).ok()?;
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return None;
+    };
+    Some(Certificate::direct(problem, g.multipliers(&p, None, left).ok()??))
+}
+
 fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut result = search_all(problem, usage);
+    if !matches!(result.goal, Some(Goal::Minimum | Goal::Maximum)) {
+        return result;
+    }
+    if result.certificate.is_none() && result.work < usage.limits.work {
+        turning_point(problem, &mut result, usage.limits.work);
+    }
     // Keep existing dense proofs. An unresolved small model may have
     // lost its pair structure when the polynomial reader expanded it.
     if result.certificate.is_none()
         && result.factorization.is_none()
-        && matches!(result.goal, Some(Goal::Minimum | Goal::Maximum))
         && result.work < usage.limits.work
         && problem.trim_start().starts_with("Model ")
     {
@@ -924,14 +1023,10 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             }
         }
     }
-    let extremum = matches!(result.goal, Some(Goal::Minimum | Goal::Maximum));
-    if extremum && result.certificate.is_none() && result.work < usage.limits.work {
-        turning_point(problem, &mut result, usage.limits.work);
-    }
     result
 }
 
-// Every other method of proof comes first.
+// The proofs of the dense reader come first.
 fn turning_point(problem: &str, result: &mut Discovery, budget: usize) {
     let Ok(p) = input::parse(problem) else { return };
     if p.space.is_some() || p.objective.is_some() {
@@ -1260,14 +1355,9 @@ fn direct_search(
 
     if project {
         // A factor that is nonzero on the domain can be cancelled before
-        // projection. Likewise a full autocorrelation can split an image
-        // without ever introducing the target as another variable.
+        // projection.
         let mut plan = None;
-        if p.task == Goal::Image
-            || (p.rows.len() >= 2
-                && p.guards.iter().any(|g| g.cancellable().is_some())
-                && !p.affine())
-        {
+        if p.rows.len() >= 2 && p.guards.iter().any(|g| g.cancellable().is_some()) && !p.affine() {
             plan = projection::relations::reduce(p, &mut left, false)
                 .ok()
                 .map(|(a, _)| (a, CompositionPlan::Relations));
@@ -1471,6 +1561,13 @@ fn affine_identity(p: &Problem, value: &str, example: &BTreeMap<String, String>)
     Some(format!("have idn : {} - ({value}:K) = {sum} := by grind (ringSteps := 500000)\n    {split}\n    apply Lean.Grind.AddCommGroup.sub_eq_zero_iff.mp\n    rw [idn]\n    clear idn\n{steps}    clear {}\n    grind",expr.lean(),names.replace(", "," ")))
 }
 
+type Squared<'a> = (
+    &'a str,
+    &'a BTreeMap<String, String>,
+    &'a [PointTable],
+    &'a [squares::Squares],
+);
+
 impl Certificate {
     /// An answer to a question as it was asked.
     fn direct(problem: &str, answer: Answer) -> Self {
@@ -1550,20 +1647,44 @@ impl Certificate {
         proof.check(&reading, &self.answer, emit, work)
     }
 
+    /// The value, an example and the identity of a proof by squares.
+    fn squares(&self) -> Result<Option<Squared<'_>>> {
+        Ok(match (&self.answer, &self.projection) {
+            (
+                Answer::Bound {
+                    value,
+                    example,
+                    points,
+                    proof: BoundProof::Squares(proof),
+                },
+                None,
+            ) => Some((value, example, points, std::slice::from_ref(&**proof))),
+            (Answer::Determined { value, example }, Some(proof)) if !proof.identity.is_empty() => {
+                let proof = proof.sole().ok_or("invalid identity")?;
+                Some((value, example, &[], proof))
+            }
+            _ => None,
+        })
+    }
+
     fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
-        let whole = self.depth == 0 && self.composition.is_none();
-        let mut left = limits.map_or(squares::REPLAY, |l| l.work);
-        match (&self.answer, &self.projection) {
-            (Answer::Bound { .. }, None) if whole => return check_bound(&self.problem, &self.answer, &mut left),
-            (Answer::Bound { .. }, _) => return Err("invalid bound".into()),
-            (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
-                let proof = proof.sole().filter(|_| whole).ok_or("invalid identity")?;
-                return squares::check(&self.problem, value, example, &[], proof, &mut left);
+        if let Some((value, example, points, proof)) = self.squares()? {
+            if self.depth != 0 || self.composition.is_some() {
+                return Err("invalid sum of squares".into());
             }
-            _ => {}
+            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+            return squares::check(&self.problem, value, example, points, proof, &mut left);
+        }
+        if matches!(self.answer, Answer::Bound { .. }) {
+            let alone = self.projection.is_none() && self.composition.is_none();
+            if self.depth != 0 || !alone {
+                return Err("invalid bound depth".into());
+            }
+            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+            return check_bound(&self.problem, &self.answer, &mut left);
         }
         let mut p = if matches!(
             self.answer,
@@ -1774,6 +1895,9 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
+        if let Some((value, example, _, proof)) = self.squares()? {
+            return squares::lean::lean(&self.problem, value, example, proof, work);
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);
         }

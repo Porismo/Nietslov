@@ -32,6 +32,7 @@ mod reductions;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;
+pub(in crate::goal) use real::real_roots;
 
 const INVALID: &str = "invalid model declaration";
 const DOMAIN: &str = "model domain violation";
@@ -195,16 +196,38 @@ enum Test {
 }
 
 impl Problem {
-    /// The question as polynomials over the reals, if it is one.
+    /// The question as polynomials, if its unknowns are real numbers.
     pub(in crate::goal) fn statement(&self) -> Option<Statement> {
-        let known = matches!(self.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
-        if !known
-            || !self.real_coordinates
-            || self.space.is_some()
-            || self.finite.is_some()
-            || self.rational != 0
-            || self.vars.len() > squares::WIDTH
-        {
+        // Every field is named here, so that no condition is left out. The
+        // target of a quotient is only its numerator.
+        let Problem {
+            real_coordinates: _,
+            rational: 0,
+            space: None,
+            periodic: None,
+            sum: None,
+            matrix: None,
+            calculus: None,
+            finite: None,
+            positive_rows: None,
+            quotient: None,
+            objective: None,
+            clauses: _,
+            unit: _,
+            interpretation: _,
+            checks: _,
+            original: _,
+            guards,
+            task,
+            target: Some((_, terms, den)),
+            vars,
+            rows,
+        } = self
+        else {
+            return None;
+        };
+        let known = matches!(task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || vars.len() > squares::WIDTH {
             return None;
         }
         let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
@@ -222,15 +245,14 @@ impl Problem {
             Some(p)
         };
         let mut s = Statement {
-            names: self.vars.clone(),
+            names: vars.clone(),
             ..Statement::default()
         };
-        let (_, terms, den) = self.target.as_ref()?;
-        s.objective = poly(terms, den)?.scaled(&squares::sign(self.task));
-        for (terms, den) in &self.rows {
+        s.objective = poly(terms, den)?.scaled(&squares::sign(*task));
+        for (terms, den) in rows {
             s.equal.push(poly(terms, den)?);
         }
-        for g in &self.guards {
+        for g in guards {
             let p = poly(&g.terms, &g.den)?;
             match g.test {
                 Test::Integer => return None,
@@ -314,6 +336,17 @@ impl Guard {
             Test::Nonzero => !q.is_zero(),
             Test::Integer => q.is_integer(),
         }
+    }
+    /// The expression that is not negative, positive if true, or else not
+    /// zero. A whole number is no such row.
+    pub(in crate::goal) fn row(&self) -> Option<(&Expr, Option<bool>)> {
+        let strict = match self.test {
+            Test::Positive => Some(true),
+            Test::Nonnegative => Some(false),
+            Test::Nonzero => None,
+            Test::Integer => return None,
+        };
+        Some((&self.expr, strict))
     }
     pub(in crate::goal) fn claim(&self) -> String {
         let e = self.expr.lean_over("Rat");

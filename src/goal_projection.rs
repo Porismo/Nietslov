@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 #[path = "goal_cofinite.rs"]
 pub(super) mod cofinite;
-#[path = "goal_correlation.rs"]
-mod correlation;
+#[path = "goal_powers.rs"]
+mod powers;
 #[path = "goal_quadratic.rs"]
 mod quadratic;
 #[path = "goal_relations.rs"]
@@ -25,6 +25,9 @@ const LIMIT: &str = "projection limit";
 const MISSING: &str = "missing projection witness";
 pub(super) const UNKNOWN: &str = "unresolved observation";
 pub(super) const MAX_DEGREE: usize = 64;
+// The highest power of the observation in a cover.
+const LENGTH: usize = 32;
+const TERMS: usize = 4096;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -38,8 +41,8 @@ pub struct Projection {
     /// Additional factors impossible under a guard on the observation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<(String, usize)>,
-    /// Optional monic cofactor, lowest degree first. Its constant term
-    /// is positive and all other coefficients are nonnegative.
+    /// Optional monic cofactor without a zero at a solution, lowest degree
+    /// first. Nonnegative coefficients or the number of real roots show it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positive_factor: Vec<String>,
     /// An exact real witness when rational coordinates cannot be recovered.
@@ -48,9 +51,10 @@ pub struct Projection {
     /// Complete, ordered coordinate cover before testing the image conditions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preimages: Option<Vec<String>>,
-    /// Instead of all the above, the target written with the equations.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<Box<super::Squares>>,
+    /// Instead of all the above, the target written with the equations, or
+    /// two proofs that the value is the least one and the largest one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity: Vec<super::Squares>,
 }
 
 impl Problem {
@@ -76,11 +80,28 @@ fn coordinate_problem(p: &Problem) -> Result<Problem> {
     Ok(axis)
 }
 
-// On a nonnegative axis every power is nonnegative. On an unrestricted
-// ordered axis only even powers give that guarantee.
-fn nonnegative_power(p: &Problem, degree: usize) -> bool {
-    p.nonnegative_target()
-        || (p.task == super::Goal::Image && p.real_coordinates && degree % 2 == 0)
+// Whether a polynomial in the observation has no zero at a solution. A
+// positive constant plus nonnegative terms has none. On a nonnegative axis
+// every power is nonnegative, on a real one every even power. Without a
+// declared domain nothing excludes a complex solution. The real image of one
+// coordinate can also count the real roots, it has no Lean export.
+fn positive(p: &Problem, cs: &[Q], left: &mut usize) -> Result<bool> {
+    spend(left, cs.len())?;
+    if p.nonnegative_target() && increasing(cs, 1) || p.real_coordinates && increasing(cs, 2) {
+        return Ok(true);
+    }
+    Ok(p.real_coordinates && p.task == super::Goal::Image && real_roots(cs, left)?.is_empty())
+}
+
+fn real_roots(cs: &[Q], left: &mut usize) -> Result<Vec<Option<Q>>> {
+    let cs = primitive(cs);
+    super::squares::metered(left, |left| super::input::real_roots(&cs, left))
+}
+
+// A positive constant and no negative coefficient, all at multiples of a step.
+fn increasing(cs: &[Q], step: usize) -> bool {
+    let fits = |(i, c): (usize, &Q)| c.is_zero() || *c > Q::zero() && i % step == 0;
+    cs[0] > Q::zero() && cs.iter().enumerate().all(fits)
 }
 
 fn filter_image(p: &Problem, roots: &[String], left: &mut usize) -> Result<Answer> {
@@ -130,7 +151,7 @@ fn add(p: &mut Poly, m: Powers, c: Q) -> Result<()> {
     } else if v.numer().bits() > 1024
         || v.denom().bits() > 1024
         || m.iter().sum::<usize>() > MAX_DEGREE
-        || (p.len() >= 512 && !p.contains_key(&m))
+        || (p.len() >= TERMS && !p.contains_key(&m))
     {
         return Err(LIMIT.into());
     } else {
@@ -238,6 +259,23 @@ pub(super) fn discover(p: &Problem, left: &mut usize) -> Result<(Answer, Project
         proof.preimages = Some(values);
         return Ok((image, proof));
     }
+    if p.task == super::Goal::Image {
+        // Both ways end at the same kind of proof. A little work is not
+        // divided, so the reported work finds the same answer again. The
+        // check of a found proof may use everything.
+        let all = (*left).min((*left).max(super::DEFAULT_BUDGET) / 4);
+        let mut own = all;
+        let found = powers::image(p, &mut own);
+        *left -= all - own;
+        if let Ok((answer, proof)) = found {
+            proof.check(p, &answer, left)?;
+            return Ok((answer, proof));
+        }
+    }
+    eliminate(p, left)
+}
+
+fn eliminate(p: &Problem, left: &mut usize) -> Result<(Answer, Projection)> {
     let n = p.vars.len();
     let system = generators(p)?;
     let mut deferred = None;
@@ -285,7 +323,7 @@ pub(super) fn discover(p: &Problem, left: &mut usize) -> Result<(Answer, Project
             // Later equations can expose witnesses for an earlier cover.
             if let Some(i) = deferred {
                 if basis.len() > i + 1 {
-                    return close(p, &basis[i], &basis, left);
+                    return close(p, &basis[i], |x, left| locate(p, &basis, x, left), left);
                 }
             }
             return Err(failure);
@@ -298,7 +336,7 @@ pub(super) fn discover(p: &Problem, left: &mut usize) -> Result<(Answer, Project
         if m[..n].iter().all(|&x| x == 0) {
             // A consequence can include unattainable roots. A later one
             // may remove them. Never drop a value for lack of a witness.
-            match close(p, &row, &basis, left) {
+            match close(p, &row, |x, left| locate(p, &basis, x, left), left) {
                 Ok(done) => return Ok(done),
                 Err(e) if e == "budget exhausted" => return Err(e),
                 Err(e) => {
@@ -341,6 +379,7 @@ pub(super) fn candidates(cs: &[Q], left: &mut usize) -> Result<Vec<Q>> {
             }
         }
         3..=13 => roots::candidates(&primitive(cs), left, &mut None),
+        _ if cs.len() <= LENGTH + 1 => Ok(real_roots(cs, left)?.into_iter().flatten().collect()),
         _ => Err(LIMIT.into()),
     }
 }
@@ -602,10 +641,36 @@ pub(super) fn attain(p: &Problem, value: &Q, left: &mut usize) -> Result<Point> 
         .collect())
 }
 
+type Located = (Point, Option<QuadraticWitness>);
+
+// A point where the observation has the given value.
+fn locate(p: &Problem, basis: &[Row], value: &Q, left: &mut usize) -> Result<Located> {
+    let mut point = vec![None; p.vars.len()];
+    point.push(Some(value.clone()));
+    if !witness(p, basis, &mut point, left)? {
+        let q = QuadraticWitness::recover(p, basis, left)?;
+        return Ok((q.example(p), Some(q)));
+    }
+    let values = point.iter().map(|q| q.as_ref().unwrap().to_string());
+    Ok((p.vars.iter().cloned().zip(values).collect(), None))
+}
+
 fn close(
     p: &Problem,
     cover: &Row,
-    basis: &[Row],
+    find: impl Fn(&Q, &mut usize) -> Result<Located>,
+    left: &mut usize,
+) -> Result<(Answer, Projection)> {
+    let (answer, proof) = propose(p, cover, find, left)?;
+    proof.check(p, &answer, left)?;
+    Ok((answer, proof))
+}
+
+// Every root of the cover needs a point. The caller checks the result.
+fn propose(
+    p: &Problem,
+    cover: &Row,
+    mut find: impl FnMut(&Q, &mut usize) -> Result<Located>,
     left: &mut usize,
 ) -> Result<(Answer, Projection)> {
     let n = p.vars.len();
@@ -651,20 +716,13 @@ fn close(
     }
     let mut positive_factor = vec![];
     if residual.len() != 1 {
-        // A positive constant plus nonnegative terms has no zero.
         let leading = residual.last().ok_or(UNKNOWN)?;
-        if residual[0].is_zero()
-            || residual
-                .iter()
-                .enumerate()
-                .any(|(i, x)| *x < Int::zero() || !x.is_zero() && !nonnegative_power(p, i))
-        {
+        let monic = residual.iter().map(|x| Q::new(x.clone(), leading.clone()));
+        let monic = monic.collect::<Vec<_>>();
+        if !positive(p, &monic, left)? {
             return Err("unresolved projection factor".into());
         }
-        positive_factor = residual
-            .iter()
-            .map(|x| Q::new(x.clone(), leading.clone()).to_string())
-            .collect();
+        positive_factor = monic.iter().map(ToString::to_string).collect();
     }
     let roots = possible;
     if p.task == super::Goal::Determine && roots.len() != 1 {
@@ -673,21 +731,9 @@ fn close(
     let mut examples = vec![];
     let mut quadratic = None;
     for x in &roots {
-        let mut point = vec![None; n];
-        point.push(Some(x.clone()));
-        if !witness(p, basis, &mut point, left)? {
-            let q = QuadraticWitness::recover(p, basis, left)?;
-            examples.push(q.example(p));
-            quadratic = Some(q);
-            continue;
-        }
-        examples.push(
-            p.vars
-                .iter()
-                .cloned()
-                .zip(point.iter().map(|q| q.as_ref().unwrap().to_string()))
-                .collect::<Point>(),
-        );
+        let (example, root) = find(x, left)?;
+        examples.push(example);
+        quadratic = quadratic.or(root);
     }
     let answer = if p.task == super::Goal::Determine {
         Answer::Determined {
@@ -713,7 +759,6 @@ fn close(
         quadratic,
         ..Projection::default()
     };
-    proof.check(p, &answer, left)?;
     Ok((answer, proof))
 }
 
@@ -733,15 +778,15 @@ pub(super) fn number(s: &str) -> Result<Q> {
 }
 
 impl Projection {
-    /// The identity, if the proof is nothing else.
-    pub(super) fn sole(&self) -> Option<&super::Squares> {
+    /// The identities, if the proof is nothing else.
+    pub(super) fn sole(&self) -> Option<&[super::Squares]> {
         let rest = self.multipliers.is_empty()
             && self.powers.is_empty()
             && self.excluded.is_empty()
             && self.positive_factor.is_empty()
             && self.quadratic.is_none()
             && self.preimages.is_none();
-        self.identity.as_deref().filter(|_| rest)
+        rest.then_some(&self.identity[..])
     }
     fn factors<'a>(
         &'a self,
@@ -768,12 +813,12 @@ impl Projection {
     // Multiply the original generators by the supplied polynomials.
     // The result must be exactly the monic product, with no residual.
     pub(super) fn check(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<()> {
-        if self.identity.is_some() {
+        if !self.identity.is_empty() {
             return Err(UNKNOWN.into());
         }
         if p.guarded_image() {
             let roots = self.preimages.as_ref().ok_or(MISSING)?;
-            if roots.len() > 12 || self.quadratic.is_some() || !self.excluded.is_empty() {
+            if roots.len() > LENGTH || self.quadratic.is_some() || !self.excluded.is_empty() {
                 return Err(UNKNOWN.into());
             }
             let axis = coordinate_problem(p)?;
@@ -818,21 +863,21 @@ impl Projection {
         }
         if values.len() != examples.len()
             || values.len() != self.powers.len()
-            || self.positive_factor.len() > 13
-            || values.len() + self.excluded.len() > 12
-            || self.excluded.iter().any(|(_, k)| !(1..=12).contains(k))
-            || self.powers.iter().any(|k| !(1..=12).contains(k))
+            || self.positive_factor.len() > LENGTH + 1
+            || values.len() + self.excluded.len() > LENGTH
+            || self.excluded.iter().any(|(_, k)| !(1..=LENGTH).contains(k))
+            || self.powers.iter().any(|k| !(1..=LENGTH).contains(k))
             || self.powers.iter().sum::<usize>()
                 + self.excluded.iter().map(|(_, k)| *k).sum::<usize>()
                 + self.positive_factor.len().saturating_sub(1)
-                > 12
+                > LENGTH
             || self.multipliers.len() != sys.len()
         {
             return Err(LIMIT.into());
         }
         let mut sum = Poly::new();
         for (f, w) in sys.iter().zip(&self.multipliers) {
-            if w.len() > 512
+            if w.len() > TERMS
                 || (!w.is_empty() && f.is_empty())
                 || w.windows(2).any(|p| p[0].0 >= p[1].0)
             {
@@ -859,15 +904,12 @@ impl Projection {
             if self.positive_factor.len() < 2 || self.positive_factor.last().unwrap() != "1" {
                 return Err("invalid positive factor".into());
             }
-            spend(left, self.positive_factor.len())?;
-            for (i, c) in self.positive_factor.iter().enumerate() {
-                let q = number(c)?;
-                if q < Q::zero()
-                    || (i == 0 && q.is_zero())
-                    || !q.is_zero() && !nonnegative_power(p, i)
-                {
-                    return Err("invalid positive coefficient".into());
-                }
+            let cs = self.positive_factor.iter().map(|c| number(c));
+            let cs = cs.collect::<Result<Vec<_>>>()?;
+            if !positive(p, &cs, left)? {
+                return Err("invalid positive factor".into());
+            }
+            for (i, q) in cs.into_iter().enumerate() {
                 let mut m = one.clone();
                 m[n] = i;
                 add(&mut prod, m, q)?;
@@ -1000,6 +1042,24 @@ impl Projection {
         ))
     }
 
+    /// From the identity to one of the values. The factors of a long product
+    /// come off one by one.
+    pub(super) fn conclude(&self, values: &[String]) -> String {
+        let n = self.factors(values).count();
+        if n <= 4 {
+            return "grind".into();
+        }
+        let step = "  rcases split _ _ ident with ident | e\n  rotate_left\n  · grind\n";
+        format!(
+            "replace ident := ident.trans (show _ = (0 : K) by grind)
+  have split : ∀ a b : K, a * b = 0 → a = 0 ∨ b = 0 := by
+    intro a b h
+    grind
+{}  grind",
+            step.repeat(n)
+        )
+    }
+
     pub(super) fn lean(&self, p: &Problem, a: &Answer) -> Result<String> {
         if self.preimages.is_some() {
             return Err("guarded image has no Lean export".into());
@@ -1096,16 +1156,21 @@ impl Projection {
         let guarded = !self.excluded.is_empty() || !self.positive_factor.is_empty();
         let mut positivity = String::new();
         if !self.positive_factor.is_empty() {
-            positivity
-                .push_str("  have ht : 0 ≤ t := by grind\n  have pos0 : 0 ≤ (1 : K) := by grind\n");
+            let cs = self.positive_factor.iter().map(|c| number(c));
+            let cs = cs.collect::<Result<Vec<_>>>()?;
+            let (base, step, proof) = if p.nonnegative_target() && increasing(&cs, 1) {
+                ("t", 1, "by grind")
+            } else {
+                ("t^2", 2, "Lean.Grind.OrderedRing.sq_nonneg")
+            };
+            let cs = cs.iter().step_by(step).collect::<Vec<_>>();
+            positivity = format!(
+                "  have ht : 0 ≤ {base} := {proof}\n  have pos0 : 0 ≤ (1 : K) := by grind\n"
+            );
             let mut factor = "(1 : K)".to_string();
-            for (i, c) in self.positive_factor.iter().rev().skip(1).enumerate() {
-                factor = format!("(({c} : K) + t * {factor})");
-                let op = if i + 2 == self.positive_factor.len() {
-                    "<"
-                } else {
-                    "≤"
-                };
+            for (i, c) in cs.iter().rev().skip(1).enumerate() {
+                factor = format!("(({c} : K) + {base} * {factor})");
+                let op = if i + 2 == cs.len() { "<" } else { "≤" };
                 positivity+=&format!("  have mul{i} := Lean.Grind.OrderedRing.mul_nonneg ht pos{i}\n  have pos{} : 0 {op} {factor} := by grind\n", i+1);
             }
             extra = format!(" * {factor}");
@@ -1118,13 +1183,18 @@ impl Projection {
         if possible.is_empty() {
             possible = "False".into();
         }
-        let guards = if !guarded {
-            String::new()
-        } else if !self.excluded.is_empty() {
-            format!("({}) → ", p.order_claim())
+        let mut guards = if self.excluded.is_empty() {
+            p.restrictions()
         } else {
-            format!("({}) → ", p.restrictions())
+            p.order_claim()
         };
+        let mut intro = "";
+        if !guarded || guards.is_empty() {
+            guards = String::new();
+        } else {
+            guards = format!("({guards}) → ");
+            intro = "  intro guard\n";
+        }
         let mut claim = format!("(({facts} ∧ t - {query} = 0) → {guards}({possible}))");
         let algebraic_guards = self.quadratic.is_some() && !p.guards.is_empty();
         let mut attained = facts;
@@ -1157,13 +1227,14 @@ impl Projection {
                 .collect::<Vec<_>>()
                 .join(" ∨ ");
             if positivity.is_empty() {
-                format!("  have cases : {cases} := by grind\n  intro guard\n")
+                format!("  have cases : {cases} := by grind\n{intro}")
             } else {
-                format!("  intro guard\n{positivity}  have cases : {cases} := by grind\n")
+                format!("{intro}{positivity}  have cases : {cases} := by grind\n")
             }
         };
         let identity = self.identity(&eq, n, values, &extra)?;
-        let proof = format!("by\n{proof}  {identity}\n  rintro ⟨{names}⟩\n  simp only [*] at ident\n{branch}  grind");
+        let end = self.conclude(values);
+        let proof = format!("by\n{proof}  {identity}\n  rintro ⟨{names}⟩\n  simp only [*] at ident\n{branch}  {end}");
         let order = if !guarded && self.quadratic.is_none() {
             ""
         } else {

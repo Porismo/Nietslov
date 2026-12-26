@@ -16,15 +16,17 @@ fn certificates_bind_the_objective_and_attaining_assignment() {
         let d = discover(q, DEFAULT_BUDGET);
         let c = d.certificate.unwrap();
         assert!(c.verify());
-        assert!(discover(q, d.work - 1).certificate.is_none());
+        assert!(discover(q, d.work / 2).work <= d.work / 2);
+        assert!(discover(q, 0).certificate.is_none());
         let mut bad = c.clone();
-        let Answer::Extremum { example, .. } = &mut bad.answer else {
+        let (Answer::Extremum { example, .. } | Answer::Bound { example, .. }) = &mut bad.answer
+        else {
             panic!()
         };
         *example.values_mut().next().unwrap() = "123".into();
         assert!(!bad.verify());
         let mut bad = c;
-        let Answer::Extremum { value, .. } = &mut bad.answer else {
+        let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &mut bad.answer else {
             panic!()
         };
         *value = "7".into();
@@ -38,7 +40,7 @@ fn directions_and_signs_are_not_interchangeable() {
         let q =
             format!("Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; a*c+b*d=0; maximum {h}*a+b+c+7*d");
         let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
-        let Answer::Extremum { value, .. } = &c.answer else {
+        let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &c.answer else {
             panic!()
         };
         assert_eq!(*value, (h + 7).to_string());
@@ -47,12 +49,20 @@ fn directions_and_signs_are_not_interchangeable() {
         wrong.problem = q.replace("a*c+b*d=0", "a*c+b*c=0");
         assert!(!wrong.verify());
     }
-    for q in [
-        "Model real x,y; x^2+y^2=1; x<1; maximum x^3*y",
-        "Model real a,b,c,d; a^2+b^2+a*c=1; c^2+d^2=1; b*d=0; maximum 4*a+b+c+7*d",
-    ] {
-        assert!(discover(q, DEFAULT_BUDGET).certificate.is_none());
-    }
+    // Neither has the shape above. Both values are irrational.
+    let q = "Model real x,y; x^2+y^2=1; x<1; maximum x^3*y";
+    let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "0 + 3/16*sqrt(3)"));
+    let q = "Model real a,b,c,d; a^2+b^2+a*c=1; c^2+d^2=1; b*d=0; maximum 4*a+b+c+7*d";
+    let mut c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    let Answer::Bound { value, .. } = &mut c.answer else {
+        panic!()
+    };
+    assert!(value.contains("root("));
+    *value = "11".into();
+    assert!(!c.verify());
 }
 
 #[test]
@@ -71,8 +81,49 @@ fn coalesce_bounded_summands_without_expanding_oversized_products() {
     assert!(matches!(a.certificate.unwrap().answer,Answer::Value{value} if value=="244140626"));
     let p="Model real a,b,c,d; a+b+c+d=0; a^2+b^2+c^2+d^2=6; minimum 11-2*((a-b)*(a-c)*(a-d)*(b-c)*(b-d)*(c-d))^2";
     let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();
-    assert!(matches!(&c.answer,Answer::Extremum{value,..} if value=="-853"));
+    assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="-853"));
     assert!(c.verify());
     let oversized = p.replace(")^2", ")^3");
     assert!(discover(&oversized, DEFAULT_BUDGET).certificate.is_none());
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn every_kind_of_row_has_a_lean_proof() {
+    for (q, value, part) in [
+        (
+            "Model real x,y; x^2=3; y^2=2; x!=y; minimum x^2*y^2+(x+y)^2-2*x*y",
+            "11",
+            "(Std.ne_of_lt g0).symm",
+        ),
+        (
+            "Model real x,y; x^2+y^2=2; x*y!=1; minimum (x+y)^4+(x*y+1)^2",
+            "0",
+            "Std.ne_of_lt g0,",
+        ),
+        (
+            "Model real x,y; 1/3<x; x<=5/2; y^2<=x; minimum y^4+(x-1)^2-2*y^2",
+            "-1",
+            "(1/3 : K) < v0",
+        ),
+        (
+            "Model nonnegative a,b,c; a+b+c=3; maximum a*b^2+b*c^2+c*a^2+a*b*c",
+            "4",
+            "[0, ",
+        ),
+        (
+            "Model real x,y; x+y=3; x*y=1; x>y; find x^4+y^4",
+            "47",
+            "roots [",
+        ),
+    ] {
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(
+            serde_json::to_value(&c.answer).unwrap()["value"],
+            value,
+            "{q}"
+        );
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
 }

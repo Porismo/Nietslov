@@ -1,7 +1,7 @@
 use nietslov::{
     api, execute,
     goal::{discover, discover_with_resources, Answer, BoundDirection, BoundIdentity, Resources},
-    lean,
+    lean, Rational,
 };
 use serde_json::json;
 
@@ -100,6 +100,57 @@ fn partial_bounds_never_impersonate_answers() {
 }
 
 #[test]
+fn a_value_that_no_point_reaches_is_proved_as_a_bound() {
+    use BoundDirection::{Lower, Upper};
+    for (p, direction, value, open, closed) in [
+        ("Model positive x,y; x*y=1; minimum x", Lower, "0", "", ""),
+        ("Model real x,y; minimum x^2+(x*y-1)^2", Lower, "0", "", ""),
+        (
+            "Model real x; x<2; maximum x^3-x",
+            Upper,
+            "6",
+            "x<2",
+            "x<=2",
+        ),
+        (
+            "Model positive a,b; a+b=1; maximum 7*a^2+7*b^2",
+            Upper,
+            "7",
+            "positive",
+            "nonnegative",
+        ),
+        (
+            "Model real x,y,z; x*z>1; minimum x^2+y^2+z^2",
+            Lower,
+            "2",
+            ">1",
+            ">=1",
+        ),
+    ] {
+        let d = discover(p, 1 << 16);
+        assert!(d.certificate.is_none() && d.reason.is_some(), "{p}");
+        let b = d.partial.unwrap();
+        assert_eq!((b.direction, b.value.as_str()), (direction, value), "{p}");
+        assert!(b.verify(4096).unwrap() && b.verify(0).is_err());
+        let request = json!({"operation":"verify","certificate":b});
+        assert_eq!(execute(&request).unwrap()["scope"], "bound");
+        let mut bad = vec![b.clone(); 4];
+        bad[0].value = if direction == Lower { "9" } else { "-9" }.into();
+        bad[1].direction = if direction == Lower { Upper } else { Lower };
+        bad[2].problem = p.replace("Model", "Model real other; Model");
+        bad[3].steps.push(b.steps[0].clone());
+        assert!(bad.iter().all(|b| !b.verify(4096).unwrap_or(false)), "{p}");
+        // With its boundary the same model has an answer.
+        if !open.is_empty() {
+            let c = discover(&p.replace(open, closed), 1 << 16)
+                .certificate
+                .unwrap();
+            assert_eq!(json!(c.answer)["value"], value);
+        }
+    }
+}
+
+#[test]
 fn asymmetric_terms_and_wrong_attainment_are_rejected() {
     let spec = api::specification("construct").unwrap();
     for field in ["capacity_example", "spectral_example"] {
@@ -107,15 +158,21 @@ fn asymmetric_terms_and_wrong_attainment_are_rejected() {
         let mut c: nietslov::goal::Certificate =
             serde_json::from_value(v["certificate"].clone()).unwrap();
         assert!(c.verify());
-        if let Answer::Extremum { example, .. } = &mut c.answer {
-            *example.values_mut().next().unwrap() = "123".into();
-        } else {
-            panic!("missing extremum");
-        }
+        let mut bad = c.clone();
+        let Answer::Bound { value, example, .. } = &mut bad.answer else {
+            panic!("missing bound");
+        };
+        *example.values_mut().next().unwrap() = "123".into();
+        let value: Rational = value.parse().unwrap();
+        assert!(!bad.verify());
+        // Another constant moves the value, and the old proof with it.
+        c.problem.push_str("+1");
         assert!(!c.verify());
-        let mut bad = spec[field].clone();
-        bad["problem"] = json!(format!("{}+1", bad["problem"].as_str().unwrap()));
-        assert!(execute(&bad).unwrap()["certificate"].is_null());
+        let mut next = spec[field].clone();
+        next["problem"] = json!(c.problem);
+        let next = execute(&next).unwrap();
+        let expected = (value + Rational::from_integer(1.into())).to_string();
+        assert_eq!(next["answer"]["value"], expected);
     }
 }
 
@@ -184,8 +241,10 @@ fn shared_slots_and_unused_squares_do_not_grant_extra_multiplicity() {
     let p="Model real a,b,c,d,e,f,g,h,j,k,l,m; a^2+b^2+b^2+c^2+d^2+e^2+e^2+f^2+g^2+h^2+h^2+j^2+k^2+l^2+l^2+m^2=4; let u=a*e+b*f-d*b-e*c; maximum u^2+u^2";
     let mut c = discover(p, 16384).certificate.unwrap();
     assert!(c.verify());
-    assert!(matches!(&c.answer,Answer::Extremum{value,..} if value=="8"));
+    assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="8"));
     c.problem.push_str("+u^2");
     assert!(!c.verify());
-    assert!(discover(&c.problem, 16384).certificate.is_none());
+    let c = discover(&c.problem, 16384).certificate.unwrap();
+    assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="12"));
+    assert!(c.verify());
 }

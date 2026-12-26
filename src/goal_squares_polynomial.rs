@@ -9,6 +9,8 @@ use std::{
 
 pub(in crate::goal) const WIDTH: usize = 32;
 pub(in crate::goal) const DEGREE: u32 = 60;
+/// The longest polynomial.
+const TERMS: usize = 1 << 18;
 const SIDE: usize = 16;
 // Every second byte.
 const LANES: u128 = u128::MAX / 0xffff * 0xff;
@@ -41,10 +43,15 @@ impl Monomial {
     pub fn divides(self, o: Self) -> bool {
         // A larger exponent borrows the guard bit above its byte.
         let fits = |a: u128, b: u128| ((b & LANES | GUARD) - (a & LANES)) & GUARD == GUARD;
-        self.0.iter().zip(&o.0).all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
+        self.0
+            .iter()
+            .zip(&o.0)
+            .all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
     }
     pub fn join(self, o: Self) -> Self {
-        o.powers().fold(self, |m, (i, k)| m.times(Self::power(i, k.saturating_sub(m.get(i)))))
+        o.powers().fold(self, |m, (i, k)| {
+            m.times(Self::power(i, k.saturating_sub(m.get(i))))
+        })
     }
     /// The exponents modulo two.
     pub fn signs(self) -> u32 {
@@ -77,11 +84,40 @@ impl PartialOrd for Monomial {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(in crate::goal) struct Poly(pub BTreeMap<Monomial, Q>);
 
 pub(in crate::goal) fn float(q: &Q) -> f64 {
     q.to_f64().unwrap_or(f64::NAN)
+}
+
+/// Operations for all products of two lists of numbers. Long numbers take
+/// time with the square of their length.
+pub(in crate::goal) fn price<'a>(
+    a: impl Iterator<Item = &'a Q>,
+    b: impl Iterator<Item = &'a Q>,
+) -> usize {
+    // The count, the length and the squared length in words.
+    let add = |s: [usize; 3], q: &Q| {
+        let w = ((q.numer().bits() + q.denom().bits()) / 64) as usize;
+        [s[0] + 1, s[1] + w, s[2] + w * w]
+    };
+    let (a, b) = (a.fold([0; 3], add), b.fold([0; 3], add));
+    let parts = [
+        a[0].saturating_mul(b[0]),
+        a[2].saturating_mul(b[0]),
+        a[1].saturating_mul(b[1]).saturating_mul(2),
+        a[0].saturating_mul(b[2]),
+    ];
+    parts.into_iter().fold(0, usize::saturating_add)
+}
+
+/// Refuse what would fill the memory.
+pub(super) fn bounded(terms: usize) -> Result<()> {
+    if terms > TERMS {
+        return Err("polynomial length limit".into());
+    }
+    Ok(())
 }
 
 impl Poly {
@@ -140,9 +176,9 @@ impl Poly {
         p.combine(o, &-Q::one());
         p
     }
-    /// Only for degrees that the caller has bounded.
+    /// Only for degrees that the caller has bounded. Every power has a byte.
     pub fn times(&self, o: &Self) -> Self {
-        debug_assert!(self.degree() + o.degree() <= DEGREE);
+        debug_assert!(self.degree() + o.degree() < 256);
         let mut p = Self::default();
         for (m, c) in &self.0 {
             p.shifted(o, *m, c);
@@ -153,8 +189,13 @@ impl Poly {
         if self.degree() + o.degree() > DEGREE {
             return Err("polynomial degree limit".into());
         }
-        super::spend(left, self.0.len() * o.0.len())?;
-        Ok(self.times(o))
+        super::spend(left, price(self.0.values(), o.0.values()))?;
+        let mut p = Self::default();
+        for (m, c) in &self.0 {
+            p.shifted(o, *m, c);
+            bounded(p.0.len())?;
+        }
+        Ok(p)
     }
     pub fn uses(&self, i: usize) -> bool {
         self.0.keys().any(|m| m.get(i) > 0)
@@ -190,51 +231,18 @@ impl Poly {
         self.0.iter().map(|(m, c)| float(c) * m.at(x)).sum()
     }
     pub fn write(&self, names: &[String]) -> String {
-        if self.is_zero() {
-            return "0".into();
-        }
-        let term = |(m, c): (&Monomial, &Q)| {
-            let mut factors = vec![];
-            if m.degree() == 0 || !c.is_one() {
-                factors.push(c.to_string());
-            }
-            for (i, k) in m.powers() {
-                factors.push(match k {
-                    1 => names[i].clone(),
-                    _ => format!("{}^{k}", names[i]),
-                });
-            }
-            factors.join("*")
-        };
-        self.0.iter().map(term).collect::<Vec<_>>().join(" + ")
+        write(self, names)
     }
     /// Only the spelling of `write` is accepted.
     pub fn read(s: &str, names: &[String]) -> Result<Self> {
         let mut p = Self::default();
-        if s == "0" {
-            return Ok(p);
-        }
-        for term in s.split(" + ") {
-            let (mut c, mut m) = (Q::one(), Monomial::ONE);
-            for (at, factor) in term.split('*').enumerate() {
-                if at == 0 && factor.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
-                    c = crate::goal::projection::number(factor)?;
-                    continue;
-                }
-                let (name, k) = match factor.split_once('^') {
-                    Some((name, k)) => (name, k.parse::<u32>().map_err(|_| BAD)?),
-                    None => (factor, 1),
-                };
-                let i = names.iter().position(|n| n == name).ok_or(BAD)?;
-                if k == 0 || m.get(i) > 0 || m.degree() + k > DEGREE {
-                    return Err(BAD.into());
-                }
-                m = m.times(Monomial::power(i, k));
-            }
-            if c.is_zero() || p.0.contains_key(&m) {
+        for (m, c) in read(s, names)? {
+            let m = m
+                .into_iter()
+                .fold(Monomial::ONE, |m, (i, k)| m.times(Monomial::power(i, k)));
+            if p.0.insert(m, c).is_some() {
                 return Err(BAD.into());
             }
-            p.add(m, c);
         }
         Ok(p)
     }
@@ -247,8 +255,125 @@ impl Poly {
     }
 }
 
+/// Unknowns in ascending order with their powers.
+pub(super) type Term = Vec<(usize, u32)>;
+
+/// A sum of products of powers.
+pub(in crate::goal) trait Terms {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)>;
+}
+
+impl Terms for Poly {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)> {
+        self.0.iter().map(|(m, c)| (m.powers(), c))
+    }
+}
+
+/// A plain list of terms, for any number of unknowns.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sum(Vec<(Term, Q)>);
+
+impl Terms for Sum {
+    fn terms(&self) -> impl Iterator<Item = (impl Iterator<Item = (usize, u32)>, &Q)> {
+        self.0.iter().map(|(m, c)| (m.iter().copied(), c))
+    }
+}
+
+impl Sum {
+    pub fn of(p: &impl Terms) -> Self {
+        Self(p.terms().map(|(m, c)| (m.collect(), c.clone())).collect())
+    }
+    /// Unknown i minus a number.
+    pub fn from(i: usize, c: Q) -> Self {
+        Self(vec![(vec![(i, 1)], Q::one()), (vec![], -c)])
+    }
+    pub fn is_zero(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn scaled(mut self, by: &Q) -> Self {
+        self.0.iter_mut().for_each(|t| t.1 *= by);
+        self
+    }
+    pub fn uses(&self, i: usize) -> bool {
+        self.0.iter().any(|t| t.0.iter().any(|x| x.0 == i))
+    }
+    pub fn derivative(&self, i: usize) -> Self {
+        let one = |(m, c): &(Term, Q)| {
+            let k = m.iter().find(|x| x.0 == i)?.1;
+            let lower = m.iter().map(|&(j, l)| (j, if j == i { l - 1 } else { l }));
+            Some((
+                lower.filter(|x| x.1 > 0).collect(),
+                c * Q::from_integer(k.into()),
+            ))
+        };
+        Self(self.0.iter().filter_map(one).collect())
+    }
+    pub fn at(&self, x: &[f64]) -> f64 {
+        let term = |(m, c): &(Term, Q)| {
+            m.iter()
+                .fold(float(c), |v, &(i, k)| v * x[i].powi(k as i32))
+        };
+        self.0.iter().map(term).sum()
+    }
+}
+
+pub(super) fn write(p: &impl Terms, names: &[String]) -> String {
+    let mut out = String::new();
+    for (m, c) in p.terms() {
+        let mut factors = vec![];
+        for (i, k) in m {
+            factors.push(match k {
+                1 => names[i].clone(),
+                _ => format!("{}^{k}", names[i]),
+            });
+        }
+        if factors.is_empty() || !c.is_one() {
+            factors.insert(0, c.to_string());
+        }
+        if !out.is_empty() {
+            out += " + ";
+        }
+        out += &factors.join("*");
+    }
+    if out.is_empty() {
+        out += "0";
+    }
+    out
+}
+
+/// Only the spelling of `write` is accepted. A term may still occur twice.
+pub(super) fn read(s: &str, names: &[String]) -> Result<Vec<(Term, Q)>> {
+    let mut out = vec![];
+    if s == "0" {
+        return Ok(out);
+    }
+    for term in s.split(" + ") {
+        let (mut c, mut m) = (Q::one(), BTreeMap::new());
+        for (at, factor) in term.split('*').enumerate() {
+            if at == 0 && factor.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+                c = crate::goal::projection::number(factor)?;
+                continue;
+            }
+            let (name, k) = match factor.split_once('^') {
+                Some((name, k)) => (name, k.parse::<u32>().map_err(|_| BAD)?),
+                None => (factor, 1),
+            };
+            let i = names.iter().position(|n| n == name).ok_or(BAD)?;
+            if k == 0 || k > DEGREE || m.insert(i, k).is_some() || m.values().sum::<u32>() > DEGREE
+            {
+                return Err(BAD.into());
+            }
+        }
+        if c.is_zero() {
+            return Err(BAD.into());
+        }
+        out.push((m.into_iter().collect(), c));
+    }
+    Ok(out)
+}
+
 /// What a question can be read into.
-pub(in crate::goal) trait Ring: Clone + Default {
+pub(in crate::goal) trait Ring: Clone + Default + Ord {
     /// The number of unknowns that fit.
     const WIDTH: usize;
     fn unknown(i: usize) -> Self;
@@ -258,6 +383,9 @@ pub(in crate::goal) trait Ring: Clone + Default {
     fn product(&self, o: &Self, left: &mut usize) -> Result<Self>;
     /// The value of a polynomial without unknowns.
     fn rational(&self) -> Option<Q>;
+    /// What remains without the constant, scaled to start with one, then the
+    /// factor and the constant. None without unknowns.
+    fn shape(&self) -> Option<(Self, Q, Q)>;
 }
 
 impl Ring for Poly {
@@ -276,6 +404,12 @@ impl Ring for Poly {
     }
     fn rational(&self) -> Option<Q> {
         super::rational(self)
+    }
+    fn shape(&self) -> Option<(Self, Q, Q)> {
+        let more = self.get(Monomial::ONE);
+        let rest = self.minus(&Self::constant(more.clone()));
+        let by = rest.0.values().next()?.clone();
+        Some((rest.scaled(&by.recip()), by, more))
     }
 }
 
@@ -317,10 +451,16 @@ mod tests {
     #[test]
     fn packed_exponents() {
         let m = Monomial::power(0, 7).times(Monomial::power(31, 53));
-        assert_eq!((m.degree(), m.get(0), m.get(31), m.signs()), (60, 7, 53, 1 | 1 << 31));
+        assert_eq!(
+            (m.degree(), m.get(0), m.get(31), m.signs()),
+            (60, 7, 53, 1 | 1 << 31)
+        );
         let (a, b) = (Monomial::power(3, 9), Monomial::power(3, 8));
         assert!(b.divides(a) && !a.divides(b) && !a.divides(m));
-        assert_eq!(a.join(m).powers().collect::<Vec<_>>(), [(0, 7), (3, 9), (31, 53)]);
+        assert_eq!(
+            a.join(m).powers().collect::<Vec<_>>(),
+            [(0, 7), (3, 9), (31, 53)]
+        );
         // The last unknown is the smallest one of its degree.
         assert!(Monomial::power(0, 1) > Monomial::power(1, 1));
         assert!(Monomial::power(1, 2) > Monomial::power(0, 1));

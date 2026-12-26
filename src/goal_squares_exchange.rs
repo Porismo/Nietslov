@@ -5,9 +5,9 @@
 //! the upper end, or equal to the others in between. The few points of this
 //! form are compared exactly.
 use super::{
-    polynomial::Ring,
+    polynomial::{Ring, Term},
     spend,
-    wide::{Term, Wide},
+    wide::Wide,
     Statement,
 };
 use crate::{Rational as Q, Result};

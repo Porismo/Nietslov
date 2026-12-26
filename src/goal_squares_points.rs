@@ -13,6 +13,7 @@ use crate::{goal::parts, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 
 const SYNTAX: &str = "invalid question about points";
+const POLE: &str = "no row keeps a divisor from zero";
 const COUNT: usize = 1024;
 const DIMENSION: usize = 64;
 
@@ -66,7 +67,10 @@ impl Pair<'_> {
             }
             let point = |s: &str| -> Result<usize> {
                 let index = s.strip_prefix(self.name).ok_or(SYNTAX)?;
-                ["(i)", "(j)"].iter().position(|k| *k == index).ok_or_else(|| SYNTAX.into())
+                ["(i)", "(j)"]
+                    .iter()
+                    .position(|k| *k == index)
+                    .ok_or_else(|| SYNTAX.into())
             };
             let list = body.split(',').map(point).collect::<Result<Vec<_>>>()?;
             out.push_str(match (id, &list[..]) {
@@ -74,22 +78,28 @@ impl Pair<'_> {
                 ("norm2", [1]) | ("dot", [1, 1]) => "b",
                 ("dot", [_, _]) => "t",
                 ("distance2", [0, 1] | [1, 0]) => "(a+b-2*t)",
+                ("distance2", [_, _]) => "0",
                 _ => return Err(SYNTAX.into()),
             });
         }
         Ok(out)
     }
 
-    /// Sums and largest values over all points or pairs.
+    /// Sums and largest values over all points or pairs. A pair stands for
+    /// their average, so the objective must be linear in them.
     fn objective(&mut self, s: &str, maximum: bool) -> Result<String> {
-        let mut out = String::new();
+        let (mut out, mut outline) = (String::new(), String::new());
+        let mut names: Vec<String> = vec![];
         let mut rest = s;
         while let Some(c) = rest.chars().next() {
             if !c.is_ascii_alphabetic() {
                 out.push(c);
+                outline.push(c);
                 rest = &rest[c.len_utf8()..];
                 continue;
             }
+            names.push(format!("s{}", names.len()));
+            outline += &names[names.len() - 1];
             let (id, _) = rest.split_once('(').ok_or(SYNTAX)?;
             let (body, tail) = call(&rest[id.len()..])?;
             rest = tail;
@@ -113,13 +123,36 @@ impl Pair<'_> {
                 _ => return Err(SYNTAX.into()),
             }
         }
-        Ok(out)
+        let all = names.join(",");
+        let p = input::algebra(&format!("Model real {all}; minimum {outline}"))?;
+        let linear = match &p.space {
+            Some(input::Space::Factored(g)) => g.statement::<Poly>(&p, &mut { 1 << 20 })?,
+            _ => None,
+        };
+        let linear = linear.is_some_and(|s| s.names == names && s.objective.degree() == 1);
+        linear.then_some(out).ok_or_else(|| SYNTAX.into())
     }
+}
+
+const HEAD: &str = "Model points ";
+
+/// The task of a question about points. None if it is another question.
+pub(in crate::goal) fn goal(text: &str) -> Option<Goal> {
+    let (_, goal) = text
+        .trim()
+        .strip_prefix(HEAD)?
+        .rsplit_once(';')
+        .unwrap_or_default();
+    Some(if goal.trim_start().starts_with("maximum") {
+        Goal::Maximum
+    } else {
+        Goal::Minimum
+    })
 }
 
 /// Read a question about points. None if it is another question.
 pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
-    let Some(body) = text.trim().strip_prefix("Model points ") else {
+    let Some(body) = text.trim().strip_prefix(HEAD) else {
         return Ok(None);
     };
     if text.len() > 65536 {
@@ -133,7 +166,8 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
     let number = |s: &str, top: usize| s.parse::<usize>().ok().filter(|n| *n <= top).ok_or(SYNTAX);
     let (count, dimension) = (number(count, COUNT)?, number(dimension.trim(), DIMENSION)?);
     let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if count < 3 || dimension < 2 || !plain || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    if count < 3 || dimension < 2 || !plain || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
         return Err(SYNTAX.into());
     }
     let mut pair = Pair {
@@ -144,7 +178,11 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
         marks: vec![],
         shared: false,
     };
-    for row in rows.split(';').map(|r| r.replace(' ', "")).filter(|r| !r.is_empty()) {
+    for row in rows
+        .split(';')
+        .map(|r| r.replace(' ', ""))
+        .filter(|r| !r.is_empty())
+    {
         if let Some(row) = row.strip_prefix("alli:") {
             if row.contains("(j)") {
                 return Err(SYNTAX.into());
@@ -171,9 +209,14 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
     let mut product = None;
     let objective = match goal.split_once("product(") {
         Some((by, body)) if task == Goal::Maximum => {
-            let by = by.strip_suffix('*').unwrap_or(if by.is_empty() { "1" } else { by });
+            let by = by
+                .strip_suffix('*')
+                .unwrap_or(if by.is_empty() { "1" } else { by });
             let by = crate::goal::projection::number(by)?;
-            let body = body.strip_prefix("i<j:").and_then(|b| b.strip_suffix(')')).ok_or(SYNTAX)?;
+            let body = body
+                .strip_prefix("i<j:")
+                .and_then(|b| b.strip_suffix(')'))
+                .ok_or(SYNTAX)?;
             // The end is the end of the product.
             parts(body, ',')?;
             if !by.is_positive() {
@@ -185,12 +228,23 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
         _ => pair.objective(&goal, task == Goal::Maximum)?,
     };
     let shared = pair.shared.then(|| "g".to_string());
-    pair.unknowns.extend(shared.into_iter().chain(pair.marks.iter().cloned()));
-    let model = format!("Model real {}; {}; {op} {objective}", pair.unknowns.join(","), pair.rows.join("; "));
+    pair.unknowns
+        .extend(shared.into_iter().chain(pair.marks.iter().cloned()));
+    let model = format!(
+        "Model real {}; {}; {op} {objective}",
+        pair.unknowns.join(","),
+        pair.rows.join("; ")
+    );
     let problem = input::algebra(&model)?;
-    let Some(input::Space::Factored(g)) = &problem.space else { return Err(SYNTAX.into()) };
-    let Some(mut s) = g.statement::<Poly>(&problem, left)? else { return Ok(None) };
-    let marks: Vec<usize> = (0..pair.marks.len()).map(|k| 3 + usize::from(pair.shared) + k).collect();
+    let Some(input::Space::Factored(g)) = &problem.space else {
+        return Err(SYNTAX.into());
+    };
+    let Some(mut s) = g.statement::<Poly>(&problem, left)? else {
+        return Err(if model.contains('/') { POLE } else { SYNTAX }.into());
+    };
+    let marks: Vec<usize> = (0..pair.marks.len())
+        .map(|k| 3 + usize::from(pair.shared) + k)
+        .collect();
     if !alike(&s) || !marks.iter().all(|m| rewarded(&s.objective, *m)) {
         return Ok(None);
     }
@@ -204,7 +258,11 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
         return Ok(None);
     }
     let crowd = Crowd::one_kind(count, dimension, s, usize::from(pair.shared), left)?;
-    Ok(Some(Many { problem, crowd, product }))
+    Ok(Some(Many {
+        problem,
+        crowd,
+        product,
+    }))
 }
 
 /// Whether the points of a pair can change places.
@@ -214,17 +272,25 @@ fn alike(s: &Statement) -> bool {
         for (m, c) in &p.0 {
             let (a, b) = (m.get(0), m.get(1));
             let rest = m.over(Monomial::power(0, a)).over(Monomial::power(1, b));
-            out.add(rest.times(Monomial::power(0, b)).times(Monomial::power(1, a)), c.clone());
+            out.add(
+                rest.times(Monomial::power(0, b))
+                    .times(Monomial::power(1, a)),
+                c.clone(),
+            );
         }
         out
     };
     let same = |list: &[Poly], signed: bool| {
         let form = |p: &Poly| p.primitive();
         list.iter().map(|p| form(&other(p))).all(|q| {
-            list.iter().any(|p| form(p) == q || !signed && form(p).scaled(&-Q::one()) == q)
+            list.iter()
+                .any(|p| form(p) == q || !signed && form(p).scaled(&-Q::one()) == q)
         })
     };
-    same(&s.equal, false) && same(&s.least, true) && same(&s.apart, false) && other(&s.objective) == s.objective
+    same(&s.equal, false)
+        && same(&s.least, true)
+        && same(&s.apart, false)
+        && other(&s.objective) == s.objective
 }
 
 /// Whether the objective only falls when this unknown grows.

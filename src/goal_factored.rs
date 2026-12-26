@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 #[path = "goal_attainment.rs"]
 mod attainment;
+pub(in crate::goal) use attainment::cheapest;
 #[path = "goal_consequence.rs"]
 mod consequence;
 pub use consequence::{
@@ -38,6 +39,11 @@ mod orders;
 mod posets;
 #[path = "goal_rectangles.rs"]
 mod rectangles;
+#[path = "goal_rows_lean.rs"]
+mod rows_lean;
+pub(in crate::goal) use rows_lean::Tree;
+#[path = "goal_signs.rs"]
+mod signs;
 #[path = "goal_sublevel.rs"]
 mod sublevel;
 #[path = "goal_table_lean.rs"]
@@ -154,7 +160,10 @@ impl Graph {
                 let Some((Expr::Number(k), xs)) = xs.split_first() else {
                     return Err(SYNTAX.into());
                 };
-                let ids = xs.iter().map(|x| self.intern(x, axes)).collect::<Result<Vec<_>>>()?;
+                let ids = xs
+                    .iter()
+                    .map(|x| self.intern(x, axes))
+                    .collect::<Result<Vec<_>>>()?;
                 return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
             }
             _ => return Err(SYNTAX.into()),
@@ -163,7 +172,8 @@ impl Graph {
     }
 
     fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
-        ids.into_iter().reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
+        ids.into_iter()
+            .reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
     }
 
     /// The trace of a power of a square matrix, from products of its lower
@@ -172,7 +182,11 @@ impl Graph {
         let n = a.len().isqrt();
         let entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
             let terms: Vec<Id> = (0..n)
-                .map(|r| g.nodes.insert_full(Node::Binary('*', a[i * n + r], b[r * n + j])).0)
+                .map(|r| {
+                    g.nodes
+                        .insert_full(Node::Binary('*', a[i * n + r], b[r * n + j]))
+                        .0
+                })
                 .collect();
             g.sum(terms).ok_or_else(|| SYNTAX.to_string())
         };
@@ -188,40 +202,69 @@ impl Graph {
         let half = powers.last().unwrap().clone();
         let diagonal: Vec<Id> = match k as usize - powers.len() {
             0 => (0..n).map(|i| a[i * n + i]).collect(),
-            rest => (0..n).map(|i| entry(self, &half, &powers[rest - 1], i, i)).collect::<Result<_>>()?,
+            rest => (0..n)
+                .map(|i| entry(self, &half, &powers[rest - 1], i, i))
+                .collect::<Result<_>>()?,
         };
         self.sum(diagonal).ok_or_else(|| SYNTAX.into())
     }
 
     fn expr(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
-        let result = self.summand(s, symbols);
-        // A long outer sum need not create a deeply nested syntax tree.
-        // Each summand keeps the normal depth and atom limits.
-        if result.as_ref().is_err_and(|e| e == LIMIT) && !s.contains(['{', '}']) {
-            let parts = space::parts(s, '+')?;
-            // Indexed aggregates enclose the sum as a whole. Splitting
-            // the interior still checks that every term is balanced.
-            let group = (parts.len() == 1)
-                .then(|| s.trim().strip_prefix('('))
-                .flatten();
-            let square = group.and_then(|t| t.strip_suffix(")^2"));
-            let parts = match square.or_else(|| group?.strip_suffix(')')) {
-                Some(inner) => space::parts(inner, '+')?,
-                None => parts,
-            };
+        self.pieces(s, symbols, 0)
+    }
+
+    // A long text need not create a deeply nested syntax tree. It is taken
+    // apart at its outermost operations, and each piece keeps the normal
+    // depth and atom limits.
+    fn pieces(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Id> {
+        let whole = self.summand(s, symbols);
+        if !whole.as_ref().is_err_and(|e| e == LIMIT) || s.contains(['{', '}']) || depth > 32 {
+            return whole;
+        }
+        self.apart(s.trim(), symbols, depth + 1)?.map_or(whole, Ok)
+    }
+
+    fn apart(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Option<Id>> {
+        for ops in [['+', '-'], ['*', '/']] {
+            let parts = outermost(s, ops);
+            if parts.iter().any(|p| p.0 == '/') && !self.algebra {
+                return Ok(None);
+            }
             if parts.len() > 1 {
-                let mut sum = self.summand(parts[0], symbols)?;
-                for term in &parts[1..] {
-                    let x = self.summand(term, symbols)?;
-                    sum = self.nodes.insert_full(Node::Binary('+', sum, x)).0;
+                let mut all = self.pieces(parts[0].1, symbols, depth)?;
+                for (op, part) in &parts[1..] {
+                    let next = self.pieces(part, symbols, depth)?;
+                    all = self.nodes.insert_full(Node::Binary(*op, all, next)).0;
                 }
-                if square.is_some() {
-                    sum = self.nodes.insert_full(Node::Power(sum, 2)).0;
-                }
-                return Ok(sum);
+                return Ok(Some(all));
             }
         }
-        result
+        if let Some(rest) = s.strip_prefix('-') {
+            let zero = self.nodes.insert_full(Node::Num(0)).0;
+            let rest = self.pieces(rest, symbols, depth)?;
+            return Ok(Some(
+                self.nodes.insert_full(Node::Binary('-', zero, rest)).0,
+            ));
+        }
+        let (base, power) = match outermost(s, ['^', '^'])[..] {
+            [(_, a)] => (a, None),
+            [(_, a), (_, k)] => match k.trim().parse::<u32>() {
+                Ok(k) if k <= 32 => (a, Some(k)),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(inner) = base
+            .trim()
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+        else {
+            return Ok(None);
+        };
+        let inner = self.pieces(inner, symbols, depth)?;
+        Ok(Some(power.map_or(inner, |k| {
+            self.nodes.insert_full(Node::Power(inner, k)).0
+        })))
     }
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
@@ -739,8 +782,8 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 
 impl Graph {
     /// The question as polynomials over the reals, if it is one. An unknown
-    /// stands for the inverse of a divisor, and one for a largest value that
-    /// has to be small.
+    /// stands for the inverse of a divisor that is nowhere zero, and one for a
+    /// largest value that has to be small.
     pub(in crate::goal) fn statement<P: Ring>(
         &self,
         p: &Problem,
@@ -780,7 +823,10 @@ impl Graph {
         // A largest value is only read at the top of the objective.
         let end = if p.task == Goal::Maximum { '<' } else { '>' };
         let mut ends = vec![self.target];
-        while let Some(at) = ends.iter().position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end)) {
+        while let Some(at) = ends
+            .iter()
+            .position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end))
+        {
             let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
                 unreachable!()
             };
@@ -789,6 +835,7 @@ impl Graph {
         ends.sort_unstable();
         ends.dedup();
         let mut done: Vec<Option<P>> = vec![];
+        let mut divisors = vec![];
         let mut value = |s: &mut Statement<P>, id: Id, left: &mut usize| -> Result<Option<P>> {
             while done.len() <= id {
                 let get = |i: Id| done[i].as_ref();
@@ -802,8 +849,9 @@ impl Graph {
                             p.combine(b, &if *op == '+' { one } else { -one });
                             Some(p)
                         }
-                        (Some(a), '*', Some(b)) => a.product(b, left).ok(),
+                        (Some(a), '*', Some(b)) => fit(a.product(b, left))?,
                         (Some(a), '/', Some(_)) => {
+                            divisors.push(*b_id);
                             let mut open = vec![(*b_id, 1)];
                             let mut out = Some(a.clone());
                             while let (Some((i, k)), Some(p)) = (open.pop(), &out) {
@@ -811,10 +859,13 @@ impl Graph {
                                     Node::Binary('*', x, y) => open.extend([(*x, k), (*y, k)]),
                                     Node::Power(x, j) => open.push((*x, k * j)),
                                     _ => {
-                                        let by = get(i).and_then(|b| s.inverse(b, left).ok());
-                                        out = by.and_then(|by| {
-                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left).ok())
+                                        let by = get(i)
+                                            .map(|b| s.inverse(b, left))
+                                            .map_or(Ok(None), fit)?;
+                                        let all = by.map(|by| {
+                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left))
                                         });
+                                        out = all.map_or(Ok(None), fit)?;
                                     }
                                 }
                             }
@@ -822,17 +873,22 @@ impl Graph {
                         }
                         _ => None,
                     },
-                    Node::Power(a, k) => get(*a).and_then(|a| {
+                    Node::Power(a, k) => {
                         let one = P::constant(Q::one());
-                        (0..*k).try_fold(one, |p, _| p.product(a, left).ok())
-                    }),
+                        let all = get(*a).map(|a| (0..*k).try_fold(one, |p, _| p.product(a, left)));
+                        all.map_or(Ok(None), fit)?
+                    }
                     Node::Det(ids) => {
                         let one = P::constant(Q::one());
-                        minors(ids, one, |sum: &mut P, i, minor, plus| {
-                            let part = get(i)?.product(minor, left).ok()?;
-                            sum.combine(&part, &if plus { Q::one() } else { -Q::one() });
+                        let mut last = Ok(None);
+                        let all = minors(ids, one, |sum: &mut P, i, minor, plus| {
+                            last = fit(get(i)?.product(minor, left));
+                            let part = last.as_ref().ok()?.as_ref()?;
+                            sum.combine(part, &if plus { Q::one() } else { -Q::one() });
                             Some(())
-                        })
+                        });
+                        last?;
+                        all
                     }
                 };
                 done.push(next);
@@ -871,14 +927,53 @@ impl Graph {
                 "!=" => s.apart.push(row),
                 ">=" | ">" | "<=" | "<" => {
                     let mut p = P::default();
-                    p.combine(&row, &if op.starts_with('>') { Q::one() } else { -Q::one() });
+                    p.combine(
+                        &row,
+                        &if op.starts_with('>') {
+                            Q::one()
+                        } else {
+                            -Q::one()
+                        },
+                    );
                     s.least.push(p);
                     s.strict.push(op.len() == 1);
                 }
                 _ => return Ok(None),
             }
         }
-        Ok(Some(s))
+        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+    }
+}
+
+// The parts between two-sided operations outside all brackets, each with the
+// operation before it.
+fn outermost(s: &str, ops: [char; 2]) -> Vec<(char, &str)> {
+    let mut out = vec![];
+    let (mut from, mut op, mut depth, mut last) = (0, ' ', 0i32, None);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            // A sign after another operation belongs to its number.
+            _ if depth == 0 && ops.contains(&c) && last.is_some_and(|l| !"+-*/^,".contains(l)) => {
+                out.push((op, &s[from..i]));
+                (from, op) = (i + 1, c);
+            }
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            last = Some(c);
+        }
+    }
+    out.push((op, &s[from..]));
+    out
+}
+
+// A value that is too large is left out. Without work nothing is known.
+fn fit<T>(value: Result<T>) -> Result<Option<T>> {
+    match value {
+        Err(e) if e == EXHAUSTED => Err(e),
+        value => Ok(value.ok()),
     }
 }
 

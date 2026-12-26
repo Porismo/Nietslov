@@ -2,25 +2,28 @@
 //!   objective - value = squares + squares * inequality rows
 //!                       + polynomials * equation rows.
 //! Floating point proposes it, exact arithmetic checks it.
-use super::{input, Answer, BoundProof, Certificate, Goal, Problem, Projection};
+use super::{input, Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeMap};
 
-macro_rules! trace {
-    ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
-}
+#[path = "goal_squares_added.rs"]
+mod added;
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
 #[path = "goal_squares_exchange.rs"]
 mod exchange;
 #[path = "goal_squares_frame.rs"]
 mod frame;
+#[path = "goal_squares_guide.rs"]
+mod guide;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
 #[path = "goal_squares_known.rs"]
 mod known;
+#[path = "goal_squares_lean.rs"]
+pub(super) mod lean;
 #[path = "goal_squares_number.rs"]
 mod number;
 #[path = "goal_squares_numeric.rs"]
@@ -30,7 +33,7 @@ mod place;
 #[path = "goal_squares_point.rs"]
 mod point;
 #[path = "goal_squares_points.rs"]
-mod points;
+pub(super) mod points;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
 #[path = "goal_squares_rank.rs"]
@@ -49,19 +52,23 @@ mod steps;
 mod symmetry;
 #[path = "goal_squares_table.rs"]
 mod table;
+#[path = "goal_squares_tight.rs"]
+mod tight;
 #[path = "goal_squares_typical.rs"]
 mod typical;
 #[path = "goal_squares_view.rs"]
 mod view;
 #[path = "goal_squares_wide.rs"]
 mod wide;
+pub(in crate::goal) use frame::{recognise, settle};
+pub(in crate::goal) use ideal::Ideal;
+pub(in crate::goal) use number::{rational, Field};
+use polynomial::{bounded, Terms};
+pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, DEGREE, WIDTH};
 use steps::Stage;
 pub use steps::{Move, Step};
-pub use typical::{AverageTable, Averages};
-pub(in crate::goal) use frame::{recognise, settle};
-pub(in crate::goal) use number::{rational, Field};
-pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
 pub(in crate::goal) use table::inverse;
+pub use typical::{AverageTable, Averages};
 
 const BAD: &str = "invalid sum of squares";
 /// One unit of work stands for this many operations on coefficients.
@@ -74,12 +81,31 @@ fn spend(left: &mut usize, n: usize) -> Result<()> {
     Ok(())
 }
 
+/// Give a try one part of the work that is left. A little work is not divided,
+/// so the work that a short search reports finds the same answer again.
+fn lend<T>(left: &mut usize, part: usize, run: impl FnOnce(&mut usize) -> T) -> T {
+    let all = (*left / part).max(2048 * GRAIN).min(*left);
+    let mut own = all;
+    let out = run(&mut own);
+    *left -= all - own;
+    out
+}
+
 /// Run with a meter that counts single operations.
 pub(in crate::goal) fn metered<T>(left: &mut usize, run: impl FnOnce(&mut usize) -> T) -> T {
     let all = left.saturating_mul(GRAIN);
     let mut small = all;
     let out = run(&mut small);
     *left -= (all - small).div_ceil(GRAIN).min(*left);
+    out
+}
+
+/// The reverse: run what counts whole units inside such a meter.
+pub(in crate::goal) fn coarse<T>(left: &mut usize, run: impl FnOnce(&mut usize) -> T) -> T {
+    let all = *left / GRAIN;
+    let mut own = all;
+    let out = run(&mut own);
+    *left -= (all - own) * GRAIN;
     out
 }
 
@@ -110,7 +136,11 @@ impl<P: Ring> Statement<P> {
     /// The inverse of a divisor. Its row also says that it is not zero.
     pub fn inverse(&mut self, p: &P, left: &mut usize) -> Result<P> {
         if let Some(q) = p.rational() {
-            return if q.is_zero() { Err(BAD.into()) } else { Ok(P::constant(q.recip())) };
+            return if q.is_zero() {
+                Err(BAD.into())
+            } else {
+                Ok(P::constant(q.recip()))
+            };
         }
         let x = self.fresh()?;
         let mut row = x.product(p, left)?;
@@ -130,17 +160,20 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
         }
     }
     let p = input::parse(text)?;
-    Ok(p.statement().map(|s| (p, s)))
+    // Every unknown of a model is a real number.
+    let real = p.real_coordinates || text.trim_start().starts_with("Model ");
+    Ok(p.statement().filter(|_| real).map(|s| (p, s)))
 }
 
 /// Whether a question has such a reading, before any search.
-pub(in crate::goal) fn reads(text: &str) -> bool {
-    let left = &mut REPLAY.clone();
-    text.trim_start().starts_with("Model ")
-        && (matches!(read(text, left), Ok(Some(_)))
-            || matches!(many(text, left), Ok(Some(_)))
-            || matches!(fit(text, left), Ok(Some(_)))
-            || matches!(exchange(text, left), Ok(Some(_))))
+pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> bool {
+    let all = left.saturating_mul(GRAIN);
+    let mut own = all;
+    let yes = text.trim_start().starts_with("Model ")
+        && (matches!(long(text, &mut own), Ok(Some(_)))
+            || matches!(read(text, &mut own), Ok(Some(_))));
+    *left -= (all - own) / GRAIN;
+    yes
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -153,47 +186,164 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 }
 
 /// Search for the best value of a model and prove it. For `find`, prove that
-/// the expression has one value.
-pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+/// the expression has one value. `partial` takes a bound without a point.
+pub(in crate::goal) fn discover(
+    text: &str,
+    partial: &mut Option<PartialBound>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
     metered(left, |left| {
-        let typical = |text: &str, left: &mut usize| typical_answer(text, None, left);
-        for method in [exchanged_answer, fitted_answer, typical] {
-            let mut own = *left / 2;
-            let all = own;
-            let found = method(text, &mut own);
-            *left -= all - own;
-            if let Ok(Some(c)) = found {
+        if points::goal(text).is_some() {
+            return typical_answer(text, None, left);
+        }
+        for method in [exchanged_answer, fitted_answer] {
+            if let Ok(Some(c)) = lend(left, 2, |left| method(text, left)) {
                 return Ok(Some(c));
             }
+        }
+        // Given rows may add up to the answer.
+        if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
+            if f.point.is_some() {
+                return Ok(certificate(text, &p, f, None));
+            }
+            offer(text, &p, f, partial);
+        }
+        if let Ok(Some(c)) = lend(left, 2, |left| typical_answer(text, None, left)) {
+            return Ok(Some(c));
         }
         let Some((p, s)) = read(text, left)? else {
             return Ok(None);
         };
         let fixed = p.task == Goal::Determine;
-        let found = if fixed { s.determine(left)? } else { s.solve(left)? };
-        let Some(f) = found else { return Ok(None) };
-        let Some(x) = f.point else { return Ok(None) };
-        let value = f.field.write(&f.value.scaled(&sign(p.task)));
-        let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), f.field.write(x))).collect();
-        let mut proof = Box::new(f.proof);
-        proof.hidden = x[p.vars.len()..].iter().map(|x| f.field.write(x)).collect();
-        let (answer, projection) = if fixed {
-            let proof = Projection {
-                identity: Some(proof),
-                ..Projection::default()
-            };
-            (Answer::Determined { value, example }, Some(proof))
+        let mut found = if fixed {
+            s.determine(left)?
         } else {
-            let answer = Answer::Bound {
-                value,
-                example,
-                points: vec![],
-                proof: BoundProof::Squares(proof),
-            };
-            (answer, None)
+            s.solve(left)?
         };
-        Ok(Some(Certificate { projection, ..Certificate::direct(text, answer) }))
+        let mut other = None;
+        if fixed && found.is_none() {
+            (found, other) = s.between(left)?.unzip();
+        }
+        match found {
+            Some(f) if f.point.is_none() => {
+                offer(text, &p, f, partial);
+                Ok(None)
+            }
+            Some(f) => Ok(certificate(text, &p, f, other)),
+            None => Ok(None),
+        }
     })
+}
+
+/// Keep the better one of two bounds.
+fn offer(text: &str, p: &Problem, f: solve::Found, best: &mut Option<PartialBound>) {
+    let Some(value) = rational(&f.value).filter(|_| p.task != Goal::Determine) else {
+        return;
+    };
+    let old = best
+        .as_ref()
+        .and_then(|b| super::projection::number(&b.value).ok());
+    let by = sign(p.task);
+    if old.is_none_or(|old| value > old * &by) {
+        *best = Some(PartialBound::squares(
+            text,
+            p.task,
+            (value * by).to_string(),
+            f.proof,
+        ));
+    }
+}
+
+/// Replay a bound without a point.
+pub(in crate::goal) fn bounds(
+    text: &str,
+    task: Goal,
+    value: &str,
+    proof: &Squares,
+    work: usize,
+) -> Result<bool> {
+    let value = super::projection::number(value)? * sign(task);
+    metered(&mut { work }, |left| {
+        if proof.averages.is_some() || !proof.hidden.is_empty() {
+            return Ok(false);
+        }
+        let short = |left: &mut usize| match read(text, left)? {
+            Some((p, s)) if p.task == task => s.proves(
+                Field::default(),
+                &Poly::constant(value.clone()),
+                proof,
+                left,
+            ),
+            _ => Ok(false),
+        };
+        if short(left).unwrap_or(false) {
+            return Ok(true);
+        }
+        match long(text, left)? {
+            Some((p, s)) if p.task == task => s.proves(&value, proof, left),
+            _ => Ok(false),
+        }
+    })
+}
+
+/// A value with its point as an answer. `other` proves the opposite bound.
+fn certificate(
+    text: &str,
+    p: &Problem,
+    f: solve::Found,
+    other: Option<Squares>,
+) -> Option<Certificate> {
+    let x = f.point?;
+    let value = f.field.write(&f.value.scaled(&sign(p.task)));
+    let example = p
+        .vars
+        .iter()
+        .zip(&x)
+        .map(|(n, x)| (n.clone(), f.field.write(x)))
+        .collect();
+    let mut proof = Box::new(f.proof);
+    proof.hidden = x[p.vars.len()..].iter().map(|x| f.field.write(x)).collect();
+    let (answer, projection) = if p.task == Goal::Determine {
+        let proof = Projection {
+            identity: [*proof].into_iter().chain(other).collect(),
+            ..Projection::default()
+        };
+        (Answer::Determined { value, example }, Some(proof))
+    } else {
+        let answer = Answer::Bound {
+            value,
+            example,
+            points: vec![],
+            proof: BoundProof::Squares(proof),
+        };
+        (answer, None)
+    };
+    Some(Certificate {
+        projection,
+        ..Certificate::direct(text, answer)
+    })
+}
+
+/// A model with any number of unknowns.
+fn long(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide::Wide>)>> {
+    let Ok(p) = input::algebra(text.trim()) else {
+        return Ok(None);
+    };
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return Ok(None);
+    };
+    Ok(g.statement(&p, left)?.map(|s| (p, s)))
+}
+
+fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>> {
+    let Some((p, s)) = long(text, left)? else {
+        return Ok(None);
+    };
+    let Some(f) = s.added(left)? else {
+        return Ok(None);
+    };
+    let fits = p.task != Goal::Determine || f.proof.squares.is_empty();
+    Ok(fits.then_some((p, f)))
 }
 
 /// A question about many alike elements.
@@ -209,10 +359,14 @@ impl Many {
     /// is at most the power of their average, and equal if they are alike.
     fn value(&self, average: &Poly) -> Option<Poly> {
         let value = average.scaled(&sign(self.problem.task));
-        let Some(by) = &self.product else { return Some(value) };
+        let Some(by) = &self.product else {
+            return Some(value);
+        };
         let (q, n) = (rational(&value)?, self.crowd.amount());
         let bits = q.numer().bits() + q.denom().bits();
-        let small = u32::try_from(n).ok().filter(|n| bits * u64::from(*n) < 1 << 16)?;
+        let small = u32::try_from(n)
+            .ok()
+            .filter(|n| bits * u64::from(*n) < 1 << 16)?;
         Some(Poly::constant(num_traits::Pow::pow(q, small) * by))
     }
 }
@@ -221,49 +375,15 @@ fn many(text: &str, left: &mut usize) -> Result<Option<Many>> {
     if let Some(q) = points::read(text, left)? {
         return Ok(Some(q));
     }
-    let Some((problem, s)) = wide(text, left)? else {
+    let Some((problem, s)) = long(text, left)? else {
         return Ok(None);
     };
     let crowd = crowd::Crowd::read(s, left)?;
-    Ok(crowd.map(|crowd| Many { problem, crowd, product: None }))
-}
-
-/// Read a model with any number of unknowns.
-fn wide(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide::Wide>)>> {
-    let Ok(problem) = input::algebra(text.trim()) else {
-        return Ok(None);
-    };
-    let Some(input::Space::Factored(g)) = &problem.space else {
-        return Ok(None);
-    };
-    let s = g.statement::<wide::Wide>(&problem, left)?;
-    Ok(s.map(|s| (problem, s)))
-}
-
-fn fit(text: &str, left: &mut usize) -> Result<Option<(Problem, rank::Fit)>> {
-    let Some((p, s)) = wide(text, left)? else { return Ok(None) };
-    let fit = if p.task == Goal::Determine { None } else { rank::Fit::read(&s, left)? };
-    Ok(fit.map(|fit| (p, fit)))
-}
-
-fn fitted_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some((p, fit)) = fit(text, left)? else { return Ok(None) };
-    let mut field = Field::default();
-    let Some((x, cut)) = fit.find(&mut field, left)? else { return Ok(None) };
-    let Some(value) = fit.best(&field, &x, &cut, left)? else { return Ok(None) };
-    let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), field.write(x))).collect();
-    let cut = field.write(&cut);
-    Ok(Some(bound(text, field.write(&value.scaled(&sign(p.task))), example, vec![], BoundProof::Rank { cut })))
-}
-
-fn bound(
-    text: &str,
-    value: String,
-    example: BTreeMap<String, String>,
-    points: Vec<super::PointTable>,
-    proof: BoundProof,
-) -> Certificate {
-    Certificate::direct(text, Answer::Bound { value, example, points, proof })
+    Ok(crowd.map(|crowd| Many {
+        problem,
+        crowd,
+        product: None,
+    }))
 }
 
 /// Prove that a known example of a question about alike points is best.
@@ -288,65 +408,69 @@ fn typical_answer(
     }
     let c = &q.crowd;
     let placed = match known {
-        Some(x) => {
-            let Some(p) = c.known(x, left)? else { return Ok(None) };
-            Some(p)
-        }
+        Some(x) => match c.known(x, left)? {
+            Some(p) => Some(p),
+            None => return Ok(None),
+        },
         None => None,
     };
-    let Some(k) = c.best(q.product.is_some(), placed, left)? else { return Ok(None) };
-    let Some(value) = q.value(&k.value) else { return Ok(None) };
+    let Some(k) = c.best(q.product.is_some(), placed, left)? else {
+        return Ok(None);
+    };
+    let Some(value) = q.value(&k.value) else {
+        return Ok(None);
+    };
     let (example, hidden, points) = c.example(&k.placed);
-    let proof = Box::new(Squares { hidden, ..k.proof });
+    let proof = [Squares { hidden, ..k.proof }];
     let value = k.placed.field.write(&value);
     // The points came from typical pairs. Some row may ask more of them.
     if inspect(text, &value, &example, &points, &proof, left).is_err() {
         return Ok(None);
     }
-    Ok(Some(bound(text, value, example, points, BoundProof::Squares(proof))))
+    let proof = BoundProof::Squares(Box::new(proof.into_iter().next().unwrap()));
+    Ok(Some(bound(text, value, example, points, proof)))
 }
 
-type Exchanged = (Problem, Statement<wide::Wide>, exchange::Exchange);
-
-fn exchange(text: &str, left: &mut usize) -> Result<Option<Exchanged>> {
-    let Some((p, s)) = wide(text, left)? else { return Ok(None) };
-    if p.task == Goal::Determine || s.names.len() != p.vars.len() {
-        return Ok(None);
-    }
-    let own = exchange::Exchange::read(s.clone(), left)?;
-    Ok(own.map(|own| (p, s, own)))
-}
-
-fn exchanged_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some((p, s, own)) = exchange(text, left)? else { return Ok(None) };
-    let Some((value, x)) = own.best(left)? else { return Ok(None) };
-    // A strict row can exclude the best point.
-    if s.at(&x).as_ref() != Some(&value) {
-        return Ok(None);
-    }
-    let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), x.to_string())).collect();
-    let value = (value * sign(p.task)).to_string();
-    Ok(Some(bound(text, value, example, vec![], BoundProof::Exchange)))
-}
-
-/// Compare the points again that an exchange of unknowns leaves.
-pub(super) fn check_exchange(
+fn bound(
     text: &str,
-    value: &str,
-    example: &BTreeMap<String, String>,
-    left: &mut usize,
-) -> Result<Problem> {
-    metered(left, |left| {
-        let (p, s, own) = exchange(text, left)?.ok_or(BAD)?;
-        let (best, _) = own.best(left)?.ok_or(BAD)?;
-        let mut x = vec![];
-        for n in &p.vars {
-            x.push(super::projection::number(example.get(n).ok_or(BAD)?)?);
-        }
-        let same = super::projection::number(value)? * sign(p.task) == best;
-        let valid = same && example.len() == x.len() && s.at(&x) == Some(best);
-        valid.then_some(p).ok_or_else(|| BAD.into())
-    })
+    value: String,
+    example: BTreeMap<String, String>,
+    points: Vec<super::PointTable>,
+    proof: BoundProof,
+) -> Certificate {
+    let answer = Answer::Bound {
+        value,
+        example,
+        points,
+        proof,
+    };
+    Certificate::direct(text, answer)
+}
+
+fn fit(text: &str, left: &mut usize) -> Result<Option<(Problem, rank::Fit)>> {
+    let Some((p, s)) = long(text, left)?.filter(|x| x.0.task != Goal::Determine) else {
+        return Ok(None);
+    };
+    Ok(rank::Fit::read(&s, left)?.map(|fit| (p, fit)))
+}
+
+fn fitted_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, fit)) = fit(text, left)? else {
+        return Ok(None);
+    };
+    let mut field = Field::default();
+    let Some((x, cut)) = fit.find(&mut field, left)? else {
+        return Ok(None);
+    };
+    let Some(value) = fit.best(&field, &x, &cut, left)? else {
+        return Ok(None);
+    };
+    let example = p.vars.iter().zip(&x);
+    let example = example.map(|(n, x)| (n.clone(), field.write(x))).collect();
+    let value = field.write(&value.scaled(&sign(p.task)));
+    let cut = field.write(&cut);
+    let proof = BoundProof::Rank { cut };
+    Ok(Some(bound(text, value, example, vec![], proof)))
 }
 
 /// Check the example of a fit and that no other one comes closer.
@@ -362,11 +486,56 @@ pub(super) fn check_fit(
         let mut field = Field::default();
         let cut = field.read(cut)?;
         let value = field.read(value)?.scaled(&sign(p.task));
-        let mut x = vec![];
-        for n in &p.vars {
-            x.push(field.read(example.get(n).ok_or(BAD)?)?);
-        }
-        let valid = example.len() == x.len() && fit.best(&field, &x, &cut, left)? == Some(value);
+        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let valid = fit.best(&field, &x, &cut, left)? == Some(value);
+        valid.then_some(p).ok_or_else(|| BAD.into())
+    })
+}
+
+type Exchanged = (Problem, Statement<wide::Wide>, exchange::Exchange);
+
+fn exchange(text: &str, left: &mut usize) -> Result<Option<Exchanged>> {
+    let Some((p, s)) = long(text, left)?.filter(|x| x.0.task != Goal::Determine) else {
+        return Ok(None);
+    };
+    if s.names.len() != p.vars.len() {
+        return Ok(None);
+    }
+    let own = exchange::Exchange::read(s.clone(), left)?;
+    Ok(own.map(|own| (p, s, own)))
+}
+
+fn exchanged_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, s, own)) = exchange(text, left)? else {
+        return Ok(None);
+    };
+    // A strict row can exclude the best point.
+    let Some((value, x)) = own.best(left)?.filter(|(v, x)| s.at(x).as_ref() == Some(v)) else {
+        return Ok(None);
+    };
+    let example = p.vars.iter().zip(&x);
+    let example = example.map(|(n, x)| (n.clone(), x.to_string())).collect();
+    let value = (value * sign(p.task)).to_string();
+    let proof = BoundProof::Exchange;
+    Ok(Some(bound(text, value, example, vec![], proof)))
+}
+
+/// Compare the points again that an exchange of unknowns leaves.
+pub(super) fn check_exchange(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        let (p, s, own) = exchange(text, left)?.ok_or(BAD)?;
+        let (best, _) = own.best(left)?.ok_or(BAD)?;
+        let named = p.vars.iter().map(|n| example.get(n).ok_or(BAD));
+        let x = named
+            .map(|v| super::projection::number(v?))
+            .collect::<Result<Vec<_>>>()?;
+        let same = super::projection::number(value)? * sign(p.task) == best;
+        let valid = same && example.len() == x.len() && s.at(&x) == Some(best);
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
 }
@@ -377,10 +546,12 @@ pub(super) fn check(
     value: &str,
     example: &BTreeMap<String, String>,
     points: &[super::PointTable],
-    proof: &Squares,
+    proofs: &[Squares],
     left: &mut usize,
 ) -> Result<Problem> {
-    metered(left, |left| inspect(text, value, example, points, proof, left))
+    metered(left, |left| {
+        inspect(text, value, example, points, proofs, left)
+    })
 }
 
 fn inspect(
@@ -388,45 +559,100 @@ fn inspect(
     value: &str,
     example: &BTreeMap<String, String>,
     points: &[super::PointTable],
-    proof: &Squares,
+    proofs: &[Squares],
     left: &mut usize,
 ) -> Result<Problem> {
-    {
-        if proof.averages.is_some() {
-            let q = many(text, left)?.ok_or(BAD)?;
-            let mut field = Field::default();
-            let value = field.read(value)?;
-            let found = q.crowd.attains(&mut field, example, &proof.hidden, points, left)?;
-            let (average, alike) = found.ok_or(BAD)?;
-            let valid = q.problem.task != Goal::Determine
-                && (alike || q.product.is_none())
-                && q.value(&average) == Some(value)
-                && q.crowd.proves(field, &average, proof, left)?;
-            return valid.then_some(q.problem).ok_or_else(|| BAD.into());
-        }
-        if !points.is_empty() {
-            return Err(BAD.into());
-        }
-        let (p, s) = read(text, left)?.ok_or(BAD)?;
+    let (proof, other) = proofs.split_first().ok_or(BAD)?;
+    if proof.averages.is_some() {
+        let q = many(text, left)?.ok_or(BAD)?;
         let mut field = Field::default();
-        let mut x = vec![];
-        for n in &p.vars {
-            x.push(field.read(example.get(n).ok_or(BAD)?)?);
-        }
-        for v in &proof.hidden {
-            x.push(field.read(v)?);
-        }
-        let value = field.read(value)?.scaled(&sign(p.task));
-        // An identity without squares bounds the expression on both sides.
-        let one_value = p.task != Goal::Determine || proof.squares.is_empty();
-        let valid = example.len() == p.vars.len()
-            && x.len() == s.names.len()
-            && one_value
-            && s.attained(&field, &x, left)?
-            && field.value(&s.objective, &x, left)? == value
-            && s.proves(field, &value, proof, left)?;
-        valid.then_some(p).ok_or_else(|| BAD.into())
+        let value = field.read(value)?;
+        let found = q
+            .crowd
+            .attains(&mut field, example, &proof.hidden, points, left)?;
+        let (average, alike) = found.ok_or(BAD)?;
+        let valid = q.problem.task != Goal::Determine
+            && other.is_empty()
+            && (alike || q.product.is_none())
+            && q.value(&average) == Some(value)
+            && q.crowd.proves(field, &average, proof, left)?;
+        return valid.then_some(q.problem).ok_or_else(|| BAD.into());
     }
+    if !points.is_empty() {
+        return Err(BAD.into());
+    }
+    // The two readings may differ in the order of the rows.
+    check_short(text, value, example, proofs, left)
+        .or_else(|_| check_long(text, value, example, proofs, left))
+}
+
+fn check_short(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    proofs: &[Squares],
+    left: &mut usize,
+) -> Result<Problem> {
+    let (p, mut s) = read(text, left)?.ok_or(BAD)?;
+    let (proof, other) = proofs.split_first().ok_or(BAD)?;
+    let mut field = Field::default();
+    let x = example_point(&p, example, proof, &mut field)?;
+    let value = field.read(value)?.scaled(&sign(p.task));
+    // An identity without squares bounds the expression on both sides.
+    let enough = match other {
+        [] => p.task != Goal::Determine || proof.squares.is_empty(),
+        [_] => p.task == Goal::Determine,
+        _ => false,
+    };
+    let mut valid = enough
+        && x.len() == s.names.len()
+        && s.attained(&field, &x, left)?
+        && field.value(&s.objective, &x, left)? == value
+        && s.proves(field.clone(), &value, proof, left)?;
+    if let (true, [other]) = (valid, other) {
+        s.objective = s.objective.scaled(&-Q::one());
+        valid = s.proves(field, &value.scaled(&-Q::one()), other, left)?;
+    }
+    valid.then_some(p).ok_or_else(|| BAD.into())
+}
+
+/// The values of all unknowns, the hidden ones last.
+fn example_point(
+    p: &Problem,
+    example: &BTreeMap<String, String>,
+    proof: &Squares,
+    field: &mut Field,
+) -> Result<Vec<Poly>> {
+    let named = p.vars.iter().map(|n| example.get(n));
+    if example.len() != p.vars.len() {
+        return Err(BAD.into());
+    }
+    named
+        .chain(proof.hidden.iter().map(Some))
+        .map(|v| field.read(v.ok_or(BAD)?))
+        .collect()
+}
+
+fn check_long(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    proofs: &[Squares],
+    left: &mut usize,
+) -> Result<Problem> {
+    let (p, s) = long(text, left)?.ok_or(BAD)?;
+    let [proof] = proofs else {
+        return Err(BAD.into());
+    };
+    let mut field = Field::default();
+    let x = example_point(&p, example, proof, &mut field)?;
+    let value = super::projection::number(value)? * sign(p.task);
+    let valid = (p.task != Goal::Determine || proof.squares.is_empty())
+        && x.len() == s.names.len()
+        && s.attained(&field, &x, left)?
+        && field.value(&s.objective, &x, left)? == Poly::constant(value.clone())
+        && s.proves(&value, proof, left)?;
+    valid.then_some(p).ok_or_else(|| BAD.into())
 }
 
 /// Squares times the product of some inequality rows. The basis polynomials
@@ -462,41 +688,7 @@ pub struct Squares {
     pub averages: Option<Averages>,
 }
 
-impl Statement {
-    fn rows(&self) -> impl Iterator<Item = &Poly> {
-        self.equal
-            .iter()
-            .chain(&self.least)
-            .chain(&self.apart)
-            .chain([&self.objective])
-    }
-
-    fn rows_mut(&mut self) -> impl Iterator<Item = &mut Poly> {
-        self.equal
-            .iter_mut()
-            .chain(&mut self.least)
-            .chain(&mut self.apart)
-            .chain([&mut self.objective])
-    }
-
-    /// Unknowns that some row mentions.
-    pub fn live(&self) -> Vec<usize> {
-        let mut seen = vec![false; self.names.len()];
-        for (i, _) in self.rows().flat_map(|p| p.0.keys()).flat_map(|m| m.powers()) {
-            seen[i] = true;
-        }
-        (0..seen.len()).filter(|&i| seen[i]).collect()
-    }
-
-    /// 1 + the sum of the squares of all live unknowns, to a power.
-    fn weight(&self, power: u32) -> Poly {
-        let mut p = Poly::constant(Q::one());
-        for i in self.live() {
-            p.add(Monomial::power(i, 2), Q::one());
-        }
-        (0..power).fold(Poly::constant(Q::one()), |w, _| w.times(&p))
-    }
-
+impl<P: Terms> Statement<P> {
     /// Whether a point meets every row.
     pub fn attained(&self, field: &Field, x: &[Poly], left: &mut usize) -> Result<bool> {
         for p in &self.equal {
@@ -519,19 +711,77 @@ impl Statement {
         }
         Ok(true)
     }
+}
+
+impl Statement {
+    fn rows(&self) -> impl Iterator<Item = &Poly> {
+        self.equal
+            .iter()
+            .chain(&self.least)
+            .chain(&self.apart)
+            .chain([&self.objective])
+    }
+
+    fn rows_mut(&mut self) -> impl Iterator<Item = &mut Poly> {
+        self.equal
+            .iter_mut()
+            .chain(&mut self.least)
+            .chain(&mut self.apart)
+            .chain([&mut self.objective])
+    }
+
+    /// Measure an unknown from another origin.
+    fn shift(&mut self, i: usize, from: &Q, left: &mut usize) -> Result<()> {
+        let mut by = Poly::unknown(i);
+        by.add(Monomial::ONE, from.clone());
+        for p in self.rows_mut() {
+            *p = p.substitute(i, &by, left)?;
+        }
+        Ok(())
+    }
+
+    /// Unknowns that some row mentions.
+    pub fn live(&self) -> Vec<usize> {
+        let mut seen = vec![false; self.names.len()];
+        for (i, _) in self
+            .rows()
+            .flat_map(|p| p.0.keys())
+            .flat_map(|m| m.powers())
+        {
+            seen[i] = true;
+        }
+        (0..seen.len()).filter(|&i| seen[i]).collect()
+    }
+
+    /// 1 + the sum of the squares of all live unknowns, to a power.
+    fn weight(&self, power: u32) -> Poly {
+        let mut p = Poly::constant(Q::one());
+        for i in self.live() {
+            p.add(Monomial::power(i, 2), Q::one());
+        }
+        (0..power).fold(Poly::constant(Q::one()), |w, _| w.times(&p))
+    }
 
     /// Repeat the steps and expand the identity. Nothing is searched.
-    pub fn proves(&self, field: Field, value: &Poly, proof: &Squares, left: &mut usize) -> Result<bool> {
+    pub fn proves(
+        &self,
+        field: Field,
+        value: &Poly,
+        proof: &Squares,
+        left: &mut usize,
+    ) -> Result<bool> {
         let mut stage = Stage::new(self.clone(), field);
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.level(value) else {
+        let Some(level) = stage.level(&stage.value(value)) else {
             return Ok(false);
         };
         let s = &stage.s;
-        let top = s.weight(1).degree() * proof.power;
-        if top + s.objective.degree().max(level.degree()) > DEGREE {
+        if proof.power > DEGREE
+            || s.weight(1).degree() * proof.power + s.objective.degree().max(level.degree())
+                > DEGREE
+        {
             return Ok(false);
         }
         let mut rest = s.objective.minus(&level).times(&s.weight(proof.power));
@@ -539,19 +789,31 @@ impl Statement {
             let Some(sum) = stage.block(block, left)? else {
                 return Ok(false);
             };
-            rest = rest.minus(&sum);
+            rest.combine(&sum, &-Q::one());
+            bounded(rest.0.len())?;
         }
         for (i, w) in &proof.equations {
-            let w = Poly::read(w, &s.names)?;
-            rest = rest.minus(&w.product(s.equal.get(*i).ok_or(BAD)?, left)?);
+            let w = Poly::read(w, &s.names)?.product(s.equal.get(*i).ok_or(BAD)?, left)?;
+            rest.combine(&w, &-Q::one());
+            bounded(rest.0.len())?;
         }
         Ok(rest.is_zero())
     }
 }
 
+/// The product of rows, the basis and the matrix of a block.
+type Parts = (Poly, Vec<Poly>, Vec<Vec<Poly>>);
+
 impl Stage {
     /// Expand squares times rows. None if their matrix is not positive.
     fn block(&self, block: &SquareBlock, left: &mut usize) -> Result<Option<Poly>> {
+        let Some((factor, basis, gram)) = self.parts(block, left)? else {
+            return Ok(None);
+        };
+        weave(&basis, &gram, left)?.product(&factor, left).map(Some)
+    }
+
+    fn parts(&self, block: &SquareBlock, left: &mut usize) -> Result<Option<Parts>> {
         let s = &self.s;
         let n = block.basis.len();
         let mut factor = Poly::constant(Q::one());
@@ -562,11 +824,8 @@ impl Stage {
             .map(|b| Poly::read(b, &s.names))
             .collect::<Result<Vec<_>>>()?;
         let gram = typical::symmetric(&block.gram, n, &s.names)?;
-        spend(left, n * n * n)?;
-        if !self.positive(&gram) {
-            return Ok(None);
-        }
-        weave(&basis, &gram, left)?.product(&factor, left).map(Some)
+        let positive = self.positive(&gram, left)?;
+        Ok(positive.then_some((factor, basis, gram)))
     }
 }
 
@@ -576,17 +835,20 @@ fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
     for (b, row) in basis.iter().zip(gram) {
         let mut r = Poly::default();
         for (c, q) in basis.iter().zip(row) {
-            spend(left, c.0.len() * q.0.len())?;
+            spend(left, price(c.0.values(), q.0.values()))?;
             q.0.iter().for_each(|(m, q)| r.shifted(c, *m, q));
+            bounded(r.0.len())?;
         }
         sum.combine(&b.product(&r, left)?, &Q::one());
+        bounded(sum.0.len())?;
     }
     Ok(sum)
 }
 
 /// Decide exactly whether a symmetric matrix is positive semidefinite.
-pub(super) fn semidefinite(a: &[Vec<Q>]) -> bool {
-    dominated(a) || eliminated(a)
+pub(super) fn semidefinite(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+    spend(left, a.len().saturating_pow(3))?;
+    Ok(dominated(a) || eliminated(a, left)?)
 }
 
 // Subtract the product of a rounded triangular factor with itself. What is
@@ -599,7 +861,10 @@ fn dominated(a: &[Vec<Q>]) -> bool {
         return false;
     }
     // Powers of two bring the diagonal between one and four.
-    let shift: Vec<i32> = size.iter().map(|d| (d.log2() / 2.0).floor() as i32).collect();
+    let shift: Vec<i32> = size
+        .iter()
+        .map(|d| (d.log2() / 2.0).floor() as i32)
+        .collect();
     let power = |k: i32| {
         let two = Q::from_integer(2.into());
         if k >= 0 {
@@ -625,7 +890,9 @@ fn dominated(a: &[Vec<Q>]) -> bool {
     let one = f64::from(BITS).exp2();
     'margin: for margin in [1e-3, 1e-5, 1e-7, 1e-9, 1e-11] {
         let near: Vec<f64> = (0..n * n)
-            .map(|k| exact[k / n][k % n] as f64 / one / one - if k % (n + 1) == 0 { margin } else { 0.0 })
+            .map(|k| {
+                exact[k / n][k % n] as f64 / one / one - if k % (n + 1) == 0 { margin } else { 0.0 }
+            })
             .collect();
         let Some(l) = numeric::cholesky(&near, n) else {
             continue;
@@ -649,12 +916,13 @@ fn dominated(a: &[Vec<Q>]) -> bool {
     false
 }
 
-fn eliminated(a: &[Vec<Q>]) -> bool {
+fn eliminated(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
     let n = a.len();
     let mut a = a.to_vec();
     for k in 0..n {
-        if a[k][k].is_negative() || a[k][k].is_zero() && a[k][k + 1..].iter().any(|v| !v.is_zero()) {
-            return false;
+        if a[k][k].is_negative() || a[k][k].is_zero() && a[k][k + 1..].iter().any(|v| !v.is_zero())
+        {
+            return Ok(false);
         }
         if a[k][k].is_zero() {
             continue;
@@ -666,13 +934,15 @@ fn eliminated(a: &[Vec<Q>]) -> bool {
                 continue;
             }
             let t = &row[k] / &top[k];
+            // The numbers grow with every step.
+            spend(left, price([&t].into_iter(), top[k..].iter()))?;
             for j in k..n {
                 let v = &t * &top[j];
                 row[j] -= v;
             }
         }
     }
-    true
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -684,6 +954,43 @@ mod tests {
             .collect()
     }
     #[test]
+    fn long_texts_are_read_in_pieces() {
+        let objective = |e: &str| {
+            let text = format!("Model real x,y,z; minimum {e}");
+            read(&text, &mut { 1 << 24 })
+                .unwrap_or_else(|e| panic!("{text}: {e}"))
+                .unwrap()
+                .1
+                .objective
+        };
+        let wrap = |e: &str, zeros: usize| {
+            let long = |x: &str| format!("({x}{})", "+0".repeat(zeros));
+            ["x", "y", "z"]
+                .iter()
+                .fold(e.to_string(), |e, x| e.replace(x, &long(x)))
+        };
+        for e in [
+            "x-y+z-x*y",
+            "-x^2*y+z",
+            "-(x-y)^2-(-z)",
+            "x/2*y-3*z/4/5",
+            "2*(x-(y-z))*(x+y)^3/7",
+            "x*(-y)*(-(-z))-(-x)^3",
+            "(x+y)*(x-y)-(x+y)^2-1/3",
+        ] {
+            assert_eq!(objective(e), objective(&wrap(e, 60)), "{e}");
+        }
+        assert!(
+            input::algebra(&format!("Model real x,y,z; minimum {}", wrap("x^(y)", 60))).is_err()
+        );
+        let deep = format!(
+            "Model real x; minimum {}x{}",
+            "(".repeat(20_000),
+            ")".repeat(20_000)
+        );
+        assert!(input::algebra(&deep).is_err());
+    }
+    #[test]
     fn exact_positivity() {
         for (rows, yes) in [
             (matrix(&[&[2, 1], &[1, 2]]), true),
@@ -693,8 +1000,8 @@ mod tests {
             (matrix(&[&[0, 0], &[0, 9]]), true),
             (matrix(&[&[1_000_000, 999_999], &[999_999, 999_998]]), false),
         ] {
-            assert_eq!(semidefinite(&rows), yes, "{rows:?}");
-            assert_eq!(eliminated(&rows), yes, "{rows:?}");
+            assert_eq!(semidefinite(&rows, &mut 999), Ok(yes), "{rows:?}");
+            assert_eq!(eliminated(&rows, &mut 999), Ok(yes), "{rows:?}");
         }
         assert!(dominated(&matrix(&[&[2, 1], &[1, 2]])));
         assert!(!dominated(&matrix(&[&[1, 2], &[2, 1]])));
