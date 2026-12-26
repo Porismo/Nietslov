@@ -1,25 +1,52 @@
 //! Semidefinite programs in floating point, by a primal-dual interior point
 //! method. Nothing here is trusted: a result only proposes exact numbers.
-use super::spend;
+use super::{scalar::Scalars, spend};
 use crate::Result;
+use std::cmp::Ordering;
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
-pub(super) type Matrix = Vec<f64>;
+/// The numbers that a program is solved in.
+pub(super) trait Real:
+    Copy
+    + PartialOrd
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+    + Neg<Output = Self>
+{
+    /// More than the size of a rounding error.
+    const UNIT: f64;
+    /// The work of a small step.
+    const PRICE: usize;
+    /// Twice the digits that a vector may show at best.
+    const READ: i32;
+    fn of(v: f64) -> Self;
+    fn float(self) -> f64;
+    fn sqrt(self) -> Self;
+    fn dot(a: &[Self], b: &[Self]) -> Self;
+    fn number<S: Scalars>(scalars: &S, a: &S::N) -> Self;
+    /// A short exact number that is hardly there by chance.
+    fn near<S: Scalars>(self, scalars: &S, tolerance: f64) -> Option<S::N>;
+}
+
+pub(super) type Matrix<T = f64> = Vec<T>;
 /// An entry (i, j) with i <= j. Off the diagonal it stands for both halves.
-pub(super) type Entry = (usize, usize, f64);
+pub(super) type Entry<T = f64> = (usize, usize, T);
 
 /// Minimise cost * X where row r * X is `right[r]` and every block of X is
 /// positive semidefinite. A row lists its entries by block.
-pub(super) struct Program {
+pub(super) struct Program<T = f64> {
     pub sizes: Vec<usize>,
-    pub rows: Vec<Vec<(usize, Vec<Entry>)>>,
-    pub right: Vec<f64>,
-    pub cost: Vec<(usize, Vec<Entry>)>,
+    pub rows: Vec<Vec<(usize, Vec<Entry<T>>)>>,
+    pub right: Vec<T>,
+    pub cost: Vec<(usize, Vec<Entry<T>>)>,
 }
 
-pub(super) struct Outcome {
-    pub x: Vec<Matrix>,
-    pub y: Vec<f64>,
-    pub z: Vec<Matrix>,
+pub(super) struct Outcome<T = f64> {
+    pub x: Vec<Matrix<T>>,
+    pub y: Vec<T>,
+    pub z: Vec<Matrix<T>>,
     pub primal: f64,
     /// How far X misses the rows, Z its equation, and both values each other.
     pub miss: f64,
@@ -33,64 +60,89 @@ pub(super) enum Aim {
     Centre,
 }
 
-// Eight sums at a time let the compiler use vector instructions.
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let mut sum = [0.0; 8];
-    let (x, y) = (a.chunks_exact(8), b.chunks_exact(8));
-    let tail: f64 = x
-        .remainder()
-        .iter()
-        .zip(y.remainder())
-        .map(|(p, q)| p * q)
-        .sum();
-    for (p, q) in x.zip(y) {
-        for k in 0..8 {
-            sum[k] += p[k] * q[k];
+impl Real for f64 {
+    const UNIT: f64 = 1e-15;
+    const PRICE: usize = 1;
+    const READ: i32 = 24;
+    fn of(v: f64) -> f64 {
+        v
+    }
+    fn float(self) -> f64 {
+        self
+    }
+    fn sqrt(self) -> f64 {
+        f64::sqrt(self)
+    }
+    // Eight sums at a time let the compiler use vector instructions.
+    fn dot(a: &[f64], b: &[f64]) -> f64 {
+        let mut sum = [0.0; 8];
+        let (x, y) = (a.chunks_exact(8), b.chunks_exact(8));
+        let tail: f64 = x
+            .remainder()
+            .iter()
+            .zip(y.remainder())
+            .map(|(p, q)| p * q)
+            .sum();
+        for (p, q) in x.zip(y) {
+            for k in 0..8 {
+                sum[k] += p[k] * q[k];
+            }
         }
+        sum.iter().sum::<f64>() + tail
     }
-    sum.iter().sum::<f64>() + tail
+    fn number<S: Scalars>(scalars: &S, a: &S::N) -> f64 {
+        scalars.float(a)
+    }
+    fn near<S: Scalars>(self, scalars: &S, tolerance: f64) -> Option<S::N> {
+        scalars.near(self, tolerance)
+    }
 }
 
-fn axpy(out: &mut [f64], c: f64, x: &[f64]) {
+fn axpy<T: Real>(out: &mut [T], c: T, x: &[T]) {
     for (o, v) in out.iter_mut().zip(x) {
-        *o += c * v;
+        *o = *o + c * *v;
     }
 }
 
-pub(super) fn cholesky(a: &[f64], n: usize) -> Option<Matrix> {
-    let mut l = vec![0.0; n * n];
+pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
+    let zero = T::of(0.0);
+    let mut l = vec![zero; n * n];
+    // Dividing by the diagonal is slow, so it is done once.
+    let mut by = vec![zero; n];
     for i in 0..n {
         let (head, row) = l.split_at_mut(i * n);
         for j in 0..=i {
             let s = a[i * n + j];
             if i == j {
-                let s = s - dot(&row[..i], &row[..i]);
-                if s.is_nan() || s <= 0.0 {
+                let s = s - T::dot(&row[..i], &row[..i]);
+                if s.partial_cmp(&zero) != Some(Ordering::Greater) {
                     return None;
                 }
                 row[i] = s.sqrt();
+                by[i] = T::of(1.0) / row[i];
             } else {
                 let other = &head[j * n..j * n + n];
-                row[j] = (s - dot(&row[..j], &other[..j])) / other[j];
+                row[j] = (s - T::dot(&row[..j], &other[..j])) * by[j];
             }
         }
     }
     Some(l)
 }
 
-fn inverse(l: &[f64], n: usize) -> Matrix {
+fn inverse<T: Real>(l: &[T], n: usize) -> Matrix<T> {
     // Rows of the inverse of the triangular factor, then their products.
-    let mut low = vec![0.0; n * n];
+    let (zero, one) = (T::of(0.0), T::of(1.0));
+    let mut low = vec![zero; n * n];
     for i in 0..n {
         let (head, row) = low.split_at_mut(i * n);
         for k in 0..i {
             axpy(&mut row[..=k], -l[i * n + k], &head[k * n..=k * n + k]);
         }
-        row[i] = 1.0;
-        let d = l[i * n + i].recip();
-        row[..=i].iter_mut().for_each(|v| *v *= d);
+        row[i] = one;
+        let d = one / l[i * n + i];
+        row[..=i].iter_mut().for_each(|v| *v = *v * d);
     }
-    let mut out = vec![0.0; n * n];
+    let mut out = vec![zero; n * n];
     for k in 0..n {
         let row = &low[k * n..=k * n + k];
         for i in 0..=k {
@@ -100,12 +152,13 @@ fn inverse(l: &[f64], n: usize) -> Matrix {
     out
 }
 
-fn multiply(a: &[f64], b: &[f64], n: usize) -> Matrix {
-    let mut c = vec![0.0; n * n];
+fn multiply<T: Real>(a: &[T], b: &[T], n: usize) -> Matrix<T> {
+    let zero = T::of(0.0);
+    let mut c = vec![zero; n * n];
     for i in 0..n {
         for k in 0..n {
             let v = a[i * n + k];
-            if v != 0.0 {
+            if v != zero {
                 axpy(&mut c[i * n..i * n + n], v, &b[k * n..k * n + n]);
             }
         }
@@ -113,22 +166,22 @@ fn multiply(a: &[f64], b: &[f64], n: usize) -> Matrix {
     c
 }
 
-fn symmetric(a: &mut [f64], n: usize) {
+fn symmetric<T: Real>(a: &mut [T], n: usize) {
     for i in 0..n {
         for j in 0..i {
-            let v = 0.5 * (a[i * n + j] + a[j * n + i]);
+            let v = T::of(0.5) * (a[i * n + j] + a[j * n + i]);
             a[i * n + j] = v;
             a[j * n + i] = v;
         }
     }
 }
 
-fn inner(row: &[(usize, Vec<Entry>)], x: &[Matrix], sizes: &[usize]) -> f64 {
-    let mut s = 0.0;
+fn inner<T: Real>(row: &[(usize, Vec<Entry<T>>)], x: &[Matrix<T>], sizes: &[usize]) -> T {
+    let mut s = T::of(0.0);
     for (b, entries) in row {
         let (n, x) = (sizes[*b], &x[*b]);
         for &(i, j, v) in entries {
-            s += if i == j {
+            s = s + if i == j {
                 v * x[i * n + i]
             } else {
                 v * (x[i * n + j] + x[j * n + i])
@@ -138,8 +191,8 @@ fn inner(row: &[(usize, Vec<Entry>)], x: &[Matrix], sizes: &[usize]) -> f64 {
     s
 }
 
-fn norm(row: &[(usize, Vec<Entry>)]) -> f64 {
-    let square = |e: &Entry| e.2 * e.2 * if e.0 == e.1 { 1.0 } else { 2.0 };
+fn norm<T: Real>(row: &[(usize, Vec<Entry<T>>)]) -> f64 {
+    let square = |e: &Entry<T>| e.2.float().powi(2) * if e.0 == e.1 { 1.0 } else { 2.0 };
     row.iter()
         .flat_map(|r| &r.1)
         .map(square)
@@ -147,15 +200,16 @@ fn norm(row: &[(usize, Vec<Entry>)]) -> f64 {
         .sqrt()
 }
 
-fn largest<'a>(x: impl IntoIterator<Item = &'a f64>) -> f64 {
-    x.into_iter().fold(0.0, |a, v| a.max(v.abs()))
+fn largest<'a, T: Real + 'a>(x: impl IntoIterator<Item = &'a T>) -> f64 {
+    x.into_iter().fold(0.0, |a, v| a.max(v.float().abs()))
 }
 
 /// The longest step, up to one, that keeps every block positive.
-fn reach(x: &[Matrix], d: &[Matrix], sizes: &[usize]) -> f64 {
+fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
     let inside = |a: f64| {
+        let a = T::of(a);
         x.iter().zip(d).zip(sizes).all(|((x, d), &n)| {
-            let t: Matrix = x.iter().zip(d).map(|(p, q)| p + a * q).collect();
+            let t: Matrix<T> = x.iter().zip(d).map(|(p, q)| *p + a * *q).collect();
             cholesky(&t, n).is_some()
         })
     };
@@ -184,85 +238,84 @@ fn reach(x: &[Matrix], d: &[Matrix], sizes: &[usize]) -> f64 {
 }
 
 /// A factor of a semidefinite matrix. Dependent rows are skipped.
-struct Factor {
+struct Factor<T> {
     m: usize,
-    full: Matrix,
-    low: Matrix,
-    dead: Vec<bool>,
+    full: Matrix<T>,
+    low: Matrix<T>,
+    /// One divided by the diagonal, or nothing for a dependent row.
+    by: Vec<Option<T>>,
 }
 
-impl Factor {
-    fn new(mut full: Matrix, m: usize) -> Self {
-        let top = (0..m).map(|i| full[i * m + i]).fold(0.0, f64::max);
+impl<T: Real> Factor<T> {
+    fn new(mut full: Matrix<T>, m: usize) -> Self {
+        let zero = T::of(0.0);
+        let top = (0..m)
+            .map(|i| full[i * m + i])
+            .fold(zero, |a, v| if v > a { v } else { a });
+        let (unit, own) = (T::of(T::UNIT) * top, T::of(10.0 * T::UNIT));
         for i in 0..m {
-            full[i * m + i] += 1e-15 * top + 1e-14 * full[i * m + i];
+            full[i * m + i] = full[i * m + i] + unit + own * full[i * m + i];
         }
-        let mut low = vec![0.0; m * m];
-        let mut dead = vec![false; m];
+        let mut low = vec![zero; m * m];
+        let mut by: Vec<Option<T>> = vec![None; m];
         for i in 0..m {
             let (head, tail) = low.split_at_mut(i * m);
             let row = &mut tail[..m];
             for j in 0..i {
-                if !dead[j] {
+                if let Some(by) = by[j] {
                     let other = &head[j * m..=j * m + j];
-                    row[j] = (full[i * m + j] - dot(&row[..j], &other[..j])) / other[j];
+                    row[j] = (full[i * m + j] - T::dot(&row[..j], &other[..j])) * by;
                 }
             }
-            let s = full[i * m + i] - dot(&row[..i], &row[..i]);
-            if s > 1e-13 * full[i * m + i] {
+            let s = full[i * m + i] - T::dot(&row[..i], &row[..i]);
+            if s > T::of(100.0 * T::UNIT) * full[i * m + i] {
                 row[i] = s.sqrt();
+                by[i] = Some(T::of(1.0) / row[i]);
             } else {
-                dead[i] = true;
-                row[..i].fill(0.0);
-                row[i] = 1.0;
+                row[..i].fill(zero);
+                row[i] = T::of(1.0);
             }
         }
-        Self { m, full, low, dead }
+        Self { m, full, low, by }
     }
-    fn once(&self, right: &[f64]) -> Vec<f64> {
-        let m = self.m;
+    fn once(&self, right: &[T]) -> Vec<T> {
+        let (m, zero) = (self.m, T::of(0.0));
         let mut t = right.to_vec();
         for i in 0..m {
-            t[i] = if self.dead[i] {
-                0.0
-            } else {
-                (t[i] - dot(&self.low[i * m..i * m + i], &t[..i])) / self.low[i * m + i]
-            };
+            let row = &self.low[i * m..i * m + i];
+            t[i] = self.by[i].map_or(zero, |by| (t[i] - T::dot(row, &t[..i])) * by);
         }
         for i in (0..m).rev() {
-            t[i] = if self.dead[i] {
-                0.0
-            } else {
-                t[i] / self.low[i * m + i]
-            };
+            t[i] = self.by[i].map_or(zero, |by| t[i] * by);
             let v = t[i];
             axpy(&mut t[..i], -v, &self.low[i * m..i * m + i]);
         }
         t
     }
-    fn solve(&self, right: &[f64]) -> Vec<f64> {
+    fn solve(&self, right: &[T]) -> Vec<T> {
         let m = self.m;
         let mut t = self.once(right);
         for _ in 0..2 {
             let rest: Vec<_> = (0..m)
-                .map(|i| right[i] - dot(&self.full[i * m..i * m + m], &t))
+                .map(|i| right[i] - T::dot(&self.full[i * m..i * m + m], &t))
                 .collect();
-            axpy(&mut t, 1.0, &self.once(&rest));
+            axpy(&mut t, T::of(1.0), &self.once(&rest));
         }
         t
     }
 }
 
-impl Program {
-    fn adjoint(&self, y: &[f64]) -> Vec<Matrix> {
-        let mut out: Vec<_> = self.sizes.iter().map(|n| vec![0.0; n * n]).collect();
+impl<T: Real> Program<T> {
+    fn adjoint(&self, y: &[T]) -> Vec<Matrix<T>> {
+        let zero = |n: &usize| vec![T::of(0.0); n * n];
+        let mut out: Vec<_> = self.sizes.iter().map(zero).collect();
         for (row, &w) in self.rows.iter().zip(y) {
             for (b, entries) in row {
-                let n = self.sizes[*b];
+                let (n, to) = (self.sizes[*b], &mut out[*b]);
                 for &(i, j, v) in entries {
-                    out[*b][i * n + j] += w * v;
+                    to[i * n + j] = to[i * n + j] + w * v;
                     if i != j {
-                        out[*b][j * n + i] += w * v;
+                        to[j * n + i] = to[j * n + i] + w * v;
                     }
                 }
             }
@@ -270,28 +323,29 @@ impl Program {
         out
     }
 
-    fn costs(&self) -> Vec<Matrix> {
-        let mut out: Vec<_> = self.sizes.iter().map(|n| vec![0.0; n * n]).collect();
+    fn costs(&self) -> Vec<Matrix<T>> {
+        let zero = |n: &usize| vec![T::of(0.0); n * n];
+        let mut out: Vec<_> = self.sizes.iter().map(zero).collect();
         for (b, entries) in &self.cost {
-            let n = self.sizes[*b];
+            let (n, to) = (self.sizes[*b], &mut out[*b]);
             for &(i, j, v) in entries {
-                out[*b][i * n + j] += v;
+                to[i * n + j] = to[i * n + j] + v;
                 if i != j {
-                    out[*b][j * n + i] += v;
+                    to[j * n + i] = to[j * n + i] + v;
                 }
             }
         }
         out
     }
 
-    fn apply(&self, x: &[Matrix]) -> Vec<f64> {
+    fn apply(&self, x: &[Matrix<T>]) -> Vec<T> {
         self.rows.iter().map(|r| inner(r, x, &self.sizes)).collect()
     }
 
     // Entry (r, s) is row r * X * row s * inverse of Z.
-    fn schur(&self, x: &[Matrix], inv: &[Matrix]) -> Matrix {
-        let m = self.rows.len();
-        let mut out = vec![0.0; m * m];
+    fn schur(&self, x: &[Matrix<T>], inv: &[Matrix<T>]) -> Matrix<T> {
+        let (m, zero) = (self.rows.len(), T::of(0.0));
+        let mut out = vec![zero; m * m];
         let mut users = vec![vec![]; self.sizes.len()];
         for (r, row) in self.rows.iter().enumerate() {
             for (at, (b, _)) in row.iter().enumerate() {
@@ -303,9 +357,9 @@ impl Program {
             let (x, inv) = (&x[b], &inv[b]);
             for (k, &(s, at)) in users.iter().enumerate() {
                 let entries = &self.rows[s][at].1;
-                let mut u = vec![0.0; n * n];
+                let mut u = vec![zero; n * n];
                 if 2 * entries.len() <= n {
-                    let mut add = |p: usize, q: usize, v: f64| {
+                    let mut add = |p: usize, q: usize, v: T| {
                         for i in 0..n {
                             let t = v * x[i * n + p];
                             axpy(&mut u[i * n..i * n + n], t, &inv[q * n..q * n + n]);
@@ -318,7 +372,7 @@ impl Program {
                         }
                     }
                 } else {
-                    let mut t = vec![0.0; n * n];
+                    let mut t = vec![zero; n * n];
                     for &(p, q, v) in entries {
                         axpy(&mut t[p * n..p * n + n], v, &inv[q * n..q * n + n]);
                         if p != q {
@@ -328,15 +382,16 @@ impl Program {
                     u = multiply(x, &t, n);
                 }
                 for &(r, at) in &users[k..] {
-                    let mut sum = 0.0;
+                    let mut sum = zero;
                     for &(i, j, v) in &self.rows[r][at].1 {
-                        sum += if i == j {
-                            v * u[i * n + i]
-                        } else {
-                            v * (u[i * n + j] + u[j * n + i])
-                        };
+                        sum = sum
+                            + if i == j {
+                                v * u[i * n + i]
+                            } else {
+                                v * (u[i * n + j] + u[j * n + i])
+                            };
                     }
-                    out[r * m + s] += sum;
+                    out[r * m + s] = out[r * m + s] + sum;
                 }
             }
         }
@@ -354,7 +409,8 @@ impl Program {
         let entries: usize = self.rows.iter().flatten().map(|r| r.1.len()).sum();
         let blocks: usize = self.sizes.iter().map(|n| n * n * n * 16).sum();
         let largest = self.sizes.iter().max().copied().unwrap_or(0);
-        (m * m * m / 3 + m * entries + entries * largest * largest + blocks) / 1024 + 1
+        let all = m * m * m / 3 + m * entries + entries * largest * largest + blocks;
+        all * T::PRICE / 1024 + 1
     }
 
     pub fn solve(
@@ -363,26 +419,27 @@ impl Program {
         tolerance: f64,
         rounds: usize,
         left: &mut usize,
-    ) -> Result<Outcome> {
+    ) -> Result<Outcome<T>> {
         let centre = matches!(aim, Aim::Centre);
-        let (m, sizes) = (self.rows.len(), &self.sizes);
+        let (m, sizes, zero) = (self.rows.len(), &self.sizes, T::of(0.0));
         let total = sizes.iter().sum::<usize>() as f64;
         let effort = self.effort();
         let (mut big, mut high) = (total.sqrt().max(10.0), total.sqrt().max(10.0));
         high = high.max(norm(&self.cost));
         for (row, b) in self.rows.iter().zip(&self.right) {
             let k = norm(row);
-            big = big.max(total.sqrt() * (1.0 + b.abs()) / (1.0 + k));
+            big = big.max(total.sqrt() * (1.0 + b.float().abs()) / (1.0 + k));
             high = high.max(k);
         }
-        let identity = |a: f64| -> Vec<Matrix> {
-            let one = |&n: &usize| (0..n * n).map(move |i| if i % (n + 1) == 0 { a } else { 0.0 });
-            sizes.iter().map(|n| one(n).collect()).collect()
+        let identity = |a: f64| -> Vec<Matrix<T>> {
+            let at = |i: usize, n: usize| if i % (n + 1) == 0 { T::of(a) } else { zero };
+            let one = |&n: &usize| (0..n * n).map(|i| at(i, n)).collect();
+            sizes.iter().map(one).collect()
         };
-        let (mut x, mut y, mut z) = (identity(big), vec![0.0; m], identity(high));
+        let (mut x, mut y, mut z) = (identity(big), vec![zero; m], identity(high));
         let cost = self.costs();
         let (right, scale) = (1.0 + largest(&self.right), 1.0 + norm(&self.cost));
-        let mut best: Option<(f64, Outcome)> = None;
+        let mut best: Option<(f64, Outcome<T>)> = None;
         let mut settled = 0;
         for _ in 0..rounds {
             spend(left, effort)?;
@@ -395,22 +452,24 @@ impl Program {
                 .map(|(l, &n)| inverse(l, n))
                 .collect();
             let rest: Vec<_> = (self.right.iter().zip(self.apply(&x)))
-                .map(|(b, a)| b - a)
+                .map(|(b, a)| *b - a)
                 .collect();
             let back = self.adjoint(&y);
-            let open: Vec<Matrix> = (0..sizes.len())
+            let open: Vec<Matrix<T>> = (0..sizes.len())
                 .map(|b| {
                     let parts = cost[b].iter().zip(&z[b]).zip(&back[b]);
-                    parts.map(|((c, z), a)| c - z - a).collect()
+                    parts.map(|((c, z), a)| *c - *z - *a).collect()
                 })
                 .collect();
-            let mean = x.iter().zip(&z).map(|(a, b)| dot(a, b)).sum::<f64>() / total;
+            let pairs = x.iter().zip(&z).map(|(a, b)| T::dot(a, b));
+            let mean = pairs.fold(zero, |a, b| a + b) / T::of(total);
             // The value of X as if it met the rows exactly.
-            let dual = dot(&self.right, &y);
-            let primal = inner(&self.cost, &x, sizes) + dot(&rest, &y);
+            let dual = T::dot(&self.right, &y);
+            let primal = inner(&self.cost, &x, sizes) + T::dot(&rest, &y);
             let miss = largest(&rest) / right;
             let slack = largest(open.iter().flatten()) / scale;
-            let gap = (primal - dual).abs() / (1.0 + primal.abs() + dual.abs());
+            let gap = (primal - dual).float().abs();
+            let gap = gap / (1.0 + primal.float().abs() + dual.float().abs());
             let score = if centre {
                 miss
             } else {
@@ -424,7 +483,7 @@ impl Program {
                     x: x.clone(),
                     y: y.clone(),
                     z: z.clone(),
-                    primal,
+                    primal: primal.float(),
                     miss,
                     slack,
                     gap,
@@ -442,7 +501,7 @@ impl Program {
                 break;
             }
             let factor = Factor::new(self.schur(&x, &inv), m);
-            let around = |d: &[Matrix], e: &[Matrix]| -> Vec<Matrix> {
+            let around = |d: &[Matrix<T>], e: &[Matrix<T>]| -> Vec<Matrix<T>> {
                 let parts = d.iter().zip(e).zip(&inv).zip(sizes);
                 parts
                     .map(|(((d, e), inv), &n)| multiply(&multiply(d, e, n), inv, n))
@@ -450,25 +509,25 @@ impl Program {
             };
             let ahead = self.apply(&around(&x, &open));
             let traces = self.apply(&inv);
-            let direction = |target: f64, second: Option<(&[Matrix], &[Matrix])>| {
+            let direction = |target: T, second: Option<(&[Matrix<T>], &[Matrix<T>])>| {
                 let extra = second.map(|(dx, dz)| around(dx, dz));
-                let mut right: Vec<f64> = (0..m)
+                let mut right: Vec<T> = (0..m)
                     .map(|k| self.right[k] - target * traces[k] + ahead[k])
                     .collect();
                 if let Some(e) = &extra {
-                    axpy(&mut right, 1.0, &self.apply(e));
+                    axpy(&mut right, T::of(1.0), &self.apply(e));
                 }
                 let dy = factor.solve(&right);
                 let mut dz = open.clone();
                 for (d, a) in dz.iter_mut().zip(self.adjoint(&dy)) {
-                    axpy(d, -1.0, &a);
+                    axpy(d, T::of(-1.0), &a);
                 }
                 let mut dx = around(&x, &dz);
                 for (b, d) in dx.iter_mut().enumerate() {
                     for i in 0..d.len() {
                         d[i] = target * inv[b][i] - x[b][i] - d[i];
                         if let Some(e) = &extra {
-                            d[i] -= e[b][i];
+                            d[i] = d[i] - e[b][i];
                         }
                     }
                     symmetric(d, sizes[b]);
@@ -478,29 +537,30 @@ impl Program {
             let (dx, dy, dz) = if centre && settled > 0 {
                 direction(mean, None)
             } else {
-                let (ax, _, az) = direction(0.0, None);
+                let (ax, _, az) = direction(zero, None);
                 let (p, d) = (reach(&x, &ax, sizes), reach(&z, &az, sizes));
-                let mut after = 0.0;
+                let (one, two) = (T::of(p), T::of(d));
+                let mut after = zero;
                 for b in 0..sizes.len() {
                     for i in 0..x[b].len() {
-                        after += (x[b][i] + p * ax[b][i]) * (z[b][i] + d * az[b][i]);
+                        after = after + (x[b][i] + one * ax[b][i]) * (z[b][i] + two * az[b][i]);
                     }
                 }
-                let ratio = (after / total / mean).max(0.0);
+                let ratio = (after / mean).float().max(0.0) / total;
                 let mut pull = ratio * ratio * ratio;
                 if p.min(d) < 0.2 {
                     pull = pull.max(0.3);
                 }
                 pull = pull.clamp(if centre { 0.1 } else { 1e-6 }, 1.0);
-                direction(pull * mean, Some((&ax, &az)))
+                direction(T::of(pull) * mean, Some((&ax, &az)))
             };
             let near = |a: f64| if a >= 1.0 { 1.0 } else { 0.95 * a };
             let (p, d) = (near(reach(&x, &dx, sizes)), near(reach(&z, &dz, sizes)));
             for b in 0..sizes.len() {
-                axpy(&mut x[b], p, &dx[b]);
-                axpy(&mut z[b], d, &dz[b]);
+                axpy(&mut x[b], T::of(p), &dx[b]);
+                axpy(&mut z[b], T::of(d), &dz[b]);
             }
-            axpy(&mut y, d, &dy);
+            axpy(&mut y, T::of(d), &dy);
             if p < 1e-9 && d < 1e-9
                 || largest(x.iter().flatten()) > 1e13
                 || largest(z.iter().flatten()) > 1e13
@@ -511,9 +571,35 @@ impl Program {
         best.map(|b| b.1)
             .ok_or_else(|| "no numerical result".into())
     }
+
+    /// The solution that keeps the farthest from the boundary, and how far, at
+    /// most one. Without such room, Z is large where every X has to vanish.
+    pub fn widest(
+        mut self,
+        tolerance: f64,
+        rounds: usize,
+        left: &mut usize,
+    ) -> Result<(Outcome<T>, f64)> {
+        let (last, one) = (self.sizes.len(), T::of(1.0));
+        for (row, right) in self.rows.iter_mut().zip(&mut self.right) {
+            let on = row.iter().flat_map(|r| &r.1).filter(|e| e.0 == e.1);
+            let trace = on.fold(T::of(0.0), |a, e| a + e.2);
+            row.push((last, vec![(0, 0, -trace)]));
+            *right = *right - trace;
+        }
+        self.sizes.push(1);
+        self.cost = vec![(last, vec![(0, 0, one)])];
+        let mut o = self.solve(Aim::Least, tolerance, rounds, left)?;
+        let room = one - o.x.pop().map_or(one, |x| x[0]);
+        o.z.pop();
+        for (x, n) in o.x.iter_mut().zip(&self.sizes) {
+            (0..*n).for_each(|i| x[i * n + i] = x[i * n + i] + room);
+        }
+        Ok((o, room.float()))
+    }
 }
 
-impl Program {
+impl Program<f64> {
     /// The matrices of y with more digits, where their ranks are known and
     /// `right` * y has this value. Gives a basis of the range of each.
     pub fn sharpen(
@@ -545,7 +631,7 @@ impl Program {
                 .map(|v| v.0.abs())
                 .fold(1e-300, f64::max);
             // The eigenvalues that have to vanish, and the value.
-            let mut open = vec![(value - dot(&self.right, &y)) / unit];
+            let mut open = vec![(value - f64::dot(&self.right, &y)) / unit];
             let mut table = vec![self.right.iter().map(|v| v / unit).collect::<Vec<f64>>()];
             let mut miss = open[0].abs() / top;
             for (b, own) in list.iter().enumerate() {
@@ -589,7 +675,7 @@ impl Program {
             }
             // The shortest step that makes them vanish to first order.
             let step = if all <= m {
-                let square = |i: usize| table.iter().map(|b| dot(&table[i], b)).collect::<Vec<_>>();
+                let square = |i: usize| table.iter().map(|b| f64::dot(&table[i], b)).collect::<Vec<_>>();
                 let w = Factor::new((0..all).flat_map(square).collect(), all).solve(&open);
                 let mut step = vec![0.0; m];
                 table
@@ -615,27 +701,32 @@ impl Program {
 }
 
 /// Ascending eigenvalues and their vectors, by rotations.
-pub(super) fn spectrum(a: &[f64], n: usize) -> Vec<(f64, Vec<f64>)> {
+pub(super) fn spectrum<T: Real>(a: &[T], n: usize) -> Vec<(T, Vec<T>)> {
+    let (zero, one) = (T::of(0.0), T::of(1.0));
     let mut a = a.to_vec();
-    let mut v: Vec<Vec<f64>> = (0..n)
-        .map(|i| (0..n).map(|j| f64::from(i == j)).collect())
+    let mut v: Vec<Vec<T>> = (0..n)
+        .map(|i| (0..n).map(|j| if i == j { one } else { zero }).collect())
         .collect();
+    let small = T::of(10.0 * T::UNIT) * T::of(10.0 * T::UNIT);
     for _ in 0..60 {
-        let all = dot(&a, &a);
-        let on: f64 = (0..n).map(|i| a[i * n + i] * a[i * n + i]).sum();
-        if all - on <= 1e-28 * all {
+        let off = (0..n * n).filter(|i| i % (n + 1) != 0);
+        if off.fold(zero, |s, i| s + a[i] * a[i]) <= small * T::dot(&a, &a) {
             break;
         }
         for p in 0..n {
             for q in p + 1..n {
                 let pivot = a[p * n + q];
-                if pivot == 0.0 {
+                if pivot == zero {
                     continue;
                 }
-                let turn = (a[q * n + q] - a[p * n + p]) / (2.0 * pivot);
-                let sign = if turn < 0.0 { -1.0 } else { 1.0 };
-                let t = sign / (turn.abs() + (turn * turn + 1.0).sqrt());
-                let c = 1.0 / (t * t + 1.0).sqrt();
+                let turn = (a[q * n + q] - a[p * n + p]) / (T::of(2.0) * pivot);
+                let (sign, size) = if turn < zero {
+                    (-one, -turn)
+                } else {
+                    (one, turn)
+                };
+                let t = sign / (size + (turn * turn + one).sqrt());
+                let c = one / (t * t + one).sqrt();
                 let s = t * c;
                 for k in 0..n {
                     let (x, y) = (a[k * n + p], a[k * n + q]);
@@ -658,7 +749,7 @@ pub(super) fn spectrum(a: &[f64], n: usize) -> Vec<(f64, Vec<f64>)> {
     let mut out: Vec<_> = (0..n)
         .map(|i| (a[i * n + i], std::mem::take(&mut v[i])))
         .collect();
-    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    out.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal));
     out
 }
 

@@ -277,7 +277,10 @@ impl Crowd {
         if let Some(c) = r.within(scalars, value, &faces, n, size, left)? {
             return Ok(Some(c));
         }
-        r.exact(scalars, value, n, size, false, left)
+        if let Some(c) = r.exact(scalars, value, n, size, false, left)? {
+            return Ok(Some(c));
+        }
+        r.narrow(scalars, value, &faces, size, left)
     }
 
     fn write(

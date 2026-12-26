@@ -26,6 +26,8 @@ pub(super) mod lean;
 mod number;
 #[path = "goal_squares_levels.rs"]
 mod levels;
+#[path = "goal_squares_long.rs"]
+mod long;
 #[path = "goal_squares_numeric.rs"]
 mod numeric;
 #[path = "goal_squares_place.rs"]

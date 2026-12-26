@@ -17,6 +17,10 @@ pub(super) trait Scalars {
     fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N);
     fn inverse(&self, a: &Self::N) -> Option<Self::N>;
     fn float(&self, a: &Self::N) -> f64;
+    /// The number times 2^bits, up to a few units.
+    fn digits(&self, a: &Self::N, bits: u64) -> Option<Int>;
+    /// Numbers whose rational combinations give all the others.
+    fn basis(&self) -> &[Self::N];
     /// A short number near this value that is hardly there by chance.
     fn near(&self, v: f64, tolerance: f64) -> Option<Self::N>;
     /// A prime, and the image of a number modulo this prime.
@@ -32,6 +36,33 @@ pub(super) trait Scalars {
         let mut out = self.number(&Q::zero());
         self.gather(&mut out, a, b);
         out
+    }
+
+    /// The same for v / 2^bits, where all digits count.
+    fn short(&self, v: &Int, bits: u64) -> Option<Self::N> {
+        let mut list = vec![v.clone()];
+        for b in self.basis() {
+            list.push(self.digits(b, bits)?);
+        }
+        let n = list.len();
+        let unit = |i: usize| (0..n).map(move |j| Int::from(u8::from(i == j)));
+        let mut rows: Vec<Vec<Int>> = (0..n)
+            .map(|i| unit(i).chain([list[i].clone()]).collect())
+            .collect();
+        super::point::reduce(&mut rows);
+        let c = rows.swap_remove(0);
+        let size = |c: &Int| c.to_f64().unwrap_or(f64::MAX).abs();
+        let top = c[..n].iter().map(size).fold(1.0, f64::max);
+        // About so many equations of this length hold for any value.
+        let chance = 0.25 * ((2.0 * top).log2() * n as f64 - bits as f64).exp2();
+        if c[0].is_zero() || chance > 0.01 {
+            return None;
+        }
+        let mut out = self.number(&Q::zero());
+        for (b, k) in self.basis().iter().zip(&c[1..]) {
+            self.gather(&mut out, b, &self.number(&-Q::new(k.clone(), c[0].clone())));
+        }
+        Some(out)
     }
 }
 
@@ -53,6 +84,13 @@ impl Scalars for Rationals {
     }
     fn float(&self, a: &Q) -> f64 {
         polynomial::float(a)
+    }
+    fn digits(&self, a: &Q, bits: u64) -> Option<Int> {
+        Some((a.numer() << bits) / a.denom())
+    }
+    fn basis(&self) -> &[Q] {
+        static ONE: std::sync::LazyLock<[Q; 1]> = std::sync::LazyLock::new(|| [Q::one()]);
+        &*ONE
     }
     fn near(&self, v: f64, tolerance: f64) -> Option<Q> {
         let t = tolerance * v.abs().max(1.0);
@@ -134,38 +172,19 @@ impl Scalars for Extension {
     fn float(&self, a: &Poly) -> f64 {
         self.field.float(a)
     }
+    fn digits(&self, a: &Poly, bits: u64) -> Option<Int> {
+        self.field.digits(a, bits)
+    }
+    fn basis(&self) -> &[Poly] {
+        &self.basis
+    }
     fn near(&self, v: f64, tolerance: f64) -> Option<Poly> {
         if let Some(q) = Rationals.near(v, tolerance) {
             return Some(self.number(&q));
         }
-        let unit = tolerance * v.abs().max(1.0);
-        let list = [v]
-            .into_iter()
-            .chain(self.basis.iter().map(|b| self.field.float(b)));
-        let list: Vec<Int> = list
-            .map(|x| Int::from_f64((x / unit).round()))
-            .collect::<Option<_>>()?;
-        let n = list.len();
-        let row = |i: usize| {
-            (0..n)
-                .map(move |j| Int::from(u8::from(i == j)))
-                .chain([list[i].clone()])
-        };
-        let mut rows: Vec<Vec<Int>> = (0..n).map(|i| row(i).collect()).collect();
-        super::point::reduce(&mut rows);
-        let c = rows.swap_remove(0);
-        let top = c[..n]
-            .iter()
-            .map(|c| c.to_f64().unwrap_or(f64::MAX).abs())
-            .fold(0.0, f64::max);
-        if c[0].is_zero() || 8.0 * top.powi(n as i32 - 1) * tolerance > 0.05 {
-            return None;
-        }
-        let mut out = Poly::default();
-        for (b, k) in self.basis.iter().zip(&c[1..]) {
-            out.combine(b, &-Q::new(k.clone(), c[0].clone()));
-        }
-        Some(out)
+        let bits = -(tolerance * v.abs().max(1.0)).log2();
+        let bits = (bits > 0.0).then_some(bits.floor())?;
+        self.short(&Int::from_f64((v * bits.exp2()).round())?, bits as u64)
     }
     fn prime(&self) -> u64 {
         self.prime
