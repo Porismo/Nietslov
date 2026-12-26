@@ -176,10 +176,16 @@ pub(super) struct Copies {
     axes: Vec<Vec<usize>>,
 }
 
+/// The axes of some points and the products of each two of them.
+type Table = (Vec<Vec<usize>>, Vec<Vec<Surd>>);
+
 pub(super) struct Point {
     values: BTreeMap<usize, Roots>,
-    tables: Vec<(Vec<Vec<usize>>, Vec<Vec<Surd>>)>,
+    tables: Vec<Table>,
 }
+
+/// A term of a piece by row, unknowns and coefficient.
+type Term = (usize, usize, usize, String);
 
 impl System {
     fn all(&self) -> impl Iterator<Item = &Poly> {
@@ -198,8 +204,7 @@ impl System {
             .filter(|&v| v >= self.given || self.nonnegative[v])
             .map(|v| parts[v])
             .collect();
-        // Terms by piece: (row, first, second, coefficient).
-        let mut terms: BTreeMap<usize, Vec<(usize, usize, usize, String)>> = BTreeMap::new();
+        let mut terms: BTreeMap<usize, Vec<Term>> = BTreeMap::new();
         for (r, p) in self.all().enumerate() {
             spend(left, p.len())?;
             for (m, c) in p {
@@ -218,8 +223,7 @@ impl System {
                     .push((r, a, b, c.to_string()));
             }
         }
-        let mut groups: BTreeMap<Vec<(usize, usize, usize, String)>, Vec<Vec<usize>>> =
-            BTreeMap::new();
+        let mut groups: BTreeMap<Vec<Term>, Vec<Vec<usize>>> = BTreeMap::new();
         for (part, terms) in terms {
             if flat.contains(&part) {
                 continue;

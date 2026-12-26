@@ -499,7 +499,7 @@ impl Numeric {
     }
 
     // Shortest weights that balance the slopes. Inequalities push one way.
-    fn weights(&self, x: &[f64]) -> (Vec<f64>, f64) {
+    fn weights(&self, x: &[f64]) -> Vec<f64> {
         let mut g = vec![0.0; self.n];
         slope(&self.f, x, 1.0, &mut g);
         let mut on: Vec<usize> = (0..self.rows.len())
@@ -516,7 +516,7 @@ impl Numeric {
             }
             let mut out = vec![0.0; self.rows.len()];
             if on.is_empty() {
-                return (out, dot(&g, &g).sqrt());
+                return out;
             }
             let w = least(&a, &g, 1e-12);
             let bad = on
@@ -528,15 +528,10 @@ impl Numeric {
                 on.retain(|&j| j != i);
                 continue;
             }
-            let miss: f64 = a
-                .iter()
-                .zip(&g)
-                .map(|(a, g)| (dot(a, &w) - g).powi(2))
-                .sum();
             for (&i, w) in on.iter().zip(w) {
                 out[i] = w;
             }
-            return (out, miss.sqrt());
+            return out;
         }
     }
 
@@ -575,7 +570,8 @@ impl Numeric {
                 w[i] += d;
             }
             let c = miss(&z, &w);
-            if !(dot(&c, &c) < dot(&b, &b)) {
+            let smaller = dot(&c, &c) < dot(&b, &b);
+            if !smaller {
                 return;
             }
             x.copy_from_slice(&z);
@@ -701,10 +697,9 @@ pub(super) fn propose(s: &System, left: &mut usize) -> Result<Option<Found>> {
             before = gap;
         }
         y.iter_mut().for_each(|y| *y /= weight);
-        if std::env::var_os("NIETSLOV_TRACE").is_some() {
-            eprintln!("round {round} gap {:e} value {}", q.gap(&x), at(&q.f, &x));
-        }
-        if !(q.gap(&x) < 1e-4) {
+        // A gap that is no number is not close either.
+        let close = q.gap(&x) < 1e-4;
+        if !close {
             continue;
         }
         q.polish(&mut x, &mut y);
@@ -720,10 +715,7 @@ pub(super) fn propose(s: &System, left: &mut usize) -> Result<Option<Found>> {
     let Some((value, x, _)) = best else {
         return Ok(None);
     };
-    let (w, miss) = q.weights(&x);
-    if std::env::var_os("NIETSLOV_TRACE").is_some() {
-        eprintln!("slope left {miss:e} gap {:e} x {x:.4?}", q.gap(&x));
-    }
+    let w = q.weights(&x);
     // Rows inside one piece may be used freely there, so they need no weight.
     let parts = s.parts();
     let weights: Vec<_> = w[..q.declared]
