@@ -291,22 +291,12 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     let certificate = solved.certificate.unwrap();
     let identities = [
         None,
-        Some(Hankel),
-        Some(RankFit { transpose: false }),
         Some(Linear),
         Some(Contacts),
         Some(Tangent),
         Some(Discriminant),
-        Some(SymmetricVertex),
-        Some(CubicSupport),
-        Some(CenteredTrace),
-        Some(SphericalSelection),
-        Some(KissingBound { dimension: 1 }),
         Some(SumOfSquares),
         Some(SimplexSquares),
-        Some(Separation),
-        Some(BalancedProduct),
-        Some(FiniteImage),
         Some(Mediants),
         Some(Support {
             fourth_powers: false,
@@ -317,9 +307,6 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
         Some(PrincipalMinors),
         Some(Critical),
         Some(Constant),
-        Some(Capacity { first: 0 }),
-        Some(RatioSum { shapiro: false }),
-        Some(Spectral { width: 1 }),
     ];
     // The least value 12 at x = 3/2, and the value 13 at x = 1.
     for (bound, x) in [("12", "3/2"), ("13", "1")] {

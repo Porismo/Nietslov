@@ -77,7 +77,7 @@ impl PartialOrd for Monomial {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::goal) struct Poly(pub BTreeMap<Monomial, Q>);
 
 pub(in crate::goal) fn float(q: &Q) -> f64 {
@@ -248,7 +248,7 @@ impl Poly {
 }
 
 /// What a question can be read into.
-pub(in crate::goal) trait Ring: Clone + Default {
+pub(in crate::goal) trait Ring: Clone + Default + Ord {
     /// The number of unknowns that fit.
     const WIDTH: usize;
     fn unknown(i: usize) -> Self;
@@ -258,6 +258,9 @@ pub(in crate::goal) trait Ring: Clone + Default {
     fn product(&self, o: &Self, left: &mut usize) -> Result<Self>;
     /// The value of a polynomial without unknowns.
     fn rational(&self) -> Option<Q>;
+    /// What remains without the constant, scaled to start with one, then the
+    /// factor and the constant. None without unknowns.
+    fn shape(&self) -> Option<(Self, Q, Q)>;
 }
 
 impl Ring for Poly {
@@ -276,6 +279,12 @@ impl Ring for Poly {
     }
     fn rational(&self) -> Option<Q> {
         super::rational(self)
+    }
+    fn shape(&self) -> Option<(Self, Q, Q)> {
+        let more = self.get(Monomial::ONE);
+        let rest = self.minus(&Self::constant(more.clone()));
+        let by = rest.0.values().next()?.clone();
+        Some((rest.scaled(&by.recip()), by, more))
     }
 }
 

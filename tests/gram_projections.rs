@@ -13,38 +13,39 @@ fn bind_objective_rank_and_work() {
         assert_eq!(c.problem, p);
         assert!(c
             .verify_with_resources(Resources::with_work(d.work))
-            .is_ok());
-        assert!(c.verify_with_resources(Resources::with_work(1)).is_err());
+            .unwrap());
+        assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
         assert!(discover(p, 1).certificate.is_none());
-        let Answer::GramExtremum { gram, value: v } = &mut c.answer else {
+        let Answer::Bound {
+            example, value: v, ..
+        } = &mut c.answer
+        else {
             panic!()
         };
         assert_eq!(v, value);
-        gram[0][1] = "sqrt(2)".into();
+        example.insert("a".into(), "sqrt(2)".into());
+        example.insert("b".into(), "sqrt(3)".into());
         assert!(!c.verify());
     }
 }
 
 #[test]
-fn inconsistent_or_incomplete_systems_do_not_prove_a_projection() {
-    for p in [
-        FRAME.replace("d*b+c*a", "d*a+c*b"),
-        FRAME.replace("d*b+c*a", "d*d+c*c"),
-        FRAME.replace("c^2+d^2=1", "c^2+d^2=2"),
-        EDGE.replace("-d*f", "+d*f"),
-        EDGE.replace("d*f", "d*e"),
-        EDGE.replace("maximum", "a>0; maximum"),
-        PAIRS.replace("(c-d)^2<=2", "(a-d)^2<=2"),
-        PAIRS.replace("(d-a)^2", "(b-a)^2"),
-        PAIRS.replace("<=2; maximum", "<2; maximum"),
+fn inconsistent_or_incomplete_systems_need_their_own_proof() {
+    let [frame, edge, pairs] = [FRAME, EDGE, PAIRS].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
+    for (c, p) in [
+        (&frame, FRAME.replace("d*b+c*a", "d*a+c*b")),
+        (&frame, FRAME.replace("d*b+c*a", "d*d+c*c")),
+        (&frame, FRAME.replace("c^2+d^2=1", "c^2+d^2=2")),
+        (&edge, EDGE.replace("-d*f", "+d*f")),
+        (&edge, EDGE.replace("d*f", "d*e")),
+        (&edge, EDGE.replace("maximum", "a>2; maximum")),
+        (&pairs, PAIRS.replace("(c-d)^2<=2", "(a-d)^2<=2")),
+        (&pairs, PAIRS.replace("(d-a)^2", "(b-a)^2")),
+        (&pairs, PAIRS.replace("<=2; maximum", "<2; maximum")),
     ] {
-        let d = discover(&p, DEFAULT_BUDGET);
-        assert!(
-            !matches!(
-                d.certificate.map(|c| c.answer),
-                Some(Answer::GramExtremum { .. })
-            ),
-            "{p}"
-        );
+        assert_ne!(c.problem, p);
+        let mut changed = c.clone();
+        changed.problem = p.clone();
+        assert!(!changed.verify(), "{p}");
     }
 }

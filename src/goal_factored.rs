@@ -36,6 +36,8 @@ mod orders;
 mod posets;
 #[path = "goal_rectangles.rs"]
 mod rectangles;
+#[path = "goal_signs.rs"]
+mod signs;
 #[path = "goal_sublevel.rs"]
 mod sublevel;
 #[path = "goal_table_lean.rs"]
@@ -737,8 +739,8 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 
 impl Graph {
     /// The question as polynomials over the reals, if it is one. An unknown
-    /// stands for the inverse of a divisor, and one for a largest value that
-    /// has to be small.
+    /// stands for the inverse of a divisor that is nowhere zero, and one for a
+    /// largest value that has to be small.
     pub(in crate::goal) fn statement<P: Ring>(
         &self,
         p: &Problem,
@@ -787,6 +789,7 @@ impl Graph {
         ends.sort_unstable();
         ends.dedup();
         let mut done: Vec<Option<P>> = vec![];
+        let mut divisors = vec![];
         let mut value = |s: &mut Statement<P>, id: Id, left: &mut usize| -> Result<Option<P>> {
             while done.len() <= id {
                 let get = |i: Id| done[i].as_ref();
@@ -802,6 +805,7 @@ impl Graph {
                         }
                         (Some(a), '*', Some(b)) => a.product(b, left).ok(),
                         (Some(a), '/', Some(_)) => {
+                            divisors.push(*b_id);
                             let mut open = vec![(*b_id, 1)];
                             let mut out = Some(a.clone());
                             while let (Some((i, k)), Some(p)) = (open.pop(), &out) {
@@ -876,7 +880,7 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(Some(s))
+        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
     }
 }
 

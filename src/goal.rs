@@ -821,7 +821,9 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     // Sums of squares are the strongest method for real polynomials and
     // the slowest one. Give the others a short run before them, and what
     // is left of the budget after them.
-    let first = DEFAULT_BUDGET.min(budget - budget / 4);
+    // Their share does not depend on a small budget, so the work that they
+    // report finds the same answer again.
+    let first = budget.min(DEFAULT_BUDGET - DEFAULT_BUDGET / 4);
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
     if result.certificate.is_none() {
@@ -847,11 +849,16 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
 
 fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut result = search_all(problem, usage);
+    if !matches!(result.goal, Some(Goal::Minimum | Goal::Maximum)) {
+        return result;
+    }
+    if result.certificate.is_none() && result.work < usage.limits.work {
+        turning_point(problem, &mut result, usage.limits.work);
+    }
     // Keep existing dense proofs. An unresolved small model may have
     // lost its pair structure when the polynomial reader expanded it.
     if result.certificate.is_none()
         && result.factorization.is_none()
-        && matches!(result.goal, Some(Goal::Minimum | Goal::Maximum))
         && result.work < usage.limits.work
         && problem.trim_start().starts_with("Model ")
     {
@@ -869,14 +876,10 @@ fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             }
         }
     }
-    let extremum = matches!(result.goal, Some(Goal::Minimum | Goal::Maximum));
-    if extremum && result.certificate.is_none() && result.work < usage.limits.work {
-        turning_point(problem, &mut result, usage.limits.work);
-    }
     result
 }
 
-// Every other method of proof comes first.
+// The proofs of the dense reader come first.
 fn turning_point(problem: &str, result: &mut Discovery, budget: usize) {
     let Ok(p) = input::parse(problem) else { return };
     if p.space.is_some() || p.objective.is_some() {

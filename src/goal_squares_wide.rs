@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Unknowns in ascending order with their powers.
 pub(super) type Term = Vec<(usize, u32)>;
 
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(in crate::goal) struct Wide(pub BTreeMap<Term, Q>);
 
 fn join(a: &Term, b: &Term) -> Term {
@@ -75,6 +75,13 @@ impl Ring for Wide {
             1 => self.0.get(&vec![]).cloned(),
             _ => None,
         }
+    }
+    fn shape(&self) -> Option<(Self, Q, Q)> {
+        let mut rest = self.clone();
+        let more = rest.0.remove(&vec![]).unwrap_or_else(Q::zero);
+        let by = rest.0.values().next()?.clone();
+        rest.0.values_mut().for_each(|v| *v = &*v / &by);
+        Some((rest, by, more))
     }
 }
 
