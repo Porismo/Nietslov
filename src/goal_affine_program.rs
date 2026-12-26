@@ -471,11 +471,11 @@ mod tests {
             rows.iter_mut().for_each(|r| r[n] = r[n].abs());
             let mut cost: Vec<Q> = (0..=n).map(|_| entry(0)).collect();
             cost[n] = Q::zero();
-            let left = &mut usize::MAX;
+            let mut left = usize::MAX;
             let mut d = Dictionary::new(rows.clone(), cost.clone());
-            let exact = d.optimize(left).unwrap().then(|| d.point());
+            let exact = d.optimize(&mut left).unwrap().then(|| d.point());
             let dot = |a: &[Q], b: &[Q]| -> Q { a.iter().zip(b).map(|(a, b)| a * b).sum() };
-            match best(&rows, &cost, left).unwrap() {
+            match best(&rows, &cost, &mut left).unwrap() {
                 Corner::Best([x, y]) => {
                     seen[0] += 1;
                     assert_eq!(dot(&cost, &x), dot(&cost, &exact.unwrap()));
