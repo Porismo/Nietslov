@@ -1,110 +1,115 @@
 //! Recover observations in a coherent basis before doing any algebra.
 //! The query fixes the basis. Every recorded equality keeps its dimensions.
-use super::{theory, Problem, Q, THEORY_TYPES};
+//! The question declares its units, and its types with the units of their
+//! fields. No unit or type is known here.
+use super::{theory, Problem, Q};
 use crate::{goal::Clause, polynomial, Result};
 use num_traits::One;
 use serde_json::json;
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 
 const BAD: &str = "invalid measurement";
 const ROLE: &str = "missing or ambiguous measurement role";
 const UNITS: &str = "missing or incompatible units";
 
-/// Fields with a physical dimension. The units here denote dimensions,
-/// not defaults for missing measurements.
-pub const MEASURE_TYPES: &[&str] = &[
-    "Point(x:m,y:m)",
-    "Segment(start.x:m,start.y:m,end.x:m,end.y:m,length:m)",
-    "Motion(distance:m,time:s,speed:m/s)",
-    "Rectangle(width:m,height:m,area:m^2,perimeter:m)",
-    "Square(side:m,area:m^2,perimeter:m)",
-    "RightTriangle(a:m,b:m,hypotenuse:m,area:m^2)",
-    "Triangle(base:m,height:m,area:m^2)",
-    "Box(width:m,height:m,depth:m,volume:m^3,surface:m^2)",
-    "Parallelogram(base:m,height:m,area:m^2)",
-    "Trapezoid(base:m,top:m,height:m,area:m^2)",
-    "Rhombus(diagonal:m,other:m,side:m,area:m^2,perimeter:m)",
-    "Cube(side:m,volume:m^3,surface:m^2)",
-    "Prism(baseArea:m^2,height:m,volume:m^3)",
-    "Pyramid(baseArea:m^2,height:m,volume:m^3)",
-    "Circle(radius:m,diameter:m,areaOverPi:m^2,circumferenceOverPi:m)",
-    "Cylinder(radius:m,height:m,volumeOverPi:m^3,surfaceOverPi:m^2)",
-    "Sphere(radius:m,diameter:m,volumeOverPi:m^3,surfaceOverPi:m^2)",
-    "Cone(radius:m,height:m,volumeOverPi:m^3)",
-    "Density(mass:kg,volume:m^3,density:kg/m^3)",
-    "Flow(volume:m^3,time:s,rate:m^3/s)",
-];
+// The most base units in one question.
+const AXES: usize = 8;
+type Dimension = [i32; AXES];
 
-/// Spelling, axis (length, time, mass), exponent, numerator and denominator
-/// of the exact scale of the underlying first-power unit in metres, seconds
-/// or kilograms. Litres and millilitres denote cubes.
-pub const MEASURE_UNITS: &[(&str, usize, i32, i32, i32)] = &[
-    (
-        "mm millimeter millimeters millimetre millimetres",
-        0,
-        1,
-        1,
-        1000,
-    ),
-    (
-        "cm centimeter centimeters centimetre centimetres",
-        0,
-        1,
-        1,
-        100,
-    ),
-    ("dm decimeter decimeters decimetre decimetres", 0, 1, 1, 10),
-    ("m meter meters metre metres", 0, 1, 1, 1),
-    (
-        "km kilometer kilometers kilometre kilometres",
-        0,
-        1,
-        1000,
-        1,
-    ),
-    ("in inch inches", 0, 1, 127, 5000),
-    ("ft foot feet", 0, 1, 381, 1250),
-    ("yd yard yards", 0, 1, 1143, 1250),
-    ("mi mile miles", 0, 1, 201168, 125),
-    ("L l liter liters litre litres", 0, 3, 1, 10),
-    (
-        "mL ml milliliter milliliters millilitre millilitres",
-        0,
-        3,
-        1,
-        100,
-    ),
-    ("s sec second seconds", 1, 1, 1, 1),
-    ("min minute minutes", 1, 1, 60, 1),
-    ("h hr hour hours", 1, 1, 3600, 1),
-    ("mg milligram milligrams", 2, 1, 1, 1000000),
-    ("g gram grams", 2, 1, 1, 1000),
-    ("kg kilogram kilograms", 2, 1, 1, 1),
-];
-
-type Dimension = [i32; 3];
 #[derive(Clone)]
 struct Unit {
     dim: Dimension,
-    basis: [Q; 3],
+    scale: Q,
+    // The first-power unit behind each axis. A unit such as 231 cubic inches
+    // is the cube of no exact length, so it has none.
+    basis: [Option<Q>; AXES],
 }
 impl Unit {
-    fn parse(name: &str) -> Result<Self> {
-        let mut u = Self {
-            dim: [0; 3],
-            basis: std::array::from_fn(|_| Q::one()),
-        };
+    fn pure() -> Self {
+        Self {
+            dim: [0; AXES],
+            scale: Q::one(),
+            basis: std::array::from_fn(|_| None),
+        }
+    }
+    fn first(&self) -> bool {
+        self.dim.iter().map(|d| d.abs()).sum::<i32>() == 1
+    }
+    // An axis that the answer does not mention keeps its base unit.
+    fn conversion(&self, to: &Self) -> Result<Q> {
+        let mut q = self.scale.clone();
+        for (i, &d) in self.dim.iter().enumerate().filter(|(_, &d)| d != 0) {
+            if to.dim[i] != 0 {
+                q /= to.basis[i].as_ref().ok_or(UNITS)?.pow(d);
+            }
+        }
+        Ok(q)
+    }
+}
+
+#[derive(Default)]
+struct Units<'a> {
+    names: BTreeMap<&'a str, usize>,
+    // An answer uses the first spelling.
+    atoms: Vec<(&'a str, Unit)>,
+    axes: usize,
+}
+impl<'a> Units<'a> {
+    // `NAMES` is a base unit. `NAMES=60 s`, `NAMES=dm^3` and
+    // `NAMES=kg*m/s^2` build on earlier units.
+    fn declare(&mut self, s: &'a str) -> Result<()> {
+        let (names, value) = s.split_once('=').map_or((s, None), |(a, b)| (a, Some(b)));
+        let mut unit = Unit::pure();
+        if let Some(value) = value {
+            let value = value.trim();
+            let (scale, expr) = match value.split_once(' ') {
+                Some((q, e)) if q.starts_with(|c: char| c.is_ascii_digit()) => {
+                    (polynomial::rational(&json!(q))?, e.trim())
+                }
+                _ => (Q::one(), value),
+            };
+            unit = self.parse(expr)?;
+            if scale <= Q::from_integer(0.into()) {
+                return Err(BAD.into());
+            }
+            if !scale.is_one() {
+                let first = unit.first();
+                for (b, d) in unit.basis.iter_mut().zip(unit.dim) {
+                    *b = b.take().filter(|_| first).map(|q| q * scale.pow(d));
+                }
+                unit.scale *= scale;
+            }
+        } else {
+            *unit.dim.get_mut(self.axes).ok_or(super::LIMIT)? = 1;
+            unit.basis[self.axes] = Some(Q::one());
+            self.axes += 1;
+        }
+        let mut names = names.split_whitespace().peekable();
+        let first = *names.peek().ok_or(BAD)?;
+        for name in names {
+            if !name.bytes().all(|c| c.is_ascii_alphabetic())
+                || self.names.insert(name, self.atoms.len()).is_some()
+            {
+                return Err(BAD.into());
+            }
+        }
+        self.atoms.push((first, unit));
+        Ok(())
+    }
+    fn parse(&self, name: &str) -> Result<Unit> {
+        let mut u = Unit::pure();
         let (top, bottom) = name
             .split_once('/')
             .or_else(|| name.split_once(" per "))
             .map_or((name, None), |(a, b)| (a, Some(b)));
-        u.include(top.trim(), 1)?;
-        if let Some(b) = bottom {
-            u.include(b.trim(), -1)?;
+        for (part, sign) in [(Some(top), 1), (bottom, -1)] {
+            for atom in part.into_iter().flat_map(|s| s.split('*')) {
+                self.include(&mut u, atom.trim(), sign)?;
+            }
         }
         Ok(u)
     }
-    fn include(&mut self, atom: &str, sign: i32) -> Result<()> {
+    fn include(&self, u: &mut Unit, atom: &str, sign: i32) -> Result<()> {
         let (s, power) = if let Some(s) = atom
             .strip_prefix("square ")
             .or_else(|| atom.strip_suffix("^2"))
@@ -120,22 +125,23 @@ impl Unit {
         } else {
             (atom, 1)
         };
-        let &(_, axis, degree, n, d) = MEASURE_UNITS
-            .iter()
-            .find(|(names, ..)| names.split_whitespace().any(|a| a == s))
-            .ok_or(UNITS)?;
-        if self.dim[axis] != 0 || (power != 1 && (axis != 0 || degree != 1)) {
+        let &at = self
+            .names
+            .get(s)
+            .ok_or("unknown unit, declare it or include a file that does")?;
+        let unit = &self.atoms[at].1;
+        if power != 1 && !unit.first() {
             return Err(UNITS.into());
         }
-        self.dim[axis] = sign * degree * power;
-        self.basis[axis] = Q::new(n.into(), d.into());
+        for (i, &d) in unit.dim.iter().enumerate().filter(|(_, &d)| d != 0) {
+            if u.dim[i] != 0 {
+                return Err(UNITS.into());
+            }
+            u.dim[i] = sign * power * d;
+            u.basis[i] = unit.basis[i].clone();
+        }
+        u.scale *= unit.scale.pow(sign * power);
         Ok(())
-    }
-    fn conversion(&self, to: &Self) -> Q {
-        (0..3)
-            .filter(|&i| self.dim[i] != 0)
-            .map(|i| (&self.basis[i] / &to.basis[i]).pow(self.dim[i]))
-            .product()
     }
 }
 
@@ -144,7 +150,7 @@ impl Unit {
 #[derive(Default)]
 struct Observed {
     physical: Option<bool>,
-    axes: [Option<Q>; 3],
+    axes: [Option<Q>; AXES],
 }
 impl Observed {
     fn include(&mut self, unit: Option<&Unit>) -> Result<()> {
@@ -156,11 +162,11 @@ impl Observed {
             return Err(UNITS.into());
         }
         if let Some(u) = unit {
-            for (i, p) in u.dim.iter().enumerate() {
-                if *p != 0
-                    && self.axes[i]
-                        .replace(u.basis[i].clone())
-                        .is_some_and(|q| q != u.basis[i])
+            for (i, _) in u.dim.iter().enumerate().filter(|(_, &p)| p != 0) {
+                let basis = u.basis[i].clone().ok_or(UNITS)?;
+                if self.axes[i]
+                    .replace(basis.clone())
+                    .is_some_and(|q| q != basis)
                 {
                     return Err(UNITS.into());
                 }
@@ -168,21 +174,20 @@ impl Observed {
         }
         Ok(())
     }
-    fn label(&self, dim: Dimension) -> Result<String> {
+    fn label(&self, dim: Dimension, units: &Units) -> Result<String> {
         let mut result = String::new();
         for sign in [1, -1] {
+            let mut join = if sign > 0 { "" } else { "/" };
             for (i, p) in dim.iter().enumerate().filter(|(_, p)| p.signum() == sign) {
-                let base = self.axes[i].as_ref().ok_or(UNITS)?;
-                let (names, ..) = MEASURE_UNITS
+                let base = self.axes[i].as_ref();
+                let (name, _) = units
+                    .atoms
                     .iter()
-                    .find(|&&(_, axis, d, n, k)| {
-                        axis == i && d == 1 && Q::new(n.into(), k.into()) == *base
-                    })
+                    .find(|(_, u)| u.first() && u.dim[i] == 1 && u.basis[i].as_ref() == base)
                     .ok_or(UNITS)?;
-                if sign < 0 {
-                    result.push('/')
-                }
-                result += names.split_whitespace().next().unwrap();
+                result += join;
+                result += name;
+                join = "*";
                 if p.abs() != 1 {
                     result += &format!("^{}", p.abs());
                 }
@@ -192,59 +197,27 @@ impl Observed {
     }
 }
 
-struct Schema {
-    name: &'static str,
-    slots: Vec<(&'static str, Option<Dimension>)>,
+struct Slot {
+    role: String,
+    dim: Option<Dimension>,
+    named: bool,
 }
 
-fn signature(s: &str) -> (&str, &str) {
-    s.strip_suffix(')').unwrap().split_once('(').unwrap()
-}
-
-static SCHEMAS: LazyLock<Vec<Schema>> = LazyLock::new(|| {
-    let mut schemas = Vec::new();
-    for &def in THEORY_TYPES.iter().chain(super::OBJECT_TYPES) {
-        let (name, fields) = signature(def.split('=').next().unwrap());
-        let units = MEASURE_TYPES
-            .iter()
-            .map(|s| signature(s))
-            .find(|x| x.0 == name)
-            .map(|(_, x)| x);
-        let mut slots = vec![];
-        for field in units.unwrap_or(fields).split(',') {
-            let (id, kind) = field.split_once(':').unwrap();
-            let dim = units.map(|_| Unit::parse(kind).unwrap().dim);
-            slots.push((id, dim));
-        }
-        if !slots.is_empty() {
-            schemas.push(Schema { name, slots })
-        }
+fn slot<'a>(slots: &'a [Slot], label: &str, dim: Option<Dimension>) -> Result<&'a Slot> {
+    let mut slots = slots
+        .iter()
+        .filter(|s| (label.is_empty() && !s.named) || s.role == label)
+        .peekable();
+    slots.peek().ok_or(ROLE)?;
+    let mut possible = slots.filter(|s| dim.is_none_or(|d| s.dim == Some(d)));
+    let found = possible.next().ok_or(UNITS)?;
+    if possible.next().is_some() || label.is_empty() && dim.is_none() {
+        return Err(ROLE.into());
     }
-    schemas
-});
-
-impl Schema {
-    fn slot(
-        &self,
-        label: &str,
-        dim: Option<Dimension>,
-    ) -> Result<(&'static str, Option<Dimension>)> {
-        let mut slots = self
-            .slots
-            .iter()
-            .filter(|(id, _)| (label.is_empty() && !id.ends_with("OverPi")) || *id == label)
-            .peekable();
-        slots.peek().ok_or(ROLE)?;
-        let mut possible = slots.filter(|(_, unit)| dim.is_none_or(|d| *unit == Some(d)));
-        let &(name, dimension) = possible.next().ok_or(UNITS)?;
-        if possible.next().is_some() || label.is_empty() && dim.is_none() {
-            return Err(ROLE.into());
-        }
-        Ok((name, dimension))
-    }
+    Ok(found)
 }
 
-fn literal(s: &str) -> Result<(&str, Option<Unit>)> {
+fn literal<'a>(s: &'a str, units: &Units) -> Result<(&'a str, Option<Unit>)> {
     let n = s
         .bytes()
         .take_while(|b| b.is_ascii_digit() || matches!(*b, b'.' | b'/' | b'-'))
@@ -262,14 +235,14 @@ fn literal(s: &str) -> Result<(&str, Option<Unit>)> {
         if tail.is_empty() {
             None
         } else {
-            Some(Unit::parse(tail)?)
+            Some(units.parse(tail)?)
         },
     ))
 }
 
-fn question(target: &str) -> Result<(&str, Option<(&str, Unit)>)> {
+fn question<'a>(target: &'a str, units: &Units) -> Result<(&'a str, Option<(&'a str, Unit)>)> {
     match target.split_once(" in ") {
-        Some((role, unit)) => Ok((role.trim(), Some((unit, Unit::parse(unit)?)))),
+        Some((role, unit)) => Ok((role.trim(), Some((unit, units.parse(unit)?)))),
         None => Ok((target.trim(), None)),
     }
 }
@@ -277,24 +250,26 @@ fn question(target: &str) -> Result<(&str, Option<(&str, Unit)>)> {
 struct Frame<'a> {
     source: &'a str,
     observed: Observed,
+    units: Units<'a>,
+    types: theory::Theory<'a>,
     output: Option<(&'a str, Unit)>,
-    objects: BTreeMap<&'a str, &'static Schema>,
-    theory: String,
+    objects: BTreeMap<&'a str, Vec<Slot>>,
+    theory: Vec<String>,
     evidence: Vec<Clause>,
 }
 impl<'a> Frame<'a> {
     // Keep unit-bearing statements for replay and convert only the equations
     // consumed by the theory reader.
     fn record(&mut self, span: &str, statement: String, measured: Option<String>) {
-        if !self.theory.is_empty() {
-            self.theory.push_str("; ");
-        }
-        self.theory.push_str(&statement);
+        self.theory.push(statement.clone());
+        self.quote(span, measured.unwrap_or(statement));
+    }
+    fn quote(&mut self, span: &str, statement: String) {
         let start = span.as_ptr() as usize - self.source.as_ptr() as usize;
         self.evidence.push(Clause {
             start,
             end: start + span.len(),
-            statements: vec![measured.unwrap_or(statement)],
+            statements: vec![statement],
         });
     }
     fn declare(&mut self, span: &str, id: &'a str, kind: &str) -> Result<()> {
@@ -303,14 +278,27 @@ impl<'a> Frame<'a> {
         {
             return Err(BAD.into());
         }
-        let schema = SCHEMAS
-            .iter()
-            .find(|t| t.name == kind)
-            .ok_or("unknown measurement type")?;
-        if self.objects.insert(id, schema).is_some() {
+        if !self.types.declares(kind) {
+            return Err("unknown measurement type, declare it or include a file that does".into());
+        }
+        let mut slots = vec![];
+        let units = &self.units;
+        self.types.leaves(kind, "", 0, &mut |role, field| {
+            if slots.len() >= 128 {
+                return Err(super::LIMIT.into());
+            }
+            let unit = Some(field.unit).filter(|u| !u.is_empty());
+            slots.push(Slot {
+                role,
+                dim: unit.map(|u| units.parse(u)).transpose()?.map(|u| u.dim),
+                named: field.named,
+            });
+            Ok(())
+        })?;
+        if self.objects.insert(id, slots).is_some() {
             return Err(BAD.into());
         }
-        self.record(span, format!("{id}:{}", schema.name), None);
+        self.record(span, format!("{id}:{kind}"), None);
         Ok(())
     }
     fn resolve(&self, key: &str, dim: Option<Dimension>) -> Result<(String, Option<Dimension>)> {
@@ -319,16 +307,15 @@ impl<'a> Frame<'a> {
             Some(pair) => pair,
             None => (key, ""),
         };
-        let schema = self.objects.get(id).ok_or(BAD)?;
-        let (name, dimension) = schema.slot(role, dim)?;
-        Ok((format!("{id}.{name}"), dimension))
+        let found = slot(self.objects.get(id).ok_or(BAD)?, role, dim)?;
+        Ok((format!("{id}.{}", found.role), found.dim))
     }
     fn observe(&mut self, span: &str, key: &str, data: &str) -> Result<()> {
-        let (x, u) = literal(data)?;
+        let (x, u) = literal(data, &self.units)?;
         let (field, _) = self.resolve(key, u.as_ref().map(|u| u.dim))?;
         let rhs = match (&u, &self.output) {
             (Some(from), Some((_, to))) => {
-                let scale = from.conversion(to);
+                let scale = from.conversion(to)?;
                 if scale.is_one() {
                     x.to_string()
                 } else {
@@ -357,14 +344,12 @@ impl<'a> Frame<'a> {
                 .as_ref()
                 .map(|(u, _)| format!("find {name} in {u}")),
         );
-        if self.theory.len() + 7 > 1024 {
-            return Err(super::LIMIT.into());
-        }
-        let mut p = theory::read(&self.theory, &mut None)?;
+        let theory = self.theory.join("; ");
+        let mut p = theory::read(&theory, &mut None)?;
         p.unit = match self.output {
             Some((u, _)) => Some(u.to_string()),
             None if self.observed.physical == Some(true) => {
-                Some(self.observed.label(dimension.ok_or(UNITS)?)?)
+                Some(self.observed.label(dimension.ok_or(UNITS)?, &self.units)?)
             }
             _ => None,
         };
@@ -376,13 +361,13 @@ impl<'a> Frame<'a> {
                 .map(String::as_str)
                 .collect::<Vec<_>>();
             let text = format!("Measure {}", rows.join("; "));
-            if text.len() <= 1024 {
+            if super::fits(&text) {
                 text
             } else {
                 self.source.to_owned()
             }
         } else {
-            format!("Theory {}", self.theory)
+            format!("Theory {theory}")
         });
         p.clauses = self.evidence;
         Ok(p)
@@ -391,16 +376,32 @@ impl<'a> Frame<'a> {
 
 pub(super) fn read(source: &str, body: &str) -> Result<Problem> {
     let (facts, query) = body.rsplit_once(';').ok_or(BAD)?;
-    let (target, output) = question(query.trim().strip_prefix("find ").ok_or(BAD)?)?;
     let mut frame = Frame {
         source,
-        output,
+        output: None,
         observed: Observed::default(),
+        units: Units::default(),
+        types: theory::Theory::default(),
         objects: BTreeMap::new(),
-        theory: String::new(),
+        theory: vec![],
         evidence: vec![],
     };
+    let mut spans = vec![];
     for span in facts.split(';').map(str::trim) {
+        if let Some(def) = span.strip_prefix("unit ") {
+            frame.units.declare(def)?;
+            frame.quote(span, span.into());
+        } else if let Some(def) = span.strip_prefix("type ") {
+            frame.types.define(def)?;
+            frame.record(span, span.into(), None);
+        } else {
+            spans.push(span);
+        }
+    }
+    let target = query.trim().strip_prefix("find ").ok_or(BAD)?;
+    let (target, output) = question(target, &frame.units)?;
+    frame.output = output;
+    for span in spans {
         if let Some((id, kind)) = span.split_once(':') {
             frame.declare(span, id.trim(), kind.trim())?;
         } else {

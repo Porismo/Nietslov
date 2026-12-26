@@ -230,7 +230,8 @@ impl Compiler {
         let (name, e) = s
             .split_once('^')
             .map_or((s, None), |(a, b)| (a.trim(), Some(b.trim())));
-        if id == "trace" && !self.finite && !self.matrix_image {
+        let random = !self.laws.is_empty();
+        if id == "trace" && !self.finite && !self.matrix_image && !random {
             if let Some(a) = self.matrices.get(name).filter(|a| a.len() == a[0].len()) {
                 let n = a.len();
                 if let Some(k) = e
@@ -290,7 +291,8 @@ impl Compiler {
         if n != m {
             return Err(SHAPE.into());
         }
-        if id == "permanent" {
+        // An average needs the written out polynomial of a determinant.
+        if id == "permanent" || id == "det" && random {
             if n > 6 {
                 return Err(LIMIT.into());
             }
@@ -298,14 +300,18 @@ impl Compiler {
             self.charge((1..n).product::<usize>() * cost(&a))?;
             let mut terms = vec![];
             permutations(n, |columns| {
-                terms.push(
-                    columns
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &j)| a[i][j].as_str())
-                        .collect::<Vec<_>>()
-                        .join("*"),
-                );
+                let swaps = (0..n).flat_map(|i| (0..i).map(move |j| (j, i)));
+                let odd = swaps.filter(|&(j, i)| columns[j] > columns[i]).count() % 2 == 1;
+                let term = columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &j)| a[i][j].as_str())
+                    .collect::<Vec<_>>()
+                    .join("*");
+                terms.push(match odd && id == "det" {
+                    true => format!("-1*{term}"),
+                    false => term,
+                });
             });
             return self.block_sum(&terms);
         }

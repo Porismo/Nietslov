@@ -1,6 +1,6 @@
 //! Count a finite class by forgetting every detail of a prefix that
 //! cannot affect its completions. All transitions carry exact multiplicities.
-use super::{characters, fields, Base, Int, Meter, Result, INVALID};
+use super::{fields, Base, Int, Meter, Result, INVALID};
 use num_traits::{One, Zero};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

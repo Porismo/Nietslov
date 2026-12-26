@@ -28,7 +28,7 @@ mod finite;
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) const MODEL_AXES: usize = 128;
-pub(crate) use input::{parts, polynomial_terms, series, LIMIT};
+pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
 #[path = "goal_measures.rs"]
@@ -50,7 +50,6 @@ pub use finite::IndexTrial;
 pub use input::{
     draw_reduction, partition_proof, partition_proof_with_resources, BoundDirection, BoundStep,
     DrawReduction, Factorization, PartialBound, PartitionProof, PartitionScope, BOUND_SCHEMA,
-    MEASURE_TYPES, MEASURE_UNITS, OBJECT_TYPES, THEORY_TYPES,
 };
 pub use roots::{LinearFactor, RootSearch};
 
@@ -1396,7 +1395,7 @@ fn prepare_observation<'a>(
                 .clone()
                 .map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned),
         )
-    } else if text.len() <= 1024
+    } else if fits(text)
         && (explicit_observation(text) || parsed.is_err() && text.trim().starts_with("Model "))
     {
         Some(std::borrow::Cow::Borrowed(text))

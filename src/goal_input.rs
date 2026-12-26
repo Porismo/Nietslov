@@ -1,8 +1,10 @@
 //! Parse the whole request. An unrecognized qualification is never discarded.
 use super::{calculus, finite::Domain, sum::Range, Goal, Problem};
 use crate::{polynomial, Rational as Q, Result};
+use num_integer::Integer;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[path = "goal_factored.rs"]
 mod factored;
@@ -22,9 +24,7 @@ pub(crate) mod series;
 pub(super) use periodic::Periodic;
 #[path = "goal_theory.rs"]
 mod theory;
-pub use measure::{MEASURE_TYPES, MEASURE_UNITS};
 pub(super) use model::Guard;
-pub use theory::{OBJECT_TYPES, THEORY_TYPES};
 #[path = "goal_matrix.rs"]
 mod matrix;
 pub(super) use matrix::Matrix;
@@ -51,6 +51,22 @@ pub(super) enum Expr {
     Variance { values: Vec<Expr>, sample: bool },
     // Deferred until the observation has a suitable representation.
     Scalar(String, Vec<Expr>),
+}
+
+/// A polynomial with one coefficient for each list of exponents.
+type Collected = BTreeMap<Vec<usize>, Q>;
+
+fn product(a: &Collected, b: &Collected, left: &mut usize) -> Result<Collected> {
+    *left = left.checked_sub(a.len() * b.len() + 1).ok_or(LIMIT)?;
+    let mut out = Collected::new();
+    for (x, c) in a {
+        for (y, d) in b {
+            let m = x.iter().zip(y).map(|(i, j)| i + j).collect();
+            *out.entry(m).or_insert_with(Q::zero) += c * d;
+        }
+    }
+    out.retain(|_, c| !c.is_zero());
+    Ok(out)
 }
 
 pub(super) fn binary(op: char, a: Expr, b: Expr) -> Expr {
@@ -289,6 +305,60 @@ impl Expr {
         polynomial::exact(n, &self.lower()?.0)
     }
 
+    // Collect like terms at every step. How long a product is written says
+    // little about its expansion. The limit counts products of two terms.
+    fn expand(&self, n: usize, left: &mut usize) -> Result<Collected> {
+        let constant = |q: Q| Collected::from([(vec![0; n], q)]);
+        let mut out = match self {
+            Self::Number(q) => constant(q.clone()),
+            Self::Variable(j) => {
+                let mut m = vec![0; n];
+                *m.get_mut(*j).ok_or(SYNTAX)? = 1;
+                Collected::from([(m, Q::one())])
+            }
+            Self::Power(a, k) => {
+                let a = a.expand(n, left)?;
+                (0..*k).try_fold(constant(Q::one()), |p, _| product(&p, &a, left))?
+            }
+            // A long sum or product leans to the left. Follow it in a loop.
+            Self::Apply(sign, ..) => {
+                let scales = |op: char| matches!(op, '*' | '/');
+                let (mut e, mut parts) = (self, vec![]);
+                while let Self::Apply(op, a, b) = e {
+                    if scales(*op) != scales(*sign) {
+                        break;
+                    }
+                    parts.push((*op, &**b));
+                    e = a;
+                }
+                let mut total = e.expand(n, left)?;
+                for (op, b) in parts.into_iter().rev() {
+                    let mut b = b.expand(n, left)?;
+                    match op {
+                        '*' => total = product(&total, &b, left)?,
+                        '/' => {
+                            let (m, c) = b.pop_first().ok_or("zero divisor")?;
+                            if !b.is_empty() || m.iter().any(|&k| k != 0) {
+                                return Err("nonconstant divisor".into());
+                            }
+                            total.values_mut().for_each(|v| *v /= &c);
+                        }
+                        _ => {
+                            for (m, c) in b {
+                                let c = if op == '-' { -c } else { c };
+                                *total.entry(m).or_insert_with(Q::zero) += c;
+                            }
+                        }
+                    }
+                }
+                total
+            }
+            Self::Scalar(..) | Self::Variance { .. } => return Err(SYNTAX.into()),
+        };
+        out.retain(|_, c| !c.is_zero());
+        Ok(out)
+    }
+
     pub(super) fn lean(&self) -> String {
         self.lean_over("K")
     }
@@ -482,7 +552,7 @@ impl Reader<'_> {
             let max = match self.mode {
                 ReadMode::Modular => 65536,
                 // Explicit polynomial extraction bounds expansion in
-                // Expr::lower before any coefficient arithmetic.
+                // Expr::expand as it goes.
                 ReadMode::Terms => EXPR_SIZE,
                 _ => 32,
             };
@@ -573,11 +643,24 @@ fn notation(s: &str) -> Result<String> {
         .replace('÷', "/"))
 }
 
+/// Products of two terms that one expansion may take.
+pub(crate) const EXPANSION: usize = 1 << 20;
+
 pub(crate) fn polynomial_terms(
     s: &str,
     names: &[String],
+    left: &mut usize,
 ) -> Result<(polynomial::Terms, crate::Int)> {
-    if names.len() > u16::BITS as usize {
+    let mut depth = 0usize;
+    let deep = s.bytes().any(|c| {
+        depth = match c {
+            b'(' => depth + 1,
+            b')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        depth > 128
+    });
+    if names.len() > 64 || deep {
         return Err(LIMIT.into());
     }
     let symbols = names
@@ -590,7 +673,12 @@ pub(crate) fn polynomial_terms(
     if !checks.is_empty() {
         return Err(SYNTAX.into());
     }
-    expr.compile(names.len())
+    let terms = expr.expand(names.len(), left)?;
+    let den = terms
+        .values()
+        .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));
+    let whole = |(m, c): (Vec<usize>, Q)| (m, c.numer() * (&den / c.denom()));
+    Ok((terms.into_iter().map(whole).collect(), den.clone()))
 }
 
 fn definitions(header: &str, checks: &mut Vec<Check>) -> Result<Vec<Definition>> {
@@ -710,6 +798,9 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     } else {
         text
     };
+    if let Some(p) = text.strip_prefix("Evaluate ").and_then(written) {
+        return Ok(p);
+    }
     let result = ordinary(text, deferred);
     // Shared finite expressions (for example max) can be outside the
     // ordinary grammar even when the entire request is short.
@@ -735,8 +826,45 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     result
 }
 
+// One written number has no expression to bound, so it can be long.
+fn written(s: &str) -> Option<Problem> {
+    let (p, q) = s.split_once('/').unwrap_or((s, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !(49..=1 << 20).contains(&s.len()) || !digits(p.strip_prefix('-').unwrap_or(p)) || !digits(q)
+    {
+        return None;
+    }
+    let (p, q) = (p.parse().ok()?, q.parse::<crate::Int>().ok()?);
+    let v = (!q.is_zero()).then(|| Q::new(p, q))?;
+    Some(Problem {
+        rows: vec![(vec![(vec![], v.numer().clone())], v.denom().clone())],
+        ..Problem::observation(Goal::Value, vec![])
+    })
+}
+
+/// Whether a text is short enough to read. The definitions in it have a limit
+/// of their own, so including one leaves the room for the question unchanged.
+pub(crate) fn fits(text: &str) -> bool {
+    if text.len() <= 1024 {
+        return true;
+    }
+    let Some((_, body)) = text
+        .trim()
+        .split_once(' ')
+        .filter(|(head, _)| matches!(*head, "Model" | "Theory" | "Measure" | "Space"))
+    else {
+        return false;
+    };
+    let own = |s: &&str| {
+        let s = s.trim_start();
+        !["type ", "rel ", "unit "].iter().any(|d| s.starts_with(d))
+    };
+    let asked: usize = body.split(';').filter(own).map(|s| s.len() + 1).sum();
+    text.len() <= 16384 && asked <= 1024
+}
+
 fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
-    if text.len() > 1024 {
+    if !fits(text) {
         if text.len() <= 2_097_152 {
             if let Some(body) = text.trim().strip_prefix("Space ") {
                 if text.len() > 16384 {
@@ -1169,7 +1297,7 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
 // Reuse the ordinary grammar for the givens and postpone only the target's
 // scalar operations and polynomial expansion. Never drop a domain qualifier.
 pub(super) fn observation(text: &str) -> Result<(Problem, Goal, Expr)> {
-    if text.len() > 1024 {
+    if !fits(text) {
         return Err(LIMIT.into());
     }
     if let Some(body) = text.trim().strip_prefix("Model ") {

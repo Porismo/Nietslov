@@ -62,7 +62,33 @@ pub struct Declaration {
     pub constraints: Vec<Constraint>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub definitions: Names<Definition>,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub tables: Names<Table>,
     pub goal: Goal,
+}
+
+/// Exact numbers given by rules, such as a recursion with its first values.
+/// An entry is worked out when it is needed. It can use other entries of any
+/// table, but never itself.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub indices: Vec<String>,
+    /// The first rule whose condition holds gives the entry.
+    pub rules: Vec<Rule>,
+}
+
+/// A value for the indices that satisfy the condition. Both can use the
+/// indices, given numbers and matrices, entries, + - * / % ^, abs, floor, ceil,
+/// factorial, choose, gcd, lcm, mod, min, max and totals over whole-number
+/// ranges such as sum(k in 0..n-1 where k%2=0: T(k)). A product stops at a
+/// factor 0.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    pub value: Entry,
 }
 
 /// A named expression, possibly indexed over a finite domain. It
@@ -99,6 +125,23 @@ pub enum Given {
 pub enum Domain {
     Named(String),
     Values(Vec<i64>),
+    Random(Law),
+}
+
+/// How an independent random unknown is spread. Each coordinate of an indexed
+/// unknown is independent too. Average a polynomial with the goal expectation
+/// or with expectation(...) in evaluate.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Law {
+    Normal {
+        mean: Entry,
+        variance: Entry,
+    },
+    /// Evenly spread between two endpoints.
+    Uniform([Entry; 2]),
+    /// A table with one index k. Its entries are the averages of x^k.
+    Moments(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -189,7 +232,6 @@ pub enum Constraint {
 #[serde(rename_all = "lowercase")]
 pub enum Goal {
     Measure(Box<goal::measure::Measure>),
-    Integral(Box<goal::measure::integrals::Integral>),
     Evaluate(String),
     Find(String),
     /// All attained values, or a cofinite image with sorted exclusions
@@ -209,18 +251,11 @@ pub enum Goal {
     Maximizer(String),
     Maximum(String),
     Count(String),
-    Volume(Volume),
     Sum(String),
     Expectation(String),
     Probability(String),
     #[serde(untagged)]
     Observable(Box<goal::measure::Observable>),
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Volume {
-    NormalizedLattice,
 }
 
 /// One original coordinate and the symbol used for it by the compiler.
@@ -308,41 +343,86 @@ impl Manifest {
 
     /// Validate and lower the declaration without running search.
     pub fn compile(&self) -> Result<String> {
-        if self.version != 1 {
-            return Err("expected manifest version 1".into());
-        }
-        compile::declaration(self, None)
+        Ok(self.lower(None, COMPILING)?.0)
     }
 
     /// Collect coordinate provenance only when requested by the caller.
     pub fn inspect(&self) -> Result<Compilation> {
-        if self.version != 1 {
-            return Err("expected manifest version 1".into());
-        }
+        self.inspect_with_resources(COMPILING)
+    }
+
+    /// Entries of tables given by rules are worked out within the limits.
+    pub fn inspect_with_resources(&self, limits: goal::Resources) -> Result<Compilation> {
         let mut coordinates = vec![];
-        let compiled = compile::declaration(self, Some(&mut coordinates))?;
+        let (compiled, _) = self.lower(Some(&mut coordinates), limits)?;
         Ok(Compilation {
             compiled,
             coordinates,
         })
     }
 
+    // Also return the steps and bytes that the entries took.
+    fn lower(
+        &self,
+        coordinates: Option<&mut Vec<Coordinate>>,
+        limits: goal::Resources,
+    ) -> Result<(String, (usize, usize))> {
+        if self.version != 1 {
+            return Err("expected manifest version 1".into());
+        }
+        compile::declaration(self, coordinates, limits)
+    }
+
     pub fn discover(&self, budget: usize) -> Result<Discovery> {
-        self.run(|s| goal::discover(s, budget))
+        let mut found = self.discover_with_resources(goal::Resources::with_work(budget))?;
+        found.result.resources = None;
+        Ok(found)
     }
 
+    /// The entries and the search share the limits. The search starts with
+    /// what the entries leave.
     pub fn discover_with_resources(&self, limits: goal::Resources) -> Result<Discovery> {
-        self.run(|s| goal::discover_with_resources(s, limits))
-    }
-
-    fn run(&self, solve: impl FnOnce(&str) -> goal::Discovery) -> Result<Discovery> {
-        let compiled = self.compile()?;
-        Ok(Discovery {
-            result: solve(&compiled),
-            compiled,
+        let mut found = Discovery {
+            compiled: String::new(),
+            result: goal::Discovery::default(),
             manifest: self.clone(),
-        })
+        };
+        let (work, bytes) = match self.lower(None, limits) {
+            Ok((compiled, used)) => {
+                found.compiled = compiled;
+                used
+            }
+            Err(e) if exhausted(&e) => {
+                found.result.reason = Some(e);
+                found.result.work = limits.work;
+                return Ok(found);
+            }
+            Err(e) => return Err(e),
+        };
+        let left = goal::Resources {
+            work: limits.work - work,
+            ..limits
+        };
+        found.result = goal::discover_with_resources(&found.compiled, left);
+        found.result.work += work;
+        if let Some(usage) = &mut found.result.resources {
+            usage.limits = limits;
+            usage.peak_table_bytes = usage.peak_table_bytes.max(bytes);
+        }
+        Ok(found)
     }
+}
+
+/// Limits for reading a declaration on its own.
+const COMPILING: goal::Resources = goal::Resources {
+    work: 1 << 26,
+    table_bytes: 1 << 28,
+    workers: None,
+};
+
+// Out of budget is no fault of the declaration, wherever it happens in it.
+fn exhausted(e: &str) -> bool {
+    e.ends_with("budget exhausted")
 }
 
 impl Discovery {
@@ -369,20 +449,53 @@ impl Discovery {
 }
 
 impl Certificate {
-    pub(crate) fn bound(&self, expected: Option<&Manifest>) -> Result<bool> {
+    /// Compile the declaration again and compare. This also works out every
+    /// entry again that the problem takes from a rule. The proof gets what
+    /// that leaves of the limits.
+    pub(crate) fn bound(
+        &self,
+        expected: Option<&Manifest>,
+        limits: Option<goal::Resources>,
+    ) -> Result<(bool, Option<goal::Resources>)> {
+        let all = limits.unwrap_or(COMPILING);
         if self.schema != SCHEMA
             || self.proof.schema != goal::SCHEMA
             || expected.is_some_and(|m| m != &self.manifest)
-            || self.manifest.compile()? != self.proof.problem
         {
-            return Ok(false);
+            return Ok((false, limits));
         }
+        let (compiled, (work, _)) = self.manifest.lower(None, all)?;
         // Map equality ignores order. Recheck the supplied declaration when
         // present, since variable order can affect the compiled coordinates.
-        match expected {
-            Some(m) => Ok(m.compile()? == self.proof.problem),
-            None => Ok(true),
+        let same = compiled == self.proof.problem
+            && match expected {
+                Some(m) => m.lower(None, all)?.0 == compiled,
+                None => true,
+            };
+        let left = |l: goal::Resources| goal::Resources {
+            work: l.work - work,
+            ..l
+        };
+        Ok((same, limits.map(left)))
+    }
+
+    /// Lean would see only the numbers that the rules of a table or the laws
+    /// of random unknowns give, so their replay stays native.
+    pub(crate) fn formal(&self) -> Result<()> {
+        let rules = self.manifest.tables.values().any(|t| !t.rules.is_empty());
+        let random = |u: &Unknown| {
+            let domain = match u {
+                Unknown::Scalar(d) => d,
+                Unknown::Object(Object::Function { to, .. }) => to,
+                Unknown::Object(Object::Matrix { domain, .. }) => domain,
+                Unknown::Object(_) => return false,
+            };
+            matches!(domain, Domain::Random(_))
+        };
+        if rules || self.manifest.unknowns.values().any(random) {
+            return Err("no Lean export for tables given by rules or random unknowns".into());
         }
+        Ok(())
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.
@@ -391,6 +504,7 @@ impl Certificate {
         expected: &Manifest,
         limits: Option<goal::Resources>,
     ) -> Result<bool> {
-        Ok(self.bound(Some(expected))? && self.proof.verify_native(limits)?)
+        let (bound, left) = self.bound(Some(expected), limits)?;
+        Ok(bound && self.proof.verify_native(left)?)
     }
 }

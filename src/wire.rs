@@ -1,9 +1,13 @@
 //! Lossless JSON boundary. Keep JSON containers out of the solvers.
 use crate::{
-    finite, grid, linear,
+    finite, grid,
+    library::{self, Library},
+    linear,
+    manifest::Manifest,
     polynomial::{rational, PolynomialTest},
     relation,
     relation::{Conflict, Decoder, Key, Row, Tables},
+    sweep::{Objective, Sweep},
     Int, Nat, Rational as Q, Result, Session,
 };
 use serde_json::{json, Map, Value as V};
@@ -24,7 +28,7 @@ pub fn natural(x: &V) -> Result<Nat> {
         .parse()
         .map_err(|_| "expected a nonnegative integer".into())
 }
-fn size(x: &V) -> Result<usize> {
+pub(crate) fn size(x: &V) -> Result<usize> {
     x.as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| "expected a nonnegative index".into())
@@ -32,21 +36,21 @@ fn size(x: &V) -> Result<usize> {
 pub(crate) fn number(x: impl Display) -> V {
     V::Number(serde_json::Number::from_str(&x.to_string()).expect("integer"))
 }
-fn array(x: &V) -> Result<&[V]> {
+pub(crate) fn array(x: &V) -> Result<&[V]> {
     x.as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| "expected an array".into())
 }
-fn list<T>(x: &V, f: impl Fn(&V) -> Result<T>) -> Result<Vec<T>> {
+pub(crate) fn list<T>(x: &V, f: impl Fn(&V) -> Result<T>) -> Result<Vec<T>> {
     array(x)?.iter().map(f).collect()
 }
 pub fn rationals(x: &V) -> Result<Vec<Q>> {
     list(x, rational)
 }
-fn naturals(x: &V) -> Result<Vec<Nat>> {
+pub(crate) fn naturals(x: &V) -> Result<Vec<Nat>> {
     list(x, natural)
 }
-fn numbers<T: Display>(row: &[T]) -> V {
+pub(crate) fn numbers<T: Display>(row: &[T]) -> V {
     V::Array(row.iter().map(number).collect())
 }
 pub fn strings<T: Display>(row: &[T]) -> V {
@@ -299,7 +303,7 @@ fn index(session: &mut Session, args: &V) -> Result<V> {
     session.graph = search.graph;
     Ok(V::Object(out))
 }
-fn optional<T>(v: &V, k: &str, f: impl FnOnce(&V) -> Result<T>) -> Result<Option<T>> {
+pub(crate) fn optional<T>(v: &V, k: &str, f: impl FnOnce(&V) -> Result<T>) -> Result<Option<T>> {
     v.get(k).filter(|x| !x.is_null()).map(f).transpose()
 }
 
@@ -312,7 +316,7 @@ fn evidence<'a>(args: &'a V, key: &str) -> Result<Option<&'a V>> {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(v: &V) -> Result<T> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(v: &V) -> Result<T> {
     serde_json::from_value(v.clone()).map_err(|e| e.to_string())
 }
 
@@ -587,7 +591,7 @@ fn matches(terms: &V, values: &V) -> Result<V> {
     Ok(json!(c.matches(&row)))
 }
 
-fn mask(x: &V) -> Result<u64> {
+pub(crate) fn mask(x: &V) -> Result<u64> {
     array(x)?.iter().try_fold(0, |bits, site| {
         let i = size(site)?;
         if i >= 64 {
@@ -597,99 +601,63 @@ fn mask(x: &V) -> Result<u64> {
     })
 }
 
-fn site_mask(x: &V) -> Result<usize> {
-    usize::try_from(mask(x)?).map_err(|_| "site outside successor domain".into())
-}
-
-fn indices(set: u64) -> V {
+pub(crate) fn indices(set: u64) -> V {
     json!((0..64)
         .filter(|i| set & (1u64 << i) != 0)
         .collect::<Vec<_>>())
 }
 
-fn sweep(session: &mut Session, args: &V, successors: bool) -> Result<V> {
-    use crate::sweep::{successor_sweep, Objective, Sweep};
-    let objective = match &args["objective"] {
-        V::Null => Objective::Worst,
-        x if x == "worst" => Objective::Worst,
-        x if x == "mean" => Objective::Mean,
-        _ => return Err("expected objective worst or mean".into()),
-    };
-    let pairs = if args["observations"].is_null() {
-        &[][..]
-    } else {
-        array(&args["observations"])?
-    };
-    let mut resolved = V::Null;
-    let (remaining, behaviors, split) = if successors {
-        let observations = pairs
-            .iter()
-            .map(|p| {
-                let [a, b] = array(p)? else {
-                    return Err("expected [seed, response]".into());
-                };
-                Ok((site_mask(a)?, site_mask(b)?))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let probes = optional(args, "probes", |v| list(v, site_mask))?;
-        let outcome = successor_sweep(
-            size(&args["sites"])?,
-            &observations,
-            probes.as_deref(),
-            objective,
-        )?;
-        if let Some(rows) = outcome.resolved {
-            resolved = V::Array(rows.into_iter().map(|r| indices(r as u64)).collect());
+pub(crate) fn observations(args: &V) -> Result<&[V]> {
+    match &args["observations"] {
+        V::Null => Ok(&[]),
+        pairs => array(pairs),
+    }
+}
+
+pub(crate) fn objective(args: &V) -> Result<Objective> {
+    match &args["objective"] {
+        V::Null => Ok(Objective::Worst),
+        x if x == "worst" => Ok(Objective::Worst),
+        x if x == "mean" => Ok(Objective::Mean),
+        _ => Err("expected objective worst or mean".into()),
+    }
+}
+
+fn sweep(session: &mut Session, args: &V) -> Result<V> {
+    let objective = objective(args)?;
+    let mut sweep = match (&args["model"], &args["factors"]) {
+        (V::Null, tables) if !tables.is_null() => Sweep::new(parse(tables)?)?,
+        (V::String(s), V::Null) if s == "current" => {
+            session.sweep.clone().ok_or("no current sweep")?
         }
-        (
-            Nat::from(outcome.remaining),
-            Nat::from(outcome.remaining),
-            outcome.split,
-        )
-    } else {
-        let mut sweep = match (&args["model"], &args["factors"]) {
-            (V::Null, tables) if !tables.is_null() => Sweep::new(parse(tables)?)?,
-            (V::String(s), V::Null) if s == "current" => {
-                session.sweep.clone().ok_or("no current sweep")?
-            }
-            _ => return Err("supply factors or model=current".into()),
-        };
-        for pair in pairs {
-            let [q, a] = array(pair)? else {
-                return Err("expected [probe, answers]".into());
-            };
-            sweep.observe(size(q)?, &list(a, size)?)?;
-        }
-        resolved = json!(sweep.resolved());
-        let split = match optional(args, "column", size)? {
-            Some(p) => {
-                let selected = sweep.split(p)?;
-                resolved.is_null().then_some(selected)
-            }
-            None => sweep.next_probe(objective),
-        };
-        let result = (sweep.remaining(), sweep.behaviors(), split);
-        session.sweep = Some(sweep);
-        result
+        _ => return Err("supply factors or model=current".into()),
     };
+    for pair in observations(args)? {
+        let [q, a] = array(pair)? else {
+            return Err("expected [probe, answers]".into());
+        };
+        sweep.observe(size(q)?, &list(a, size)?)?;
+    }
+    let seen = json!(sweep.resolved());
+    let split = match optional(args, "column", size)? {
+        Some(p) => {
+            let selected = sweep.split(p)?;
+            seen.is_null().then_some(selected)
+        }
+        None => sweep.next_probe(objective),
+    };
+    let remaining = sweep.remaining();
     let probe = match split {
         None => json!({"status":"complete"}),
-        Some(s) => {
-            let mut answer = json!({"status":if s.worst == remaining {"unresolved"} else {"ask"},
-                "worst":number(s.worst), "sum_squares":number(s.sum_squares)});
-            if successors {
-                answer["seed"] = indices(s.probe as u64);
-            } else {
-                answer["column"] = json!(s.probe);
-            }
-            answer
-        }
+        Some(s) => json!({"status":if s.worst == remaining {"unresolved"} else {"ask"},
+            "worst":number(s.worst),"sum_squares":number(s.sum_squares),"column":s.probe}),
     };
     let mut result =
-        json!({"remaining":number(remaining),"behaviors":number(behaviors),"probe":probe});
-    if !resolved.is_null() {
-        result["resolved"] = resolved;
+        json!({"remaining":number(remaining),"behaviors":number(sweep.behaviors()),"probe":probe});
+    if !seen.is_null() {
+        result["resolved"] = seen;
     }
+    session.sweep = Some(sweep);
     Ok(result)
 }
 
@@ -732,26 +700,6 @@ fn closure(session: &mut Session, args: &V) -> Result<V> {
     };
     session.explorer = Some(model);
     Ok(json!({"answers":answers,"probe":probe}))
-}
-
-pub fn family_certificate(c: &crate::construction::Certificate) -> V {
-    json!({"schema":"nietslov/family/v1","problem":c.problem,
-        "witness":{"rows":c.rows,"step":c.step,"modulus":c.modulus,"measure":c.measure}})
-}
-
-pub fn parse_family(v: &V) -> Result<crate::construction::Certificate> {
-    let w = &v["witness"];
-    let c = crate::construction::Certificate {
-        problem: parse(&v["problem"])?,
-        rows: parse(&w["rows"])?,
-        step: parse(&w["step"])?,
-        modulus: size(&w["modulus"])?,
-        measure: parse(&w["measure"])?,
-    };
-    if &family_certificate(&c) != v {
-        return Err("invalid family certificate".into());
-    }
-    Ok(c)
 }
 
 const QUESTIONS: &str = "nietslov/questions/v1";
@@ -797,36 +745,6 @@ fn questions(args: &V) -> Result<V> {
     })
 }
 
-const REDUCTION: &str = "nietslov/reduction/v1";
-
-pub fn reduction_certificate(c: &crate::reduction::Certificate) -> V {
-    let rules: Vec<_> = c
-        .rules
-        .iter()
-        .map(|r| json!({"steps":r.steps,"bases":r.bases,"strides":numbers(&r.strides)}))
-        .collect();
-    json!({"schema":REDUCTION,"problem":{"branches":c.branches},"witness":{"rules":rules}})
-}
-
-pub fn parse_reduction(v: &V) -> Result<crate::reduction::Certificate> {
-    let branches = parse(&v["problem"]["branches"])?;
-    let rules = list(&v["witness"]["rules"], |row| {
-        let strides = naturals(&row["strides"])?
-            .try_into()
-            .map_err(|_| "expected two strides")?;
-        Ok(crate::reduction::Rule {
-            steps: parse(&row["steps"])?,
-            bases: parse(&row["bases"])?,
-            strides,
-        })
-    })?;
-    let c = crate::reduction::Certificate { branches, rules };
-    if &reduction_certificate(&c) != v {
-        return Err("invalid reduction certificate".into());
-    }
-    Ok(c)
-}
-
 fn goal_resources(value: &V) -> Result<crate::goal::Resources> {
     if value.is_object() {
         parse(value)
@@ -835,7 +753,30 @@ fn goal_resources(value: &V) -> Result<crate::goal::Resources> {
     }
 }
 
+// A name is a file that comes with the package and an object is one of the
+// caller's own. A request never names a path to read.
+fn libraries(args: &V) -> Result<Vec<Library>> {
+    let included = optional(args, "include", |v| {
+        list(v, |item| match item {
+            V::String(name) => Library::shipped(name),
+            _ => Library::from_value(item),
+        })
+    })?;
+    Ok(included.unwrap_or_default())
+}
+
+fn declared(args: &V) -> Result<Manifest> {
+    let mut m = Manifest::from_value(&args["manifest"])?;
+    m.include(&libraries(args)?)?;
+    Ok(m)
+}
+
 pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
+    // The searches that only the studies use come with the studies.
+    #[cfg(feature = "research")]
+    if let Some(answer) = crate::experiments::tools::execute(op, args) {
+        return answer;
+    }
     if matches!(op, "verify" | "lean_source")
         && args.get("manifest").is_some()
         && args["certificate"]["schema"] != crate::manifest::SCHEMA
@@ -862,46 +803,6 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
             let valid = match verifier {
                 Some("native") => c.verify(),
                 Some("lean") => crate::lean::verify_questions(&c)?,
-                _ => return Err("expected verifier native or lean".into()),
-            };
-            json!({"problem":args["certificate"]["problem"],"verifier":verifier,"valid":valid})
-        }
-        "reduce" if args.get("certificate").is_some() || args.get("starts").is_some() => {
-            if ["branches", "through", "depth", "extra", "budget"]
-                .iter()
-                .any(|key| args.get(key).is_some())
-            {
-                return Err(
-                    "supply certificate and starts separately from discovery inputs".into(),
-                );
-            }
-            let cert = parse_reduction(&args["certificate"])?;
-            json!(cert.apply(&parse::<Vec<u64>>(&args["starts"])?)?)
-        }
-        "reduce" => {
-            let branches: Vec<[u64; 2]> = parse(&args["branches"])?;
-            let through = parse(&args["through"])?;
-            let d = crate::reduction::discover(
-                &branches,
-                through,
-                size(&args["depth"])?,
-                optional(args, "extra", size)?.unwrap_or(0),
-                optional(args, "budget", size)?.unwrap_or(crate::reduction::DEFAULT_BUDGET),
-            )?;
-            let certificate = d.certificate.as_ref().map(reduction_certificate);
-            json!({"status":if certificate.is_some() {"found"}else{"unknown"},
-                "certificate":certificate, "finished":d.through==through, "through":d.through,
-                "work":d.work, "drops":d.drops, "reduced":d.reduced, "unresolved":d.unresolved})
-        }
-        "verify" | "lean_source" if args["certificate"]["schema"] == REDUCTION => {
-            let c = parse_reduction(&args["certificate"])?;
-            if op == "lean_source" {
-                return Ok(V::String(c.lean_source()?));
-            }
-            let verifier = args.get("verifier").map_or(Some("native"), V::as_str);
-            let valid = match verifier {
-                Some("native") => c.verify(),
-                Some("lean") => crate::lean::verify_reduction(&c)?,
                 _ => return Err("expected verifier native or lean".into()),
             };
             json!({"problem":args["certificate"]["problem"],"verifier":verifier,"valid":valid})
@@ -935,12 +836,16 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
             out
         }
         "compile_manifest" => {
-            let manifest = crate::manifest::Manifest::from_value(&args["manifest"])?;
-            let report = manifest.inspect()?;
+            let manifest = declared(args)?;
+            let limits = optional(args, "budget", goal_resources)?;
+            let report = limits.map_or_else(
+                || manifest.inspect(),
+                |limits| manifest.inspect_with_resources(limits),
+            )?;
             json!({"compiled":report.compiled,"coordinates":report.coordinates,"manifest":manifest})
         }
         "manifest" => {
-            let m = crate::manifest::Manifest::from_value(&args["manifest"])?;
+            let m = declared(args)?;
             let limits = optional(args, "budget", goal_resources)?.unwrap_or_default();
             let d = if args["budget"].is_object() {
                 m.discover_with_resources(limits)?
@@ -967,7 +872,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
         }
         "construct" if args["problem"].is_string() => {
             let limits = optional(args, "budget", goal_resources)?.unwrap_or_default();
-            let problem = args["problem"].as_str().unwrap();
+            let problem = &library::include(args["problem"].as_str().unwrap(), &libraries(args)?)?;
             let d = match (args.get("strategy"), args["budget"].is_object()) {
                 (None, false) => crate::goal::discover(problem, limits.work),
                 (None, true) => crate::goal::discover_with_resources(problem, limits),
@@ -1017,20 +922,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
             };
             json!({"problem":c.problem,"answer":c.answer,"verifier":verifier,"valid":valid})
         }
-        "construct" => {
-            let problem = parse(&args["problem"])?;
-            let budget =
-                optional(args, "budget", size)?.unwrap_or(crate::construction::DEFAULT_BUDGET);
-            let strategy = optional(args, "strategy", parse)?.unwrap_or_default();
-            let d = crate::construction::discover_with(&problem, budget, strategy)?;
-            let certificate = d.certificate.as_ref().map(family_certificate);
-            let mut answer = json!({"status":if certificate.is_some() {"found"}else{"unknown"},"certificate":certificate,
-                "work":d.work,"rounds":d.rounds,"anchors":d.anchors});
-            if let Some(trace) = d.auxiliary {
-                answer["auxiliary"] = json!(trace);
-            }
-            answer
-        }
+        "construct" => return Err("expected problem text or an operator problem".into()),
         "certify" => {
             let seeds = rationals(&args["seeds"])?;
             let actions = updates(&args["updates"], rational)?;
@@ -1081,7 +973,9 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                             }
                         }
                         V::String(s)
-                            if s.len() > 1024 && !(problem && crate::goal::image_input(s)) =>
+                            if s.len() > 1024
+                                && !(problem
+                                    && (crate::goal::image_input(s) || crate::goal::fits(s))) =>
                         {
                             return Err("projection string limit".into())
                         }
@@ -1094,27 +988,28 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 let mut left = if composed { 262144 } else { 65536 };
                 admit(raw, &mut left, 0, false)?;
             }
-            let (c, bound) = if wrapped {
+            let limits = optional(args, "budget", goal_resources)?;
+            let (c, bound, limits) = if wrapped {
                 let outer: crate::manifest::Certificate =
                     serde::Deserialize::deserialize(&args["certificate"])
                         .map_err(|e: serde_json::Error| e.to_string())?;
-                let expected = args
-                    .get("manifest")
-                    .map(crate::manifest::Manifest::from_value)
-                    .transpose()?;
-                let bound = outer.bound(expected.as_ref())?;
+                let expected = args.get("manifest").map(|_| declared(args)).transpose()?;
+                let (bound, left) = outer.bound(expected.as_ref(), limits)?;
                 if !bound && op == "lean_source" {
                     return Err("manifest proof mismatch".into());
                 }
-                (outer.proof, bound)
+                if op == "lean_source" || args["verifier"] == "lean" {
+                    outer.formal()?;
+                }
+                (outer.proof, bound, left)
             } else {
                 (
                     serde::Deserialize::deserialize(raw)
                         .map_err(|e: serde_json::Error| e.to_string())?,
                     true,
+                    limits,
                 )
             };
-            let limits = optional(args, "budget", goal_resources)?;
             if op == "lean_source" {
                 return Ok(V::String(match limits {
                     Some(limits) => c.lean_source_with_resources(limits)?,
@@ -1142,19 +1037,6 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 });
             }
             verdict
-        }
-        "verify" | "lean_source" if args["certificate"]["schema"] == "nietslov/family/v1" => {
-            let c = parse_family(&args["certificate"])?;
-            if op == "lean_source" {
-                return Ok(V::String(c.lean_source()?));
-            }
-            let verifier = args.get("verifier").map_or(Some("native"), V::as_str);
-            let valid = match verifier {
-                Some("native") => c.verify(),
-                Some("lean") => crate::lean::verify_family(&c)?,
-                _ => return Err("expected verifier native or lean".into()),
-            };
-            json!({"problem":c.problem,"verifier":verifier,"valid":valid})
         }
         "verify" => {
             let c = parse_certificate(&args["certificate"])?;
@@ -1307,7 +1189,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
         ),
         "decode" => decode(session, args)?,
         "closure" => closure(session, args)?,
-        "sweep" | "successor_sweep" => sweep(session, args, op == "successor_sweep")?,
+        "sweep" => sweep(session, args)?,
         "normalize" => {
             let test = PolynomialTest::new(&naturals(&args["bounds"])?, &args["expr"])?;
             let terms: Vec<_> = test

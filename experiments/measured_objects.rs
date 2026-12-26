@@ -1,7 +1,9 @@
 //! The same definitions must work in either direction and in different units.
 use crate::{
     goal::{discover, DEFAULT_BUDGET},
-    lean, Result,
+    lean,
+    library::complete,
+    Result,
 };
 use serde_json::{json, Value};
 
@@ -94,11 +96,12 @@ const CASES: &[(&str, &str, &str)] = &[
 pub fn study() -> Result<Value> {
     let mut cases = Vec::new();
     for &(problem, expected, unit) in CASES {
+        let problem = &complete(problem)?;
         let d = discover(problem, DEFAULT_BUDGET);
         match &d.certificate {
             Some(cert)
                 if !expected.is_empty()
-                    && cert.problem == problem
+                    && cert.problem == *problem
                     && json!(cert.answer)["value"] == expected
                     && d.unit.as_deref().unwrap_or_default() == unit
                     && cert.verify()

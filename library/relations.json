@@ -1,0 +1,16 @@
+{
+  "title": "Relations between numbers and between points of the plane",
+  "statements": [
+    "rel rate(a,t,r)=t>0&a=t*r",
+    "rel ratio(a,b,c,d)=b!=0&d!=0&a*d=b*c",
+    "rel midpoint(A,B,M)=2*M.x=A.x+B.x&2*M.y=A.y+B.y",
+    "rel distance(A,B,d)=d>=0&d^2=(A.x-B.x)^2+(A.y-B.y)^2",
+    "rel collinear(A,B,C)=(B.x-A.x)*(C.y-A.y)=(B.y-A.y)*(C.x-A.x)",
+    "rel translate(A,u,v,B)=B.x=A.x+u&B.y=A.y+v",
+    "rel turn(A,C,B)=B.x-C.x=C.y-A.y&B.y-C.y=A.x-C.x",
+    "rel reflectX(A,k,B)=A.x+B.x=2*k&B.y=A.y",
+    "rel reflectY(A,k,B)=A.y+B.y=2*k&B.x=A.x",
+    "rel parallel(A,B,C,D)=(B.x-A.x)*(D.y-C.y)=(B.y-A.y)*(D.x-C.x)&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0",
+    "rel perpendicular(A,B,C,D)=(B.x-A.x)*(D.x-C.x)+(B.y-A.y)*(D.y-C.y)=0&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0"
+  ]
+}

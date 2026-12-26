@@ -2,8 +2,10 @@
 //! Each connected component is a cycle with in-trees. Contract the cycle:
 //! reachability forgets its internal order and which member a tree enters,
 //! but determines the entire contracted tree by immediate succession.
-use super::{Objective, Split};
-use crate::Result;
+use crate::{
+    sweep::{Objective, Split},
+    Result,
+};
 
 // A histogram groups answers by the number of sites of each color they
 // contain. Sites have the same color iff their seed/response memberships

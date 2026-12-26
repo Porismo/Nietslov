@@ -14,10 +14,6 @@ static OPERATIONS: LazyLock<Value> = LazyLock::new(|| {
             .expect("invalid operation catalog");
     catalog["manifest"]["schema"] = crate::manifest::schema();
     catalog["compile_manifest"]["schema"] = catalog["manifest"]["schema"].clone();
-    catalog["construct"]["types"] = json!(crate::goal::THEORY_TYPES);
-    catalog["construct"]["objects"] = json!(crate::goal::OBJECT_TYPES);
-    catalog["construct"]["dimensions"] = json!(crate::goal::MEASURE_TYPES);
-    catalog["construct"]["units"] = json!(crate::goal::MEASURE_UNITS);
     catalog
 });
 
@@ -101,6 +97,11 @@ impl Session {
                 };
                 crate::research::run(name, output)
             }
+            "library" if args["name"].is_null() => Ok(crate::library::catalog()),
+            "library" => {
+                let name = args["name"].as_str().ok_or("expected a library name")?;
+                Ok(json!(crate::library::Library::shipped(name)?))
+            }
             _ => wire::solve(self, name, args),
         }
     }
@@ -110,14 +111,17 @@ impl Session {
 #[cfg(not(feature = "research"))]
 fn standalone_keeps_the_schema_and_excludes_all_studies() {
     assert!(specification("manifest").unwrap()["schema"].is_object());
-    for name in ["list", "run"] {
-        assert!(execute(&json!({"operation":name})).is_err());
+    for name in ["list", "run", "reduce", "successor_sweep"] {
+        let refused = execute(&json!({"operation":name})).unwrap_err();
+        assert_eq!(refused, format!("unknown operation {name}, use describe"));
     }
+    let family = json!({"operation":"construct","problem":{"sum":{"power":3,"terms":3,"value":2}}});
+    assert!(execute(&family).is_err());
     for spec in OPERATIONS.as_object().unwrap().values() {
         assert!(spec
             .as_object()
             .unwrap()
             .keys()
-            .all(|k| !k.ends_with("example")));
+            .all(|k| !k.ends_with("example") && !k.starts_with("research")));
     }
 }

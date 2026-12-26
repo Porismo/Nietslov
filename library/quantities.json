@@ -1,0 +1,25 @@
+{
+  "title": "Motion, work, trade, mixtures, change and other everyday quantities",
+  "statements": [
+    "type Rate(amount:real,time:positive,rate:real)=amount=time*rate",
+    "type Motion(distance:nonnegative m,time:positive s,speed:nonnegative m/s)=distance=time*speed",
+    "type Work(amount:nonnegative,time:positive,rate:nonnegative)=amount=time*rate",
+    "type Purchase(quantity:nonnegative,price:nonnegative,cost:nonnegative)=cost=quantity*price",
+    "type Mixture(total:positive,part:nonnegative,fraction:nonnegative)=fraction<=1&part=total*fraction",
+    "type Change(before:positive,after:real,difference:real,percentChange:real)=difference=after-before&100*difference=before*percentChange",
+    "type Balance(initial:real,in:nonnegative,out:nonnegative,final:real)=final=initial+in-out",
+    "type Scale(original:positive,image:positive,factor:positive)=image=original*factor",
+    "type Density(mass:positive kg,volume:positive m^3,density:positive kg/m^3)=mass=volume*density",
+    "type Flow(volume:nonnegative m^3,time:positive s,rate:nonnegative m^3/s)=volume=time*rate",
+    "type UniformChange(initial:real,final:real,duration:positive,rate:real)=final=initial+duration*rate",
+    "type WeightedMean(a:real,b:real,weightA:nonnegative,weightB:nonnegative,total:positive,mean:real)=total=weightA+weightB&total*mean=weightA*a+weightB*b",
+    "type Gap(first:real,second:real,gap:nonnegative)=gap^2=(first-second)^2",
+    "type Transfer(source:nonnegative,target:nonnegative,amount:nonnegative,remaining:nonnegative,result:nonnegative)=remaining=source-amount&result=target+amount",
+    "type PartWhole(part:nonnegative,remainder:nonnegative,whole:positive,fraction:nonnegative)=whole=part+remainder&part=whole*fraction",
+    "type Division(dividend:natural,divisor:natural,quotient:natural,remainder:natural)=divisor>remainder&dividend=divisor*quotient+remainder",
+    "type ArithmeticProgression(first:real,last:real,step:real,count:natural,total:real)=count>0&last=first+(count-1)*step&total=count*(first+last)/2",
+    "type Proportion(a:real,b:real,c:real,d:real)=b!=0&d!=0&a*d=b*c",
+    "type InverseVariation(x:positive,y:positive,constant:positive)=constant=x*y",
+    "type Affine(input:real,output:real,slope:real,intercept:real)=output=slope*input+intercept"
+  ]
+}
