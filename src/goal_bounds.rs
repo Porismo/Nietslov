@@ -515,7 +515,6 @@ impl Problem {
             BoundIdentity::Constant
             | BoundIdentity::Critical
             | BoundIdentity::Linear
-            | BoundIdentity::Determinant
             | BoundIdentity::Sublevel => return Err(INVALID.into()),
             BoundIdentity::Support { .. } => support::derive(self, left)?.ok_or(INVALID)?,
             BoundIdentity::Mediants => cardinality::mediants(self, left)?.ok_or(INVALID)?,

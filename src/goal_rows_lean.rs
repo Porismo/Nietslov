@@ -176,6 +176,7 @@ impl Graph {
                     })
                     .flatten()
                 }
+                Node::Call(..) => None,
             };
             out.push(next.filter(|t| t.1 <= SIZE && t.2 <= DEPTH));
         }

@@ -1,0 +1,331 @@
+//! Each rule of choice on its own, against a list of all choices.
+use super::{
+    super::{
+        form::{compact, Form, Look},
+        links::Link,
+        name::LINE,
+        setup::Question,
+        Cost, Total,
+    },
+    *,
+};
+use crate::{
+    goal::{ResourceUsage, Resources},
+    Int, Nat,
+};
+use std::sync::Arc;
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, n: usize) -> usize {
+        self.0 = (self.0.wrapping_mul(6_364_136_223_846_793_005)).wrapping_add(1);
+        (self.0 >> 33) as usize % n
+    }
+    /// Different numbers below n, at most so many.
+    fn some(&mut self, n: usize, most: usize) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..n).collect();
+        (1..n).for_each(|i| all.swap(i, self.roll(i + 1)));
+        all.truncate(most);
+        all
+    }
+
+    /// An expression of one to three unknowns.
+    fn steps(&mut self, sizes: &[usize]) -> Vec<Step> {
+        let count = 1 + self.roll(3);
+        let mut s: Vec<Step> = (self.some(sizes.len(), count).into_iter())
+            .map(|v| {
+                let list = (0..sizes[v]).map(|_| self.roll(5) as i64 - 1).collect();
+                Step::Read(v as u32, list)
+            })
+            .collect();
+        for _ in 0..s.len() + self.roll(2) {
+            let (a, b) = (self.roll(s.len()) as u32, s.len() as u32 - 1);
+            s.push(match self.roll(8) {
+                0 => Step::Times(a, b),
+                1 => Step::Most(a, b),
+                2 => Step::Fewest(a, b),
+                3 => Step::Power(b, 2),
+                _ => Step::Sum(
+                    self.roll(3) as i64,
+                    vec![(1, a), ([-1, 1, 2][self.roll(3)], b)],
+                ),
+            });
+        }
+        let last = s.len() as u32 - 1;
+        compact(s, last)
+    }
+
+    fn op(&mut self) -> Op {
+        [Op::AtMost, Op::AtMost, Op::Equal, Op::Differ][self.roll(4)]
+    }
+
+    /// Any condition on the positions of some unknowns, as a table of its
+    /// truth values.
+    fn table(
+        &mut self,
+        sizes: &[usize],
+        of: &[usize],
+        mut holds: impl FnMut(&[i64]) -> bool,
+    ) -> Form {
+        let args: Vec<Vec<i64>> = of.iter().map(|&v| (0..sizes[v] as i64).collect()).collect();
+        let mut at = vec![vec![]];
+        for list in &args {
+            let more = |a: &Vec<i64>| {
+                list.iter()
+                    .map(|x| [&a[..], &[*x]].concat())
+                    .collect::<Vec<_>>()
+            };
+            at = at.iter().flat_map(more).collect();
+        }
+        let mut steps: Vec<Step> = (of.iter().zip(&args))
+            .map(|(&v, xs)| Step::Read(v as u32, xs[..].into()))
+            .collect();
+        steps.push(Step::Look(
+            (0..of.len() as u32).collect(),
+            Arc::new(Look {
+                id: self.roll(1 << 30) as u32,
+                args,
+                values: at.iter().map(|a| holds(a).into()).collect(),
+                ends: (0, 1),
+            }),
+        ));
+        Form::new(Op::Equal, 1, steps)
+    }
+
+    fn links(&mut self, sizes: &[usize]) -> Links {
+        let (points, joined) = (3 + self.roll(3), self.roll(2) == 0);
+        let mut l = Links {
+            joined,
+            directed: self.roll(2) == 0,
+            needed: (0..points).map(|_| joined && self.roll(4) > 0).collect(),
+            pairs: vec![],
+            fixed: vec![],
+        };
+        for _ in 0..2 * sizes.len() {
+            let ends = self.some(points, 2);
+            let by = self.roll(sizes.len());
+            l.pairs.push(Link {
+                a: ends[0] as u32,
+                b: ends[1] as u32,
+                by: by as u32,
+                yes: self.roll(1 << sizes[by]) as Mask,
+            });
+        }
+        if self.roll(3) == 0 {
+            let ends = self.some(points, 2);
+            l.fixed.push((ends[0] as u32, ends[1] as u32));
+        }
+        l
+    }
+
+    fn question(&mut self, kind: usize) -> Question {
+        let mut q = Question::default();
+        if kind == 4 {
+            // Different labels of which only the order counts.
+            let n = 4 + self.roll(2);
+            let labels = n + self.roll(2);
+            q.sizes = vec![labels; n];
+            let own: List = (0..labels as i64).collect();
+            q.distinct = vec![(0..n as u32)
+                .map(|v| vec![Step::Read(v, own.clone())])
+                .collect()];
+            for _ in 0..1 + self.roll(4) {
+                let count = 2 + self.roll(2);
+                let of = self.some(n, count);
+                let good = self.roll(63) + 1;
+                let rank = |a: &[i64]| {
+                    (0..a.len()).fold(0, |r, i| {
+                        2 * r + a[..i].iter().filter(|x| **x < a[i]).count()
+                    })
+                };
+                q.forms
+                    .push(self.table(&q.sizes, &of, |a| good >> rank(a) & 1 == 1));
+            }
+            if self.roll(3) == 0 {
+                let (v, no) = (self.roll(n), self.roll(labels) as i64);
+                q.forms.push(self.table(&q.sizes, &[v], |a| a[0] != no));
+            }
+        } else {
+            let mut all = 1;
+            while all < 200 && q.sizes.len() < 7 {
+                q.sizes.push(2 + self.roll(3));
+                all *= q.sizes[q.sizes.len() - 1];
+            }
+            for _ in 0..1 + self.roll(3) {
+                let steps = self.steps(&q.sizes);
+                q.forms
+                    .push(Form::new(self.op(), self.roll(6) as i64, steps));
+            }
+            if kind == 1 {
+                for _ in 0..1 + self.roll(3) {
+                    let count = 2 + self.roll(2);
+                    let of = self.some(q.sizes.len(), count);
+                    let bits = self.roll(1 << 30) | 1;
+                    q.forms.push(self.table(&q.sizes, &of, |a| {
+                        bits >> (a.iter().fold(7, |h, x| (h * 5 + x) % 29)) & 1 == 1
+                    }));
+                }
+            }
+            if kind == 2 {
+                for _ in 0..1 + self.roll(2) {
+                    let count = 2 + self.roll(3);
+                    q.distinct
+                        .push((0..count).map(|_| self.steps(&q.sizes)).collect());
+                }
+            }
+            if kind == 3 {
+                (0..1 + self.roll(2)).for_each(|_| q.links.push(self.links(&q.sizes)));
+            }
+        }
+        q.target = self.steps(&q.sizes);
+        q
+    }
+}
+
+fn linked(l: &Links, at: &[usize]) -> bool {
+    let n = l.needed.len();
+    let chosen = l
+        .pairs
+        .iter()
+        .filter(|p| p.yes >> at[p.by as usize] & 1 == 1);
+    let arcs = l.fixed.iter().copied().chain(chosen.map(|p| (p.a, p.b)));
+    let arcs: Vec<_> = arcs.map(|(a, b)| (a as usize, b as usize)).collect();
+    let mut reach = vec![vec![false; n]; n];
+    for &(a, b) in &arcs {
+        reach[a][b] = true;
+        reach[b][a] |= !l.directed;
+    }
+    for k in 0..n {
+        for i in 0..n {
+            for j in 0..n {
+                reach[i][j] |= reach[i][k] && reach[k][j];
+            }
+        }
+    }
+    if l.joined {
+        let needed = || (0..n).filter(|&i| l.needed[i]);
+        needed().all(|i| needed().all(|j| i == j || reach[i][j]))
+    } else if l.directed {
+        (0..n).all(|i| !reach[i][i])
+    } else {
+        let parts = (0..n).filter(|&i| (0..i).all(|j| !reach[i][j])).count();
+        arcs.len() + parts == n
+    }
+}
+
+/// How many choices there are, what they add up to, and the least.
+fn listed(q: &Question) -> (Total, Cost) {
+    let (mut all, mut least) = (Total(Nat::from(0u8), Int::from(0)), Cost(None));
+    for mut k in 0..q.sizes.iter().product() {
+        let digit = |s: &usize| {
+            let p = k % s;
+            k /= s;
+            p
+        };
+        let at: Vec<usize> = q.sizes.iter().map(digit).collect();
+        let value = |s: &Vec<Step>| {
+            let f = Form::new(Op::Equal, 0, s.clone());
+            f.run(|v| at[v as usize], &mut vec![])
+        };
+        let differ = |all: &Vec<Vec<Step>>| {
+            let xs: Vec<i64> = all.iter().map(value).collect();
+            (0..xs.len()).all(|i| !xs[..i].contains(&xs[i]))
+        };
+        if q.forms.iter().all(|f| f.op.holds(value(&f.steps), f.rhs))
+            && q.distinct.iter().all(differ)
+            && q.links.iter().all(|l| linked(l, &at))
+        {
+            let x = value(&q.target);
+            all.0 += 1u8;
+            all.1 += x;
+            least = Cost(Some(least.0.map_or(x, |y: i64| y.min(x))));
+        }
+    }
+    (all, least)
+}
+
+/// By all rules together, by one of them, or along one order. None if this
+/// way does not suit the question. Tells how often a line had to stop, and how
+/// often one that numbers its labels anew.
+fn by<W: Weight>(q: &Question, way: Option<u8>, d: &mut Dice, stops: &mut [usize; 2]) -> Option<W> {
+    let set = q.state::<W>()?;
+    // With little memory a line has to forget what it does not need.
+    let limits = Resources {
+        table_bytes: 1 << (13 + d.roll(12)),
+        ..Resources::default()
+    };
+    let (mut left, mut usage) = (usize::MAX, ResourceUsage::new(limits));
+    let mut s = Solver::new(set.count, &mut left, &mut usage);
+    s.whole = set.whole;
+    let mut track = Track::New;
+    // Many short turns come to the same as a long one.
+    let mut slice = d.roll(3);
+    let w = loop {
+        slice += 1 + slice / 4;
+        let found = match way {
+            None => s.start(set.state.clone(), None),
+            Some(LINE) => match s.along(&set.state, None, &mut track, slice).unwrap() {
+                Some(w) => Ok(w),
+                None => {
+                    let Track::Open(l) = &mut track else {
+                        return None;
+                    };
+                    stops[0] += 1;
+                    if l.walks.len() > 1 {
+                        l.walks.swap_remove(d.roll(2));
+                    }
+                    stops[1] += usize::from(l.walks.iter().any(|w| w.line.ranks.is_some()));
+                    continue;
+                }
+            },
+            Some(way) => {
+                (s.way, s.stop) = (way, s.steps + slice);
+                s.solve(set.state.clone(), None, None)
+            }
+        };
+        match found {
+            Err(e) if e == TURN => {}
+            w => break w.unwrap(),
+        }
+    };
+    Some(w.times(&set.base))
+}
+
+#[test]
+fn every_rule_gives_what_a_list_has() {
+    let mut d = Dice(3);
+    let (mut used, mut stops) = ([0; 5], [0; 2]);
+    for turn in 0..600 {
+        let kind = turn % 5;
+        let q = d.question(kind);
+        let (all, least) = listed(&q);
+        for way in [None, Some(0), Some(1), Some(LINE)] {
+            let count = by::<Nat>(&q, way, &mut d, &mut stops);
+            let total = by::<Total>(&q, way, &mut d, &mut stops);
+            let cost = by::<Cost>(&q, way, &mut d, &mut stops);
+            used[kind] += usize::from(way == Some(LINE) && count.is_some());
+            assert!(way == Some(LINE) || cost.is_some());
+            let sizes = &q.sizes;
+            let told = || {
+                let found = (
+                    count.as_ref(),
+                    total.as_ref().map(|t| (&t.0, &t.1)),
+                    cost.as_ref().map(|c| c.0),
+                );
+                let real = (&all.0, &all.1, least.0);
+                format!(
+                    "{turn} {way:?} {found:?} not {real:?} {sizes:?} {:?} {:?} {:?} {:?}",
+                    q.forms, q.distinct, q.links, q.target
+                )
+            };
+            assert!(count.as_ref().is_none_or(|n| *n == all.0), "{}", told());
+            assert!(total.as_ref().is_none_or(|t| *t == all), "{}", told());
+            assert!(cost.as_ref().is_none_or(|c| *c == least), "{}", told());
+        }
+    }
+    assert!(
+        used.iter().all(|&n| n > 90) && stops.iter().all(|&n| n > 100),
+        "{used:?} {stops:?}"
+    );
+}

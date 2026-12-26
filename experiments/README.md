@@ -231,34 +231,88 @@ The additional proofs cost time. All returned answers replayed. Native
 verification rejected all 90 changed answers. Both releases left 50
 damaged configurations unanswered.
 
+## Can one method answer finite questions of every kind?
+
+```sh
+nietslov run finite-questions --output finite
+```
+
+No external dependencies. [The study](finite_questions.rs) asks 141 questions
+of 18 kinds. Small ones are checked by a list of all choices and large
+ones by a calculation made for their kind. Each question is asked again with
+other names, in another order and with a condition that is always true, and
+the small ones with one value fixed. Every answer must replay with exactly
+its own work. One unit less must stop, and a changed answer must fail.
+
+| Kind | Questions | Most choices | Calculation for large ones | Answer | Work |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Colors of a ring | 8 | 10⁵⁰ | (k − 1)ⁿ + k − 1 for even n | 488736… (47 digits) | 11 |
+| Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 6 |
+| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 910 |
+| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 1,215 |
+| Trees inside a board | 6 | 10³ | List only | 192 | 123 |
+| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 559 |
+| Two joined points | 8 | 10¹² | (3/4)ⁿ for n steps with two sides each | 3486784401/1099511627776 | 3 |
+| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 29,089 |
+| The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 4 |
+| The total of dice | 8 | 10³¹ | Count by total | a fraction | 11,762 |
+| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 154 |
+| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 6 |
+| The largest determinant | 6 | 10⁴ | List only | 16 | 5 |
+| Partial orders | 8 | 10⁶ | List only | 4,231 | 635 |
+| Squares with equal sums | 6 | 10⁵ | List only | 8 | 11 |
+| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,723 |
+| Rings of beads | 6 | 10⁷ | Average over the turns | 1,398,500 | 25 |
+| Maps by a rule | 9 | 10³ | List only | 196 | 2 |
+
+On 4c90d09 about thirty solvers each recognised one kind of finite question.
+Together they answered 86 of these 141 questions, 33 of 59 as stated,
+31 of 50 in another order and 22 of 32 with a fixed value. In their place
+[one method](../docs/reference.md#how-finite-questions-are-answered) knows no
+kind. It splits a question into parts and remembers each part by its shape.
+It answers all 141.
+
+It visits far fewer cases, but each one costs more. The studies of the removed
+solvers ask the same questions as before. The table gives processor seconds
+for a whole study, with startup, replay and altered answers, on one core of an
+Apple M1 Max, and the work of all its questions.
+
+| Study | Seconds | Work |
+| --- | ---: | ---: |
+| cycle-seams | 1.08 → 62.80 | 23,159,925 → 1,854,167 |
+| exact-covers | 0.32 → 9.11 | 17,445,318 → 34,919 |
+| conditional-choices | 0.57 → 6.74 | 1,290,627,452 → 1,160,123,466 |
+| sum-streams | 0.08 → 5.22 | 379,458 → 94,676 |
+| binary-selections | 0.13 → 3.13 | 175,618 → 12,744 |
+| determinant-bounds | 1.04 → 2.76 | 8,290,445,148 → 10,500,100,467 |
+| order-relations | 0.09 → 2.60 | 179,451 → 1,062,184 |
+| block-arrays | 0.03 → 2.38 | 35,789 → 41,800 |
+| edge-counts | 0.07 → 2.07 | 147,171 → 36,476 |
+| finite-orders | 0.14 → 0.60 | 74,150 → 444 |
+| cyclic-words | 0.04 → 0.47 | 219,287 → 200,657 |
+| rank-gaps | 0.04 → 0.43 | 641,269 → 6,974 |
+| finite-frontiers | 0.05 → 0.40 | 82,138 → 4,562 |
+| latin-rectangles | 0.04 → 0.19 | 130,777,536 → 130,001,408 |
+| orbit-intervals | 0.04 → 0.16 | 91,336 → 78,974 |
+
+The largest set of 81 points without a line is a loss.
+
 ## Can transitivity recover a labeled order?
 
 ```sh
 nietslov run order-relations --output orders
 ```
 
-No external dependencies. For three through seven labels, independently
-enumerate triangular zero-one matrices, reject failures of transitivity
-and count the compatible permutations of each surviving matrix. This
-restores the labels for both partial and total orders. Check native
-replay, changes to the count and interruption one work unit short.
+No external dependencies. For three through seven labels, the
+[study](order_relations.rs) independently enumerates triangular zero-one
+matrices, rejects failures of transitivity and counts the compatible
+permutations of each surviving matrix. This restores the labels for both
+partial and total orders. Check native replay, changes to the count and
+interruption one work unit short.
 
-Release medians over six alternating pairs against `62d8e3a`, including
-startup. Additional controls reorder variables and clauses, exchange
-linear and product forms, and include repeated comparisons. Direct
-assignment of reciprocal pairs supplies their reference counts.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study, default | 5 → 10 / 10 | 0.0525 → 0.0057 |
-| Rearrangements, default | 106 → 108 / 108 | 0.1287 → 0.0143 |
-| Rearrangements, 256 KiB and ten million work units | 88 → 108 / 108 | 0.0597 → 0.0147 |
-
-Both releases abstained on all 50 damaged inputs at default work.
-For eight through twelve labels all 22 further counts matched factorials
-and [Brinkmann and McKay, Table 2](https://users.cecs.anu.edu.au/~bdm/papers/posets.pdf#page=11)
-and replayed at 100 billion work units. The published counts served only
-as external controls.
+The question only lists its conditions, one for each pair and one for each
+triple of labels. The 6,129,859 partial orders of seven labels are more than
+the default work allows and take 56,084 units.
 
 ## Can inequalities reveal complete rows and columns?
 
@@ -266,30 +320,13 @@ as external controls.
 nietslov run latin-rectangles --output rectangles
 ```
 
-No external dependencies. For widths three through five, assign symbols
-cell by cell and count every completed row prefix. For two rows of widths
-six through nine, use inclusion-exclusion on fixed points of the second
-permutation. Check native replay, altered counts and interruption.
-The matching recurrence for full decompositions is described in
-[McKay and Wanless, Theorem 1(3)](https://arxiv.org/pdf/0909.2101#page=3).
-
-Release medians over six alternating pairs against `8c46d08`, including
-startup. The study uses ten million work units. Other controls shuffle
-names, orientations, alphabet offsets and repeated comparisons.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 2 → 13 / 13 | 0.0067 → 0.0087 |
-| Rearrangements, default | 32 → 144 / 144 | 0.0465 → 0.0495 |
-| Rearrangements, 64 KiB and ten million work units | 16 → 128 / 144 | 0.0159 → 0.0171 |
-
-The extra counts cost time. Sixteen cases still hit the small table
-limit. Neither release answered any of 60 damaged grids. A separate
-three-row control used inclusion-exclusion for the last permutation,
-grouping second permutations by cycle lengths. At ten million work units
-the candidate answered 15 of 20 and at one billion all 20, up from zero.
-All returned counts matched. A regression test separates two residual
-graphs with equal distance profiles but different numbers of matchings.
+No external dependencies. For widths three through five, the
+[study](latin_rectangles.rs) assigns symbols cell by cell and counts every
+completed row prefix. For two rows of widths six through nine, it uses
+inclusion-exclusion on fixed points of the second permutation. Check native
+replay, altered counts and interruption. The declaration only says which
+cells differ. The engine reads off the rows and columns in which every
+symbol occurs.
 
 ## Can distance constraints recover a cycle through all binary words?
 
@@ -297,26 +334,11 @@ graphs with equal distance profiles but different numbers of matchings.
 nietslov run cyclic-words --output words
 ```
 
-No external dependencies. For lengths two through four, pin zero to
-all or some initial bits of the first word, including the empty subset.
-A direct walk from every allowed start supplies an independent count.
-It neither orders the axes nor prunes forced moves. The study checks
-native replay, a changed count and work exhaustion.
-
-Single release batches against `d76498a` with process startup. Additional
-controls shuffle variables, factors, comparisons, pinned positions and
-values. All returned counts matched the independent enumeration.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study, default | 7 → 12 / 12 | 0.455 → 0.009 |
-| Rearrangements, default | 41 → 96 / 96 | 1.073 → 0.039 |
-| Rearrangements, 64 KiB and ten million work units | 17 → 89 / 96 | 0.065 → 0.037 |
-
-Seven small cases still hit the table limit. Both releases abstained
-on 50 altered inputs, including disconnected cycles, missing inequalities
-and inconsistent coordinate pairings. A separate conflicting pair of
-bit assignments retained its existing count of zero.
+No external dependencies. For lengths two through four, the
+[study](cyclic_words.rs) pins zero to all or some initial bits of the first
+word, including the empty subset. A direct walk from every allowed start
+supplies an independent count. It neither orders the axes nor prunes forced
+moves. The study checks native replay, a changed count and work exhaustion.
 
 ## Can implications count functions under composition constraints?
 
@@ -332,24 +354,9 @@ maps, only the identity commutes with every other one. This supplies
 a separate count. Every result must replay and reject both a changed
 count and a replay one work unit below completion.
 
-Single release batches against `0d9ff36`, including startup. The
-first sixteen study inputs use 64 KiB and ten million work units.
-The last uses standard table space and one billion work units.
-Additional controls vary the selectors, omit individual entries and
-swap factors. Full assignments supply their reference counts.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 8 → 17 / 17 | 0.010 → 0.118 |
-| Additional controls, 64 KiB | 135 → 210 / 210 | 0.044 → 0.047 |
-| Additional controls, 16 KiB | 84 → 209 / 210 | 0.031 → 0.036 |
-
-The new answers take more time. One 16 KiB case still exceeded
-the table limit. Applying propagation first lost 53 earlier results
-at default work. Preserving small frontiers recovered all 53. On the
-same 234 default requests both releases answered 230 and charged the
-same work. A separate 3,663 previous responses were byte-identical.
-All additional counts matched, replayed and rejected alterations.
+Here each value of a function has its own switch. A manifest can write the
+same identities directly, as in `f(g(i))=g(f(i))`. See
+[entries chosen by an unknown](../docs/reference.md#entries-chosen-by-an-unknown).
 
 ## Can forbidden triples reveal independent affine geometries?
 
@@ -395,26 +402,6 @@ binary tables an independent scan checks every assignment, including
 variants that fix a partial sum. The experiment requires replay,
 rejection of changed maxima and abstention one work unit below completion.
 
-Single release batches against `0d2e2b8`, including startup under
-concurrent load. The last three sets are separate development controls.
-Their larger limit is 10 million, compared to one million for the study.
-
-| Workload | Default answered | Larger limit answered | Seconds at default | Seconds at larger limit |
-|---|---:|---:|---:|---:|
-| Study | 14 → 28 / 32 | 26 → 32 / 32 | 0.658 → 0.021 | 1.305 → 0.022 |
-| Mixed conditions | 356 → 356 / 396 | 389 → 389 / 396 | 0.374 → 0.800 | 0.550 → 0.534 |
-| Reordered tables | 20 → 31 / 48 | 45 → 47 / 48 | 0.141 → 0.047 | 0.708 → 0.142 |
-| Regrouped products and equivalent comparisons | 180 → 210 / 240 | 240 → 240 / 240 | 0.436 → 0.020 | 0.898 → 0.027 |
-
-Branching on individual variables lost 101 earlier default answers on
-incomplete blocks and 12 on complete ones. Retaining frontier evaluation
-for incomplete blocks and combining precomputed subsets for complete
-ones recovered every earlier answer. The mixed batch was slower at
-default limits. Seven mixed cases were infeasible and one reordered
-table exceeded the larger run's table budget. All 676 additional answers
-agreed with independent truth tables and replayed. Altered answers and
-interrupted replays were rejected. A further 3,663 previous responses
-were byte-identical.
 ## Can incidence determine an edge count?
 
 ```sh
@@ -427,26 +414,10 @@ coloring problems use an independent enumeration of all 32,768 colorings
 on six vertices and containment for larger graphs. Each answer must
 replay, reject an altered count and stop one work unit below completion.
 
-Paired release batches against `aa6d1d0`. Each time includes process
-startup and one pass over identical JSONL requests. Times vary under load.
-
-| Inputs | Work limit | Answered | Seconds |
-|---|---:|---:|---:|
-| Study | 16,384 | 36 → 48 / 48 | 0.371 → 0.009 |
-| Study | 2,000,000 | 48 → 48 / 48 | 0.757 → 0.009 |
-| Permutations and larger cliques | 16,384 | 30 → 48 / 52 | 0.579 → 0.032 |
-| Same | 2,000,000 | 42 → 52 / 52 | 1.672 → 0.034 |
-| Varied edge subsets and colorings | 16,384 | 187 → 196 / 216 | 0.968 → 0.064 |
-| Same | 2,000,000 | 192 → 216 / 216 | 1.049 → 0.069 |
-
-The last two sets are additional development controls. The first
-prototype lost four earlier answers at the default limit. Complementing
-large totals and precomputing the edges that would exceed each exponent
-recovered all four. Some small instances cost more work. Total charged
-work on the 216 controls at the larger limit rose from 700,920 to
-4,389,136 including the newly completed cases. All 268 extra counts
-matched, replayed and rejected alterations. Another 3,663 earlier
-requests retained byte-identical responses.
+The trees are given by the condition that every set of vertices except the
+full one is joined to the rest. With
+[joined points](../docs/reference.md#joined-points-and-loops) the same
+question needs only two conditions.
 
 ## Which positive coordinates can contribute to the optimum?
 
@@ -580,25 +551,8 @@ The [study](exact_covers.rs) counts pairings with four or five copies of
 each choice. Two independent bipartite components give a squared factorial
 control. Complete graphs on even and odd numbers of vertices give a
 double factorial control and zero respectively. Each pair contributes
-its own choice of copy. All 30 answers matched and replayed natively.
+its own choice of copy. All 30 answers match and replay natively.
 The study also checks interrupted search and exhausted table space.
-
-Release comparison against `22e95df` used 10 million work units per
-request and the default table budget. Times include startup and are
-medians of five alternating study runs and three extra batches after
-warmup. The previous release declined every study input at its size limit.
-
-| Requests | Answered | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| 30 study questions | 0 → 30 | 0 → 17,445,318 | 0 → 3,199,440 | 7.5 → 73.0 |
-| 27 grid and pairing requests | 22 → 27 | 6,408,600 → 7,748,890 | 33,551,076 → 33,551,076 | 636.4 → 632.6 |
-
-An earlier prototype took precedence over existing folds and solved
-only 25 of the 27 requests. Keeping the original folds first preserved
-every previous answer and its resource report. A separate subset
-calculation checked 160 systems with repeated choices, unused positions
-and inconsistent requirements. All matched and all 160 altered counts
-failed native verification.
 
 ## Can incidence reveal a hidden order?
 
@@ -610,22 +564,8 @@ The [study](finite_orders.rs) encodes directed tours and pairwise
 comparisons with fixed precedences on seven or eight objects. Five
 cost assignments vary the objective, direction and declaration order.
 A separate control enumerates permutations on the original objects.
-All 20 values matched and passed native replay. Removing one work unit
-or one byte of retained storage prevented both discovery and replay.
-
-Release batches against `1d00f0a` used 2 million work units per
-question and the default storage limit. Elapsed times include startup.
-The table reports five runs of the study and three of the extra checks
-after warmup, under concurrent workloads.
-
-| Requests | Answered | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| 20 study questions | 15 → 20 | 758,779 → 74,150 | 33,552,288 → 65,536 | 921 → 27 |
-| 96 shuffled costs, names and constraints | 83 → 96 | 1,198,605 → 208,686 | 33,553,568 → 65,536 | 832 → 73 |
-
-All 116 altered results failed replay. A separate set of 170 full and
-damaged systems used direct enumeration, including questions where a
-missing cut or triangle inequality changes the optimum.
+All 20 values match and pass native replay. One work unit less stops both
+discovery and replay.
 
 ## Can ordered streams count equal sums without storing every pair?
 
@@ -637,24 +577,9 @@ The [experiment](sum_streams.rs) varies the domain on three families.
 Diagonal lengths in a square control the three-variable count and their
 squared lengths control the four-variable count. Jacobi's four-square
 formula controls a nonlinear family with signed domains. Only the
-experiment uses these controls. Native replay checked all 60 answers.
-One fewer work unit or one byte below the reported peak stopped both
-discovery and replay.
-
-Nine alternating release measurements after warmup against `a78d0e7`
-used the same default work and storage limits, including startup.
-
-| Requests | Answered before → after | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| Previously answered | 20 → 20 | 230,850 → 65,620 | 13,600 → 10,944 | 14.6 → 16.5 |
-| Whole study | 20 → 60 | 505,252 → 379,458 | 95,680 → 17,152 | 30.4 → 29.0 |
-
-The previously answered subset took longer despite fewer visits. Timing
-varied under concurrent builds. The improvement is in coverage and space.
-The original 20 certificates were identical. Further checks covered
-90 signed and repeated domains by enumeration and 108 polynomial queries
-by independent counts. The latter went from 16 to 43 answers. The
-remaining 65 exhausted the work budget.
+experiment uses these controls. Native replay checks all 60 answers, one
+work unit less stops both discovery and replay, and without any memory the
+answer is the same.
 
 ## Which partial assignments leave the same finite question?
 
@@ -666,37 +591,13 @@ The [experiment](finite_frontiers.rs) varies the number of binary axes
 from 13 through 24. It measures the average size of independent sets on
 a cycle, balanced signed sums, coverage of triples, a product under pair
 constraints and cyclic implications. Independent counts and extrema
-supply controls only. All answers replayed natively. Removing one work
-unit from each discovery left all 60 without a certificate.
-
-| Same 60 requests, default work | Answered | Total work | Median elapsed |
-| --- | ---: | ---: | ---: |
-| `e3472b5` | 6 | 73,728 | 12.0 ms |
-| [Finite frontier](../docs/reference.md#finding-a-finite-frontier) | 60 | 81,458 | 16.2 ms |
-
-Nine release batches per revision included process startup. The extra
-work and time cover 54 additional answers. The six old certificates
-were identical. In separate checks, 480 generated queries over signed,
-repeated and mixed domains improved from 240 to 480 exact results.
-An initial order heuristic ran out of table space on six of those
-queries. Considering the order in shared expressions recovered all six.
-Another 420 reordered and perturbed cases agreed with independent
-controls. All 900 forged answers failed native replay.
+supply controls only. All answers replay natively. Removing one work
+unit from each discovery leaves all 60 without a certificate.
 
 The same study also includes 12 products across six to eight binary
 axes. Summing a factor `k+x` over one axis gives `2*k+1`. Multiplying
 these one-axis sums gives an independent control without expansion.
-All twelve answers replayed and each stopped one unit below its cost.
-
-| Default work, release against `009dc04` | Answered | Median time |
-|---|---:|---:|
-| Product extension | 4 → 12 / 12 | 4.84 → 5.29 ms |
-| Separate enumeration controls | 144 → 288 / 288 | 42.94 → 64.80 ms |
-
-Six alternating pairs include process startup. The additional results
-cost time. The separate cases vary signs, repeated positions, filters,
-aliases, ordering and six aggregate operations. All earlier answers
-were unchanged. All 288 altered values failed native replay.
+All twelve answers replay and each stops one unit below its cost.
 
 ## Can a few integer witnesses exhaust an unbounded problem?
 
@@ -2633,25 +2534,23 @@ on PATH. [This experiment](conditioned_spaces.rs) varies the domain,
 sampling order, multiplicities, conditions and requested observation.
 It also conditions on the domain of a mathematical object.
 
-All 40 statements were unsupported in the preceding release. The
-new solver gives 32 exact answers verified natively and by Lean. The
-other eight controls require abstention. Another 216 generated comparisons
+Of 40 statements, 32 have exact answers verified natively and by Lean. The
+other eight require abstention. Another 216 generated comparisons
 independently enumerate positions, including repeated values. The solver
 receives only the mathematical request.
 
 For a separate stress test, the solver finds the probability that eight
-independent six-sided dice sum to 28. Each step retains the coefficients
-of the remaining expressions and the available positions. Partial
-assignments with the same state share the rest of the computation.
-The experiment compares the result from 189 states and 888 attempted
-transitions against visiting all 1,679,616 tuples. The independent count
-is 135,954, giving 7553/93312. The study uses native replay and explicit
-enumeration here. Lean can check this answer
+independent six-sided dice sum to 28. Partial assignments with the same
+total share the rest of the computation. The experiment compares the result
+with a visit to all 1,679,616 tuples. The independent count is 135,954,
+giving 7553/93312. The study uses native replay and explicit enumeration
+here. Lean can check this answer
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
 
 Seven timed samples of each method measure the median per question.
 The solver timing includes parsing and preparation. The direct loop
-is specific to the control. Neither timing includes certificate replay.
+is specific to the control and about as fast. Neither timing includes
+certificate replay.
 
 ## Does an expression keep its meaning in a larger question?
 
@@ -2833,9 +2732,8 @@ numbers the real bound is not attained. Both of these stay open. Replay with
 
 Run `nietslov run balanced-draws --output groups` with Lean 4.37.1.
 [The experiment](balanced_draws.rs) asks for ordered assignments of all
-nine positions. Rust counts unlabeled partitions and restores their
-multiplicities. Lean independently sums one unused position at a time.
-The installed CLI saves the bound certificates and generated proofs.
+positions of a list. The installed CLI saves the bound certificates and
+generated proofs.
 
 | Constraint | Count |
 | --- | ---: |
@@ -2845,55 +2743,19 @@ The installed CLI saves the bound certificates and generated proofs.
 | Two crossing partitions and one transversal | 24 |
 | Two crossing partitions and two intersecting transversals | 8 |
 | Three groups whose total is indivisible by three | 0 |
+| Two pairs with equal sums from two copies each of −1 and 1 | 16 |
 
-## Can a draw reduction be certified before the count is known?
+All seven replay natively and in Lean. The Lean statement speaks about the
+list of all choices, and its table only remembers which values are used, or
+which places if the list repeats a value. Earlier versions needed two
+special theories in Lean for these draws.
 
-Run `nietslov run draw-reductions --output reductions` with Lean 4.37.1.
-[The study](draw_reductions.rs) supplies just the equalities and draw
-positions. For each input, Lean checks the forced total, the complete
-catalog of eligible subsets and the multiplicity of each representative.
-The output includes `result.json` and one standalone theorem per case.
-Run `lean reductions/Reduction3.lean` to recheck the last case.
-
-| Draw | Forced sum | Eligible subsets | Solutions per representative |
-| --- | ---: | ---: | ---: |
-| Three triples, three copies each of −1, 0 and 1 | 0 | 28 | 6 |
-| 3 × 3 with both diagonals | 15 | 8 | 8 |
-| 4 × 4 with both diagonals | 34 | 86 | 32 |
-| 5 × 5 with both diagonals | 65 | 1,394 | 32 |
-
-The previous Lean count checker stops above nine positions. The new
-proof applies beyond that limit and leaves the number of compatible
-representatives to be determined. On 5 × 5, kernel evaluation of the
-recurrence exceeded a 16 GiB test limit, including when restricted to
-the first of 25 branches. The numerical count remains uncertified.
-
-## Can Lean count through partitions?
-
-Run `nietslov run partition-proofs --output partitions` with Lean 4.37.1.
-[The experiment](partition_proofs.rs) exports a standalone theorem for
-each case and records its scope in `result.json`. To replay the last
-case, run `lean -DwarningAsError=true partitions/Reduction4.lean`.
-
-| File | Question | Kernel result |
-| --- | --- | --- |
-| Reduction0 | Two pairs from two copies each of −1 and 1 | Full count 16 |
-| Reduction1 | 3 × 3 with both diagonals, values 1 through 9 | Full count 8 |
-| Reduction2 | 5 × 5 with both diagonals, signed control | Full count 32 |
-| Reduction3 | 5 × 5 with both diagonals, values 1 through 25 | Exact recurrence |
-| Reduction4 | Same draw, first contributing pair of partitions | Subtotal 48 |
-
-The signed control uses a deterministic linear combination of the
-nullspace basis of the line-sum matrix. Sorting the input discards
-the generating arrangement. There are 13 eligible subsets for this
-control and 1,394 for the original draw.
-
-The previous reduction proved a count by extending positions one at
-a time. The new proof first searches through disjoint covers and
-intersects the sets of possible transversals. Only then does it count
-labelings. For the original 5 × 5 problem, the first pair has four
-eligible transversals. Its subtotal fixes both cover roles. The full
-numerical computation exceeded a 16 GiB test limit and remains open.
+Squares whose rows, columns and both diagonals have one total are asked in
+steps. The total is a value on its own, 34 for the numbers 1 through 16. Of
+their sets of four, 86 have this total. There are 7,040 squares and, with
+turns and mirror images [declared as alike](../docs/reference.md#counting-up-to-declared-changes),
+880 kinds of them. A 5 × 5 square of 25 given numbers that satisfy few other
+equations has 32 arrangements. These counts replay natively.
 
 ## Can shared constraints recover the requested minimum or count?
 
@@ -2916,13 +2778,9 @@ question open. Lean can check the count of distinct sums
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
 The other three have no Lean export.
 
-The same study checks explicit budgets from 10 million through 100 billion
-in powers of ten that fit the host. A product of `k` ten-value axes and
-two fixed positions has exactly `10^k` tuples. One unit below that size,
-the solver rejects the product without visiting any tuple. At the exact
-size, evaluation starts and intentionally exceeds signed 128-bit arithmetic
-on the first tuple. Both requests must abstain. On 64-bit hosts the former
-32-bit ceiling prevented admission at 10 billion and 100 billion.
+The same study asks for the maximum of `(100+x)^32` over `10^7` to `10^11`
+choices of ten-value axes. The number is far too large for machine words.
+The answer `110^32` comes within the default work. One unit less must stop.
 
 ## Can a change of orbit order turn a finite count into interval lengths?
 
@@ -2932,25 +2790,20 @@ two strict polynomial inequalities. The input compares a word with all
 rotations and reflections. An independent control visits every tuple,
 applies the original inequalities and stores one array per orbit.
 The two methods agree on 35, 3, 812, 35, 0 and 6 orbits. Among these,
-137 have repeated maximum labels. The previous reader declined all six
-short requests. The interval scan completes each within 4,096 units
-and replays each result natively.
+137 have repeated maximum labels. One unit less than an answer took leaves
+it open, and so does a budget of one unit. With no memory the answers are
+the same.
 
-With one unit less than the interval scan uses, five counts stay open.
-A cheaper proof establishes the empty case in 240 units and must replay
-at the reduced allowance. With just one unit all six remain open.
-With no table space, five stay open and one still proves zero because every block
-fails its guard before storage. The experiment needs no external tools.
-
-The same command now pairs each case with an expanded affine ordering
+The same command pairs each case with an expanded affine ordering
 and reversed comparison. The weights include a common scale, a common
 offset and a leading coefficient that is not a power of the radix.
 One pair also splits a strict guard into three signed factors and
 adds a rotated determinant inequality. Compare `result` and `alternate`
-in every row against the independent array count. At 4,096 units the
-previous build (`d5ee36d`) completed all six original requests and
-one alternate. Both presentations now complete and replay for every
-case. The comparison uses the same work and table limits throughout.
+in every row against the independent array count. Both presentations
+complete within 4,096 units and replay for every case.
+
+The rotations and reflections can also be declared as
+[changes that make no difference](../docs/reference.md#counting-up-to-declared-changes).
 
 ## Can modular constraints keep a minimum search within a small table?
 
@@ -2977,13 +2830,11 @@ is computed independently and successful results undergo native replay.
 
 | Resource varied | Control | Observation on a 64-bit host |
 | --- | --- | --- |
-| Work | Maximum four-digit base-12 number | Default and 22,619 units abstain. Exactly 22,620 prefix visits give 20,735. |
+| Work | Maximum four-digit base-12 number | The answer 20,735 takes two units. One unit gives the bound 20,735 without an answer. |
 | Table bytes | Enumerate positive triples of cubes through the first cube sum | 1,151 bytes abstain. At 1,152 bytes the minimum is 6. |
-| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 155 units. |
+| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 19 units. |
 
-The storage threshold is measured again on each platform. In the previous
-release a request for 25,000 units stopped at 16,384 on the first problem.
-The two other controls retain the original answers. The experiment also
+The storage threshold is measured again on each platform. The experiment also
 records the excluded range and the first table entry that did not fit.
 
 ## Can ordering the values or the coordinates prove an exact extremum?
@@ -3075,11 +2926,12 @@ The [experiment](composable_search.rs) uses the installed engine without
 external dependencies. It compares symmetric reciprocal counts to direct
 ordered multiplicity calculations, tests the same constant through a
 minimum, and checks rectangular selections and partial matrix objectives
-against explicit attaining values. One-sided deductions have separate
-replay and tamper checks. The remaining controls exercise variation and
+against explicit attaining values. The shortest ruler with seven marks has
+length 25. Searches that stop early leave bounds with separate replay and
+tamper checks. The remaining controls exercise variation and
 objectives with extra terms. A partial bound never counts as an answer.
-The [API guide](../docs/reference.md#composing-exact-searches-and-one-sided-deductions)
-gives the deductions and their verification requirements.
+The [reference](../docs/reference.md#bounds-from-a-stopped-search)
+says how a bound is verified.
 
 ## Can discovery and replay reuse independent work?
 
@@ -3138,26 +2990,10 @@ of three symmetry generators, checks native replay, and repeats discovery
 and replay one work unit below completion.
 
 For a group acting on a finite set the sum of fixed counts counts pairs
-of an object and an element of its stabilizer. Each orbit contributes
-exactly the group order. Partitioning this sum by cycle lengths permits
-a nonfree action without guessing stabilizers. On pairs of cycles of
-lengths a and b, simultaneous motion gives gcd(a,b) independent orbits.
-Within one cycle, displacement up to sign identifies undirected edges.
-An even cycle cannot preserve a tournament because its half turn reverses
-an opposite pair. A side swap on a product acts twice as the same
-permutation on each side and exchanges offsets j and 1−j.
-
-Independent connected components give a multiset product for unlabelled
-objects and an exponential series for labelled ones. For directed
-graphs, sum over invariant unions of source components with one minus
-sign per orbit of chosen components. Every nonempty condensation has a
-source, so the sum vanishes. Cross arcs may point out only. This yields
-the reciprocal component series, from which the logarithmic derivative
-recovers strongly connected counts. For a side swap, a fixed multiset
-contains individually fixed components and pairs exchanged by the swap.
-These arguments rely on positive regular degree for balanced bipartite
-components. Neither isolated vertices nor directed arcs can be silently
-treated as balanced components.
+of an object and a change that leaves it alone. Each kind of object
+contributes exactly the number of changes. So the number of kinds is the
+average count of objects that a change leaves alone, and that count is an
+ordinary finite question.
 
 ### Joint integrals and boundary contact
 
@@ -3321,8 +3157,8 @@ certificate natively and asks for its Lean source. A refusal must contain
 `no Lean export` or be `Lean table limit`, and `verify` with the `lean`
 verifier must repeat it.
 
-The 145 examples give 143 certificates. Lean source exists for 103. One
-table exceeds the limit and 39 certificates have native replay only. Before
+The 150 examples give 148 certificates. Lean source exists for 109. One
+table exceeds the limit and 38 certificates have native replay only. Before
 [tables had proofs](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table)
 there were 138 examples and 83 with Lean source. All seven examples added
 since then for [ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)

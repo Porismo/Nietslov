@@ -125,13 +125,17 @@ fn entries_stand_wherever_a_number_does() {
             json!({"goal":{"evaluate":"sum(k in 1..T(5): k*T(k))"}}),
             "21",
         ),
+        (
+            json!({"unknowns":{"x":"0..9"},"goal":{"maximum":"T(x)-x"}}),
+            "10",
+        ),
     ] {
         let mut body = body;
         body["tables"] = t.clone();
         assert_eq!(ask(body.clone()), answer, "{body}");
     }
-    // The place of an unknown in a table is not a number yet.
-    let open = read(json!({"tables":t,"unknowns":{"x":"0..9"},"goal":{"maximum":"T(x)"}}));
+    // An unknown without a finite domain has no place in a table.
+    let open = read(json!({"tables":t,"unknowns":{"x":"natural"},"goal":{"maximum":"T(x)"}}));
     assert!(open.compile().unwrap_err().contains("index"));
 }
 

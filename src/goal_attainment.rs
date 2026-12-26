@@ -21,28 +21,6 @@ fn integer(n: impl Into<Int>) -> Q {
 }
 
 impl Graph {
-    pub(super) fn variable(&self, id: usize) -> Option<usize> {
-        if let Node::Var(v) = self.nodes[id] {
-            Some(v)
-        } else {
-            None
-        }
-    }
-
-    // Split only associative operations. Count repeated references with
-    // multiplicity and charge them before expanding shared subexpressions.
-    pub(super) fn split(&self, root: Id, op: char, left: &mut usize) -> Result<Vec<Id>> {
-        let mut todo = vec![root];
-        let mut parts = vec![];
-        while let Some(i) = todo.pop() {
-            spend(left, 1)?;
-            match self.nodes[i] {
-                Node::Binary(a, j, k) if a == op => todo.extend([k, j]),
-                _ => parts.push(i),
-            }
-        }
-        Ok(parts)
-    }
     fn attained(&self, x: &[Q], value: &Q, left: &mut usize) -> Result<bool> {
         spend(left, self.nodes.len())?;
         if !self.distinct.is_empty()

@@ -8,11 +8,13 @@ fn prove(p: &str, v: &str) -> Certificate {
     let limits = Resources::with_work(DEFAULT_BUDGET);
     let d = solve(p, limits);
     let c = d.certificate.unwrap();
-    assert!(matches!(&c.answer,Answer::Extremum{value,..} if value==v));
+    let (Answer::Extremum { value, .. } | Answer::Value { value }) = &c.answer else {
+        panic!("missing extremum");
+    };
+    assert_eq!(value, v);
     assert!(c
         .verify_with_resources(Resources::with_work(d.work))
         .unwrap());
-    assert!(c.lean_source().is_err());
     c
 }
 
@@ -25,15 +27,45 @@ fn determinant_checks_domain_orientation_and_attainment() {
     prove(&p.replace("maximum", "minimum"), "-3");
     prove(&p.replace("0..1", "[-1,1]"), "16");
     prove(&p.replace("[t0,t1,t2,t3]", "[t2,t0,t1,t3]"), "3");
+    let first = p.replace("maximum", "maximizer");
+    let c = prove(&first, "3");
     for problem in [
-        p.replace("maximum", "minimum"),
-        p.replace("maximum", "where t0=0; maximum"),
-        p.replace("[t0,t1", "[t1,t1"),
-        p.replace("0..1", "0..2"),
+        first.replace("maximizer", "minimizer"),
+        first.replace("0..1", "0..2"),
     ] {
         let mut bad = c.clone();
         bad.problem = problem;
         assert!(!bad.verify());
+    }
+    // Visit every matrix. The entry `t(i)` stands at place `at(i)`.
+    let best = |at: &dyn Fn(usize) -> usize, keep: &dyn Fn(u32) -> bool| {
+        let minor = |m: &[i64], cols: [usize; 3]| {
+            let [a, b, c] = cols;
+            let e = |i: usize, j: usize| m[4 * i + j];
+            e(1, a) * (e(2, b) * e(3, c) - e(2, c) * e(3, b))
+                - e(1, b) * (e(2, a) * e(3, c) - e(2, c) * e(3, a))
+                + e(1, c) * (e(2, a) * e(3, b) - e(2, b) * e(3, a))
+        };
+        let value = |x: u32| {
+            let m: Vec<i64> = (0..16).map(|i| (x >> at(i) & 1).into()).collect();
+            m[0] * minor(&m, [1, 2, 3]) - m[1] * minor(&m, [0, 2, 3]) + m[2] * minor(&m, [0, 1, 3])
+                - m[3] * minor(&m, [0, 1, 2])
+        };
+        (0..1u32 << 16)
+            .filter(|&x| keep(x))
+            .map(value)
+            .max()
+            .unwrap()
+    };
+    let all = |_: u32| true;
+    assert_eq!(best(&|i| i, &all), 3);
+    prove(
+        &first.replace("[t0,t1", "[t1,t1"),
+        &best(&|i| i.max(1), &all).to_string(),
+    );
+    for k in [0, 5] {
+        let q = first.replace("maximizer", &format!("where t{k}=0; maximizer"));
+        prove(&q, &best(&|i| i, &|x| x >> k & 1 == 0).to_string());
     }
     let mut bad = c.clone();
     if let Answer::Extremum { example, value, .. } = &mut bad.answer {
@@ -44,17 +76,9 @@ fn determinant_checks_domain_orientation_and_attainment() {
         *value = "1".into();
     }
     assert!(!bad.verify());
-    let small = Resources {
-        table_bytes: 0,
-        ..Resources::with_work(DEFAULT_BUDGET)
-    };
-    assert_eq!(
-        bad.verify_with_resources(small).unwrap_err(),
-        "table budget exhausted"
-    );
     let mut old = c;
     old.answer = Answer::Value { value: "3".into() };
-    assert!(old.verify());
+    assert!(!old.verify());
 }
 
 #[test]
@@ -63,16 +87,17 @@ fn short_search_preserves_only_the_available_evidence() {
     let p = q["problem"].as_str().unwrap();
     let limits = Resources::with_work(DEFAULT_BUDGET);
     let full = solve(p, limits);
-    let mut small = limits;
-    small.table_bytes = 0;
-    let short = solve(p, small);
-    assert_eq!(short.reason.as_deref(), Some("table budget exhausted"));
-    assert!(short.certificate.is_none());
-    assert!(short.partial.unwrap().verify(DEFAULT_BUDGET).unwrap());
     let c = full.certificate.unwrap();
-    // The next normalized value already exceeds Hadamard here, so
-    // excluding it needs work but no table of candidate prefixes.
-    assert!(c.verify_with_resources(small).unwrap());
+    // Memory only saves work. Without it the answer is the same or missing.
+    let bare = solve(
+        p,
+        Resources {
+            table_bytes: 0,
+            ..limits
+        },
+    );
+    assert_eq!(bare.resources.unwrap().peak_table_bytes, 0);
+    assert!(bare.certificate.is_none_or(|d| d.answer == c.answer));
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
     let tight = Resources {
         table_bytes: full.resources.unwrap().peak_table_bytes,
@@ -80,16 +105,15 @@ fn short_search_preserves_only_the_available_evidence() {
         ..limits
     };
     assert_eq!(solve(p, tight).certificate.unwrap().answer, c.answer);
-    for one_less in [
+    let short = solve(
+        p,
         Resources {
             work: tight.work - 1,
             ..tight
         },
-        Resources {
-            table_bytes: tight.table_bytes - 1,
-            ..tight
-        },
-    ] {
-        assert!(solve(p, one_less).certificate.is_none());
-    }
+    );
+    assert!(short.certificate.is_none());
+    let bound = short.partial.unwrap();
+    assert!(bound.verify(tight.work - 1).unwrap());
+    assert!(bound.value.parse::<i64>().unwrap() >= 3);
 }

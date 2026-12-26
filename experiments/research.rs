@@ -213,18 +213,6 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::balanced_draws),
     },
     Experiment {
-        name: "draw-reductions",
-        title: "Can a reduction be certified before its residual count is known?",
-        requires: LEAN,
-        native: Some(experiments::draw_reductions),
-    },
-    Experiment {
-        name: "partition-proofs",
-        title: "Can the kernel count balanced draws by disjoint partitions and labelings?",
-        requires: LEAN,
-        native: Some(experiments::partition_proofs),
-    },
-    Experiment {
         name: "factored-search",
         title: "Can shared expressions and local constraints recover an exact minimum or count?",
         requires: &[],
@@ -667,6 +655,12 @@ pub const CATALOG: &[Experiment] = &[
         title: "Can a declaration preserve sampling order, replacement and conditional events?",
         requires: &[],
         native: Some(|| experiments::declarations::compare(include_str!("../experiments/declarations/finite-samples.jsonl"))),
+    },
+    Experiment {
+        name: "finite-questions",
+        title: "Can one method answer finite questions of every kind?",
+        requires: &[],
+        native: Some(experiments::finite_questions),
     },
     Experiment {
         name: "finite-frontiers",

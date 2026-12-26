@@ -35,30 +35,20 @@ fn refusal(certificate: &Value) -> String {
     reply["error"].as_str().unwrap().into()
 }
 
+fn no_export(request: &Value, expected: &str) {
+    let c = solved(request);
+    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
+    assert_eq!(execute(&native).unwrap()["valid"], true, "{request}");
+    let source = json!({"operation":"lean_source","certificate":c});
+    assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
+    assert_eq!(refusal(&c), expected, "{request}");
+}
+
 #[test]
-fn every_closed_measure_says_it_has_no_export() {
+fn joined_points_and_changes_say_that_they_have_no_export() {
     let examples = api::specification("manifest").unwrap();
-    let mut requests = [
-        "cyclic_example",
-        "order_example",
-        "cut_example",
-        "cycle_index_example",
-    ]
-    .map(|name| examples[name].clone())
-    .to_vec();
-    // One more kind has no worked example.
-    requests.push(
-        json!({"operation":"manifest","manifest":{"version":1,"goal":{"measure":{
-        "domain":{"vertex_sets":{"grid":[2,2]}},"probability":{"connected_sides":["west","east"]}}}}}),
-    );
-    for request in requests {
-        let c = solved(&request);
-        let native = json!({"operation":"verify","certificate":c,"budget":1000000});
-        assert_eq!(execute(&native).unwrap()["valid"], true, "{request}");
-        let expected = "closed measure has no Lean export";
-        let source = json!({"operation":"lean_source","certificate":c});
-        assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
-        assert_eq!(refusal(&c), expected, "{request}");
+    for name in ["pairs_example", "alike_example"] {
+        no_export(&examples[name], "factored search has no Lean export");
     }
 }
 

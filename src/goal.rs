@@ -7,17 +7,6 @@ use num_traits::Zero;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-fn bits(mut mask: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let i = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(i)
-    })
-}
-
 #[path = "goal_calculus.rs"]
 mod calculus;
 #[path = "goal_composition.rs"]
@@ -31,8 +20,8 @@ pub(crate) const MODEL_AXES: usize = 128;
 pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
-#[path = "goal_measures.rs"]
-pub mod measure;
+#[path = "goal_parts.rs"]
+mod parts;
 #[path = "goal_projection.rs"]
 mod projection;
 #[path = "goal_square_forms.rs"]
@@ -52,10 +41,7 @@ mod roots;
 #[path = "goal_sum.rs"]
 mod sum;
 pub use finite::IndexTrial;
-pub use input::{
-    draw_reduction, partition_proof, partition_proof_with_resources, BoundDirection, BoundStep,
-    DrawReduction, Factorization, PartialBound, PartitionProof, PartitionScope, BOUND_SCHEMA,
-};
+pub use input::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 pub use roots::{LinearFactor, RootSearch};
 
 // The original problem travels with a projection. Admission and the
@@ -122,7 +108,6 @@ pub enum BoundIdentity {
         second: Option<u64>,
     },
     Sublevel,
-    Determinant,
     Critical,
     Constant,
 }
@@ -800,12 +785,8 @@ pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
     result
 }
 
-fn special(problem: &str, usage: &mut ResourceUsage) -> Option<Discovery> {
-    measure::discover(problem, usage).or_else(|| identities::discover(problem, usage.limits.work))
-}
-
 fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
-    if let Some(result) = special(problem, usage) {
+    if let Some(result) = identities::discover(problem, usage.limits.work) {
         return result;
     }
     let budget = usage.limits.work;
@@ -988,15 +969,6 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut deferred = input::Deferred::default();
     let (mut parsed, reading) = prepare_observation(problem, &mut deferred);
     let mut result = search(problem, &mut parsed, reading, deferred, usage);
-    if result.certificate.is_none() && result.work < budget {
-        if let Ok(p) = &parsed {
-            if let Some(input::Space::Factored(g)) = &p.space {
-                let mut left = budget - result.work;
-                result.partial = g.consequence(problem, p.task, &mut left);
-                result.work = budget - left;
-            }
-        }
-    }
     // A dense relaxation can miss a bounded integer search. Keep the work
     // from both attempts.
     if result.certificate.is_none()
@@ -1167,7 +1139,7 @@ fn search(
 /// Run the original solver without searching for intermediate observations.
 pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
     let mut usage = ResourceUsage::new(Resources::with_work(budget));
-    if let Some(result) = special(problem, &mut usage) {
+    if let Some(result) = identities::discover(problem, budget) {
         return result;
     }
     direct_search(problem, &mut input::parse(problem), budget, &mut usage)
@@ -1175,7 +1147,7 @@ pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
 
 pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Discovery {
     let mut usage = ResourceUsage::new(limits);
-    let mut result = special(problem, &mut usage).unwrap_or_else(|| {
+    let mut result = identities::discover(problem, limits.work).unwrap_or_else(|| {
         direct_search(problem, &mut input::parse(problem), limits.work, &mut usage)
     });
     result.resources = Some(usage);
@@ -1189,6 +1161,7 @@ fn direct_search(
     usage: &mut ResourceUsage,
 ) -> Discovery {
     let mut result = Discovery::default();
+    usage.proved = None;
     let p = match parsed {
         Ok(p) => p,
         Err(e) => {
@@ -1267,6 +1240,8 @@ fn direct_search(
             }
             Err(e) => {
                 result.reason = Some(e);
+                let proved = usage.proved.take().filter(|_| p.space.is_some());
+                result.partial = proved.map(|b| PartialBound::new(problem, b));
                 return result;
             }
             Ok(None) => {}
@@ -1668,24 +1643,6 @@ impl Certificate {
             if matches!(
                 self.answer,
                 Answer::Extremum {
-                    identity: Some(BoundIdentity::Determinant),
-                    ..
-                }
-            ) {
-                if self.depth != 0 {
-                    return Err("invalid determinant depth".into());
-                }
-                g.verify_determinant(
-                    &p,
-                    &self.answer,
-                    &mut limit,
-                    &mut ResourceUsage::new(limits),
-                )?;
-                return Ok(p);
-            }
-            if matches!(
-                self.answer,
-                Answer::Extremum {
                     identity: Some(BoundIdentity::Linear),
                     ..
                 }
@@ -1714,17 +1671,8 @@ impl Certificate {
             return Err("no Lean export for the reciprocal partition".into());
         }
         // Avoid replaying an expensive enumeration that cannot be exported.
-        if export {
-            match &p.space {
-                Some(input::Space::Draw(draw)) => draw.check_export()?,
-                Some(
-                    s
-                    @ (input::Space::Descent(_) | input::Space::Edges(_) | input::Space::Cover(_)),
-                ) => {
-                    s.proof(&self.problem, &p, &self.answer, 0)?;
-                }
-                _ => {}
-            }
+        if let Some(s @ input::Space::Descent(_)) = p.space.as_ref().filter(|_| export) {
+            s.proof(&self.problem, &p, &self.answer, 0)?;
         }
         let mut usage = ResourceUsage::new(limits);
         let mut answer = p.at(self.depth, &mut limit, &mut vec![], &mut usage);
@@ -1735,11 +1683,6 @@ impl Certificate {
             answer = p.at(0, &mut limit, &mut vec![], &mut usage);
         }
         let answer = answer?;
-        // Earlier finite enumerations recorded just the optimal value.
-        if matches!((&self.answer,&answer),(Answer::Value{value},Some(Answer::Extremum{identity:Some(BoundIdentity::Determinant),value:v,..})) if value==v)
-        {
-            return Ok(p);
-        }
         if answer.as_ref() != Some(&self.answer) {
             return Err("answer does not follow".into());
         }
@@ -1752,9 +1695,6 @@ impl Certificate {
     }
 
     fn replay(&self, limits: Option<Resources>) -> Result<()> {
-        if let Some(result) = measure::replay(self, limits.unwrap_or_default()) {
-            return result;
-        }
         if let Some(c) = self.polynomial_identity()? {
             return c.check_budget(limits.unwrap_or_default().work);
         }
@@ -1774,14 +1714,7 @@ impl Certificate {
     pub(crate) fn verify_native(&self, limits: Option<Resources>) -> Result<bool> {
         match self.replay(limits) {
             Ok(()) => Ok(true),
-            Err(e)
-                if matches!(
-                    e.as_str(),
-                    "budget exhausted" | "table budget exhausted" | "finite product exceeds budget"
-                ) =>
-            {
-                Err(e)
-            }
+            Err(e) if matches!(e.as_str(), "budget exhausted" | "table budget exhausted") => Err(e),
             Err(_) => Ok(false),
         }
     }
@@ -1797,11 +1730,6 @@ impl Certificate {
     }
 
     fn export(&self, limits: Option<Resources>) -> Result<String> {
-        // Replay recognizes closed measures by name. The expression parser
-        // would call them unsupported requests.
-        if measure::request(&self.problem).is_some() {
-            return Err("closed measure has no Lean export".into());
-        }
         let work = limits.unwrap_or_default().work;
         if let Some(c) = self.polynomial_identity()? {
             return c.lean_with_budget(work);

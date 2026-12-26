@@ -275,6 +275,16 @@ pub(in crate::goal) struct Guard {
 }
 
 impl Guard {
+    /// The condition as an expression that is compared with zero or whole.
+    pub(super) fn stated(&self) -> (&Expr, &'static str) {
+        let op = match self.test {
+            Test::Positive => ">",
+            Test::Nonnegative => ">=",
+            Test::Nonzero => "!=",
+            Test::Integer => "whole",
+        };
+        (&self.expr, op)
+    }
     pub(super) fn comparison(a: Expr, op: &str, b: Expr) -> Self {
         let expr = if op.starts_with('<') {
             binary('-', b, a)

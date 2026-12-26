@@ -31,6 +31,7 @@ This leaves out the published experiments and the worked examples of the interfa
 | List every possible value | [Which answers are possible when the hidden state varies?](#which-answers-are-possible-when-the-hidden-state-varies) |
 | Find a witness inside strict bounds | [Does a solution satisfy every condition?](#does-a-solution-satisfy-every-condition) |
 | Take an expectation over a finite draw | [What survives when outcomes are grouped?](#what-survives-when-outcomes-are-grouped) |
+| Count arrangements, connections and kinds | [How many ways are there?](#how-many-ways-are-there) |
 | Use irrational witnesses | [Can an exact integer answer require irrational inputs?](#can-an-exact-integer-answer-require-irrational-inputs) |
 | Minimize a value reached in two ways | [Can the same value occur twice?](#can-the-same-value-occur-twice) |
 | Count integer solutions without a given bound | [Can the equation itself limit the search?](#can-the-equation-itself-limit-the-search) |
@@ -98,7 +99,7 @@ ones supplied, represents repeated products once and checks the result
 against the original request. A [small expression language](reference.md#asking-for-a-mathematical-result)
 specifies the task. Unrecognized requests return `unknown`.
 [Search resources](reference.md#search-resources) let callers set total work,
-table storage and parallel draw workers independently.
+table storage and parallel workers independently.
 
 Run `nietslov run goal-discovery --output goals` with Lean 4.37.1 to
 replay [the experiment](../experiments/README.md#which-quantity-is-determined)
@@ -239,9 +240,34 @@ when the remaining choices and expressions agree. It keeps the number
 of ways to reach each state.
 
 For the sum of eight six-sided dice, the [experiment](../experiments/README.md#which-assignments-have-identical-continuations)
-compares 189 states with a separate enumeration of 1,679,616 ordered
+compares the merged calculation with a separate enumeration of 1,679,616 ordered
 outcomes. The [same API](reference.md#finite-spaces) measures a constrained
 space by count, probability, expectation, sum, minimum or maximum.
+
+## How many ways are there?
+
+```sh
+nietslov construct '{"problem":"Space a,b,c,d,f in 0..1; probability joined([1,4],1-2 if a=1,2-4 if b=1,1-3 if c=1,3-4 if d=1,2-3 if f=1)"}'
+nietslov construct '{"problem":"Space a,b,c,d in 1..3; alike (a,b,c,d),(a,d)(b,c); count"}'
+echo '{"version":1,"unknowns":{"f":{"type":"function","from":"1..6","to":"1..6"}},"constraints":[{"forall":{"i":"1..6"},"require":"f(f(i))=f(i)"}],"goal":{"count":"f"}}' | nietslov manifest -
+nietslov run finite-questions --output finite
+```
+
+Five roads connect four towns and each is open with probability one half.
+The first question asks how likely it is that open roads [lead](reference.md#joined-points-and-loops)
+from town 1 to town 4. The answer is **1/2**. The second counts bracelets of
+four beads in three colors. Turned and mirrored bracelets are
+[declared to be alike](reference.md#counting-up-to-declared-changes), which
+leaves **21**. In the third an unknown function
+[chooses its own index](reference.md#entries-chosen-by-an-unknown). There are
+**1,057** functions on six points for which a second step changes nothing.
+
+[One method](reference.md#how-finite-questions-are-answered) answers them. It
+splits a question into parts that share no condition and remembers each part
+by its shape, so equal parts are settled once. The
+[experiment](../experiments/README.md#can-one-method-answer-finite-questions-of-every-kind)
+compares 141 questions of 18 kinds with independent calculations and changes
+each question to see that the answer changes only when it should.
 
 ## Can one definition work in every direction?
 

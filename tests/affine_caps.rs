@@ -10,7 +10,8 @@ fn the_actual_triples_determine_the_components() {
     assert!(c.verify());
     let mut tiny = Resources::with_work(DEFAULT_BUDGET);
     tiny.table_bytes = 1;
-    assert!(c.verify_with_resources(tiny).is_err());
+    // Memory only saves work. Without it the answer is the same or missing.
+    assert_ne!(c.verify_with_resources(tiny), Ok(false));
     let row = "v0+v1+v2<=2";
     for (q, x) in [
         (p.replace("v0+v1+v2<=2 & ", ""), "11"),

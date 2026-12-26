@@ -62,31 +62,27 @@ pub fn study() -> Result<Value> {
     {
         return Err("incomplete search accepted".into());
     }
-    // A product of k decimal axes has exactly 10^k tuples. Deliberate
-    // overflow on the first tuple distinguishes admission from rejection
-    // without requiring a multi-billion-step experiment.
-    let mut budgets = vec![];
+    // Numbers that nothing reads never have to be listed. The target reads
+    // one of k decimal numbers, so ten choices settle 10^k of them. Its
+    // values are too large for the search and are compared as fractions.
+    let mut wide = vec![];
+    let top = crate::Int::from(110).pow(32).to_string();
     for k in 7..=11 {
-        let Some(n) = 10usize.checked_pow(k) else {
-            break;
-        };
         let names = (0..k)
             .map(|i| format!("x{i}"))
             .collect::<Vec<_>>()
             .join(",");
         let problem = format!("Space {names} in 1..10; y,z in [1]; maximum (100+x0)^32");
-        let below = discover(&problem, n - 1);
-        let at = discover(&problem, n);
-        if below.certificate.is_some()
-            || at.certificate.is_some()
-            || below.reason.as_deref() != Some("finite product exceeds budget")
-            || at.reason.as_deref() != Some("integer evaluation limit")
-            || below.work != 0
-            || at.work != 1
-        {
-            return Err(format!("wrong admission threshold at {n}"));
+        let d = discover(&problem, DEFAULT_BUDGET);
+        let c = d.certificate.as_ref().ok_or("wide product was listed")?;
+        if !matches!(&c.answer, Answer::Value { value } if *value == top) || !c.verify() {
+            return Err(format!("wrong maximum over {k} numbers"));
         }
-        budgets.push(json!({"problem":problem,"budget":n,"one_less":below,"at_limit":at}));
+        let short = discover(&problem, d.work - 1);
+        if short.certificate.is_some() || short.reason.as_deref() != Some("budget exhausted") {
+            return Err("incomplete listing accepted".into());
+        }
+        wide.push(json!({"problem":problem,"result":d,"one_less":short}));
     }
-    Ok(json!({"cases":cases,"incomplete":incomplete,"budgets":budgets}))
+    Ok(json!({"cases":cases,"incomplete":incomplete,"wide":wide}))
 }

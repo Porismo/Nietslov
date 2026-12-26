@@ -1,119 +1,190 @@
-use nietslov::{
-    goal::{Answer, Resources},
-    manifest::Manifest,
-};
+//! Edges chosen on small graphs. The same graph is written in several ways
+//! and its edges are kept, oriented or colored.
 use serde_json::{json, Value};
+mod replay;
+use replay::{check as run, declaration};
 
-fn declaration(m: Value) -> Manifest {
-    Manifest::from_value(&json!({"version":1,"goal":{"measure":m}})).unwrap()
-}
-
-fn run(m: Value, answer: &str) {
-    let d = declaration(m);
-    let r = d.discover(1_000_000).unwrap();
-    let mut c = r.certificate().unwrap();
-    let v = match &c.proof.answer {
-        Answer::Count { count } => count,
-        Answer::Value { value } => value,
-        _ => panic!(),
-    };
-    assert_eq!(v, answer);
-    assert!(c
-        .verify_against(&d, Some(Resources::with_work(r.result.work)))
-        .unwrap());
-    for budget in [
-        Resources::with_work(r.result.work - 1),
-        Resources {
-            table_bytes: 0,
-            ..Resources::default()
-        },
-    ] {
-        assert!(d
-            .discover_with_resources(budget)
-            .unwrap()
-            .certificate()
-            .is_none());
-        assert!(c.verify_against(&d, Some(budget)).is_err());
+/// One unknown for each edge says whether it is chosen.
+fn chosen(points: usize, edges: &[[usize; 2]], rules: &[&str]) -> Value {
+    let pairs: Vec<String> = (edges.iter().zip(1..))
+        .map(|([a, b], k)| format!("{a}-{b} if x({k})=1"))
+        .collect();
+    let pairs = pairs.join(", ");
+    let mut conditions = vec![];
+    for rule in rules {
+        match *rule {
+            "joined" => conditions.push(format!("joined(1..{points}, {pairs})")),
+            "loop free" => conditions.push(format!("loop_free({pairs})")),
+            "degree 2" => conditions.extend((1..=points).map(|p| {
+                let at: Vec<String> = (edges.iter().zip(1..))
+                    .filter(|(e, _)| e.contains(&p))
+                    .map(|(_, k)| format!("x({k})"))
+                    .collect();
+                format!("{}=2", at.join("+"))
+            })),
+            _ => panic!(),
+        }
     }
-    c.proof.answer = Answer::Count { count: "-1".into() };
-    assert!(!c.verify_against(&d, None).unwrap());
+    json!({"unknowns":{"x":{"type":"function","from":format!("1..{}",edges.len()),"to":"0..1"}},
+        "constraints":conditions,"goal":{"count":"x"}})
+}
+fn oriented(edges: &[[usize; 2]]) -> Value {
+    let arrows: Vec<String> = (edges.iter().zip(1..))
+        .map(|([a, b], k)| format!("{a}->{b} if x({k})=1, {b}->{a} if x({k})=0"))
+        .collect();
+    json!({"unknowns":{"x":{"type":"function","from":format!("1..{}",edges.len()),"to":"0..1"}},
+        "constraints":[format!("loop_free({})",arrows.join(", "))],"goal":{"count":"x"}})
+}
+fn colored(points: usize, edges: &[[usize; 2]], colors: usize) -> Value {
+    let differ: Vec<String> = (edges.iter())
+        .map(|[a, b]| format!("c({a})!=c({b})"))
+        .collect();
+    json!({"unknowns":{"c":{"type":"function","from":format!("1..{points}"),"to":format!("1..{colors}")}},
+        "constraints":differ,"goal":{"count":"c"}})
 }
 
 #[test]
 fn one_circuit_three_presentations() {
     // A circuit has one connected two-factor. Only the full edge set
     // fails the forest test, and two orientations are cyclic.
-    for g in [
-        json!({"grid":[2,2]}),
-        json!({"vertices":4,"edges":[[3,1],[4,2],[4,1],[3,2],[1,3]]}),
-        json!({"grid":[1,4],"absolute_steps":[[0,1],[0,3]]}),
+    for edges in [
+        [[1, 2], [3, 4], [1, 3], [2, 4]],
+        [[3, 1], [4, 2], [4, 1], [3, 2]],
+        [[1, 2], [2, 3], [3, 4], [4, 1]],
     ] {
-        run(
-            json!({"domain":{"edge_sets":g},"constraints":["connected",{"degree":2}]}),
-            "1",
-        );
-        run(
-            json!({"domain":{"edge_sets":g},"constraints":["acyclic"]}),
-            "15",
-        );
-        run(
-            json!({"domain":{"orientations":g},"constraints":["acyclic"]}),
-            "14",
-        );
-        run(
-            json!({"domain":{"colorings":{"graph":g,"colors":3}},"constraints":["proper"]}),
-            "18",
-        );
+        run(chosen(4, &edges, &["joined", "degree 2"]), "1");
+        run(chosen(4, &edges, &["loop free"]), "15");
+        run(oriented(&edges), "14");
+        run(colored(4, &edges, 3), "18");
     }
-    let triangle = json!({"compositions":{"parts":3,"total":1},"adjacency":{"l1":2}});
-    run(
-        json!({"domain":{"orientations":triangle},"constraints":["acyclic"]}),
-        "6",
-    );
+    run(oriented(&[[1, 2], [2, 3], [3, 1]]), "6");
+}
+
+#[test]
+fn indices_write_the_same_pairs() {
+    let x = json!({"x":{"type":"function","from":["1..4","1..4"],"to":"0..1"}});
+    let listed: Vec<String> = (1..=4)
+        .flat_map(|i| (i + 1..=4).map(move |j| format!("{i}-{j} if x({i},{j})=1")))
+        .collect();
+    let symmetric = json!({"forall":{"i":"1..4","j":"1..4"},"where":"i>=j","require":"x(i,j)=0"});
+    let mut compiled = vec![];
+    for pairs in [
+        listed.join(", "),
+        "(i in 1..4, j in 1..4 where i<j: i-j if x(i,j)=1)".into(),
+        "(i in 1..3, j in i+1..4: i-j if x(i,j)=1)".into(),
+    ] {
+        let d = json!({"unknowns":x,"constraints":[symmetric, format!("joined(1..4, {pairs})")],
+            "goal":{"count":"x"}});
+        // Connected graphs on four named points.
+        run(d.clone(), "38");
+        compiled.push(declaration(d).compile().unwrap());
+    }
+    assert!(compiled.windows(2).all(|w| w[0] == w[1]));
 }
 
 #[test]
 fn paths_boundaries_and_transposes() {
-    for (grid, ends) in [([2, 3], [[2, 3], [1, 1]]), ([3, 2], [[1, 1], [3, 2]])] {
-        run(
-            json!({"domain":{"paths":{"grid":grid}},"constraints":[{"endpoints":ends},"simple"]}),
-            "4",
-        );
-        run(
-            json!({"domain":{"tilings":{"box":grid,"tiles":[[1,1],[2,1]],"permutations":true}}}),
-            "22",
-        );
+    for (ends, edges) in [
+        (
+            [1, 6],
+            [[1, 2], [2, 3], [4, 5], [5, 6], [1, 4], [2, 5], [3, 6]],
+        ),
+        (
+            [6, 1],
+            [[1, 2], [3, 4], [5, 6], [1, 3], [3, 5], [2, 4], [4, 6]],
+        ),
+    ] {
+        // A simple path meets its ends once and other points twice or never.
+        let mut path = chosen(6, &edges, &["loop free"]);
+        let mut tiles = json!({"unknowns":path["unknowns"],"constraints":[],"goal":{"count":"x"}});
+        for p in 1..=6 {
+            let at: Vec<String> = (edges.iter().zip(1..))
+                .filter(|(e, _)| e.contains(&p))
+                .map(|(_, k)| format!("x({k})"))
+                .collect();
+            let sum = at.join("+");
+            let rule = if ends.contains(&p) {
+                format!("{sum}=1")
+            } else {
+                format!("{sum}=0 | {sum}=2")
+            };
+            path["constraints"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(rule));
+            // Dominoes that overlap nowhere. Single cells fill the rest.
+            tiles["constraints"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(format!("{sum}<=1")));
+        }
+        run(path, "4");
+        run(tiles, "22");
     }
+    // Three points in a row whose outer ones have an edge that leaves.
     run(
-        json!({"domain":{"edge_sets":{"grid":[1,3],"boundary":{"clockwise_from":[[1,1],"north"],"repeat":[0,0,0,1]}}},"constraints":[{"degree":2},"acyclic"]}),
+        json!({"unknowns":{"x":{"type":"function","from":"1..2","to":"0..1"}},
+            "constraints":["x(1)+1=2","x(1)+x(2)=2","x(2)+1=2","loop_free(1-2 if x(1)=1, 2-3 if x(2)=1)"],
+            "goal":{"count":"x"}}),
         "1",
     );
-    for side in [["west", "east"], ["south", "north"]] {
-        run(
-            json!({"domain":{"vertex_sets":{"grid":[2,2]}},"probability":{"connected_sides":side}}),
-            "7/16",
-        );
+    let sides = |cells: &str, pairs: &str| {
+        json!({"unknowns":{"s":{"type":"function","from":cells,"to":"0..1"}},
+            "goal":{"probability":format!("joined([0,9], {pairs})")}})
+    };
+    let square =
+        "1-2 if s(1)=1&s(2)=1, 3-4 if s(3)=1&s(4)=1, 1-3 if s(1)=1&s(3)=1, 2-4 if s(2)=1&s(4)=1";
+    for [a, b, c, d] in [[1, 3, 2, 4], [3, 4, 1, 2]] {
+        let ends =
+            format!("0-{a} if s({a})=1, 0-{b} if s({b})=1, {c}-9 if s({c})=1, {d}-9 if s({d})=1");
+        run(sides("1..4", &format!("{square}, {ends}")), "7/16");
     }
     run(
-        json!({"domain":{"vertex_sets":{"grid":[1,5]}},"probability":{"connected_sides":["north","south"]}}),
+        sides(
+            "1..5",
+            "(i in 1..5: 0-i if s(i)=1), (i in 1..5: i-9 if s(i)=1)",
+        ),
         "31/32",
     );
     run(
-        json!({"domain":{"vertex_sets":{"grid":[1,5]}},"probability":{"connected_sides":["east","west"]}}),
+        sides(
+            "1..5",
+            "0-1 if s(1)=1, 5-9 if s(5)=1, (i in 1..4: i-(i+1) if s(i)=1&s(i+1)=1)",
+        ),
         "1/32",
     );
 }
 
 #[test]
 fn reject_unsupported_conditions() {
-    for bad in [
-        json!({"domain":{"edge_sets":{"grid":[2,3]}},"constraints":["connected"]}),
-        json!({"domain":{"paths":{"grid":[3,3]}},"constraints":[{"endpoints":[[1,1],[1,4]]},"simple"]}),
-        json!({"domain":{"orientations":{"vertices":3,"edges":[[1,1]]}},"constraints":["acyclic"]}),
-        json!({"domain":{"vertex_sets":{"grid":[1,3]}},"probability":{"connected_sides":["north","west"]}}),
-        json!({"domain":{"edge_sets":{"grid":[3,4]}},"probability":{"connected_sides":["north","south"]},"constraints":["acyclic"]}),
-        json!({"domain":{"edge_sets":{"grid":[2,2]}},"constraints":["acyclic"],"quotient":["vertices"]}),
+    let x = json!({"x":{"type":"function","from":"1..3","to":"0..1"}});
+    for (rule, reason) in [
+        ("joined(1..3, 1+2 if x(1)=1)", "expected a pair i-j or i->j"),
+        (
+            "joined(1..3, 1-x(1))",
+            "expected a natural number for the point x(1)",
+        ),
+        (
+            "joined(1..3, 1-(0-2) if x(1)=1)",
+            "expected a natural number for the point (0-2)",
+        ),
+        ("loop_free(1-2 if y(1)=1)", "undeclared coordinate y[1]"),
+        (
+            "loop_free((i in 1..3: i-4 if x(j)=1))",
+            "undeclared coordinate j",
+        ),
     ] {
-        assert!(declaration(bad).compile().is_err());
+        let d = declaration(json!({"unknowns":x,"constraints":[rule],"goal":{"count":"x"}}));
+        assert_eq!(
+            d.compile().unwrap_err(),
+            format!("constraints[0]: {reason}")
+        );
     }
+    let d = declaration(
+        json!({"unknowns":{"t":"real"},"constraints":["loop_free(1-2 if t>0)"],"goal":{"minimum":"t^2"}}),
+    );
+    assert_eq!(
+        d.compile().unwrap_err(),
+        "constraints[0]: loop_free needs unknowns with finite domains"
+    );
 }

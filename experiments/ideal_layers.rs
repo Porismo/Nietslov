@@ -38,6 +38,39 @@ fn grow(d: usize, old: Family) -> Family {
     }
     next
 }
+/// A downset as heights over the other axes, which never rise.
+fn heights(d: usize, size: usize) -> Value {
+    let top = size.max(1);
+    let axes = &["a", "b", "c"][..d - 1];
+    let mut rules = vec![];
+    for x in axes.iter().filter(|_| top > 1) {
+        let next: Vec<_> = (axes.iter())
+            .map(|y| {
+                if x == y {
+                    format!("{y}+1")
+                } else {
+                    y.to_string()
+                }
+            })
+            .collect();
+        let domains: serde_json::Map<String, Value> =
+            axes.iter().map(|y| (y.to_string(), json!("I"))).collect();
+        rules.push(json!({"forall":domains,"where":format!("{x}<{top}"),
+            "require":format!("h({})>=h({})",axes.join(","),next.join(","))}));
+    }
+    let (from, sum) = if d == 1 {
+        (json!("1..1"), "h(1)".into())
+    } else {
+        let over: Vec<_> = axes.iter().map(|x| format!("{x} in I")).collect();
+        let sum = format!("sum({}: h({}))", over.join(", "), axes.join(","));
+        (json!(vec!["I"; d - 1]), sum)
+    };
+    rules.push(json!(format!("{sum}={size}")));
+    json!({"version":1,"given":{"I":format!("1..{top}")},
+        "unknowns":{"h":{"type":"function","from":from,"to":format!("0..{size}")}},
+        "constraints":rules,"goal":{"count":"h"}})
+}
+
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
     for d in 1..=4 {
@@ -47,9 +80,7 @@ pub fn study() -> Result<Value> {
                 sets = grow(d, sets);
             }
             let count = sets.len();
-            let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-                "domain":{"ideals":{"product":vec!["natural";d]}},"constraints":[{"size":size}]
-            }}}))?;
+            let input = Manifest::from_value(&heights(d, size))?;
             let limits = Resources::with_work(1_000_000);
             let r = input.discover_with_resources(limits)?;
             let mut proof = r.certificate().ok_or("missing ideal count")?;

@@ -6,37 +6,31 @@ use crate::{
         squares::{self, Ring, Statement},
         Answer, ResourceUsage, Trial,
     },
-    Result,
+    Int, Rational as Q, Result,
 };
 use indexmap::IndexSet;
-use num_traits::ToPrimitive;
+use num_traits::{One, ToPrimitive, Zero};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
+#[path = "goal_alike.rs"]
+mod alike;
 #[path = "goal_attainment.rs"]
 mod attainment;
 pub(in crate::goal) use attainment::cheapest;
-#[path = "goal_consequence.rs"]
-mod consequence;
-pub use consequence::{
-    Bound as PartialBound, Direction as BoundDirection, Step as BoundStep, SCHEMA as BOUND_SCHEMA,
-};
-#[path = "goal_cube.rs"]
-mod cube;
-#[path = "goal_frontier.rs"]
-mod frontier;
+#[path = "goal_box.rs"]
+mod boxes;
+#[path = "goal_choices.rs"]
+mod choices;
 #[path = "goal_images.rs"]
 mod images;
-#[path = "goal_implications.rs"]
-mod implications;
-#[path = "goal_orbit_intervals.rs"]
-mod intervals;
-#[path = "goal_orders.rs"]
-mod orders;
-#[path = "goal_posets.rs"]
-mod posets;
-#[path = "goal_rectangles.rs"]
-mod rectangles;
+#[path = "goal_listing.rs"]
+mod listing;
+#[path = "goal_partial.rs"]
+mod partial;
+pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
+#[path = "goal_paths.rs"]
+mod paths;
 #[path = "goal_rows_lean.rs"]
 mod rows_lean;
 pub(in crate::goal) use rows_lean::Tree;
@@ -46,8 +40,6 @@ mod signs;
 mod sublevel;
 #[path = "goal_table_lean.rs"]
 mod table;
-#[path = "goal_volume.rs"]
-mod volume;
 
 #[derive(Debug, Serialize)]
 pub struct Factorization {
@@ -69,6 +61,8 @@ enum Node {
     Binary(char, Id, Id),
     Power(Id, u32),
     Det(Vec<Id>),
+    /// Any other function of a few numbers.
+    Call(String, Vec<Id>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -81,11 +75,21 @@ enum Domain {
     Finite(Vec<i32>),
 }
 
-enum Counting {
-    Choices(implications::Choices),
-    Cycle(cube::Cycle),
-    Rectangle(rectangles::Rectangle),
-    Relations(posets::Relations),
+/// What a question over finite lists adds up, if it is not a best value.
+#[derive(Clone, Copy)]
+enum Measure {
+    Sum,
+    Expectation,
+    /// The first row of the event, after the conditions.
+    Probability(usize),
+    /// Every choice has to give the same value.
+    Same,
+}
+
+/// Unknowns that take different places of one list, in order or not.
+struct Drawn {
+    axes: Vec<usize>,
+    ordered: bool,
 }
 
 #[derive(Default)]
@@ -94,29 +98,33 @@ pub(in crate::goal) struct Graph {
     domains: Vec<Domain>,
     rows: Vec<(Id, &'static str, Id)>,
     distinct: Vec<Id>,
+    drawn: Vec<Drawn>,
+    paths: Vec<paths::Paths>,
+    alike: alike::Alike,
     target: Id,
     witness: bool,
-    measure: Option<frontier::Measure>,
+    measure: Option<Measure>,
     search: Option<sublevel::Search>,
     images: Option<images::Images>,
-    count: Option<Counting>,
-    cover: Option<frontier::Board>,
-    /// Real algebra only: fractions, quotients and traces are welcome.
+    /// Real algebra only: quotients and traces are welcome.
     algebra: bool,
 }
 
 impl Graph {
-    fn binary_axes(&self) -> bool {
-        self.domains
-            .iter()
-            .all(|d| matches!(d,Domain::Finite(v) if matches!(v.as_slice(),[0,1]|[1,0])))
-    }
-
     fn intern(&mut self, e: &Expr, axes: bool) -> Result<Id> {
         let n = match e {
             // Scalar symbols, including let definitions, point into this arena.
             Expr::Variable(i) => return Ok(*i),
             Expr::Number(q) if q.is_integer() => Node::Num(q.numer().to_i128().ok_or(LIMIT)?),
+            Expr::Number(q) if axes || self.algebra => {
+                let part = |n: &Int| n.to_i128().ok_or(LIMIT);
+                let a = self.nodes.insert_full(Node::Num(part(q.numer())?)).0;
+                let b = self.nodes.insert_full(Node::Num(part(q.denom())?)).0;
+                Node::Binary('/', a, b)
+            }
+            Expr::Apply('/', a, b) if axes || self.algebra => {
+                Node::Binary('/', self.intern(a, axes)?, self.intern(b, axes)?)
+            }
             Expr::Apply(op @ ('+' | '-' | '*'), a, b) => {
                 Node::Binary(*op, self.intern(a, axes)?, self.intern(b, axes)?)
             }
@@ -146,15 +154,7 @@ impl Graph {
                     .map(|x| self.intern(x, axes))
                     .collect::<Result<_>>()?,
             ),
-            Expr::Number(q) if self.algebra => {
-                let part = |n: &crate::Int| Ok::<_, String>(Node::Num(n.to_i128().ok_or(LIMIT)?));
-                let a = self.nodes.insert_full(part(q.numer())?).0;
-                Node::Binary('/', a, self.nodes.insert_full(part(q.denom())?).0)
-            }
-            Expr::Apply('/', a, b) if self.algebra => {
-                Node::Binary('/', self.intern(a, axes)?, self.intern(b, axes)?)
-            }
-            Expr::Scalar(op, xs) if self.algebra && op == "trace" => {
+            Expr::Scalar(op, xs) if (axes || self.algebra) && op == "trace" => {
                 let Some((Expr::Number(k), xs)) = xs.split_first() else {
                     return Err(SYNTAX.into());
                 };
@@ -164,9 +164,17 @@ impl Graph {
                     .collect::<Result<Vec<_>>>()?;
                 return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
             }
+            Expr::Scalar(op, xs) if axes => {
+                let ids = xs.iter().map(|x| self.intern(x, axes));
+                Node::Call(op.clone(), ids.collect::<Result<_>>()?)
+            }
             _ => return Err(SYNTAX.into()),
         };
         Ok(self.nodes.insert_full(n).0)
+    }
+
+    fn finite_axes(&self) -> bool {
+        matches!(self.domains.first(), Some(Domain::Finite(_)))
     }
 
     fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
@@ -225,7 +233,7 @@ impl Graph {
     fn apart(&mut self, s: &str, symbols: &model::Symbols, depth: usize) -> Result<Option<Id>> {
         for ops in [['+', '-'], ['*', '/']] {
             let parts = outermost(s, ops);
-            if parts.iter().any(|p| p.0 == '/') && !self.algebra {
+            if parts.iter().any(|p| p.0 == '/') && !self.algebra && !self.finite_axes() {
                 return Ok(None);
             }
             if parts.len() > 1 {
@@ -267,7 +275,7 @@ impl Graph {
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
         let e = self.read_expression(s, symbols)?;
-        self.intern(&e, false)
+        self.intern(&e, self.finite_axes())
     }
 
     fn read_expression(&self, s: &str, symbols: &model::Symbols) -> Result<Expr> {
@@ -279,6 +287,34 @@ impl Graph {
     }
 
     fn comparisons(&mut self, row: &str, symbols: &model::Symbols) -> Result<()> {
+        let event = matches!(self.measure, Some(Measure::Probability(_)));
+        let special = |s: &str| s.contains("joined(") || s.contains("loop_free(");
+        if self.finite_axes() && special(row) {
+            if space::parts(row, '|')?.len() > 1 {
+                return Err("joined and loop_free cannot be an alternative".into());
+            }
+            let mut rest = vec![];
+            for item in space::parts(row, '&')? {
+                match self.paths(item, symbols)? {
+                    Some(paths) => self.paths.push(paths::Paths { event, ..paths }),
+                    None => rest.push(item),
+                }
+            }
+            for item in rest {
+                let (condition, atoms) = self.predicate(item, symbols)?;
+                self.conjunction(&condition, &atoms)?;
+            }
+            return Ok(());
+        }
+        let (condition, atoms) = self.predicate(row, symbols)?;
+        self.conjunction(&condition, &atoms)
+    }
+
+    fn predicate(
+        &mut self,
+        row: &str,
+        symbols: &model::Symbols,
+    ) -> Result<(space::Predicate, Vec<(Id, Id)>)> {
         let mut atoms = vec![];
         let condition = space::Predicate::read(row, 0, &mut |a, b, op| {
             if self.rows.len() + atoms.len() >= 65536 {
@@ -289,7 +325,13 @@ impl Graph {
             atoms.push((x, y));
             Ok(space::Predicate::Atom(atoms.len() - 1, op))
         })?;
-        self.conjunction(&condition, &atoms)
+        Ok((condition, atoms))
+    }
+
+    /// The node that is one where a condition holds and zero elsewhere.
+    fn test(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
+        let (condition, atoms) = self.predicate(s, symbols)?;
+        self.indicator(&condition, &atoms)
     }
 
     fn conjunction(&mut self, pred: &space::Predicate, atoms: &[(Id, Id)]) -> Result<()> {
@@ -302,24 +344,12 @@ impl Graph {
                 }
             }
             Any(children) => {
-                // For integer expressions this is the exact indicator of
-                // equality. A positive sum represents an inclusive union.
+                // A positive sum of indicators is an inclusive union.
                 let zero = self.nodes.insert_full(Node::Num(0)).0;
-                let one = self.nodes.insert_full(Node::Num(1)).0;
                 let mut sum = zero;
                 for child in children {
-                    let Atom(i, "=") = child else {
-                        return Err(SYNTAX.into());
-                    };
-                    if self.nodes.len() + 5 > 65536 {
-                        return Err(LIMIT.into());
-                    }
-                    let (a, b) = atoms[*i];
-                    let delta = self.nodes.insert_full(Node::Binary('-', a, b)).0;
-                    let square = self.nodes.insert_full(Node::Power(delta, 2)).0;
-                    let test = self.nodes.insert_full(Node::Binary('-', one, square)).0;
-                    let indicator = self.nodes.insert_full(Node::Binary('>', zero, test)).0;
-                    sum = self.nodes.insert_full(Node::Binary('+', sum, indicator)).0;
+                    let test = self.indicator(child, atoms)?;
+                    sum = self.nodes.insert_full(Node::Binary('+', sum, test)).0;
                 }
                 self.rows.push((sum, ">", zero));
             }
@@ -327,12 +357,63 @@ impl Graph {
         Ok(())
     }
 
+    // One where the condition holds and zero elsewhere, exactly because all
+    // values are integers.
+    fn indicator(&mut self, pred: &space::Predicate, atoms: &[(Id, Id)]) -> Result<Id> {
+        use space::Predicate::*;
+        if self.nodes.len() + 8 > 65536 {
+            return Err(LIMIT.into());
+        }
+        let mut put = |n| self.nodes.insert_full(n).0;
+        let (zero, one) = (put(Node::Num(0)), put(Node::Num(1)));
+        Ok(match pred {
+            Atom(i, op) => {
+                let (mut a, mut b) = atoms[*i];
+                if matches!(*op, ">" | ">=") {
+                    (a, b) = (b, a);
+                }
+                match *op {
+                    "=" | "!=" => {
+                        let (up, down) = (Node::Binary('-', a, b), Node::Binary('-', b, a));
+                        let (up, down) = (put(up), put(down));
+                        let apart = put(Node::Binary('>', up, down));
+                        if *op == "=" {
+                            let test = put(Node::Binary('-', one, apart));
+                            put(Node::Binary('>', zero, test))
+                        } else {
+                            put(Node::Binary('<', one, apart))
+                        }
+                    }
+                    _ => {
+                        let mut room = put(Node::Binary('-', b, a));
+                        if matches!(*op, "<=" | ">=") {
+                            room = put(Node::Binary('+', room, one));
+                        }
+                        let test = put(Node::Binary('<', one, room));
+                        put(Node::Binary('>', zero, test))
+                    }
+                }
+            }
+            All(children) | Any(children) => {
+                let all = matches!(pred, All(_));
+                let mut out = if all { one } else { zero };
+                for child in children {
+                    let test = self.indicator(child, atoms)?;
+                    let op = if all { '<' } else { '>' };
+                    out = self.nodes.insert_full(Node::Binary(op, out, test)).0;
+                }
+                out
+            }
+        })
+    }
+
     // Reuse the validated expressions. No second grammar or conversion
     // through text is involved, and every comparison keeps its own sign.
     pub(super) fn from_axes(
         domains: &[&[i32]],
-        tests: &[Expr],
-        filters: &[space::Predicate],
+        drawn: Vec<(Vec<usize>, bool)>,
+        guards: &[model::Guard],
+        (fixed, tests, filters): (&[Expr], &[Expr], &[space::Predicate]),
         fold: &space::Fold,
         target: &Expr,
     ) -> Option<(Self, Goal)> {
@@ -342,7 +423,25 @@ impl Graph {
             g.nodes.insert(Node::Var(i));
             g.domains.push(Domain::Finite(xs.to_vec()));
         }
+        g.drawn.extend(
+            (drawn.into_iter().filter(|(axes, _)| axes.len() > 1))
+                .map(|(axes, ordered)| Drawn { axes, ordered }),
+        );
         let zero = g.nodes.insert_full(Node::Num(0)).0;
+        for e in fixed {
+            let e = g.intern(e, true).ok()?;
+            g.rows.push((e, "=", zero));
+        }
+        for guard in guards {
+            let (e, op) = guard.stated();
+            let e = g.intern(e, true).ok()?;
+            let other = match op {
+                "whole" => g.nodes.insert_full(Node::Call("floor".into(), vec![e])).0,
+                _ => zero,
+            };
+            let op = if op == "whole" { "=" } else { op };
+            g.rows.push((e, op, other));
+        }
         let atoms = tests
             .iter()
             .map(|e| Some((g.intern(e, true).ok()?, zero)))
@@ -350,75 +449,21 @@ impl Graph {
         for pred in filters {
             g.conjunction(pred, &atoms).ok()?;
         }
-        let goal = match fold {
-            Fold::Find => return None,
-            Fold::Count => {
-                // Local constraints can close before the last axis even
-                // on a small product. Prefer merging their prefixes when
-                // they outnumber tests that require the complete tuple.
-                let local = tests
-                    .iter()
-                    .filter(|e| (e.variables().count_ones() as usize) < domains.len())
-                    .count();
-                if local > tests.len() - local {
-                    g.measure = Some(frontier::Measure::Count);
-                }
-                Goal::Count
-            }
+        let (goal, measure) = match fold {
+            Fold::Count => return Some((g, Goal::Count)),
             Fold::Probability(event) => {
-                g.measure = Some(frontier::Measure::Probability(g.rows.len()));
+                g.measure = Some(Measure::Probability(g.rows.len()));
                 g.conjunction(event, &atoms).ok()?;
-                Goal::Measure
+                return Some((g, Goal::Measure));
             }
-            _ => {
-                g.target = g.intern(target, true).ok()?;
-                match fold {
-                    Fold::Minimum => Goal::Minimum,
-                    Fold::Maximum => Goal::Maximum,
-                    Fold::Sum => {
-                        g.measure = Some(frontier::Measure::Sum);
-                        Goal::Measure
-                    }
-                    Fold::Expectation => {
-                        g.measure = Some(frontier::Measure::Expectation);
-                        Goal::Measure
-                    }
-                    _ => unreachable!(),
-                }
-            }
+            Fold::Sum => (Goal::Measure, Some(Measure::Sum)),
+            Fold::Expectation => (Goal::Measure, Some(Measure::Expectation)),
+            Fold::Find => (Goal::Measure, Some(Measure::Same)),
+            Fold::Minimum => (Goal::Minimum, None),
+            Fold::Maximum => (Goal::Maximum, None),
         };
-        // Bound each intermediate, even in branches that pruning might
-        // later skip. Wider calculations retain arbitrary precision.
-        let mut bounds = Vec::<i128>::with_capacity(g.nodes.len());
-        let mut natural = Vec::with_capacity(g.nodes.len());
-        for node in &g.nodes {
-            let bound = match *node {
-                Node::Var(i) => domains[i].iter().map(|&v| i128::from(v).abs()).max()?,
-                Node::Num(n) => n.checked_abs()?,
-                Node::Binary('+' | '-', a, b) => bounds[a].checked_add(bounds[b])?,
-                Node::Binary('*', a, b) => bounds[a].checked_mul(bounds[b])?,
-                Node::Binary('>' | '<', a, b) => bounds[a].max(bounds[b]),
-                Node::Binary('%', a, b) if natural[a] && matches!(g.nodes[b], Node::Num(1..)) => {
-                    bounds[a].min(bounds[b] - 1)
-                }
-                Node::Power(a, k) => bounds[a].checked_pow(k)?,
-                _ => return None,
-            };
-            natural.push(match *node {
-                Node::Var(i) => domains[i].iter().all(|&x| x >= 0),
-                Node::Num(v) => v >= 0,
-                Node::Binary('-', _, _) => false,
-                Node::Binary(_, a, b) => natural[a] && natural[b],
-                Node::Power(a, k) => k % 2 == 0 || natural[a],
-                Node::Det(_) => return None,
-            });
-            bounds.push(bound);
-        }
-        if matches!(fold, Fold::Sum | Fold::Expectation) {
-            domains
-                .iter()
-                .try_fold(bounds[g.target], |v, xs| v.checked_mul(xs.len() as i128))?;
-        }
+        g.target = g.intern(target, true).ok()?;
+        g.measure = measure;
         Some((g, goal))
     }
 
@@ -448,7 +493,9 @@ impl Graph {
         Factorization {
             variables: self.domains.len(),
             nodes: self.nodes.len(),
-            constraints: self.rows.len() + usize::from(!self.distinct.is_empty()),
+            constraints: self.rows.len()
+                + self.paths.len()
+                + usize::from(!self.distinct.is_empty()),
             all_different: self.distinct.len(),
             additive_terms: self
                 .search
@@ -484,21 +531,18 @@ impl Graph {
             self.check_example(p, &answer)?;
             return Ok(answer);
         }
-        if matches!(self.domains[0], Domain::Finite(_)) {
-            if self.witness {
-                let answer = self.finite(p, left, usage)?;
-                self.check_example(p, &answer)?;
-                return Ok(answer);
-            }
-            if let Some(answer) = self.determinant_extremum(p, left, usage)? {
-                return Ok(answer);
-            }
-            return self.finite(p, left, usage);
+        if self.finite_axes() {
+            let answer = self.choices(p, left, usage)?;
+            self.check_example(p, &answer)?;
+            return Ok(answer);
         }
         if let Some(a) = self.search_sharp(p, left)? {
             return Ok(a);
         }
         if let Some(a) = self.linear_answer(p, left, usage)? {
+            return Ok(a);
+        }
+        if let Some(a) = self.boxed(p, left, usage)? {
             return Ok(a);
         }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {
@@ -512,8 +556,8 @@ impl Graph {
 
 pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
     let p = read(s.trim())?;
-    if matches!(&p.space,Some(space::Plan::Factored(g)) if g.search.is_some() || g.images.is_some())
-    {
+    let finite = |g: &Graph| g.search.is_some() || g.images.is_some() || g.closed(p.task);
+    if matches!(&p.space, Some(space::Plan::Factored(g)) if finite(g)) {
         Ok(p)
     } else {
         Err("no sublevel representation".into())
@@ -560,6 +604,7 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
         }
         Ok(())
     };
+    let mut changed = None;
     for part in facts.split(';').map(str::trim) {
         if let Some(def) = part.strip_prefix("let ") {
             let (key, rhs) = def.split_once('=').ok_or(SYNTAX)?;
@@ -567,7 +612,20 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
             register(&mut symbols, key, id)?;
             continue;
         }
-        let declaration = if finite {
+        let drawn = finite
+            .then(|| {
+                let ordered = part.starts_with("pick ");
+                let rest = part.strip_prefix(if ordered { "pick " } else { "draw " })?;
+                Some((ordered, rest.split_once(" from ")?))
+            })
+            .flatten();
+        let first = names.len();
+        let declaration = if let Some((_, (ids, range))) = drawn {
+            Some((
+                ids,
+                Domain::Finite(space::values_with_limit(range.trim(), 4096)?),
+            ))
+        } else if finite {
             if let Some((ids, range)) = part.split_once(" in ") {
                 Some((
                     ids,
@@ -593,17 +651,23 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
         };
         if let Some((ids, domain)) = declaration {
             for id in ids.split(',') {
-                if (!finite && names.len() >= crate::goal::MODEL_AXES)
-                    || (finite
-                        && names.len() >= 256
-                        && !matches!(&domain,Domain::Finite(v) if matches!(v.as_slice(), [0,1]|[1,0])))
-                {
+                if !finite && names.len() >= crate::goal::MODEL_AXES {
                     return Err(LIMIT.into());
                 }
                 let var = g.nodes.insert_full(Node::Var(names.len())).0;
                 register(&mut symbols, id, var)?;
                 names.push(id.trim().to_owned());
                 g.domains.push(domain.clone());
+            }
+            if let Some((ordered, _)) = drawn.filter(|_| names.len() > first + 1) {
+                let axes = (first..names.len()).collect();
+                g.drawn.push(Drawn { axes, ordered });
+            }
+            continue;
+        }
+        if let Some(changes) = part.strip_prefix("alike ").filter(|_| finite) {
+            if changed.replace((changes, names.len())).is_some() {
+                return Err("declare all changes in one place".into());
             }
             continue;
         }
@@ -622,7 +686,7 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     } else {
         let (op, target) = query.trim().split_once(' ').ok_or(SYNTAX)?;
         if finite && op == "probability" {
-            g.measure = Some(frontier::Measure::Probability(g.rows.len()));
+            g.measure = Some(Measure::Probability(g.rows.len()));
             g.comparisons(target, &symbols)?;
             Goal::Measure
         } else {
@@ -660,11 +724,11 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
                 "minimum" => Goal::Minimum,
                 "maximum" => Goal::Maximum,
                 "find" if !finite && (algebra || g.linear_candidate()) => Goal::Determine,
-                "sum" | "expectation" if finite => {
-                    g.measure = Some(if op == "sum" {
-                        frontier::Measure::Sum
-                    } else {
-                        frontier::Measure::Expectation
+                "sum" | "expectation" | "find" if finite => {
+                    g.measure = Some(match op {
+                        "sum" => Measure::Sum,
+                        "find" => Measure::Same,
+                        _ => Measure::Expectation,
                     });
                     Goal::Measure
                 }
@@ -672,50 +736,20 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
             }
         }
     };
-    if task == Goal::Minimum && finite && !g.witness {
-        g.cover = frontier::Board::compile(&g);
-    }
-    // Only the validated incidence problem can bypass the general
-    // frontier's axis limit. All other wide spaces fail as before.
-    if finite && names.len() > 256 && g.cover.is_none() {
-        return Err(LIMIT.into());
-    }
-    if task == Goal::Count && finite {
-        g.count = cube::Cycle::compile(&g)
-            .map(Counting::Cycle)
-            .or_else(|| rectangles::Rectangle::compile(&g).map(Counting::Rectangle))
-            .or_else(|| posets::Relations::compile(&g).map(Counting::Relations));
-    }
-    if s.len() > 16384 || g.rows.len() > 512 {
-        match task {
-            Goal::Measure => return Err(LIMIT.into()),
-            Goal::Count if g.count.is_none() => {
-                g.count = Some(Counting::Choices(
-                    implications::Choices::compile(&g).ok_or(LIMIT)?,
-                ))
-            }
-            _ => {}
+    if let Some((changes, declared)) = changed {
+        if task != Goal::Count {
+            return Err("alike needs the goal count".into());
         }
+        if declared < names.len() {
+            return Err("declare the unknowns before the changes".into());
+        }
+        g.alike = alike::Alike::read(changes, &names, &g.domains)?;
+    }
+    if (s.len() > 16384 || g.rows.len() > 512) && !finite && task == Goal::Measure {
+        return Err(LIMIT.into());
     }
     if g.measure.is_none() {
         g.compress();
-    }
-    // A count needs no arithmetic objective. Plain comparisons alone can
-    // form a frontier, even when the small finite reader ran out of axes.
-    if finite
-        && !g.witness
-        && (task != Goal::Count || g.rows.is_empty())
-        && g.count.is_none()
-        && g.measure.is_none()
-        && g.distinct.is_empty()
-        && !g
-            .rows
-            .iter()
-            .flat_map(|&(a, _, b)| [a, b])
-            .chain((task != Goal::Count).then_some(g.target))
-            .any(|id| !matches!(g.nodes[id], Node::Var(_) | Node::Num(_)))
-    {
-        return Err(LIMIT.into());
     }
     if task == Goal::Minimum && g.domains.iter().all(|d| *d == Domain::Natural) {
         g.search = sublevel::Search::compile(&g);
@@ -728,7 +762,7 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     Ok(p)
 }
 
-const OVERFLOW: &str = "integer evaluation limit";
+pub(super) const OVERFLOW: &str = "integer evaluation limit";
 const EXHAUSTED: &str = "budget exhausted";
 
 // A topological program. All intermediates are exact or the whole trial
@@ -745,6 +779,15 @@ fn evaluate<'a>(
 }
 
 impl Node {
+    fn args(&self, mut see: impl FnMut(Id)) {
+        match self {
+            Node::Var(_) | Node::Num(_) => {}
+            Node::Power(a, _) => see(*a),
+            Node::Binary(_, a, b) => [*a, *b].into_iter().for_each(see),
+            Node::Det(ids) | Node::Call(_, ids) => ids.iter().copied().for_each(see),
+        }
+    }
+
     fn value(&self, x: &[i128], out: &[i128]) -> Result<i128> {
         Ok(match *self {
             Node::Var(j) => x[j],
@@ -756,13 +799,50 @@ impl Node {
                 '*' => out[a].checked_mul(out[b]),
                 '>' => Some(out[a].max(out[b])),
                 '<' => Some(out[a].min(out[b])),
-                '%' => out[a].checked_rem(out[b]),
+                // Only natural numbers have a remainder here.
+                '%' if out[a] >= 0 && out[b] > 0 => Some(out[a] % out[b]),
                 _ => return Err(OVERFLOW.into()),
             }
             .ok_or(OVERFLOW)?,
             Node::Det(ref ids) => determinant(ids, out)?,
+            Node::Call(..) => return Err(OVERFLOW.into()),
         })
     }
+}
+
+/// Every node at one choice, fractions included.
+fn exact(nodes: &IndexSet<Node>, x: &[i128]) -> Result<Vec<Q>> {
+    let mut out: Vec<Q> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let v = match node {
+            Node::Power(a, k) => out[*a].pow(*k as i32),
+            Node::Binary('+', a, b) => &out[*a] + &out[*b],
+            Node::Binary('-', a, b) => &out[*a] - &out[*b],
+            Node::Binary('*', a, b) => &out[*a] * &out[*b],
+            Node::Binary('/', a, b) if !out[*b].is_zero() => &out[*a] / &out[*b],
+            Node::Binary('>', a, b) => out[*a].clone().max(out[*b].clone()),
+            Node::Binary('<', a, b) => out[*a].clone().min(out[*b].clone()),
+            Node::Binary('%', a, b) => {
+                super::scalar_value("mod", vec![out[*a].clone(), out[*b].clone()])?
+            }
+            Node::Call(name, ids) => {
+                super::scalar_value(name, ids.iter().map(|&i| out[i].clone()).collect())?
+            }
+            Node::Det(ids) => minors(ids, Q::one(), |value, id, minor, positive| {
+                let term = &out[id] * minor;
+                if positive {
+                    *value += term;
+                } else {
+                    *value -= term;
+                }
+                Some(())
+            })
+            .ok_or(OVERFLOW)?,
+            node => Q::from_integer(node.value(x, &[])?.into()),
+        };
+        out.push(v);
+    }
+    Ok(out)
 }
 
 fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
@@ -787,8 +867,6 @@ impl Graph {
         p: &Problem,
         left: &mut usize,
     ) -> Result<Option<Statement<P>>> {
-        use crate::Rational as Q;
-        use num_traits::One;
         let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
         if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
             return Ok(None);
@@ -805,15 +883,6 @@ impl Graph {
                 Domain::Nonnegative | Domain::Positive => {
                     s.least.push(x);
                     s.strict.push(*d == Domain::Positive);
-                }
-                Domain::Finite(v) if v.len() <= 8 => {
-                    let mut p = P::constant(Q::one());
-                    for v in v {
-                        let mut f = x.clone();
-                        f.combine(&constant((*v).into()), &-Q::one());
-                        p = p.product(&f, left)?;
-                    }
-                    s.equal.push(p);
                 }
                 _ => return Ok(None),
             }
@@ -888,6 +957,7 @@ impl Graph {
                         last?;
                         all
                     }
+                    Node::Call(..) => None,
                 };
                 done.push(next);
             }
@@ -1006,17 +1076,18 @@ fn minors<T: Default>(
 }
 
 fn extremum(p: &Problem, value: i128, x: &[i128]) -> Answer {
-    assignment(p, value, x, Some(crate::goal::BoundIdentity::Sublevel))
+    let identity = Some(crate::goal::BoundIdentity::Sublevel);
+    assignment(p, value.to_string(), x, identity)
 }
 
 fn assignment(
     p: &Problem,
-    value: i128,
+    value: String,
     x: &[i128],
     identity: Option<crate::goal::BoundIdentity>,
 ) -> Answer {
     Answer::Extremum {
-        value: value.to_string(),
+        value,
         example: p
             .vars
             .iter()
@@ -1037,7 +1108,8 @@ impl Graph {
         if self.witness && matches!(a, Answer::Empty) {
             return Ok(());
         }
-        if !self.witness && self.search.is_none() && self.images.is_none() {
+        let least = self.search.is_some() || self.images.is_some() || self.closed(p.task);
+        if !self.witness && !least {
             return Ok(());
         }
         let bad = if self.witness {
@@ -1071,151 +1143,37 @@ impl Graph {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(bad)?;
-        let mut out = vec![0; self.nodes.len()];
-        evaluate(&self.nodes, &x, &mut out)?;
-        if out[self.target].to_string() != *value || !self.holds(&out) {
+        let out = exact(&self.nodes, &x)?;
+        let places = self.drawn.iter().all(|d| match &self.domains[d.axes[0]] {
+            Domain::Finite(list) => d.hold(list, &x),
+            _ => false,
+        });
+        let holds = places && self.holds(&out) && self.paths.iter().all(|p| p.hold(&out));
+        if out[self.target].to_string() != *value || !holds {
             return Err(bad.into());
         }
         Ok(())
     }
 
-    fn holds(&self, out: &[i128]) -> bool {
-        self.holds_using(out, &mut HashSet::new())
+    fn holds<T: Ord>(&self, out: &[T]) -> bool {
+        (self.rows.iter()).all(|&(i, op, j)| compare(op, &out[i], &out[j])) && self.differ(out)
     }
 
-    fn holds_using(&self, out: &[i128], seen: &mut HashSet<i128>) -> bool {
-        seen.clear();
-        self.rows.iter().all(|&(i, op, j)| {
-            let (a, b) = (out[i], out[j]);
-            match op {
-                "=" => a == b,
-                "!=" => a != b,
-                ">" => a > b,
-                "<" => a < b,
-                ">=" => a >= b,
-                "<=" => a <= b,
-                _ => unreachable!(),
-            }
-        }) && self.distinct.iter().all(|&i| seen.insert(out[i]))
+    /// Do all values differ that have to?
+    fn differ<T: Ord>(&self, out: &[T]) -> bool {
+        let mut seen = BTreeSet::new();
+        self.distinct.iter().all(|&i| seen.insert(&out[i]))
     }
+}
 
-    fn finite(&self, p: &Problem, left: &mut usize, usage: &mut ResourceUsage) -> Result<Answer> {
-        if let Some(board) = &self.cover {
-            return board.minimum(self, left, usage);
-        }
-        if p.task == Goal::Count {
-            match &self.count {
-                Some(Counting::Choices(plan)) => return plan.count(left, usage),
-                Some(Counting::Cycle(plan)) => return plan.count(left, usage),
-                Some(Counting::Rectangle(plan)) => return plan.count(left, usage),
-                Some(Counting::Relations(plan)) => return plan.count(left, usage),
-                None => {}
-            }
-            if let Some(plan) = intervals::Plan::discover(self, *left) {
-                return plan.count(left, usage);
-            }
-        }
-        if let Some(order) = orders::Order::discover(self, p.task, left, usage)? {
-            return order.optimize(p, left, usage);
-        }
-        if let Some(result) = frontier::solve(self, p, left, usage) {
-            // Small frontiers can be far cheaper than enumerating
-            // choices. Reuse the remaining work only when the table
-            // did not fit. Its storage is already released.
-            if p.task == Goal::Count
-                && self.distinct.is_empty()
-                && result
-                    .as_ref()
-                    .is_err_and(|e| e == "table budget exhausted")
-            {
-                if let Some(plan) = implications::Choices::compile(self) {
-                    usage.required_table_bytes = None;
-                    return plan.count(left, usage);
-                }
-            }
-            return result;
-        }
-        if self.measure.is_some() {
-            return Err(LIMIT.into());
-        }
-        self.enumerate(p, left, usage)
-    }
-
-    fn enumerate(
-        &self,
-        p: &Problem,
-        left: &mut usize,
-        usage: &mut ResourceUsage,
-    ) -> Result<Answer> {
-        let mut size = 1usize;
-        for d in &self.domains {
-            let Domain::Finite(values) = d else {
-                return Err(SYNTAX.into());
-            };
-            size = size
-                .checked_mul(values.len())
-                .filter(|&n| n <= *left)
-                .ok_or_else(|| {
-                    // Compute the exact admission cost only on rejection.
-                    let mut product = crate::Nat::from(1u8);
-                    for domain in &self.domains {
-                        if let Domain::Finite(values) = domain {
-                            product *= values.len();
-                        }
-                    }
-                    usage.required_work = Some(product.to_string());
-                    "finite product exceeds budget"
-                })?;
-        }
-        let mut out = vec![0; self.nodes.len()];
-        let mut x = vec![0; p.vars.len()];
-        let mut count = 0usize;
-        let mut best = None;
-        let mut point = vec![];
-        let mut seen = HashSet::new();
-        for mut k in 0..size {
-            *left -= 1;
-            for (j, d) in self.domains.iter().enumerate() {
-                let Domain::Finite(values) = d else {
-                    unreachable!()
-                };
-                x[j] = values[k % values.len()].into();
-                k /= values.len();
-            }
-            evaluate(&self.nodes, &x, &mut out)?;
-            if self.holds_using(&out, &mut seen) {
-                count += 1;
-                let v = out[self.target];
-                if p.task != Goal::Count
-                    && best.as_ref().is_none_or(|b| {
-                        if p.task == Goal::Minimum {
-                            v < *b
-                        } else {
-                            v > *b
-                        }
-                    })
-                {
-                    best = Some(v);
-                    if self.witness {
-                        point.clone_from(&x);
-                    }
-                }
-            }
-        }
-        if p.task == Goal::Count {
-            return Ok(Answer::Count {
-                count: count.to_string(),
-            });
-        }
-        if self.witness && count == 0 {
-            return Ok(Answer::Empty);
-        }
-        let value = best.ok_or("empty conditioning space")?;
-        if self.witness {
-            return Ok(assignment(p, value, &point, None));
-        }
-        Ok(Answer::Value {
-            value: value.to_string(),
-        })
+fn compare<T: Ord>(op: &str, a: &T, b: &T) -> bool {
+    match op {
+        "=" => a == b,
+        "!=" => a != b,
+        ">" => a > b,
+        "<" => a < b,
+        ">=" => a >= b,
+        "<=" => a <= b,
+        _ => unreachable!(),
     }
 }

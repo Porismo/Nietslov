@@ -298,7 +298,6 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
             fourth_powers: false,
         }),
         Some(Sublevel),
-        Some(Determinant),
         Some(Critical),
         Some(Constant),
     ];

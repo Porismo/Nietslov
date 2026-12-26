@@ -153,7 +153,7 @@ impl Graph {
                     _ => ANY,
                 }
             }
-            Node::Det(_) => ANY,
+            Node::Det(_) | Node::Call(..) => ANY,
         };
         // Compare with rows that differ by a factor and a constant.
         if let Some((key, by, more)) = values.get(id).and_then(Option::as_ref).and_then(P::shape) {

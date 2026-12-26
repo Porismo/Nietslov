@@ -42,8 +42,9 @@ fn a_sum_with_repeated_branches_can_exceed_one() {
         (PAIR.replace("z0*z9", "z1*z12"), "198"),
         (PAIR.replace("z0+z1+z2=1", "z0+z1+z2=2"), "72"),
     ] {
-        assert!(discover_with_resources(&p, small()).certificate.is_none());
         let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
         assert!(matches!(&c.answer,Answer::Count{count} if count==n));
+        let bare = discover_with_resources(&p, small()).certificate;
+        assert!(bare.is_none_or(|d| d.answer == c.answer));
     }
 }

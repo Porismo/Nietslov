@@ -101,6 +101,28 @@ fn diagonal(n: usize) -> String {
     )
 }
 
+/// The shortest ruler with this many marks on which no two pairs of marks
+/// are equally far apart.
+fn marks(n: usize) -> String {
+    let at = |i: usize| if i == 0 { "0".into() } else { format!("m{i}") };
+    let mut apart = vec![];
+    for i in 0..n {
+        for j in i + 1..n {
+            apart.push(format!("({}-{})", at(j), at(i)));
+        }
+    }
+    let mut parts: Vec<_> = vec![format!(
+        "Model natural {}",
+        (1..n).map(at).collect::<Vec<_>>().join(",")
+    )];
+    parts.extend((1..n).map(|i| format!("{}>{}", at(i), at(i - 1))));
+    for (k, a) in apart.iter().enumerate() {
+        parts.extend(apart[..k].iter().map(|b| format!("{a}!={b}")));
+    }
+    parts.push(format!("minimum {}", at(n - 1)));
+    parts.join("; ")
+}
+
 pub fn study() -> Result<Value> {
     let budget = 200_000;
     let mut cases = vec![];
@@ -145,23 +167,55 @@ pub fn study() -> Result<Value> {
     for n in [4, 5] {
         exact(diagonal(n), (2 * 4 * 9).to_string())?;
     }
+    // A stopped search reports what it has ruled out. Such a bound is never
+    // on the wrong side of the control, and one unit of work less than the
+    // exact answer needs leaves at most a bound.
     let mut deductions = vec![];
-    for (problem, budget, expected) in [
-        (SIGNS, 128, 1),
-        (DET, 128, 3),
-        (FACE, 256, 6u64.pow(9) - 5u64.pow(9)),
+    let ruler = marks(7);
+    for (problem, lower, expected) in [
+        (SIGNS, true, 1),
+        (DET, false, 3),
+        (&ruler, true, 25),
+        (FACE, true, 6i64.pow(9) - 5i64.pow(9)),
     ] {
         let d = discover(problem, budget);
-        let b = d.partial.as_ref().ok_or("missing bound")?;
-        if d.certificate.is_some() || !b.verify(budget)? || b.value != expected.to_string() {
-            return Err("invalid or overstated bound".into());
+        let c = d.certificate.as_ref().ok_or("missing exact answer")?;
+        let value = match &c.answer {
+            Answer::Count { count } => count,
+            Answer::Extremum { value, .. } | Answer::Value { value } => value,
+            _ => return Err("unexpected answer type".into()),
+        };
+        if *value != expected.to_string()
+            || !c.verify_with_resources(Resources::with_work(d.work))?
+        {
+            return Err("control or replay failed".into());
         }
-        let mut changed = b.clone();
-        changed.value.push('0');
-        if changed.verify(budget)? {
-            return Err("accepted changed bound".into());
+        let mut stopped = vec![];
+        for work in [d.work / 8, d.work / 2, d.work - 1] {
+            let s = discover(problem, work);
+            if s.certificate.is_some() {
+                return Err("stopped search answered".into());
+            }
+            if let Some(b) = &s.partial {
+                let value: i64 = b.value.parse().map_err(|_| "fractional bound")?;
+                let mut changed = b.clone();
+                changed.value = (expected + if lower { 1 } else { -1 }).to_string();
+                if (if lower {
+                    value > expected
+                } else {
+                    value < expected
+                }) || !b.verify(work)?
+                    || changed.verify(d.work)?
+                {
+                    return Err("invalid or overstated bound".into());
+                }
+            }
+            stopped.push(json!({"work":work,"partial":s.partial}));
         }
-        deductions.push(json!({"problem":problem,"budget":budget,"result":d}));
+        deductions.push(json!({"problem":problem,"exact":d,"stopped":stopped}));
+    }
+    if !json!(deductions).to_string().contains("nietslov/bound") {
+        return Err("no stopped search left a bound".into());
     }
     let mut open = vec![];
     for problem in [

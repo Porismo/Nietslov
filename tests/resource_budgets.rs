@@ -9,11 +9,13 @@ fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
     let spec = api::specification("construct").unwrap();
     let mut request = spec["resource_example"].clone();
     let d = execute(&request).unwrap();
-    assert_eq!(d["work"], 22620);
+    // Far below the 12^4 choices.
+    let work = d["work"].as_u64().unwrap();
+    assert!((1..1000).contains(&work));
     assert_eq!(d["answer"]["value"], "20735");
     let mut check = json!({"operation":"verify","certificate":d["certificate"],"budget":d["work"]});
     assert_eq!(execute(&check).unwrap()["valid"], true);
-    check["budget"] = json!({"work":22619});
+    check["budget"] = json!({"work":work - 1});
     assert_eq!(execute(&check).unwrap_err(), "budget exhausted");
     check["budget"] = request["budget"].clone();
     check["certificate"]["answer"]["value"] = json!("0");
@@ -41,18 +43,19 @@ fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
 #[test]
 fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
     let spec = api::specification("construct").unwrap();
-    for name in [
-        "resource_example",
-        "factored_example",
-        "partial_sums_example",
-        "balanced_draws_example",
-        "extended_budget_example",
+    // A join has to keep its table. The search over finite lists only
+    // remembers what it could find again.
+    for (name, needed) in [
+        ("factored_example", true),
+        ("extended_budget_example", true),
+        ("resource_example", false),
+        ("partial_sums_example", false),
+        ("balanced_draws_example", false),
     ] {
         let q = spec[name]["problem"].as_str().unwrap();
         let mut limits = Resources::with_work(25000);
         let full = discover_with_resources(q, limits);
         let bytes = full.resources.unwrap().peak_table_bytes;
-        assert!(bytes > 0);
         let c = full.certificate.unwrap();
         limits.table_bytes = bytes;
         assert!(c.verify_with_resources(limits).unwrap());
@@ -63,6 +66,15 @@ fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
                 .answer,
             c.answer
         );
+        if !needed {
+            limits.table_bytes = 0;
+            let bare = discover_with_resources(q, limits);
+            assert_eq!(bare.resources.unwrap().peak_table_bytes, 0);
+            assert_eq!(bare.certificate.unwrap().answer, c.answer, "{name}");
+            assert!(c.verify_with_resources(limits).unwrap());
+            continue;
+        }
+        assert!(bytes > 0);
         limits.table_bytes -= 1;
         let short = discover_with_resources(q, limits);
         assert!(short.certificate.is_none(), "{name}");
@@ -98,28 +110,21 @@ fn decoding_keeps_the_first_colliding_prefix_and_unequal_lower_bounds() {
 }
 
 #[test]
-fn oversized_products_have_exact_costs_without_visiting_tuples() {
+fn unknowns_that_nothing_reads_cost_one_visit_each() {
     let names = (0..100)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>()
         .join(",");
     let q = format!("Space {names} in 0..1; maximum (100+x0)^32");
-    let d = discover_with_resources(&q, Resources::with_work(usize::MAX));
-    assert_eq!(d.work, 0);
-    assert_eq!(d.reason.as_deref(), Some("finite product exceeds budget"));
-    assert_eq!(
-        d.resources.unwrap().required_work.unwrap(),
-        (1u128 << 100).to_string()
-    );
+    let d = discover_with_resources(&q, Resources::default());
+    assert!(d.work < 200);
+    let value = nietslov::Nat::from(101u8).pow(32).to_string();
+    assert_eq!(d.certificate.unwrap().answer, Answer::Value { value });
 }
 
 #[test]
-fn partition_generation_and_lean_export_accept_native_limits() {
-    let q = api::specification("partition_proof").unwrap()["example"]["problem"].clone();
-    let mut proof = json!({"operation":"partition_proof","problem":q,"scope":"count","budget":{"table_bytes":0}});
-    assert_eq!(execute(&proof).unwrap_err(), "table budget exhausted");
-    proof["budget"] = json!({"workers":1});
-    assert_eq!(execute(&proof).unwrap()["count"], "8");
+fn lean_export_accepts_native_limits() {
+    let q = &api::specification("construct").unwrap()["balanced_draws_example"]["problem"];
     let c = discover(q.as_str().unwrap(), 16384).certificate.unwrap();
     let mut lean = json!({"operation":"lean_source","certificate":c,"budget":{"work":0}});
     assert_eq!(execute(&lean).unwrap_err(), "budget exhausted");

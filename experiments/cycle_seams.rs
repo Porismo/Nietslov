@@ -60,9 +60,21 @@ pub fn study() -> Result<Value> {
             .filter(|&[i, j]| adj[i - 1] >> (j - 1) & 1 != 0)
             .collect::<Vec<_>>();
         let count = walk(&adj, 0, (1 << n) - 2) / 2;
-        let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-            "domain":{"edge_sets":{"vertices":n,"edges":edges}},"constraints":["connected",{"degree":2}]
-        }}}))?;
+        let mut rules = vec![format!(
+            "joined(1..{n}, {})",
+            (edges.iter().enumerate())
+                .map(|(k, [a, b])| format!("{a}-{b} if x({k})=1"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )];
+        rules.extend((1..=n).map(|p| {
+            let at = edges.iter().enumerate().filter(|(_, e)| e.contains(&p));
+            let sum: Vec<_> = at.map(|(k, _)| format!("x({k})")).collect();
+            format!("{}=2", sum.join("+"))
+        }));
+        let input = Manifest::from_value(&json!({"version":1,
+            "unknowns":{"x":{"type":"function","from":format!("0..{}",edges.len()-1),"to":"0..1"}},
+            "constraints":rules,"goal":{"count":"x"}}))?;
         let limits = Resources::with_work(20_000_000);
         let r = input.discover_with_resources(limits)?;
         let mut proof = r.certificate().ok_or("missing closed chain count")?;

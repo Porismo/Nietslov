@@ -37,8 +37,11 @@ fn assignments_keep_labels_on_all_three_axes() {
             table_bytes: 1,
             ..Resources::default()
         };
-        assert!(discover_with_resources(&p, short).certificate.is_none());
-        assert!(c.verify_with_resources(short).is_err());
+        // Memory only saves work. Without it the answer is the same or missing.
+        let bare = discover_with_resources(&p, short);
+        assert!(bare.certificate.is_none_or(|d| d.answer == c.answer));
+        assert!(bare.resources.unwrap().peak_table_bytes <= 1);
+        assert_ne!(c.verify_with_resources(short), Ok(false));
     }
 }
 

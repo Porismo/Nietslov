@@ -16,7 +16,8 @@ fn product_capacity_requires_the_actual_pairs() {
     let c = check(p, 8);
     let mut tiny = Resources::with_work(DEFAULT_BUDGET);
     tiny.table_bytes = 1;
-    assert!(c.verify_with_resources(tiny).is_err());
+    // Memory only saves work. Without it the answer is the same or missing.
+    assert_ne!(c.verify_with_resources(tiny), Ok(false));
     check(&p.replace("<=1", "<2"), 8);
     for (q, v) in [
         (p.replace("x0*x5", "x0*x1"), 9),

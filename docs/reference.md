@@ -72,8 +72,6 @@ other errors separately. An unsupported `construct` reading can also return
 | `spectrum` | `system`, optional `answers`, `budget` | [Discover a common domain](#discovering-a-common-domain), its values and possible zero tests. |
 | `questions` | `polynomials`, optional `budget`, or `certificate` and `answers` | [Discover which zero tests suffice](#discovering-relations-between-questions) or complete partial answers. |
 | `reduce` | `branches`, `through`, `depth`, optional `extra`, `budget`, or `certificate` and `starts` | [Discover or apply reductions](#reducing-whole-progressions) to smaller starts. |
-| `partition_proof` | `problem`, optional `scope`, `budget`, `check` | [Partition search proof](#checking-the-partition-search) for an algorithm, one subtotal or the entire draw. |
-| `draw_reduction` | `problem`, optional `check` | [Reduction of a balanced draw](#certifying-a-draw-reduction) to a count of representatives, with self-contained Lean source. |
 | `compile_manifest` | `manifest`, optional `budget` | Inspect [compiled mathematics and coordinate bindings](#problem-manifests) without search |
 | `manifest` | `manifest`, optional `budget` | Search the same formal declaration and return the proof when found |
 | `construct` | `problem`, optional `budget`, `strategy` | [Exact result](#asking-for-a-mathematical-result) for text, [unknown polynomial](#unknown-polynomial-functions) for operators or [infinite family](#discovering-infinite-families) for power sums. Includes evidence or an inconclusive outcome. |
@@ -727,8 +725,8 @@ An entry can refer to other definitions in any order. Cycles, shadowing,
 empty families and out-of-domain references fail compilation. Definitions
 introduce no independent choices. Each expression is expanded in its own
 scope with parentheses. They apply to ordinary models and finite spaces.
-Sequence, permutation-word and formal identity compilers have their own
-binding rules and reject extra definitions.
+Sequence and formal identity compilers have their own binding rules and
+reject extra definitions.
 
 ### Long sums
 
@@ -791,8 +789,9 @@ if entries need each other in a circle, if a divisor is zero or if an index is
 no whole number. The error names the entry.
 
 Use an entry wherever a declaration takes a number: in the goal, constraints,
-definitions, ranges, domains and `where`. Its indices must be known while
-compiling, so an unknown cannot be an index.
+definitions, ranges, domains and `where`. An unknown with a finite domain can
+[choose the entry](#entries-chosen-by-an-unknown). All other indices must be
+known while compiling.
 
 Rules are assumptions of the question, like its other declarations. The
 certificate says what follows from them. A rule can state a published
@@ -881,8 +880,8 @@ Each subset is enumerated once in increasing label order. An index set
 has distinct labels. Subset sizes range from one through eight and each
 domain has at most 4,096 entries. A subset may itself be the source of a
 nested subset. Refer to a subset-indexed function with the bound subset.
-Use a rectangular domain for ordered pairs. No quotient by vertex or
-color permutations is implied.
+Use a rectangular domain for ordered pairs. All labels count as different,
+unless the question [declares changes](#counting-up-to-declared-changes).
 
 Ordered and distinctness predicates accept the same binders as sums.
 For example `all_different(i in I, j in I where i<j: a(j)-a(i))`
@@ -893,49 +892,100 @@ argument is a bit. Other domains keep the general comparison.
 At least two arguments are required.
 Repeated expressions retain their multiplicity.
 
-### Closed finite measures
-
-A measure binds a domain, predicates and group action in one expression.
-Omit the quotient to keep labels. Every predicate must hold simultaneously.
-Within a measure, repeated predicates or generators have no additional
-effect. No outer fields besides the version and goal are permitted.
+### Entries chosen by an unknown
 
 ```yaml
 version: 1
-goal:
-  measure:
-    domain: {functions: {domain: {product: [2, 2]}, codomain: 3}}
-    quotient: [axes, values]
+unknowns:
+  f: {type: function, from: 0..3, to: 0..3}
+constraints:
+  - forall: {i: 0..3, j: 0..3}
+    require: "f(mod(i+f(j),4))=mod(f(i)+j,4)"
+goal: {count: f}
 ```
 
-This counts ternary functions on two binary coordinates up to permuting
-coordinates and renaming colors. The `factors` generator additionally
-allows an independent permutation of the symbols on each axis. Products
-of binary sets support any positive codomain size in the byte domain.
+Two functions satisfy this. With finite domains an index can depend on the
+choice, as in `f(f(i))`, `W(x,y)` or `T(x+y)`. This works for functions,
+matrices, named expressions and [tables given by rules](#tables-given-by-rules).
+An index can use `+`, `-`, `*`, exact `/`, whole powers and `mod`. The
+unknowns in one index can have up to 4,096 combinations of values. Each value
+of the index needs an entry, whether or not the constraints allow it.
+Otherwise compilation stops and names the missing entry.
 
-| Domain | Predicates | Quotient generators |
-| --- | --- | --- |
-| `families: {subsets: {of: n, size: k}}` | `spanning`, and for pairs also `connected`, `even_degree`, `{degree: d}` | `vertices` |
-| `families: {injections: {length: 2, into: n}}` | `strongly_connected` | `vertices` |
-| `orientations: {subsets: {of: n, size: 2}}` | `{outdegree: d}` | `vertices` |
-| `families: {product: [n, n]}` | uniform positive `{degree: d}` required, optional `connected` | `factors` required, optional `exchange` |
+### Joined points and loops
 
-A family is a subset of the indicated set. An orientation selects one
-direction for each pair. A degree applies to every vertex. Spanning
-requires every vertex to occur. In a product the two copies are disjoint.
-`factors` acts independently on each copy and `exchange` swaps them.
-Positive sizes and degrees use byte integers, with degree zero also
-allowed for ordinary graphs and orientations.
+```yaml
+version: 1
+given: {P: 1..5}
+unknowns:
+  x: {type: function, from: "subsets(P,2)", to: 0..1}
+constraints:
+  - "joined(P, (i in P, j in P where i<j: i-j if x(i,j)=1))"
+  - "loop_free((i in P, j in P where i<j: i-j if x(i,j)=1))"
+goal: {count: x}
+```
 
-Inspect `manifest.cycle_index_example` through `describe` in a research
-installation. Rust callers can build `goal::measure::Measure` or load a
-manifest and use the standard compilation and discovery methods. The
-compiled `Cardinality` expression is a closed mathematical request.
-Native verification recomputes the exact count with the supplied limits.
-There is no Lean exporter for this reduction. Work charges class visits,
-cycle splits, coefficient transitions and function assignments by orbit.
-Retained state counts toward the table budget. Unrepresentable widths
-and exhausted budgets give no cardinality.
+This counts the 125 trees on five named points. A pair `i-j` links two points
+in both directions and a pair `i->j` in one. After `if` stands any condition
+on the unknowns. A pair without `if` is always there.
+
+| Condition | Meaning |
+| --- | --- |
+| `joined(points, pairs)` | From each listed point the chosen pairs lead to every other listed point. They may pass through points that are not listed. |
+| `loop_free(pairs)` | The chosen pairs close no loop. With `i->j` no loop runs along the directions. |
+
+Points are natural numbers. The listed points are a range, a list or the name
+of an index domain. Write pairs one by one, separated by commas, or let
+indices run in parentheses, as in the terms of a sum. `joined` can mix both
+kinds of pairs and `loop_free` cannot. Two pairs between the same points close
+a loop.
+
+Use the conditions in `constraints` or as the event of a `probability` goal,
+with other conditions joined by `&`. They cannot be one side of `|`. Finite
+domains are required. A text request has the same conditions with each pair
+written out, for example
+`Space a,b in 0..1; where joined([1,3],1-2 if a=1,2-3 if b=1,1-3 if a=b); count`.
+
+Chosen edges, paths, cycles, tours, directions of edges and connections
+between two sides are all questions of this kind. A path from s to t has one
+chosen edge at s and at t, none or two at every other point, and no loop.
+For a connection between two sides add one point for each side.
+
+### Counting up to declared changes
+
+```yaml
+version: 1
+unknowns:
+  f: {type: function, from: [1..2, 1..2], to: 1..3}
+alike:
+  - map: {"f(i,j)": "f(j,i)"}
+  - permute: {p: 1..3}
+    map: {"f(i,j)": "p(f(i,j))"}
+goal: {count: f}
+```
+
+There are 81 such functions and ten kinds of them, if exchanging the two
+arguments or renaming the values makes no difference. Each entry of `alike`
+declares changes that turn a choice into one of the same kind. `count` then
+counts kinds. Everything that the changes generate together counts as well.
+
+The left side of a `map` names an unknown with index names and the right side
+says which old entry it takes over. `permute` declares names for all
+arrangements of a list. Use such a name in an index to move entries, as in
+`"x(a,b)": "x(p(a),p(b))"`, or around the entry to change its value. The
+right side can also calculate with the entry, for example `"1-x(i)"`. Entries
+that a map leaves out stay as they are.
+
+A change has to be reversible and has to turn every allowed choice into an
+allowed one. If it breaks a constraint the request ends with
+`a declared change breaks a condition`. The goal has to be `count`, and the
+domains have to be finite with at most 128 values each. A text request
+declares changes as cycles of unknowns or of values, `alike (a,b)(c,d),(e=0,e=1)`.
+
+The number of kinds is the average, over all changes, of the number of choices
+that a change leaves as they are. The engine counts one change of each cycle
+type for arrangements of a list and lists all changes of any other group.
+These counts have no Lean export.
 
 ### Replay and scope
 
@@ -981,17 +1031,12 @@ request. The following examples cover the remaining formal object types.
 nietslov describe manifest | jq '.identity_example' | nietslov agent
 ```
 
-For a finite `minimizer` or `maximizer`, ask for the attaining assignment
-when the question requires a witness. A finite frontier can retain an
-attaining prefix per live row. Its storage counts against the table
-limit and the final example is checked on the original expressions.
-Other finite objectives can require full enumeration.
-
-For a finite `minimizer` or `maximizer` with no feasible assignment,
-a complete search returns `{"kind":"empty"}`. Native replay checks the
-same constraints and objective. A budget stop remains inconclusive.
-A value-only minimum, maximum, expectation or conditional probability
-on an empty space remains undefined.
+Ask for `minimizer` or `maximizer` when a question over finite domains
+requires a choice that attains the best value. The example is checked on the
+original expressions. If no choice is allowed, a complete search returns
+`{"kind":"empty"}`. Native replay checks the same constraints and objective.
+A budget stop remains inconclusive. A value-only minimum, maximum,
+expectation or conditional probability on an empty space remains undefined.
 
 ```sh
 nietslov describe manifest | jq '.empty_optimizer_example' | nietslov agent
@@ -1077,15 +1122,15 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | Field | Default | Scope |
 | --- | --- | --- |
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
-| `table_bytes` | 33,554,432 | Retained sum and join entries, ordered row heads and matching pairs, finite-space frontiers and prefix caches, draw masks, incidence tables and affine program cells |
-| `workers` | automatic | Positive upper bound on parallel draw workers, also limited by available CPUs and jobs |
+| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), retained sum and join entries, ordered row heads and matching pairs, and affine program cells |
+| `workers` | automatic | Positive upper bound on parallel workers for reciprocal counts, also limited by available CPUs and jobs |
 
 The numeric form sets work alone and preserves the existing response shape.
 An object adds `resources` with the effective limits, `peak_table_bytes` and
 `workers_used`. The top-level `work` gives the charged units. A limit is an
 allowance. Completed searches and unsupported representations can stop early.
-Automatic draw scheduling stays serial below one million remaining units.
-An explicit worker limit also enables parallel scheduling on smaller draws.
+Automatic scheduling stays serial below one million remaining units. An
+explicit worker limit also enables parallel scheduling on smaller counts.
 
 Storage accounts for entry sizes, retained row data and integer magnitudes.
 Successive minimum search boxes reuse the allowance. Process RSS also
@@ -1095,18 +1140,17 @@ memory outside these indexes. Use an OS limit for a hard RSS boundary.
 An incomplete search returns `unknown`. After a full unsuccessful minimum
 search box, `excluded_through` records its upper endpoint. On storage
 exhaustion `required_table_bytes` gives the size with the next entry included.
-A rejected finite product reports its exact `required_work` as a decimal
-string even when it exceeds the host integer range. Neither figure estimates
-the total cost of finding an answer.
+It does not estimate the total cost of finding an answer. A finite question
+never fails for want of storage. It then forgets parts and takes more work.
 
-Rust callers use `goal::Resources`, `discover_with_resources`,
-`discover_direct_with_resources` and `partition_proof_with_resources`.
+Rust callers use `goal::Resources`, `discover_with_resources` and
+`discover_direct_with_resources`.
 The corresponding `verify_with_resources`, `lean_source_with_resources`
 and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
 in `verify` or `lean_source`. With no replay request the original defaults
-apply, 16,384 units for ordinary goals and up to 100 billion for balanced
-draws and factored graphs. Explicit limits override both defaults. An
+apply, 16,384 units for ordinary goals and up to 100 billion for finite
+spaces and factored graphs. Explicit limits override both defaults. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
@@ -1187,6 +1231,8 @@ Each new declaration starts an independent group.
 | `pick x,y from [2,3,3,7]` | Two-element subset, bound in increasing position order |
 | `let t=x+y` | A scalar expression in names already in scope |
 | `where x>0 & (x=y \| t<4)` | Restrict the space before measuring |
+| `where joined(1..3,1-2 if x>0,2-3)` | Chosen pairs [join points or close no loop](#joined-points-and-loops) |
+| `alike (x,y)` | Choices that [count as the same](#counting-up-to-declared-changes) |
 
 Both ranges and lists work with all three binding forms. Use comparisons
 `=`, `!=`, `<`, `<=`, `>`, `>=`. Conjunction `&` binds tighter than
@@ -1195,91 +1241,117 @@ and their constraints if needed. Every unbound field must reduce to a
 function of the positions. Unknown continuous choices have no implied
 distribution.
 
-End with `count`, `sum EXPR`, `minimum EXPR`, `maximum EXPR`,
-`expectation EXPR`, `probability CONDITION` or `find EXPR`. The latter
-succeeds only for a constant observation on a nonempty space. Empty
-spaces have count and sum zero. Their other observations are undefined.
-The goal is `measure`. Answers have kind `count` or `value`, in exact
-decimal integer or rational notation. The trial index reports inclusive
-upper position indices, the number of states including the initial
-state and the total feasible multiplicity. Work counts attempted
-position transitions, including excluded positions.
+| Question | Answer |
+|---|---|
+| `count` | The number of allowed choices of positions |
+| `sum EXPR`, `expectation EXPR` | The total or the average of a value over the allowed choices |
+| `probability CONDITION` | The share of the allowed choices that meet the condition too |
+| `minimum EXPR`, `maximum EXPR` | The best value |
+| `minimizer EXPR`, `maximizer EXPR` | The best value with a choice that attains it. Of several, take the smallest position for the last declared unknown, then for the one before, and so on. |
+| `find EXPR` | The one value that all allowed choices share |
 
-When a space uses only explicit axes and `where` filters, the solver can
-also evaluate scalar operations on the outcomes. For example,
+Without an allowed choice, count and sum are zero and `minimizer` and
+`maximizer` give the kind `empty`. The other questions have no answer then.
+Counts are exact integers of any size and the other values are exact fractions.
+
+Expressions can use the operations of [closed calculations](#closed-operations-inside-a-request),
+with fractions, order statistics, rounding, remainders, divisors, roots of
+squares and determinants up to order 12. Every operation must be defined for
+every choice, also for those that a condition excludes. Otherwise the request
+stays unanswered. For example,
 
 ```sh
 nietslov construct '{"problem":"Space x,y in 0..3; where mod(x+y,3)=1; expectation max(x,y)"}'
 ```
 
-This returns 2. The solver collects the operands of the filters and
-target, compiles each shared polynomial once and retains the multiplicity
-of every distinct operand tuple. It then applies the scalar operations
-to each tuple. This step costs one additional work unit per tuple.
-Supported operations include absolute value, rational division, exact
-square root, floor, ceiling, order statistics and natural-number
-operations such as remainder and greatest common divisor.
+returns 2.
 
-Every operation must be defined throughout the sampling space, including
-positions excluded by a filter or a short-circuited disjunction. An
-undefined operation leaves the request unanswered. For this representation
-Lean checks domain conditions over the original position tuples in
-addition to the requested result.
+With up to eight names, lists of up to 64 values and no more than 1,024 bytes
+a space can contain declared objects, units and attributes. Every other space
+is read as one shared graph of expressions, in which each `let` is a node.
+It has up to 4,096 names, 65,536 comparisons, 65,536 nodes, 2 MiB of text and
+lists of up to 4,096 signed 32-bit integers. An expression can nest
+48 parentheses. A condition on one natural number that only uses remainders
+can be [periodic](#periodic-observations) and then needs no finite range.
 
-The native fold visits available positions directly. For total arithmetic
-and order statistics, it can discard a partial assignment as soon as a
-required polynomial comparison fails. It keeps all branches when an
-operation could be undefined. In either case it checks the original
-predicate on every surviving tuple.
+### How finite questions are answered
 
-The general fold uses at most eight bound positions and 64 entries per range or list
-with signed 32-bit integer values. Polynomial expressions use explicit
-multiplication, positive integer powers and constant divisors. The
-[model limits](#relational-models) apply after expansion. Each atomic
-condition uses one equation slot in a model. Spaces on explicit axes
-can instead collect the operands of up to 32 comparisons, including
-those in the requested probability. The compiled observation and its
-constraints share a cap of 128 coefficients and output slots. Axis
-exponents are limited to 64. Exhaustion gives `unknown`.
+One search answers all of these questions and their forms in a manifest. It
+knows no family of problems. It has these steps.
 
-Native verification repeats the finite fold. Lean evaluates the
-original expressions independently over positions, checking replacement
-and order by their indices. For independent axes the exporter lists at
-most 2,048 cumulative prefixes, trying early filters when the full
-product exceeds that. Beyond it, Lean checks [a table](#checking-a-table-in-lean) where one exists.
-Otherwise the replay work allowance limits the cumulative prefixes. A
-draw counts prefixes of distinct positions. A pick counts only increasing
-position tuples. Equal entries at different positions remain distinct. A
-compressed native result can require a larger replay allowance for
-positional export.
+1. **Read.** An unknown is a position in its list. A comparison becomes a sum
+   with one weight for each position, a table for two unknowns, or a formula.
+   Values that all have to differ are labels in one group. Unknowns with the
+   same conditions can become one.
+2. **Remove.** Take away positions that no allowed choice can use and
+   conditions that always hold. A condition that others imply is set aside. It
+   still shortens lists and has no part in the choice of the next step.
+   Unknowns whose part is settled leave a factor.
+3. **Split.** Parts that share no condition are independent. Counts multiply,
+   totals combine, best values add.
+4. **Remember.** Write each part down in an order that depends on its shape
+   alone. The complete description is the key of its answer. So a part comes
+   up again under other names, in another order or with its values shifted, and
+   still costs nothing. Parts with equal keys have equal answers because the key
+   is the part.
+5. **Branch.** Otherwise settle some unknowns in every possible way and go on
+   with what each choice leaves. No order suits every question, so several rules
+   take turns with growing shares of the work. What one of them finds out about
+   a part stays true for the others.
+   - Two rules settle one condition after the other. One always takes the
+     tightest condition. The other goes through the question from end to end.
+   - *Along a line.* All choices settle the unknowns in the same order. Of each
+     choice only what it leaves of the conditions is kept. Choices that leave
+     the same go on as one. If all unknowns take different labels and only the
+     order of the labels counts, the remaining labels get new numbers after
+     every choice, and more choices leave the same.
+   - *By blocks.* This is for questions that only ask for different labels. The
+     unknowns are cut into blocks. A table says for each block in how many ways
+     the labels can use its places, and the blocks are joined one after the
+     other. Exchanging labels, and trades of unknowns that keep all conditions,
+     make most of the cases on the way equal. A label that some unknowns cannot
+     take counts as one more unknown. Cases that leave a label more uses than
+     there is room for are dropped. A rough estimate picks the cut. It changes the
+     time and never the answer.
+   - *By shares.* This is for best values. Some questions stay the same when
+     their unknowns trade places. Take a few of them. Averaged over all such
+     trades, a choice spends on them exactly the share that their number has in
+     the whole. So some best choice spends at most that share there, and these
+     unknowns can be settled first.
 
-#### Counts with overlapping sums
+Some general facts shorten this.
+
+- Equations are combined until each has few terms. If all labels of a group
+  are used up, their sum is known, which is one more equation.
+- For an equation with fewer choices than possible sums, list the sums of
+  either half and keep only values that some meeting pair needs.
+- For a best value every condition gets a price for each unit it is broken by.
+  Every unknown then takes its cheapest value on its own. No allowed choice
+  costs less than that sum. The prices are whole numbers, so the bound is exact.
+- The size of a determinant is the product of the distances of each row from
+  the span of the rows before it. This bounds what the free rows can add, and
+  some free row has at least the average share. Exchanging or negating rows and
+  columns changes no size, so one of each kind is enough.
+
+Every number on the way stays below 2⁵². If a question needs larger ones,
+the search visits all choices and calculates with exact fractions. `work`
+counts parts, listed choices and other steps in like units. `table_bytes`
+limits what steps 4 and 5 remember, which only saves time. With no memory at all
+the same answer comes later or not at all.
+
+Native replay repeats the search. An attaining choice is checked first, on the
+original expressions. Lean can check [a table](#checking-a-table-in-lean) or a
+short list of all choices. A search for a best value that stops early can still
+give [a bound](#bounds-from-a-stopped-search).
 
 ```sh
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j,k,l,m in 0..1; where a+b+c+d+e+f+g+h+j+k+l+m=5; count"}'
-nietslov run partial-sums --output totals
-nietslov verify --verifier lean - < totals/certificate0.json
+nietslov describe construct | jq '.edge_counts_example' | nietslov agent
+nietslov run finite-questions --output finite
 ```
 
-When a space cannot use the general reader, an independent-position
-`count` can use up to 128 variables, 512 comparisons and 16,384 input
-bytes. Supply one or more `where` filters joined by `&`. Compare sums of
-distinct variable names with signed 32-bit integers using `=`, `>=` or
-`<=`. Each list or range has at most 64 entries. Draws, picks, disjunctions
-and computed expressions remain subject to the general limits except for
-[balanced draws](#balanced-draws).
-
-The API orders each sum by declaration order and shares identical
-prefixes. At most 512 distinct partial sums may be needed. Once a sum
-has no future use the solver drops it. At each block boundary it adds
-the multiplicities of identical remaining sums using arbitrary precision.
-A block has at most 64 local assignments. Work counts each incoming
-state and each position tried while building a new local transition.
-The trace gives the cumulative number of states at block boundaries.
-
-The certificate retains the original problem and exact count. Native
-verification recomputes the fold. Lean checks [a table](#checking-a-table-in-lean)
-of the original intervals and domain entries.
+The examples whose names speak of selections, covers, orders, words, draws,
+rectangles, sums and determinants are ordinary questions of this kind. So are
+the matching [studies](../experiments/README.md).
 
 #### Positive integer ranges and Vieta descent
 
@@ -1314,317 +1386,6 @@ and other filters affect only the final labelings.
 Work charges prefix visits, candidate y values, sorted tuples and
 partial labelings. Native verification recomputes the count. Lean does
 not follow the descent. It checks short ranges through [a table](#checking-a-table-in-lean).
-
-#### Maximum binary selections
-
-For `Space` with independent binary variables, the objective can be
-the sum of all variables. The [study](../experiments/binary_selections.rs)
-uses these restrictions, also shown by `binary_selections_example` in
-`nietslov describe construct`.
-
-* A sum of distinct variables can require at most one, at least one,
-  or exactly one. Pair conflicts give a graph of compatible choices.
-  A proper coloring bounds every clique from above. If a requirement
-  is still unmet, at least one of its remaining members must be used.
-  The search branches on the requirement with the fewest options.
-* A sum of distinct products of two variables can allow at most one.
-  Each pair must occur once, and the graph of products must split
-  into complete blocks. The solver prepares the valid subsets of each
-  block once. Selecting k members costs k(k−1)/2 product rows.
-  Balancing the remaining block sizes gives a lower bound on cost.
-  The search tries totals from largest to smallest and rejects any
-  repeated use of a row, conflict or unmet requirement.
-
-Limits are 128 variables, 128 lower bounds, 128 product rows and 12
-variables per product block. Other shapes can still use the finite
-expression solver. The table limit covers the incidence masks and
-block choices. The work limit covers preparation, search and the final
-check of the winning assignment against the original expressions.
-Native replay repeats this argument. Lean instead checks [a table](#checking-a-table-in-lean)
-of the selections, within its size limit.
-
-#### Affine caps
-
-When every comparison forbids selecting an entire triple in a binary
-maximum, a pair of vertices may determine the third. The solver checks
-each connected component for ternary affine coordinates. Starting from
-an arbitrary origin, it extends a basis using the inferred third points.
-It then checks every pair against the reconstructed coordinates. Missing
-lines, conflicting completions and nonaffine geometries prevent this
-reduction. Unrestricted positions contribute one each.
-
-Split the last coordinate into three parallel sections. A forbidden
-line is either inside one section or has one point in each. Section
-sizes can be sorted because permutations of the three labels preserve
-both cases. Translating the first two sections independently and the
-last by minus their sum preserves lines. A common invertible linear
-map sends a basis of the first section's span to initial coordinate
-vectors. This also covers lower-dimensional spans.
-
-The search tests total sizes in descending order. For each pair of
-sections the third must avoid every point completing a line across them.
-Search within the remaining points checks internal lines. A single
-search per dimension suffices for isomorphic components. The final
-assignment is checked against the original expressions. Native replay
-reconstructs the coordinates and the search. Lean instead checks
-[a table](#checking-a-table-in-lean) of the selections, within its size limit.
-
-The binary selection limits apply. A section must fit in fewer than
-32 bits. The largest supported component therefore has 81 points.
-Work covers the pair and section checks. The table limit covers the
-incidence and retained section masks. See `affine_caps_example` in
-`nietslov describe construct` and the [study](../experiments/affine_caps.rs).
-
-#### Complete graph incidence
-
-For a count over independent binary variables, sums of distinct names
-can identify edges. A candidate labeling must place every variable on
-one vertex pair, with exactly one variable per pair. Neither names nor
-the order of the constraints supply a proof. See `edge_counts_example`
-in `nietslov describe construct`.
-
-* If the total is n−1 and each nontrivial cut has a positive sum,
-  the selected edges form a spanning tree. The solver constructs every
-  cut from the vertex stars. It checks all other restrictions as exact
-  sums, with up to eight such marks, including marks on cuts. By the
-  [weighted matrix-tree theorem](https://web.stanford.edu/~lindrew/18.212.pdf#page=90)
-  the desired count is a coefficient of a Laplacian minor. A large
-  requested exponent can be replaced by its complement on n−1 edges.
-  The determinant expansion retains only degrees up to those requested.
-* To exclude a two-coloring, each of two families must forbid every
-  monochromatic clique of its size in its color. Co-occurrences
-  suggest stars. After checking the labeling, the solver verifies the
-  number of distinct supports and their vertex sets. It applies the
-  [Ramsey upper bound with the parity improvement](https://math.mit.edu/~apost/courses/18.204_2018/ramsey-numbers.pdf#page=4).
-  Only a contradiction permits disregarding further restrictions.
-
-This reduction accepts up to 2 MiB and 16,384 comparisons. It tries
-trees on 4–13 vertices and coloring exclusions on up to 22 vertices
-with clique sizes 3–8. Additional restrictions can prevent recognition.
-Work covers the incidence checks and coefficient computation. The table
-limit covers the degree masks and determinant table, capped at 2²²
-coefficients. The existing small folds retain precedence. Native
-verification repeats the reduction. Lean instead checks [a table](#checking-a-table-in-lean)
-of the edges, which only small graphs allow.
-See the [installed study](../experiments/edge_counts.rs).
-
-#### Counts of order relations
-
-A binary space can encode a relation by one bit for each directed
-pair of distinct labels. Opposite bits must sum to at most one
-(or have zero product), or every opposite sum must be exactly one.
-Transitive closure requires every implication `x*y<=z`. The equivalent
-`x+y<=1+z` also works. The engine reconstructs the labels from directed
-triangles, checks every conclusion in both orientations, and requires
-all comparisons to be accounted for. Names and declaration order carry
-no information. The supported range is three through twelve labels.
-
-Total orders correspond to permutations. For partial orders,
-inclusion-exclusion over nonempty subsets of maximal elements removes
-at least three labels across successive selections. The engine counts
-extensions of the remaining orders by their downward closed subsets.
-It merges isomorphic bases using the least predecessor list over
-topological orders, retaining all label multiplicities. This is a
-count of labeled relations, including the empty relation when allowed.
-
-The table limit covers the retained levels, ideals and signed terms.
-Work covers recognition, canonical ordering, ideal generation and
-placement counts. Native replay recomputes the count. Lean checks small
-cases by listing the relations. See `order_relations_example` in
-`nietslov describe construct` and the [study](../experiments/order_relations.rs).
-
-#### Counts from row and column exclusions
-
-For independent finite positions sharing a set of distinct values,
-the count operation can identify a rectangle from pairwise inequalities.
-The longer side must equal the size of the value set, at most nine.
-The shorter side must have length at least two. The intersection of
-two adjacent cells’ closed neighborhoods gives a line. The engine
-recovers both axes and checks the entire inequality graph, including
-the absence of extra exclusions. Repeated inequalities are harmless.
-
-A row is a perfect matching of columns to available values. Remove
-one matching at a time. When every remaining edge must occur, choose
-one edge and move its matching first, restoring the possible orders
-in the count. Otherwise enumerate all next matchings. The result
-includes all labelings. To reuse a completion count, the engine must
-exhibit row and column permutations preserving every available edge.
-Distance profiles only narrow this search.
-
-Work covers reconstruction, matching branches, profile comparisons
-and permutation trials. Each retained table entry charges the profile,
-the remaining masks and the count. Exhaustion and arithmetic overflow
-produce no certificate. Native replay repeats the calculation. Lean
-instead checks [a table](#checking-a-table-in-lean) of the entries,
-within its size limit. See `latin_rectangles_example` in
-`nietslov describe construct` and the [study](../experiments/latin_rectangles.rs).
-
-#### Cycles through binary words
-
-For a finite binary count, sums of squared differences give Hamming
-distances. The engine can recover groups of coordinates belonging to
-one word when each pair is required to differ. It checks every axis
-matching, including consistency around cycles. Distance one must be
-required along a single cycle through all positions. Bit equalities
-can fix any subset of one word. All other constraints must be covered.
-
-The current mask fits all words of lengths two through five. Translate
-the selected word to zero and order the coordinate changes to search
-one representative per axis permutation. Multiply by the orderings and
-the allowed translations. Labels are retained, so reversing a traversal
-counts separately. Work covers reconstruction, visits and candidate
-steps. The search table stores one 32-bit neighbor mask per word.
-Native verification repeats the calculation. Lean checks small cases by
-listing the words. See `cyclic_words_example` in `nietslov describe construct` and the
-[installed study](../experiments/cyclic_words.rs).
-
-#### Counts with conditional choices
-
-Suppose disjoint groups of binary variables each sum to one. Then
-`a*x+b*y+c*z` is a Boolean lookup if `a+b+c=1`. Its value is the
-entry paired with the selected variable. An omitted entry gives zero.
-A term containing two different members of one group also vanishes.
-The solver tries both factors of the first term to recover a selector
-group. Multiple live entries for a single selector prevent this
-interpretation.
-
-An equality between two such sums becomes implications in both
-directions. Each true product on the left forces the entry chosen on
-the right, and conversely. Indexing the implications by their premises
-lets each new selection trigger just the relevant checks. Once these
-consequences are exhausted, the search branches on an unassigned group.
-Every branch fixes one distinct choice. A contradiction contributes zero.
-
-All variables must belong to exactly one group. The reduction supports
-up to 128 variables and 262,144 units for expanding sums and building
-the implication index. Existing small counts keep their earlier solver.
-If its frontier table cannot fit, propagation can use the remaining work
-and the released memory. For larger count inputs, up to 2 MiB, the full
-system must compile before admission. Table bytes cover the group masks
-and indexed implications. Work includes construction and all triggered
-rule scans. Incomplete searches give no count. Native replay reconstructs
-the implications. Lean instead checks [a table](#checking-a-table-in-lean)
-of the choices, within its size limit. See `conditional_choices_example`
-in `nietslov describe construct` and the [study](../experiments/conditional_choices.rs).
-
-#### Exact covers
-
-A binary position can represent a choice that meets several requirements.
-For example, in `Space a,b,c in 0..1; where a+b=1 & b+c=1; count`
-one may choose `b` alone or both `a` and `c`. When each distinct sum
-requires exactly one selection, the input can contain up to 4,096 binary
-positions, 128 distinct sums and 512 comparisons. For 257 or more
-positions the text limit rises from 16,384 bytes to 2 MiB. The same
-sum can have separate upper and lower bounds meeting at one. A name may
-occur only once per sum. Each domain contains zero and one exactly once.
-
-The solver groups choices covering the same requirements and retains
-their multiplicity. It factors disconnected groups and doubles the
-count for each unused position. Within a group it picks the uncovered
-requirement with the fewest compatible choices and branches on these
-choices. The remaining requirements determine all future choices.
-The table budget covers the incidence lists and up to 262,144 cached
-counts. Work charges visits and scans of candidate choices. Exhaustion
-never returns a partial count.
-
-Existing small folds retain precedence. An eligible prefix fold can
-also use this reduction if its table cannot fit. Native verification
-recomputes the count. Lean checks [a table](#checking-a-table-in-lean) of the
-positions, which large covers exceed.
-See the [installed study](../experiments/exact_covers.rs).
-
-#### Balanced draws
-
-```sh
-nietslov construct '{"problem":"Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t; count"}'
-nietslov run balanced-draws --output groups
-nietslov verify --verifier lean - < groups/certificate0.json
-```
-
-The example counts 2,592 assignments. A single `draw` must use every
-position once. Use `where` and `&` to equate the sums directly or through a
-shared `let` sum. The equalities must connect all sums into one group.
-Each sum uses two to five distinct names. Positions
-with equal values remain distinguishable. The extended reader accepts
-at most 25 positions and 16,384 input bytes.
-
-The sums must partition the variables into equally sized groups, or
-form two such partitions with every group in the first meeting each
-group in the second exactly once. Up to two further sums may each meet
-every group in both partitions exactly once. The engine discovers this
-structure from membership. The total of the draw divided by the number
-of groups fixes the common sum. A nonintegral quotient gives count zero.
-
-The count includes all labelings. Two extra sums induce a relative
-permutation. Its cycle lengths determine which pairings are compatible
-and how many labelings each admits. The [table budget](#search-resources) limits the incidence index.
-Intersections larger than 256 candidates use a wider worker buffer.
-
-Work charges the total
-check, candidate subsets, ordered pairs in the incidence index, first
-partition nodes, local transversal sets, second partition extensions and
-candidate transversal pairs. Exhaustion returns `unknown`. The trace gives the number of eligible sets
-in `parameters` when indexed, and cumulative work in `index.states`.
-Lean independently sums over individual unused positions for up to nine
-positions. Larger counts return `Lean draw limit` on export.
-
-#### Certifying a draw reduction
-
-```sh
-nietslov describe draw_reduction
-nietslov draw_reduction '{"problem":"Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t; count","check":true}'
-nietslov run draw-reductions --output reductions
-```
-
-`goal::draw_reduction(problem)` generates a `DrawReduction` for a
-balanced draw with an integral common sum. The result contains the
-original `problem`, forced `total`, number of eligible position subsets
-(`candidates`), symmetry group size (`multiplicity`) and Lean `source`.
-It accepts the same block shapes and subset limit as balanced draws.
-The search allows 65,536 nodes and selects a subgroup of at most 32
-permutations. It can fix blocks to meet this bound.
-
-`DrawReduction::verify()` regenerates the source, checks all fields and
-runs Lean 4.37.1. Pass `check: true` over JSON to request this step.
-When `reduction_verified` is true the kernel has proved that the subsets
-are complete and duplicate-free, and that each compatible representative
-accounts for exactly `multiplicity` solutions. The proof also gives a
-recurrence for counting representatives. Its numerical value remains
-open. Use `verify` on an answer certificate for the separate count check.
-
-#### Checking the partition search
-
-```sh
-nietslov describe partition_proof
-nietslov partition_proof '{"problem":"Space draw a,b,c,d from [-1,-1,1,1]; let t=a+b; where c+d=t; count","scope":"count","check":true}'
-nietslov run partition-proofs --output partitions
-```
-
-`goal::partition_proof(problem, scope, budget)` returns a `PartitionProof`.
-The original draw must have an integral common sum. The source embeds
-its signed values and all blocks. The kernel checks a separate search
-over position subsets. It counts the two cover roles separately and
-assigns labels by refining the possible images of each block. This
-independently checks the mathematics behind the native shortcuts.
-
-| `PartitionScope` | JSON scope | What Lean checks | Success field |
-| --- | --- | --- | --- |
-| `Algorithm` | `algorithm` (default) | The partition recurrence counts every labeled solution exactly once. Its value remains unevaluated. | `algorithm_verified` |
-| `FirstPair` | `first_pair` | The exact `subtotal` with both unordered partitions fixed in their specified roles. Requires two covers. | `subtotal_verified` |
-| `Count` | `count` | The exact `count` for the whole draw. | `count_verified` |
-
-`first_pair` takes the first contributing pair in native search order.
-`partitions` and `transversals` use zero-based indices into the input
-values. The proof checks the complete transversal list and the subtotal
-for those partitions. The search order is outside the theorem.
-
-The default native budget is 16,384. Numerical requests accept the same
-[resource settings](#search-resources) as balanced draws. A generated numerical claim is unverified
-until `PartitionProof::verify()` succeeds. Set `check` to true to run the
-kernel through JSON. The budget limits native work only. Numerical proofs
-can use substantial memory. The ordinary 5 × 5 full count exceeded 16 GiB.
-For large problems, export the source and check it with a resource limit.
-The existing answer verifier retains its nine-position limit.
 
 ### Shared definitions
 
@@ -1870,16 +1631,19 @@ nietslov construct '{"problem":"Model natural u,v,w,t; u>0; v>0; w>0; u^2+2*v^2+
 nietslov run factored-search --output factored
 ```
 
-When a scalar `Model` extremum or an independent `Space` count or
-extremum exceeds the dense expression limit, `goal::discover` can
-keep a shared graph. Each `let` references its defining node. The
-optional `Discovery.factorization` reports variables, nodes, constraints
-after compression, the size of one complete pairwise `all_different`
-group, forced coordinates and the number of additive input terms.
-A graph can accompany `unknown`. Only a certificate supplies an answer.
+When a scalar `Model` extremum exceeds the dense expression limit,
+`goal::discover` can keep a shared graph. Each `let` references its
+defining node. A larger [finite space](#finite-spaces) is read as the same
+kind of graph. The optional `Discovery.factorization` reports variables,
+nodes, constraints after compression, the size of one complete pairwise
+`all_different` group, forced coordinates and the number of additive input
+terms. A graph can accompany `unknown`. Only a certificate supplies an answer.
 
 For a natural minimum, discovery also tries the graph after a dense
-attempt fails. It derives finite sublevel sets in two cases.
+attempt fails. If a bound on the value bounds every unknown, the values up to
+seven leave a [finite question](#how-finite-questions-are-answered), and so do
+the values up to eight times as much, and so on. The first of these with an
+answer has the minimum. Two more cases have a faster search.
 
 - A target bounds the input coordinates from above. Each remaining
   coordinate is fixed by an equation `f(inputs) = c*y^k` with positive
@@ -1938,78 +1702,17 @@ nietslov run ordered-representations --output ordered
 
 A `sublevel` certificate
 contains an attaining assignment. Native verification checks the original
-equations and inequalities and repeats the search. Lean checks finite
-integer spaces without determinants through [a table](#checking-a-table-in-lean).
-Other graphs have no Lean export. Work charges each tuple evaluation and join
-visit, including the first dense attempt. The default budget is 16,384.
+equations and inequalities and repeats the search. There is no Lean export.
+Work charges each tuple evaluation and join visit, including the first dense
+attempt. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
 
-The graph accepts up to 2 MiB of input, 128 scalars in a model or
-256 in a finite space, and 65,536 comparisons. It supports integer
-constants, addition, subtraction, multiplication, positive integral
-powers up to 32, `max` and square determinants of order at most 12.
-Each independent axis has up to 4,096 signed 32-bit entries with
-multiplicity. Counts, probabilities, sums and expectations keep the
-16,384-byte and 512-comparison limits. The dense and specialized
-readers keep their existing limits.
-
-### Finding a finite frontier
-
-```sh
-nietslov construct '{"problem":"Space x in [-2,-2,3]; a,b,c,d,e,f,g,h,j,k,l,m,n,o in 0..1; let t=max(0,x^2-5); where x+a<4; probability t>0"}'
-```
-
-The answer is `1/5`. There are two copies of −2, each compatible
-with both values of a. Only one choice of a admits 3. The other
-axes have the same multiplicity in the numerator and denominator.
-
-Use `goal::discover_with_resources` in Rust, or send the
-`finite_frontier_example` from `describe construct` to the agent.
-The existing certificate stores the original question and the exact
-count or value. Native verification rebuilds the calculation.
-
-A short formula can still require too many polynomial coefficients.
-The reader checks the limit of 128 slots, one per output plus one per
-stored monomial, before committing to a coefficient table. If the
-expanded table is too wide, the engine can evaluate the same sum,
-expectation, event or extremum using its original factors. For example,
-the seven binary factors in `finite_product_example` expand to 128
-terms before the output slot.
-
-An ordinary `Space` with independent axes can also execute a shared
-integer graph while retaining its original expressions for Lean export.
-The compiler bounds the intermediates and aggregate before taking this
-path. It accepts total integer operations including minimum, maximum,
-absolute value and remainder of a nonnegative dividend by a positive
-constant. Partial operations and wider arithmetic retain their original
-evaluation and domain checks. Surrounding whitespace does not select
-an evaluator within the finite input limit.
-
-For a large constrained product the engine tries to forget each
-variable after its last use. It compares declaration order, expression
-order and a traversal of neighboring constraints. At each step the
-remaining comparisons and shared arithmetic determine which partial
-assignments have identical continuations. Counts add their multiplicities.
-Sums carry the total of the observable so far. Extrema keep the better
-partial value. Probabilities divide the count satisfying both the
-condition and event by the count satisfying the condition alone.
-Conditions may conjoin comparisons and parenthesized unions of integer
-equalities. A union counts an assignment once even if several equalities
-hold. An empty conditioning space has count and sum zero. Its conditional
-means, probabilities and extrema are undefined.
-
-This reduction applies to factored finite measurements, large constrained
-counts and extrema, and large additive extrema even without constraints.
-Ordinary counts dominated by local tests can merge prefixes even below
-16,384 tuples. Other small counts and extrema retain direct enumeration.
-Complete distinctness groups and determinants keep their own paths.
-A transition costs one work unit per distinct
-axis value and incoming state. Both live tables count toward the storage
-limit. There is no guarantee of a narrow frontier. An incomplete layer,
-a table limit or signed 128-bit overflow supplies no answer. A separate
-one-sided bound can still be available.
+The graph of a model accepts up to 2 MiB of input, 128 scalars and 65,536
+comparisons. It supports integer constants, addition, subtraction,
+multiplication, positive integral powers up to 32, `max` and square
+determinants of order at most 12.
 
 ### Checking a table in Lean
 
@@ -2039,7 +1742,9 @@ noncomputable def output : List Int :=
 
 `output` has one entry for every choice that meets the conditions. The
 theorem `certified` is a statement about this list. Repeated entries of a
-domain count separately.
+domain count separately. A draw adds the condition `[v0, v1, v2].Nodup`. If its
+list repeats a value, the unknowns are places in the list and `pick d0 v0` is
+the value at place `v0`. A `pick` asks for places in increasing order.
 
 | Answer | Theorem |
 | --- | --- |
@@ -2049,11 +1754,14 @@ domain count separately.
 | Probability | `Given.output ≠ [] ∧ (output.length : Rat) / Given.output.length = q`, where `Given` leaves out the event |
 | Maximum | `m ∈ output ∧ ∀ a ∈ output, a ≤ m` |
 | Maximizer | `gives x y = [m] ∧ ∀ a ∈ output, a ≤ m`, where `gives` is the same question at one choice |
+| One value for all choices | `z ∈ output ∧ ∀ a ∈ output, a = z` |
 | Nothing allowed | `output = []` |
 
 Two partial choices can share the rest of the calculation when every
 unfinished condition and the unfinished target have the same value so
-far. [`lean/Table.lean`](../lean/Table.lean) proves for all questions of
+far, and when every unfinished draw has used the same set of values. The set
+is one number with a bit for each value.
+[`lean/Table.lean`](../lean/Table.lean) proves for all questions of
 this form, in any order of the variables, that merging them changes no
 answer. The exported file writes one short function per variable. Lean
 checks that these functions are the table of the question above and then
@@ -2062,121 +1770,11 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions, determinants, joined points, loops and
+declared changes have no table. The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
-
-### Recovering a finite order
-
-A factored `Space` can ask for a minimum or maximum over a complete
-order or a directed tour without declaring its vertices. Use
-`goal::discover_with_resources` in Rust. For the CLI or agent, see
-`finite_order_example` under `nietslov describe construct`.
-
-The input axes must be binary, one zero and one one. The objective must
-be affine in the axes. The solver recovers incidence from constraints,
-independently of the names and declaration order.
-
-* For a total order, one axis represents each unordered pair. Two unit
-  inequalities per triple forbid the two cyclic orientations. For
-  instance, `a+b-c>=0 & a+b-c<=1` rules out the two cycles when the
-  three variables compare the first and second objects, the second
-  and third, and the first and third. Fix individual comparisons with
-  equalities. The reconstruction checks every forbidden corner and the
-  consistency of all edge orientations.
-* For a tour, one axis represents each directed edge between distinct
-  vertices. Outgoing and incoming sums at each vertex must be one.
-  Every proper nonempty subset must have an outgoing sum of at least
-  one. The engine reconstructs the two partitions of edges and checks
-  the complete family of cuts, including both directions.
-
-The supported sizes start at five objects. Edge sets must fit in 128
-bits. On each extension, the table retains a best cost for the visited
-set and, for a tour, its last vertex. Work charges affine traversal,
-cut checks and attempted extensions. Native verification reconstructs
-the order and repeats the optimization. Lean instead checks
-[a table](#checking-a-table-in-lean) of the edges, which only small orders
-and tours allow. Incomplete constraints may still admit a different finite
-search. Only completed searches can supply a value.
-
-### Joining equal sums with bounded storage
-
-```sh
-nietslov construct '{"problem":"Space x,y,z,w in 0..79; where x+y=z+w; count"}'
-```
-
-The [finite frontier](#finding-a-finite-frontier) reveals a useful special
-case. With three or four independent axes and one equality, the only
-quantity crossing an axis boundary may be the unfinished sum. Each axis
-can then contribute any checked integer expression of its own value.
-The engine evaluates these contributions once, orders them and combines
-ties. Pairing the longest list with the shortest leaves two sorted
-streams. For three axes one list is the singleton zero. A heap stores
-one head per row. Matching groups contribute the product of their
-multiplicities. Signed domains and repeated entries are allowed.
-
-This is a count reduction on the shared expression graph. Smaller
-enumerations and the dedicated prefix and dense readers keep their
-own paths. Work charges each axis entry and each pair removed from a
-stream. Storage includes the contribution lists and heap heads.
-On overflow or interruption no partial total is certified.
-Native verification rebuilds both streams. The Rust API is
-`goal::discover_with_resources`. The JSON request in `sum_stream_example`
-is available through `describe construct`.
-
-### Counting by symmetry and interval length
-
-For larger products, a finite count can use a different order of
-representatives. The axes must share the domain `1..m` with maximum
-`m`. Each comparison orders a word against a permutation of its
-coordinates. The offsets and sorted coefficients must match on the two
-sides. For weights in increasing order each weight must exceed
-`(m−1)` times the sum of all smaller weights. Thus one step at the
-first differing coordinate outweighs every possible change after it.
-This proves the same lexicographic order for expanded sums and nested
-products, including different scales or bases across comparisons.
-One common coordinate order must select minima throughout or maxima
-throughout. The solver checks group closure, transitivity and the
-action on the remaining axes.
-
-Integer inequalities are made strict before removing positive common
-factors. Bounded polynomial expansion includes determinant guards.
-On positive axes, affine factors with the same unsigned coefficients
-can be multiplied when each pair sums to a polynomial with nonnegative
-coefficients and at least one positive coefficient. At most one factor
-can then be nonpositive, including zero. The product has positive sign
-exactly when every factor is positive. Multiplying by the unsigned form
-preserves the sign and can expose a polynomial in squares.
-
-The solver looks for an invariant inequality `F = -K Z² + L Z + M > 0`,
-where `Z` is a label or its square and `K` is a positive multiple of
-another coordinate in the same representation. It verifies that
-`L² + 4 K M` is a positive multiple of two images of the other guard.
-On `F > 0` their signs agree. A connected graph of these identities
-proves that changing the orbit representative preserves the entire
-predicate. Every additional guard must be a proved positive expression,
-a duplicate or a member of this same orbit. The coefficients must also separate into two interchangeable
-blocks with at most one product interaction.
-
-Placing a maximum first leaves one interval of possible final labels
-per surviving block pair. Integer squares check its endpoints. Lexical
-comparisons clip this interval, using the remaining positions to decide
-equality at a tie. A completed scan sums the lengths. Native verification
-reconstructs the reduction and repeats the count. There is no Lean
-export for this path.
-
-Work covers graph setup, group composition, block construction and
-candidate block pairs. The table allowance covers retained block rows
-and labels. Above 16,384 tuples, increasing the work allowance to the
-product size keeps the interval scan eligible during discovery and
-replay. If the proof obligations fail, the ordinary product limit
-still applies. A stopped scan supplies no count. An independently
-verified bound may still be available.
-
-```sh
-nietslov run orbit-intervals --output bracelets
-```
 
 ### Attained bounds
 
@@ -3910,53 +3508,6 @@ repeats these checks and the bound derivation. The identity
 published theorem. This checks its hypotheses and trusts the theorem.
 There is no Lean export for these certificates.
 
-### Certifying determinant extrema
-
-```sh
-nietslov describe construct
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j,k,l,m,n,o,p,q in 0..1; maximum det([[a,b,c,d],[e,f,g,h],[j,k,l,m],[n,o,p,q]])"}'
-nietslov run determinant-bounds --output volume
-```
-
-This maximum is 3. An `extremum` answer with identity `determinant`
-gives an actual matrix by variable name. The finite model must have
-independent entries with a common binary or sign domain and no other
-constraints. Small products that fit the default work allowance keep
-the Cartesian search. Existing value-only certificates remain valid.
-
-The engine borders a binary matrix B with ones after replacing its
-entries by 1 − 2B. Row subtraction multiplies the absolute determinant
-by 2 per original row. Conversely, row and column sign changes normalize
-any sign matrix to this form. Swapping two rows gives either orientation.
-
-For a sign matrix X of order n, every row inner product is n minus twice
-a Hamming distance. An odd row length allows row signs to force even
-distances. At even order, three pairwise distances have even sum and the
-first nonzero product of a new row can be made positive. These constraints
-preserve at least one ordering and choice of signs for every absolute
-determinant. The search chooses a lexicographically maximal lower triangle,
-ordering entries by magnitude and then sign. A transposition improving a
-prefix rules it out. Future rows cannot have a larger prefix than the
-current one.
-
-Row subtraction makes every determinant a multiple of 2^(n−1).
-Starting at Hadamard's bound, the search tries these multiples in
-descending order. For a leading principal Gram block of determinant D
-and adjugate A, appending inner products v gives the new determinant
-nD − vᵀAv. Every further extension multiplies it by at most n.
-Every remaining row has to pass that test against the same leading block,
-so its list of possible prefixes can be shared by all descendants.
-
-For a complete positive definite Gram matrix G, the determinant must be
-a square. To establish realizability, search for n sign columns satisfying
-Xᵀ adj(G) X = det(G) I. This implies XXᵀ = G. See
-[Orrick's work on Gram enumeration](https://arxiv.org/abs/math/0401179)
-for related methods. Native replay evaluates the submitted matrix in
-its original order, checks its domain and runs a single exclusion search
-above its absolute determinant. Search and replay both respect work and
-table limits. The existing one-sided bound can survive an interrupted
-search when enough work remains. Lean export is unavailable for this path.
-
 ### Quadratic bounds on affine faces
 
 ```sh
@@ -4239,45 +3790,98 @@ to be sharp only for arrangements with much symmetry. The search for them can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
 
-### Composing exact searches and one-sided deductions
+### Bounds from a stopped search
 
 ```sh
-nietslov run composable-search --output search
-nietslov describe construct
-nietslov construct '{"problem":"Count 1/a+1/b+1/c+1/d=1 over positive integers"}'
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j in [-1,1]; minimum (a*b+c*d+e*f)^2+(g*h+j)^2","budget":128}' > open.json
+nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j in [-1,1]; minimum (a*b+c*d+e*f)^2+(g*h+j)^2","budget":2}' > open.json
 jq '{certificate:.partial}' open.json | nietslov verify -
+nietslov run composable-search --output search
 ```
 
-The Rust entry points are `goal::discover_with_resources`,
-`Certificate::verify_with_resources` and `PartialBound::verify`. A partial
-bound has schema `nietslov/bound/v1`. Its native replay checks the steps
-against the original model and returns `scope: "bound"`. An unknown has
-no answer and no completed certificate. The optional `partial` field
-can hold a rigorous inequality without establishing attainment. The CLI
-and agent accept the same JSON requests.
+A search for a best value that runs out of work, or finds no point that reaches
+it, returns `unknown`, without an answer or certificate. The optional field
+`partial` then holds what is already settled. It gives the `problem`, the
+`direction` `lower` or `upper` and a `value` that no allowed choice passes, in
+the schema `nietslov/bound/v2`. It never says that the value is attained.
 
-- For ordered natural coordinates with distinct differences, the engine
-  tries windows of consecutive lags. The sum of t distinct positive
-  integers is at least t(t+1)/2. At lag j the sum telescopes to j times
-  the span less the distances of the first and last j points to their
-  respective endpoints. The 2(j−1) nonzero omitted distances are distinct
-  too. Replay checks the indicated window and all required comparisons.
-- Parity propagates through the expression graph. An even power of an odd
-  integer is at least one. Lower bounds add even when summands share axes.
-- Hadamard's inequality bounds a determinant by the product of row norms.
-  The alternative bordering places −1 in a new first row and column and
-  replaces every old entry x by 2x−1. Subtraction of the first row from
-  all others recovers 2A. Divide the resulting bound by 2 to the order of A.
-- A fixed maximum gives a difference of two Cartesian counts. When the
-  guards compare an injective positional encoding against a complete
-  permutation group, at most one assignment per orbit survives. Replay
-  checks closure and averages the fixed counts using the cycle counts.
-  Other constraints can still exclude entire orbits.
-- `squares` carries a [sum of squares](#bounds-by-sums-of-squares) for a real
-  minimum or maximum that no known point reaches. `minimum x` with
-  `x*y=1` over positive numbers gives the lower bound 0. If the bound itself
-  has no short proof, a slightly weaker one is reported.
+- For a [finite space](#finite-spaces) it is what the search had ruled out when
+  its budget ended.
+- For a real minimum or maximum that no known point reaches, `squares` carries a
+  [sum of squares](#bounds-by-sums-of-squares). `minimum x` with `x*y=1` over
+  positive numbers gives the lower bound 0. If the bound itself has no short
+  proof, a slightly weaker one is reported.
+
+Pass a partial bound as `certificate` to `verify`, with a `budget` if needed.
+The verifier checks the squares. Without them it searches again with that much
+work and accepts if it settles at least as much. The response has
+`scope: "bound"`. In Rust use `PartialBound::verify`. There is no Lean export.
+
+### Attaining a polynomial bound
+
+A `capacity` identity records the first equality of a partition. From the
+nonnegative coordinates, recover two crossing partitions with one variable
+in every intersection. Suppose n row sums equal s and column j sums to
+dⱼs, with dⱼ positive integers summing to n. Check that the objective
+selects one variable from every row and exactly dⱼ from column j.
+Distinctness and the multinomial count establish that every selection
+appears exactly once.
+
+Replace column j by dⱼ copies divided by dⱼs. The resulting square array
+has all margins one. The product of its row linear forms is stable since
+each form has positive real part on the open right half-plane. Weighted
+AM–GM gives capacity at least one, attained at the all-ones vector.
+[Gurvits' coefficient inequality](https://arxiv.org/abs/0711.3496)
+gives the product of ((k−1)/k)^(k−1) for k from n down to 2 as a lower
+bound on the multilinear coefficient. Undoing the copies multiplies this
+by sⁿ times the product of dⱼ^dⱼ/dⱼ!. The candidate xᵢⱼ = sdⱼ/n
+must attain that bound under the original constraints.
+
+A `spectral` identity records a block width. The verifier reshapes the
+slots of squared norms into square blocks and expands their alternating
+products AB−BA. It matches the target's bilinear squares, including signs,
+cancellations and multiplicities, against a submultiset of these entries.
+Extra squares in the dominating form are nonnegative.
+
+For a shared squared norm R, a rational equality example can exist even
+when a sparse pair requires irrational entries. In two blocks try the
+symmetric corners `[[t,t],[t,-t]]` and `[[t,-t],[-t,-t]]`, with all other
+entries zero and t² = R/8. The corners are perpendicular and traceless,
+their total squared norm is 8t² and the squared norm of their commutator
+is 32t⁴. Only an exact rational t is tried. The search substitutes each
+candidate into the original problem, checking repeated coordinates,
+all constraints and the actual objective. The bound proof stays the
+same. Small dense problems can retry the factored representation when
+a sum of squared bilinear forms was expanded away.
+
+For two blocks with individual squared norms r and s the bound is 2rs.
+For fixed A the linear operator B ↦ (AB−BA)ᵀ is skew-adjoint for the
+Frobenius inner product. A nonzero top singular value thus has at least
+two singular directions. With A = UΣVᵀ, write C = VᵀBV and D = UᵀBU.
+Choose a maximizing direction with C₁₁−D₁₁ = 0. For every other pair
+(i,j), (σᵢCᵢⱼ−σⱼDᵢⱼ)² ≤ r(Cᵢⱼ²+Dᵢⱼ²), since the two selected squared
+singular values sum to at most r, including when i=j>1. Summing proves
+the bound. See [Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf).
+
+For symmetric blocks of total squared norm R, the bound is R²/2.
+Orthogonal mixing preserves the sum of squared alternating products and
+diagonalizes the blocks' Gram matrix. Drop zero blocks and normalize the
+rest to orthonormal directions with weights tᵢ summing to one after
+dividing by R. Maximize the weighted pair sum F over that simplex.
+Every positive coordinate has derivative 2F at a maximum. Diagonalize
+the direction of largest weight t, with eigenvalues λ of squared norm one.
+The sum of positive excesses of (λᵢ−λⱼ)² over one, i<j, is at most one.
+Indeed, for e pairs above one, each connected component has at most e+1
+vertices. Completing each component to a clique bounds its sum of squared
+differences by its size times the sum of squares there. Summing gives
+at most e+1. Subtract e. By orthonormality the other directions contribute
+at most t times that excess in total, so 2F ≤ (1−t)+t. Rescale by R².
+See [Lu's symmetric matrix inequality](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf).
+
+The search tries supports of single terms and pairs of terms. Both
+identities require exact substitution into the original expression graph.
+The native verifier checks the selected orientation or width without
+repeating the choice search. These identities and partial bounds have
+no Lean exporter.
 
 ### Quadratic extrema on a weighted simplex
 
@@ -4333,45 +3937,6 @@ dependent coordinates into the polynomial and requires an exact constant
 with an admissible assignment. It never extrapolates from sample values.
 The direct strategy skips this fallback.
 
-### Graph measures
-
-In a closed `goal.measure`, use one of the following domains with the
-listed constraints. See `cut_example` under `describe manifest`.
-
-| Domain | Conditions | Result |
-| --- | --- | --- |
-| `{"edge_sets":G}` | `"acyclic"` | All forests, including isolated vertices |
-| `{"edge_sets":G}` | `{"degree":2}` and `"connected"` | Undirected spanning cycles, counted as edge sets |
-| `{"edge_sets":G}` | `{"degree":2}` and `"acyclic"` | Spanning path families with prescribed external half-edges |
-| `{"paths":G}` | `"simple"` and `{"endpoints":[a,b]}` | Simple paths between distinct sites |
-| `{"colorings":{"graph":G,"colors":q}}` | `"proper"` | Labeled proper colorings |
-| `{"orientations":G}` | `"acyclic"` | Acyclic orientations |
-| `{"vertex_sets":G}` | `"probability":{"connected_sides":["west","east"]}` | Probability of a path between opposite sides under uniform site subsets |
-
-Graphs are simple. Specify `{"vertices":n,"edges":[[i,j],...]}`
-with one-based endpoints, or `{"grid":[rows,cols]}` with one-based
-sites. A list of absolute coordinate differences `absolute_steps`
-can replace unit grid adjacency. Explicit vertex lists use sites
-`[1,i]`. The triangular lattice on triples summing to s is
-`{"compositions":{"parts":3,"total":s},"adjacency":{"l1":2}}`.
-For path families on a grid, `boundary` specifies a starting half-edge
-`"clockwise_from":[[row,col],"side"]` and a nonempty binary pattern
-`repeat` around the perimeter, visiting both half-edges at each corner.
-Use north, east, south or west. Side events use the ordinary unit grid.
-The probability field goes on the measure. No quotient applies here.
-
-Each cut keeps only the component labels, equalities or paired ends
-required by later vertices. The representation needs at most 21 lanes,
-one more than the maximum edge span in the scan order. Proper colorings
-use inclusion-exclusion on incident edges. Acyclic orientations use
-Stanley's identity `(-1)^n P(-1)` for the chromatic polynomial P.
-Finite-width arithmetic is modular with a strict bound on the final
-integer derived from the domain. Larger counts use arbitrary precision.
-For `{"tilings":{"box":[r,c],"tiles":[[1,1],[1,2]],"permutations":true}}`
-the solver joins two half-board transfers on matching edge masks.
-Undeclared predicates, width limits and resource stops yield no proof.
-Native replay repeats the exact count. Lean export is unavailable.
-
 ### Large families of vectors
 
 A manifest can declare a family of real vectors and speak of all of them, or of
@@ -4389,215 +3954,3 @@ Reciprocal powers of distances, squared dot products and frequencies of one
 dot product are examples. The answer lists the dot products in declared order.
 A search without success proves nothing.
 
-### Finite transfers
-
-The `measure` goal can count a set by keeping only information needed to
-extend a partial object. These declarations describe the entire object.
-The native verifier rebuilds each transition from the bound input.
-
-* `domain.permutations` orders labels 1 through n, for n up to 128
-  (one bit per label). Each constraint binds three increasing positions
-  with `forall`, for example `"s<t<u"`. Its `require` is an affine
-  disequality in `p(s)`, `p(t)` and `p(u)`. Clearing denominators
-  must leave signed 64-bit coefficients. Multiple constraints intersect.
-  Deleting either endpoint of a label interval preserves validity.
-  Intersect both projected graphs of possible prefixes and check
-  every triple containing both omitted labels at the middle insertion.
-  Any remaining path from empty to full satisfies every condition.
-  Intervals share one graph when all equations are translation invariant.
-* `domain.tilings` also accepts three integral box dimensions, a single
-  unit-cross-section bar and `permutations: true`. For nonunit bars
-  the median side must be the bar length. In a layer, transverse bars in
-  orthogonal directions intersect. A blocked row excludes the crossing
-  direction until the layer is clear. Group equal residual lengths,
-  choose the horizontal rows with binomial multiplicities and accept only
-  a clear final boundary.
-* A `domain.product` of two identical
-  `{"perfect_matchings":{"subsets":{"of":n,"size":2}}}` factors on
-  1 through n admits `"noncrossing_each"` and optionally
-  `"connected_union"` in `constraints`. Each factor is drawn on its
-  own side of the line. A balanced bracket word records which exposed
-  endpoints are linked. The connected case forbids any early loop.
-  The current representation supports 1 through 62 sites and uses
-  at most four choices per site with exact 128-bit multiplicities.
-
-### Maximum selections
-
-For a binary family with a sum objective and forbidden triples,
-Nietslov can derive a bound on each translated subinterval. This
-requires equality of the restrictions obtained by removing either
-endpoint and shifting the labels. Adding a label increases the optimum
-by at most one. Every improvement uses both endpoints. Prior optima
-give minimum spans for every smaller number of chosen points. Search
-enforces those spans and excludes each completion of a forbidden pair.
-It checks the attaining assignment against every original row.
-
-For a cyclic group use `goal.measure` with
-`domain.vertex_sets.cayley`, a positive `cyclic` order, and
-`differences` given by a list of residues or `"nonzero_squares"`.
-The relation must be symmetric and loop-free. Request `maximum:"size"`
-with `constraints:["clique"]` or `constraints:["independent"]`.
-Translation fixes the first vertex. Unit multipliers must preserve the
-complete difference set before they can identify second vertices. On
-each remaining common neighborhood, independent color classes bound
-every prefix of the branching order. Native replay reconstructs the
-bound and checks attainment. See `cyclic_example` in the research build.
-
-### Rectangular covering systems
-
-Minimum binary selections admit a further reduction when their rows
-give exactly the closed neighborhoods of a rectangular array along the
-two axes and the two diagonals. The compiler checks all rows after
-collecting signed terms, including the integer threshold. The objective
-must be the sum of all variables. Only verified systems can exceed the
-ordinary 256-axis frontier limit. Two boundary tokens per row and
-column, with the corners counted once, must fit in a 128-bit set.
-
-On an h by w array, k choices leave at least h−k empty rows and w−k
-empty columns. If both counts are at least two, the outside rectangle of
-empty lines has at least 2(h+w−2k)−4 intersections on its boundary.
-Each chosen site reaches at most four through its diagonals. At equality
-all selected rows and columns are distinct and every diagonal hit is
-required. For each possible outside rectangle, each internal row can
-use its two boundary tokens together by placing a point, or separately
-by diagonal hits. The same holds for columns. Each outside line must
-receive a point. Exact cover enumerates the remaining possibilities
-and checks every interior site. Reflection about either axis preserves
-the entire incidence system, so only one orientation is required.
-
-A placement search can establish attainment. Failed moves never
-establish impossibility. When needed, complete branching on an uncovered
-site must finish before raising the bound. The original constraints and
-objective are evaluated again on the final placement. Resource
-exhaustion yields no certificate.
-
-### Overlapping rectangular partitions
-
-With the same finite alphabet in every cell, pairwise inequalities and
-`count` can describe a full square of side n with one occurrence of
-each symbol per row, column and rectangular block. The Latin rectangle
-reader supports up to nine symbols. The two block side lengths must
-multiply to n. To validate the decomposition, intersect closed
-neighborhoods, recover the axes from singleton intersections, and
-verify the complete partition product and every adjacency. Neither
-cell labels nor alphabet order determine the geometry.
-
-After transposition if needed, a block has r rows and c columns with
-r ≥ c. In a band of r rows, each block partitions the alphabet among
-its columns. The existing Latin rectangle matching recursion counts
-the row arrangements. Normalize one partition by relabeling symbols.
-Within its stabilizer, swapping symbols inside parts, swapping parts,
-and permuting the other blocks preserve the number of completions.
-Sum orbits with their exact sizes and restore the ordered columns.
-For two or three bands, the last column sets are forced once the
-preceding bands have been chosen. Native replay repeats the count.
-
-### Finite ideals in products of chains
-
-In `goal.measure`, use `domain.ideals.product` with one to four
-`"natural"` entries and a single constraint `{"size":n}` for an
-unsigned byte n. An ideal contains every point coordinatewise below
-each of its points. Coordinates are labelled. The empty ideal counts
-once. This complements finite boxes with a symmetry constraint.
-
-The second slice B has at most half the prescribed size. For each B,
-the first slice contains B and every later slice lies inside it.
-Count these two independent parts by excess above their lower bounds.
-Apply the same cut to the first slice, where the first row contains the
-union of two floors. The product of the three series gives the number
-of completions at the required degree. Sorting the bounding lengths
-of B saves repeated work. Only distinct permutations of lengths are
-restored, so a tie never assumes that the shape itself is symmetric.
-This uses the interior-slice idea of [Bal](https://arxiv.org/abs/2611.34737).
-Native replay recomputes the slices. Insufficient work, table space
-or integer width stops the count without a certificate.
-
-### Partitions of simple edges
-
-A measure with `domain.partitions` accepts a complete pair set
-`{"subsets":{"of":6,"size":2}}` or a graph with `vertices` and
-one-based `edges`. Specify one condition, either
-`{"every_part":{"degree":1}}` (all vertices present in every matching)
-or `{"every_part":{"clique":3}}` (each part is a triangle).
-Vertices retain their labels and there is no ordering of the parts.
-For families of three-element subsets, a
-`{"codegree":{"order":2,"value":1}}` constraint says that every pair
-appears exactly once. It compiles to the same triangle partition.
-
-The part covering a fixed edge is unique. For triangles all the parts
-at a vertex biject with ways to pair its neighbors along available edges.
-Remove the resulting parts and recurse on the residual graph. Twin
-vertices give equal continuations by transposition. Equal fingerprints
-only select candidates for an exact isomorphism check. Only a complete
-adjacency-preserving bijection permits reuse. The implementation uses
-16-bit vertex sets and checked 128-bit counts. Native replay repeats
-the decomposition, with no Lean export.
-
-### Forbidden subsequences
-
-For `domain.permutations` from zero through 63, a constraint of the
-form `{"avoids":[8,1,6]}` excludes every subsequence whose entries
-have the indicated relative order. The ranks are distinct integers
-and need not be consecutive. All exclusions apply simultaneously.
-
-Monotone exclusions constrain the two extremal dimensions of a
-tableau. Other exclusions can be checked on each appended element.
-For a rise followed by an inversion above the rise and then a new
-maximum, reversal and order duality give equivalent counts. This
-family has a smaller representation based on
-[Conway, Guttmann and Zinn-Justin](https://arxiv.org/abs/1709.01248).
-
-Maintain the chosen values in consecutive blocks below the largest
-unchosen value. Track the earliest block ending a rise of each
-required length. Appending a value improves only the first minimum
-ending at or above its gap. The other minima move with their blocks.
-If the value is above a completed rise, the gaps between that minimum
-and this value become unavailable until all larger values are used.
-Choosing there earlier would force the forbidden subsequence. These
-intervals nest because the minimum can only decrease.
-
-One link ends at each block. At an exposed gap the two sides of an
-insertion can either join an adjacent block or leave a gap. A left
-join removes the adjacent link. A right join moves the neighboring
-openings to the threshold, because all these gaps must wait until
-the intervening larger values are gone. At the high end a right join
-discards the new maximum. Each completed sequence of joins determines
-all gap lengths uniquely in reverse. Rank the balanced words by ballot
-numbers and the ordered minima by binomial coefficients. Sum exact
-multiplicities between consecutive layers. Unsupported widths,
-overflow and resource stops return no certificate. Replay is native.
-
-### Closed chains across a symmetric cut
-
-For a degree-two connected edge set the graph itself can admit a
-shorter interface than a sweep by edge span. The split requires an
-involutive symmetry exchanging equal halves, each containing an
-interior vertex, and at most sixteen terminals per half. It verifies
-that symmetry on every edge. Each half fits in a 32-bit mask. The
-crossing edges must split into independent components packable in
-two groups of at most eight terminals per side. Retain the sweep for
-other graphs and when the two sides of the separator together fit
-in a single packed cut. To amortize a dense degree index, the planner
-uses connected halves where every terminal touches the interior and
-the mean crossing degree exceeds two. These criteria only select the
-algorithm. Both algorithms count exactly the same spanning cycles.
-
-The restriction of a spanning cycle to either half is a path cover.
-An interior vertex has degree two. Each boundary vertex needs zero,
-one or two crossing edges. A path between degree-one vertices matters
-only through its endpoints. Count those pairings with multiplicity,
-rejecting a cycle wholly within a half or the crossing edges. This
-uses the path structure idea in [McKay](https://users.cecs.anu.edu.au/~bdm/papers/knights.pdf).
-
-For each residual degree vector, join path ends alternately by fixed
-paths and free links. Starting at the least terminal forces the first
-path and avoids counting the reversed traversal twice. Store the
-number of compatible completions for every link matching. On each
-compatible crossing, contract the other half. A premature cycle
-contributes zero. The remaining pairing indexes the table. The two
-halves can exchange roles. A second simultaneous reflection is used
-only if it also preserves every edge. Restore the exact orbit sizes.
-
-Native verification repeats the calculation. The workers share the
-work budget and retain separate tables charged against one memory
-limit. There is no Lean export for the split.

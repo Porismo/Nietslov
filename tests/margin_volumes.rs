@@ -43,13 +43,13 @@ fn answer(m: &Manifest) -> String {
         .certificate()
         .is_none());
     assert!(cert.verify_against(m, Some(short)).is_err());
-    short = Resources::with_work(d.result.work);
+    // Memory only saves work. Without it the answer is the same or missing.
+    short = Resources::with_work(20_000_000);
     short.table_bytes = 1;
-    assert!(m
-        .discover_with_resources(short)
-        .unwrap()
+    let bare = m.discover_with_resources(short).unwrap();
+    assert!(bare
         .certificate()
-        .is_none());
+        .is_none_or(|c| c.proof.answer == cert.proof.answer));
     match &cert.proof.answer {
         Answer::Value { value } => value.clone(),
         Answer::Count { count } => count.clone(),
