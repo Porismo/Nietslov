@@ -68,7 +68,7 @@ fn test(q: &str, expected: Option<&str>, prove: bool) -> Result<Value> {
         return Err(format!("independent control failed for {q}"));
     }
     Ok(
-        json!({"problem":q, "certificate":d.certificate,"work":d.work,"trials":d.trials,"reason":d.reason}),
+        json!({"problem":q, "certificate":d.certificate,"native_only":!prove,"work":d.work,"trials":d.trials,"reason":d.reason}),
     )
 }
 
