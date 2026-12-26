@@ -515,7 +515,7 @@ impl<'a> Seeker<'a> {
                 }
                 (e < 0.0).then(|| -(-e).ln() / count)
             };
-            let plain: Vec<Pull> = Pull::new(radius, &energy).into_iter().collect();
+            let plain: Vec<Pull> = Pull::new(radius, energy).into_iter().collect();
             // The same with the rows of a pair, harder and harder, against
             // an objective whose values spread by one.
             let mut pushed = vec![];
