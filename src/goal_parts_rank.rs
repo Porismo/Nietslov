@@ -14,7 +14,7 @@ const RANKED: usize = 1 << 20;
 #[derive(Default)]
 pub(super) struct Ranks {
     /// All of the first so many labels.
-    all: Vec<u32>,
+    pub all: Vec<u32>,
     /// What a condition is by the order of the labels, if it is only that.
     known: Map<u32, Option<u32>>,
     /// The conditions that begin at each unknown, by the number of labels.
@@ -25,6 +25,15 @@ pub(super) struct Ranks {
     pub stay: u32,
     /// Give new numbers now?
     pub on: bool,
+}
+
+impl Ranks {
+    /// The conditions have new numbers.
+    pub fn renumber(&mut self, to: &[u32]) {
+        self.all[1..].iter_mut().for_each(|c| *c = to[*c as usize]);
+        (self.known, self.fewer) = Default::default();
+        self.begin.iter_mut().for_each(Map::clear);
+    }
 }
 
 /// The labels of a set that stay, by their new numbers.

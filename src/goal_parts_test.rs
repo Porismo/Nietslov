@@ -250,7 +250,12 @@ fn listed(q: &Question) -> (Total, Cost) {
 /// often one that numbers its labels anew.
 fn by<W: Weight>(q: &Question, way: Option<u8>, d: &mut Dice, stops: &mut [usize; 2]) -> Option<W> {
     let set = q.state::<W>()?;
-    let (mut left, mut usage) = (usize::MAX, ResourceUsage::new(Resources::default()));
+    // With little memory a line has to forget what it does not need.
+    let limits = Resources {
+        table_bytes: 1 << (13 + d.roll(12)),
+        ..Resources::default()
+    };
+    let (mut left, mut usage) = (usize::MAX, ResourceUsage::new(limits));
     let mut s = Solver::new(set.count, &mut left, &mut usage);
     s.whole = set.whole;
     let mut track = Track::New;

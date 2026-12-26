@@ -7,6 +7,7 @@ use super::{
     bits, blocks::Blocks, first, map::Map, Con, Field, Fun, Group, Links, List, Mask, Op, Out,
     Pair, Rc, Result, Row, Solver, State, Step, Table, Weight, GONE, TURN,
 };
+use std::mem::take;
 
 #[path = "goal_parts_rank.rs"]
 mod rank;
@@ -39,7 +40,7 @@ pub(super) fn wide(m: Mask) -> usize {
 
 /// What is left of a condition. It does not name its unknowns, only their
 /// number in the scope counts.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Left {
     /// The allowed combinations. The first unknown counts most.
     List(Box<[u8]>, Box<[u64]>),
@@ -324,6 +325,7 @@ impl Line {
     /// Choose the pairs of one step. Then forget the points without later
     /// pairs.
     fn weave(&mut self, web: u32, k: usize, of: &[u8], p: usize) -> u32 {
+        self.toil += 32 + 8 * of.len();
         let w = &self.webs[web as usize];
         let mut of = of.to_vec();
         let seat = |x: u8| w.live[k].binary_search(&x).unwrap();
@@ -569,7 +571,7 @@ impl Line {
                 Some(self.web(l))
             }
             _ => {
-                let base = std::mem::take(&mut self.base);
+                let base = take(&mut self.base);
                 let mut out = vec![];
                 let sound = self.cast(con, &base, &mut out);
                 self.base = base;
@@ -819,7 +821,7 @@ impl Line {
         }
         // Both lists are sorted by scope. What is about the same unknowns
         // becomes one list.
-        let mut fresh = std::mem::take(&mut self.fresh);
+        let mut fresh = take(&mut self.fresh);
         fresh.sort_unstable();
         let (mut i, mut j) = (0, 0);
         let mut sound = true;
@@ -869,6 +871,48 @@ impl Line {
             *list = self.meet(*list, c);
         }
         *list != NONE
+    }
+
+    /// Forget all conditions that neither these states before unknown `t` nor
+    /// the later unknowns need.
+    fn forget<W>(&mut self, t: usize, states: &mut [Kept<W>]) {
+        let from = usize::from(self.ranks.is_some());
+        let mut to = vec![NONE; self.left.len()];
+        let begin = self.begin[t..].iter().flatten();
+        let held = states.iter().flat_map(|s| &s.0[from..]);
+        held.chain(begin).for_each(|&f| to[f as u32 as usize] = ALL);
+        let all = self.ranks.iter().flat_map(|r| &r.all[1..]);
+        self.full
+            .iter()
+            .chain(all)
+            .for_each(|&c| to[c as usize] = ALL);
+        self.toil += to.len() + states.iter().map(|s| s.0.len()).sum::<usize>() / 4;
+        let (left, after) = (take(&mut self.left), take(&mut self.after));
+        let mut others = take(&mut self.others);
+        (self.ids, self.both, self.fits) = Default::default();
+        (self.sums, self.mask, self.many) = Default::default();
+        let scopes: usize = self.scopes.iter().map(|s| 96 + 8 * s.len()).sum();
+        let tails: usize = self.tails.iter().map(|t| 160 + 16 * t.xs.len()).sum();
+        self.bytes = scopes + tails;
+        // The numbers keep their order, and so do the facts of a state.
+        for (i, left) in left.into_iter().enumerate() {
+            if to[i] == ALL {
+                to[i] = self.put(Rc::unwrap_or_clone(left), after[i].len());
+                if let Some(con) = others.remove(&(i as u32)) {
+                    self.others.insert(to[i], con);
+                }
+            }
+        }
+        let new = |f: &mut Fact| *f = *f >> 32 << 32 | u64::from(to[*f as u32 as usize]);
+        for s in states {
+            Rc::make_mut(&mut s.0)[from..].iter_mut().for_each(new);
+        }
+        self.begin[t..].iter_mut().flatten().for_each(new);
+        self.full.iter_mut().for_each(|c| *c = to[*c as usize]);
+        self.now.clone_from(&self.full);
+        if let Some(r) = &mut self.ranks {
+            r.renumber(&to);
+        }
     }
 
     /// Are there enough labels for the later unknowns of each group?
@@ -922,7 +966,7 @@ impl Line {
                 }
             }
         }
-        let begin = std::mem::take(&mut self.begin[t]);
+        let begin = take(&mut self.begin[t]);
         let sound = self.step(t, p, &begin, &[], &more);
         self.begin[t] = begin;
         sound.then(|| self.key.clone())
@@ -1104,7 +1148,7 @@ impl<W: Weight> Solver<'_, W> {
         if matches!(track, Track::New) {
             let mut st = self.whole.as_ref().unwrap_or(st).clone();
             let sound = self.tidy(&mut st, cap, None);
-            let toil = std::mem::take(&mut self.toil);
+            let toil = take(&mut self.toil);
             self.spend(toil)?;
             if !sound {
                 return Ok(Some(W::none()));
@@ -1315,11 +1359,14 @@ impl<W: Weight> Solver<'_, W> {
                 }
                 self.pay(&mut l.toil)?;
             }
-            w.now = std::mem::take(&mut w.next);
+            w.now = take(&mut w.next);
             w.index = Map::default();
             w.sizes = (w.sizes.1, 0);
             w.ways.clear();
             (w.t, w.i) = (t + 1, 0);
+            if self.held > self.usage.limits.table_bytes / 4 {
+                w.line.forget(t + 1, &mut w.now);
+            }
         }
         self.spend(1)?;
         Ok(Some(w.now.pop().map_or(W::none(), |s| s.1)))
