@@ -417,7 +417,8 @@ impl System {
             }
         }
         for (i, q) in self.equal.iter().enumerate() {
-            if self.scale != Some(i) && !evaluate(p, q).is_some_and(|x| x.is_zero()) {
+            let free = self.scale == Some(i) && !self.tied;
+            if !free && !evaluate(p, q).is_some_and(|x| x.is_zero()) {
                 return Ok(false);
             }
         }

@@ -62,6 +62,18 @@ pub(super) fn combine(p: &mut Poly, q: &Poly, scale: &Surd) {
     }
 }
 
+/// `p` less the multiple of `a` that removes the most terms.
+fn without(p: &Poly, a: &Poly) -> Poly {
+    let shared = a.iter().filter(|t| !t.0.is_empty());
+    let factors: Vec<_> = shared.filter_map(|(m, c)| Some(p.get(m)? / c)).collect();
+    let often = |f: &&Surd| factors.iter().filter(|g| g == f).count();
+    let mut q = p.clone();
+    if let Some(f) = factors.iter().max_by_key(often) {
+        combine(&mut q, a, &-f);
+    }
+    q
+}
+
 fn merge(a: &Monomial, b: &Monomial) -> Monomial {
     let mut m: BTreeMap<usize, u32> = a.iter().copied().collect();
     for &(v, k) in b {
@@ -111,6 +123,8 @@ pub(super) struct System {
     pub objective: Poly,
     /// The row that only fixes a free common scale, if there is one.
     pub scale: Option<usize>,
+    /// Whether another row was shortened with that one.
+    pub tied: bool,
 }
 
 struct Lower<'a> {
@@ -285,8 +299,10 @@ impl Graph {
             names: lower.names,
             objective,
             scale: None,
+            tied: false,
         };
         s.fix_scale(left)?;
+        s.shorten(left)?;
         Ok(Some(s))
     }
 
@@ -499,26 +515,53 @@ impl System {
             if solved && legal && group.len() > 1 {
                 let mut row: Poly = group.iter().map(|&v| (vec![(v, 1)], Surd::one())).collect();
                 add(&mut row, vec![], -Surd::one());
-                // Shorten the other linear rows with it.
-                for p in &mut self.equal {
-                    if degree(p) != 1 {
-                        continue;
-                    }
-                    let Some(c) = group.iter().find_map(|&v| p.get(&vec![(v, 1)])).cloned() else {
-                        continue;
-                    };
-                    let mut q = p.clone();
-                    combine(&mut q, &row, &-c);
-                    if support(&q).len() < support(p).len() {
-                        *p = q;
-                    }
-                }
                 self.scale = Some(self.equal.len());
                 self.equal.push(row);
                 return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// Take a multiple of a linear equation from every row that is left with
+    /// fewer unknowns. A sum of all but one then only holds that one. The
+    /// equation that saves the most goes first.
+    fn shorten(&mut self, left: &mut usize) -> Result<()> {
+        loop {
+            let (mut most, mut by, mut changed) = (0, 0, vec![]);
+            for (i, a) in self.equal.iter().enumerate() {
+                if degree(a) != 1 {
+                    continue;
+                }
+                let (mut saved, mut next) = (0, vec![]);
+                for (j, p) in self.equal.iter().chain(&self.least).enumerate() {
+                    if j == i || Some(j) == self.scale {
+                        continue;
+                    }
+                    spend(left, a.len() + p.len())?;
+                    let q = without(p, a);
+                    let (before, after) = (support(p).len(), support(&q).len());
+                    if after > 0 && after < before {
+                        saved += before - after;
+                        next.push((j, q));
+                    }
+                }
+                if saved > most {
+                    (most, by, changed) = (saved, i, next);
+                }
+            }
+            if most == 0 {
+                return Ok(());
+            }
+            self.tied |= self.scale == Some(by);
+            let all = self.equal.len();
+            for (j, q) in changed {
+                match j.checked_sub(all) {
+                    Some(k) => self.least[k] = q,
+                    None => self.equal[j] = q,
+                }
+            }
+        }
     }
 
     /// Unknowns that meet in a monomial belong to one piece.
@@ -715,7 +758,7 @@ impl System {
             .equal
             .iter()
             .enumerate()
-            .filter(|p| self.scale != Some(p.0))
+            .filter(|p| self.tied || self.scale != Some(p.0))
         {
             if !value(p.1, &x).is_zero() {
                 return Ok(None);
