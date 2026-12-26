@@ -6,7 +6,7 @@ use super::{
     read,
     steps::{Stage, Step},
     typical::symmetric,
-    SquareBlock, Squares, BAD,
+    SquareBlock, Squares, Statement, BAD,
 };
 use crate::{
     goal::{
@@ -331,6 +331,7 @@ impl Known {
 }
 
 /// A row of the question, as it stands there.
+#[derive(Clone)]
 struct Claim {
     text: String,
     /// The second side less the first, or the other way round if they are
@@ -343,6 +344,14 @@ struct Claim {
 enum Kind {
     Least(bool),
     Apart,
+    Equal,
+}
+
+/// What a proof says about the target.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Side {
+    Least,
+    Most,
     Equal,
 }
 
@@ -923,10 +932,7 @@ pub(in crate::goal) fn lean(
     work: usize,
 ) -> Result<String> {
     let left = &mut work.saturating_mul(super::GRAIN);
-    let [proof] = proofs else {
-        return Err(refused("a value between two bounds"));
-    };
-    if proof.averages.is_some() {
+    if proofs.iter().any(|p| p.averages.is_some()) {
         return Err(refused("a bound on averages"));
     }
     let Ok(Some((p, s))) = read(question, left) else {
@@ -935,7 +941,7 @@ pub(in crate::goal) fn lean(
     if s.names.len() != p.vars.len() {
         return Err(refused("a bound with hidden unknowns"));
     }
-    if proof.power > 0 {
+    if proofs.iter().any(|p| p.power > 0) {
         return Err(refused("a bound with a common multiplier"));
     }
     let mut field = Field::default();
@@ -996,26 +1002,13 @@ pub(in crate::goal) fn lean(
         return Err(refused("an objective of another form"));
     }
 
-    // The best value of the objective, which is minus the target if that is
-    // to be as large as possible.
-    let worth = &best * super::sign(p.task);
-    let best = Tree::number(&best);
-    let (goal, bound, gain) = match p.task {
-        Goal::Maximum => (
-            "le",
-            format!("{} ≤ {}", target.text(&names)?, best.text(&[])?),
-            "(.sub best objective)",
-        ),
-        Goal::Determine => (
-            "eq",
-            format!("{} = {}", target.text(&names)?, best.text(&[])?),
-            "(.sub objective best)",
-        ),
-        _ => (
-            "le",
-            format!("{} ≤ {}", best.text(&[])?, target.text(&names)?),
-            "(.sub objective best)",
-        ),
+    let worth = best;
+    let best = Tree::number(&worth);
+    let (own, number) = (target.text(&names)?, best.text(&[])?);
+    let says = |side| match side {
+        Side::Least => format!("{number} ≤ {own}"),
+        Side::Most => format!("{own} ≤ {number}"),
+        Side::Equal => format!("{own} = {number}"),
     };
     let mut data = format!(
         "def objective : Tree := {}\ndef best : Tree := {}\n",
@@ -1031,7 +1024,7 @@ pub(in crate::goal) fn lean(
     } else {
         every.join(" ∧ ")
     };
-    every.push(format!("{} = {}", target.text(&names)?, best.text(&[])?));
+    every.push(says(Side::Equal));
 
     // The example.
     let mut e = Example {
@@ -1090,112 +1083,196 @@ pub(in crate::goal) fn lean(
     facts += &format!("    have g := {fact}\n");
     shown.push("g".into());
 
-    // The bound.
-    let mut w = Writer {
-        sources: (0..s.equal.len()).map(Source::Row).collect(),
-        stage: Stage::new(s, Field::default()),
-        given: claims.len(),
+    // A value that is the least and the largest one needs both proofs.
+    let question = Bounded {
         claims,
-        squared: None,
         least,
         equal,
-        names: names.iter().cloned().map(Some).collect(),
-        places: vec![],
-        data: "def at0 : List (Nat × Tree) := []\n".into(),
-        script: String::new(),
+        names: &names,
+        target: &target,
+        best: &best,
+        worth,
     };
-    let (mut squares, mut zeros) = (vec![], vec![]);
-    let last = proof
-        .steps
-        .iter()
-        .rposition(|s| !matches!(s, Step::Express { .. }));
-    for (at, step) in proof.steps.iter().enumerate() {
-        let Step::Express { terms } = step else {
-            w.step(step, left)?;
-            continue;
-        };
-        if Some(at) < last {
-            return Err(refused("this order of steps"));
-        }
-        for (c, powers) in terms {
-            let rows = powers.iter().flat_map(|(i, k)| repeat_n(*i, *k as usize));
-            zeros.push(Zeros {
-                by: Poly::constant(number(c)?),
-                rows: rows.collect(),
-            });
-        }
-        w.step(step, left)?;
-    }
-    for block in &proof.squares {
-        let own = parts(block, &w.stage.s.names, left)?;
-        squares.extend(own.into_iter().map(|x| x.0));
-    }
-    for (i, by) in &proof.equations {
-        zeros.push(Zeros {
-            by: Poly::read(by, &w.stage.s.names)?,
-            rows: vec![*i],
-        });
-    }
-    if zeros.iter().any(|z| z.rows.is_empty()) || goal == "eq" && !squares.is_empty() {
-        return Err(BAD.into());
-    }
-    let (by, degree) = after(&Tree::both('-', &target, &best), &w.places, count);
-    let own = format!("(.after {gain} at{})", w.places.len());
-    let known = w.known()?;
-    let bounded = if let Some(row) = w.squared {
-        // The row and its least value, by their squares.
-        let (c, d) = w.stage.squared.clone().ok_or(BAD)?;
-        let one = Poly::constant(Q::one());
-        let least = &worth * &c + d;
-        let (a, b) = (tree(&w.stage.s.least[row], 0), Tree::number(&least));
-        let square = |t: &Tree| Tree::both('*', t, t);
-        let single = |by: Q, rows: Vec<usize>| Square {
-            by,
-            rows,
-            form: one.clone(),
-        };
-        let show = |t: &Tree, squares: &[Square], zeros: &[Zeros]| {
-            let (by, degree) = measure(t, &[]);
-            known.show(&t.data(), (&by.into(), degree), squares, zeros, false)
-        };
-        let first = show(&a, &[single(Q::one(), vec![row])], &[])?;
-        let second = show(&Tree::both('-', &square(&a), &square(&b)), &squares, &zeros)?;
-        let gap = Tree::both('-', &a, &b);
-        let (unit, top) = measure(&gap, &[]);
-        let above = Known {
-            names: known.names.clone(),
-            least: vec![Some(Row {
-                tree: gap.data(),
-                proof: format!("(above {first} {second})"),
-                by: unit.into(),
-                degree: top,
-                poly: Poly::default(),
-            })],
-            ..Known::default()
-        };
-        let all = [single(c.recip(), vec![0])];
-        above.show(&own, (&by.into(), degree), &all, &[], false)?
-    } else {
-        known.show(&own, (&by.into(), degree), &squares, &zeros, goal == "eq")?
+    let sides = match (p.task, proofs) {
+        (Goal::Determine, [_]) => vec![Side::Equal],
+        (Goal::Determine, [_, _]) => vec![Side::Least, Side::Most],
+        (Goal::Maximum, [_]) => vec![Side::Most],
+        (Goal::Minimum, [_]) => vec![Side::Least],
+        _ => return Err(BAD.into()),
     };
-
-    let roots = if field.len() == 0 { "" } else { ROOTS };
+    let mut parts = vec![];
+    for (&side, proof) in sides.iter().zip(proofs) {
+        let mut s = s.clone();
+        if parts.len() == 1 {
+            s.objective = s.objective.scaled(&-Q::one());
+        }
+        parts.push(question.prove(side, s, proof, left)?);
+    }
     let all = names.join(" ");
+    let mut script = parts.pop().ok_or(BAD)?;
+    if let Some(first) = parts.pop() {
+        // Each proof has its own names.
+        for (name, side, (own, lines)) in [("Lower", sides[0], first), ("Upper", sides[1], script)]
+        {
+            e.data += &format!(
+                "namespace {name}
+{own}theorem holds {ORDERED} : ∀ {all} : K, ({given}) → {} := by
+    intro {all} h
+{lines}end {name}
+",
+                says(side)
+            );
+        }
+        let both =
+            format!("    exact Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)\n");
+        script = (String::new(), both);
+    }
+    let bound = says(if sides.len() == 2 {
+        Side::Equal
+    } else {
+        sides[0]
+    });
+    let roots = if field.len() == 0 { "" } else { ROOTS };
     Ok(format!(
         "{CHECKER}{OPTIONS}{data}{}{}theorem certified {ORDERED}{roots} :
     (∃ {all} : K, {}) ∧
     (∀ {all} : K, ({given}) → {bound}) := by
   constructor
   · skip\n{}{facts}    exact ⟨{}, {}⟩
-  · intro {all} h\n{}    have g := {goal} {bounded}
-    exact g
-#print axioms certified\n",
+  · intro {all} h\n{}#print axioms certified\n",
         e.data,
-        w.data,
+        script.0,
         every.join(" ∧ "),
         e.script,
         texts.join(", "),
         shown.join(", "),
-        w.script
+        script.1
     ))
+}
+
+/// The question as the theorem states it, for one or two proofs.
+struct Bounded<'a> {
+    claims: Vec<Claim>,
+    /// The row of the question behind each row of the statement.
+    least: Vec<Option<(usize, Q)>>,
+    equal: Vec<Option<(usize, Q)>>,
+    names: &'a [String],
+    target: &'a Tree,
+    best: &'a Tree,
+    worth: Q,
+}
+
+impl Bounded<'_> {
+    /// The data and the script that show one side.
+    fn prove(
+        &self,
+        side: Side,
+        s: Statement,
+        proof: &Squares,
+        left: &mut usize,
+    ) -> Result<(String, String)> {
+        let count = self.names.len();
+        // The best value of the objective, which is minus the target if that
+        // is to be as large as possible.
+        let (worth, gain) = match side {
+            Side::Most => (-self.worth.clone(), "(.sub best objective)"),
+            _ => (self.worth.clone(), "(.sub objective best)"),
+        };
+        let mut w = Writer {
+            sources: (0..s.equal.len()).map(Source::Row).collect(),
+            stage: Stage::new(s, Field::default()),
+            given: self.claims.len(),
+            claims: self.claims.clone(),
+            squared: None,
+            least: self.least.clone(),
+            equal: self.equal.clone(),
+            names: self.names.iter().cloned().map(Some).collect(),
+            places: vec![],
+            data: "def at0 : List (Nat × Tree) := []\n".into(),
+            script: String::new(),
+        };
+        let (mut squares, mut zeros) = (vec![], vec![]);
+        let last = proof
+            .steps
+            .iter()
+            .rposition(|s| !matches!(s, Step::Express { .. }));
+        for (at, step) in proof.steps.iter().enumerate() {
+            let Step::Express { terms } = step else {
+                w.step(step, left)?;
+                continue;
+            };
+            if Some(at) < last {
+                return Err(refused("this order of steps"));
+            }
+            for (c, powers) in terms {
+                let rows = powers.iter().flat_map(|(i, k)| repeat_n(*i, *k as usize));
+                zeros.push(Zeros {
+                    by: Poly::constant(number(c)?),
+                    rows: rows.collect(),
+                });
+            }
+            w.step(step, left)?;
+        }
+        for block in &proof.squares {
+            let own = parts(block, &w.stage.s.names, left)?;
+            squares.extend(own.into_iter().map(|x| x.0));
+        }
+        for (i, by) in &proof.equations {
+            zeros.push(Zeros {
+                by: Poly::read(by, &w.stage.s.names)?,
+                rows: vec![*i],
+            });
+        }
+        if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
+            return Err(BAD.into());
+        }
+        let (by, degree) = after(&Tree::both('-', self.target, self.best), &w.places, count);
+        let own = format!("(.after {gain} at{})", w.places.len());
+        let known = w.known()?;
+        let bounded = if let Some(row) = w.squared {
+            // The row and its least value, by their squares.
+            let (c, d) = w.stage.squared.clone().ok_or(BAD)?;
+            let one = Poly::constant(Q::one());
+            let least = &worth * &c + d;
+            let (a, b) = (tree(&w.stage.s.least[row], 0), Tree::number(&least));
+            let square = |t: &Tree| Tree::both('*', t, t);
+            let single = |by: Q, rows: Vec<usize>| Square {
+                by,
+                rows,
+                form: one.clone(),
+            };
+            let show = |t: &Tree, squares: &[Square], zeros: &[Zeros]| {
+                let (by, degree) = measure(t, &[]);
+                known.show(&t.data(), (&by.into(), degree), squares, zeros, false)
+            };
+            let first = show(&a, &[single(Q::one(), vec![row])], &[])?;
+            let second = show(&Tree::both('-', &square(&a), &square(&b)), &squares, &zeros)?;
+            let gap = Tree::both('-', &a, &b);
+            let (unit, top) = measure(&gap, &[]);
+            let above = Known {
+                names: known.names.clone(),
+                least: vec![Some(Row {
+                    tree: gap.data(),
+                    proof: format!("(above {first} {second})"),
+                    by: unit.into(),
+                    degree: top,
+                    poly: Poly::default(),
+                })],
+                ..Known::default()
+            };
+            let all = [single(c.recip(), vec![0])];
+            above.show(&own, (&by.into(), degree), &all, &[], false)?
+        } else {
+            known.show(
+                &own,
+                (&by.into(), degree),
+                &squares,
+                &zeros,
+                side == Side::Equal,
+            )?
+        };
+        let goal = if side == Side::Equal { "eq" } else { "le" };
+        let script = format!("{}    have g := {goal} {bounded}\n    exact g\n", w.script);
+        Ok((w.data, script))
+    }
 }
