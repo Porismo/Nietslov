@@ -81,6 +81,24 @@ impl Crowd {
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
         self.show(&plain);
         let start = std::time::Instant::now();
+        // PROBE
+        if let Some(top) = std::env::var("CROWD_PROBE").ok().and_then(|v| v.parse::<u32>().ok()) {
+            for degree in self.s.objective.degree().max(2)..=top {
+                for level in 1..=2 {
+                    let start = std::time::Instant::now();
+                    let Some(r) = self.relax(degree, level, left)? else { trace!("degree {degree} none"); continue };
+                    trace!("probe degree {degree} level {level}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), start.elapsed());
+                    let Some(mut n) = r.numeric(&plain, left)? else { trace!("  no numbers"); continue };
+                    trace!("  first bound {} other {} miss {:.1e} gap {:.1e} converged {}", n.bound, n.other, n.outcome.miss, n.outcome.gap, n.converged);
+                    let better = n.typical(&plain);
+                    if let Some(m) = r.numeric(&better, left)? {
+                        n = m;
+                    }
+                    trace!("  bound {} other {} miss {:.1e} gap {:.1e} converged {} {:?}", n.bound, n.other, n.outcome.miss, n.outcome.gap, n.converged, start.elapsed());
+                }
+            }
+            return Ok(None);
+        }
         let Some(mut seeker) = Seeker::new(self) else { return Ok(None) };
         let mut own = *left / 2;
         let all = own;

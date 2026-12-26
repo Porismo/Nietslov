@@ -6,7 +6,7 @@ use crate::{goal::Goal, linear, questions, Int, Result};
 use num_traits::{Signed, Zero};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct QuadraticWitness {
     /// Positive integer d. Every coordinate uses the same root of z² = d.

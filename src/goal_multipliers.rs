@@ -287,10 +287,12 @@ impl Graph {
         Ok(Some(s))
     }
 
-    /// The least value that weighted rows prove and a point attains.
+    /// The least value that weighted rows prove and a point attains. A caller
+    /// may know such a point already.
     pub(in crate::goal) fn multipliers(
         &self,
         p: &Problem,
+        known: Option<&BTreeMap<String, String>>,
         left: &mut usize,
     ) -> Result<Option<Answer>> {
         let signed = |v: &Surd| {
@@ -337,19 +339,25 @@ impl Graph {
             if !ok {
                 continue;
             }
-            let Some(point) = s.exact(&found.x, &value, left)? else {
-                if trace {
-                    eprintln!("bound {value} without a point");
+            let shown = signed(&value).to_string();
+            let (example, points) = match known {
+                Some(x) if self.reaches(p, x, &shown, left)? => (x.clone(), vec![]),
+                _ => {
+                    let Some(point) = s.exact(&found.x, &value, left)? else {
+                        if trace {
+                            eprintln!("bound {value} without a point");
+                        }
+                        continue;
+                    };
+                    point.write(&p.vars)
                 }
-                continue;
             };
-            let (example, points) = point.write(&p.vars);
             let weights = weights
                 .into_iter()
                 .map(|(i, w)| (i, w.to_string()))
                 .collect();
             return Ok(Some(Answer::Bound {
-                value: signed(&value).to_string(),
+                value: shown,
                 example,
                 points,
                 proof: BoundProof::Split { weights },
@@ -376,14 +384,18 @@ impl Graph {
         };
         let split = matches!(proof, BoundProof::Split { .. });
         let s = self.system(p.task, split, left)?.ok_or(BAD)?;
+        let met = points.is_empty() && self.reaches(p, example, value, left)?;
         let value = Surd::read(value)?;
         let value = if p.task == Goal::Maximum {
             -value
         } else {
             value
         };
-        let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
-        let ok = s.attains(&mut point, &value, left)?
+        let met = met || !points.is_empty() && {
+            let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
+            s.attains(&mut point, &value, left)?
+        };
+        let ok = met
             && match proof {
                 BoundProof::Split { weights } => {
                     let weights = weights
@@ -409,7 +421,7 @@ impl Graph {
                         .collect::<Result<Vec<_>>>()?;
                     s.balanced(&x, left)?
                 }
-                BoundProof::Squares(_) | BoundProof::Rank { .. } => false,
+                BoundProof::Squares(_) | BoundProof::Rank { .. } | BoundProof::Exchange | BoundProof::Inner { .. } => false,
             };
         ok.then_some(()).ok_or_else(|| BAD.into())
     }

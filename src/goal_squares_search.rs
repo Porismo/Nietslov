@@ -44,6 +44,97 @@ impl Block {
         let one = |(i, m): (usize, &Monomial)| m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i]);
         self.basis.iter().enumerate().map(one).collect()
     }
+
+    /// Keep these places of the basis.
+    fn retain(&mut self, keep: &[usize]) {
+        if keep.len() == self.basis.len() {
+            return;
+        }
+        let mut products = vec![];
+        for (at, &j) in keep.iter().enumerate() {
+            for &i in &keep[..=at] {
+                products.push(std::mem::take(&mut self.products[index(i, j)]));
+            }
+        }
+        self.products = products;
+        self.basis = keep.iter().map(|&i| self.basis[i]).collect();
+        if let Some(t) = &mut self.table {
+            t.kinds = keep.iter().map(|&i| t.kinds[i]).collect();
+            t.heavy = keep.iter().map(|&i| t.heavy[i]).collect();
+        }
+    }
+
+    /// Rows over all elements can make one row of a table a combination of
+    /// the rows before it. Without it the table says the same.
+    fn drop_dependent(&mut self) {
+        let n = self.basis.len();
+        // Work modulo a prime. An unlucky number only costs a basis element.
+        const P: u128 = (1 << 61) - 1;
+        let power = |mut b: u128, mut e: u128| {
+            let mut out = 1;
+            while e > 0 {
+                if e & 1 == 1 {
+                    out = out * b % P;
+                }
+                b = b * b % P;
+                e >>= 1;
+            }
+            out
+        };
+        let small = |c: &Q| {
+            let part = |x: &crate::Int| {
+                let r = x % crate::Int::from(P as u64);
+                let r = num_traits::ToPrimitive::to_i128(&r).unwrap_or(0);
+                r.rem_euclid(P as i128) as u128
+            };
+            part(c.numer()) * power(part(c.denom()), P - 2) % P
+        };
+        // Entry (i, j) of each monomial, by monomial and i.
+        let mut rows: BTreeMap<(Monomial, usize), Vec<(usize, u128)>> = BTreeMap::new();
+        for j in 0..n {
+            for i in 0..=j {
+                for (m, c) in &self.products[index(i, j)].0 {
+                    let c = small(c);
+                    rows.entry((*m, i)).or_default().push((j, c));
+                    if i != j {
+                        rows.entry((*m, j)).or_default().push((i, c));
+                    }
+                }
+            }
+        }
+        // Columns of low degree lead, so that high ones depend on them.
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|i| self.basis[*i].degree());
+        let mut leaders: Vec<Option<Vec<u128>>> = vec![None; n];
+        let mut open = n;
+        for list in rows.into_values() {
+            if open == 0 {
+                return;
+            }
+            let mut row = vec![0u128; n];
+            list.into_iter().for_each(|(j, c)| row[j] = c);
+            for &k in &order {
+                if row[k] == 0 {
+                    continue;
+                }
+                match &leaders[k] {
+                    Some(l) => {
+                        let by = P - row[k];
+                        row.iter_mut().zip(l).for_each(|(x, y)| *x = (*x + by * y) % P);
+                    }
+                    None => {
+                        let by = power(row[k], P - 2);
+                        row.iter_mut().for_each(|x| *x = *x * by % P);
+                        leaders[k] = Some(row);
+                        open -= 1;
+                        break;
+                    }
+                }
+            }
+        }
+        let keep: Vec<usize> = (0..n).filter(|k| leaders[*k].is_some()).collect();
+        self.retain(&keep);
+    }
 }
 
 pub(super) struct Relaxation {
@@ -240,6 +331,7 @@ impl Relaxation {
                 *p = ideal.reduce(p, left)?;
                 seen.extend(p.0.keys().copied());
             }
+            b.drop_dependent();
             blocks.push(b);
         }
         if seen.len() > ROWS {
@@ -290,20 +382,7 @@ impl Relaxation {
         }
         for (k, b) in self.blocks.iter_mut().enumerate() {
             let keep: Vec<_> = (0..b.basis.len()).filter(|i| !dead.contains(&(k, *i))).collect();
-            if keep.len() < b.basis.len() {
-                let mut products = vec![];
-                for (at, &j) in keep.iter().enumerate() {
-                    for &i in &keep[..=at] {
-                        products.push(std::mem::take(&mut b.products[index(i, j)]));
-                    }
-                }
-                b.products = products;
-                b.basis = keep.iter().map(|&i| b.basis[i]).collect();
-                if let Some(t) = &mut b.table {
-                    t.kinds = keep.iter().map(|&i| t.kinds[i]).collect();
-                    t.heavy = keep.iter().map(|&i| t.heavy[i]).collect();
-                }
-            }
+            b.retain(&keep);
         }
         self.blocks.retain(|b| !b.basis.is_empty());
     }

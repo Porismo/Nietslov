@@ -7,7 +7,7 @@ use super::{
 use crate::{Int, Rational as Q, Result};
 use num_traits::{One, Zero};
 
-pub(super) type Table = Vec<Vec<Poly>>;
+pub(in crate::goal) type Table = Vec<Vec<Poly>>;
 
 pub(super) fn turned(a: &Table) -> Table {
     let width = a.first().map_or(0, Vec::len);
@@ -47,7 +47,7 @@ pub(super) fn vanishes(a: &Table) -> bool {
 }
 
 /// None if the table has no inverse.
-pub(super) fn inverse(field: &Field, a: &Table, left: &mut usize) -> Result<Option<Table>> {
+pub(in crate::goal) fn inverse(field: &Field, a: &Table, left: &mut usize) -> Result<Option<Table>> {
     let n = a.len();
     spend(left, 16 * n * n * n)?;
     let mut rows: Table = a.iter().zip(unit(n)).map(|(r, u)| r.iter().cloned().chain(u).collect()).collect();

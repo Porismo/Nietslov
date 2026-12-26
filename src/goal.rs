@@ -169,6 +169,18 @@ pub enum BoundProof {
     /// one. The example keeps every direction whose squared width is above
     /// this number, and none below it.
     Rank { cut: String },
+    /// Unknowns of a group can swap places, and the objective has degree one
+    /// in each. Some best point then has every unknown of the group at an end
+    /// of its range or equal to the others. The replay compares these points.
+    Exchange,
+    /// The objective wraps one inner expression, whose best values are
+    /// questions of their own. With weights the inner expression is a
+    /// determinant, and the question asks for that weighted sum of entries.
+    Inner {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        weights: Vec<Vec<String>>,
+        bounds: Vec<Certificate>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -337,7 +349,7 @@ pub enum Answer {
     All,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Certificate {
     pub schema: String,
@@ -810,6 +822,35 @@ pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
     result
 }
 
+/// Check a best value by its own proof.
+fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Problem> {
+    let Answer::Bound { value, example, points, proof } = answer else {
+        return Err("missing bound".into());
+    };
+    let read = if matches!(proof, BoundProof::Inner { .. }) { input::algebra } else { input::factored_model };
+    match proof {
+        BoundProof::Squares(proof) => return squares::check(problem, value, example, points, proof, left),
+        BoundProof::Rank { cut } if points.is_empty() => {
+            return squares::check_fit(problem, value, example, cut, left);
+        }
+        BoundProof::Exchange if points.is_empty() => {
+            return squares::check_exchange(problem, value, example, left);
+        }
+        BoundProof::Rank { .. } | BoundProof::Exchange => return Err("invalid bound".into()),
+        BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
+    }
+    let p = read(problem.trim())?;
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return Err("invalid bound".into());
+    };
+    if matches!(proof, BoundProof::Inner { .. }) {
+        g.check_inner(&p, problem, answer, left)?;
+    } else {
+        g.check_multipliers(&p, answer, left)?;
+    }
+    Ok(p)
+}
+
 fn special(problem: &str, usage: &mut ResourceUsage) -> Option<Discovery> {
     measure::discover(problem, usage).or_else(|| identities::discover(problem, usage.limits.work))
 }
@@ -819,7 +860,8 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         return result;
     }
     let budget = usage.limits.work;
-    if budget == 0 || !squares::reads(problem) {
+    let (inner, squares) = (input::inner::reads(problem), squares::reads(problem));
+    if budget == 0 || !(inner || squares) {
         return other_methods(problem, usage);
     }
     // Sums of squares are the strongest method for real polynomials and
@@ -832,7 +874,16 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;
-        let found = squares::discover(problem, &mut left);
+        let mut found = Ok(None);
+        if inner {
+            let mut own = if squares { left / 2 } else { left };
+            let all = own;
+            found = input::inner::discover(problem, &mut own);
+            left -= all - own;
+        }
+        if squares && !matches!(found, Ok(Some(_))) {
+            found = squares::discover(problem, &mut left);
+        }
         result.work += share - left;
         if let Ok(Some(c)) = found {
             result.reason = None;
@@ -1421,6 +1472,18 @@ fn affine_identity(p: &Problem, value: &str, example: &BTreeMap<String, String>)
 }
 
 impl Certificate {
+    /// An answer to a question as it was asked.
+    fn direct(problem: &str, answer: Answer) -> Self {
+        Self {
+            schema: SCHEMA.into(),
+            problem: problem.into(),
+            depth: 0,
+            answer,
+            projection: None,
+            composition: None,
+        }
+    }
+
     fn composed(&self, proof: &Composition, emit: bool, work: usize) -> Result<String> {
         if self.schema != SCHEMA || self.depth != 0 {
             return Err("invalid composition header".into());
@@ -1491,19 +1554,16 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
-        let squares = match (&self.answer, &self.projection) {
-            (Answer::Bound { .. }, None) => squares::check_bound(&self.answer, &self.problem, limits),
+        let whole = self.depth == 0 && self.composition.is_none();
+        let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+        match (&self.answer, &self.projection) {
+            (Answer::Bound { .. }, None) if whole => return check_bound(&self.problem, &self.answer, &mut left),
+            (Answer::Bound { .. }, _) => return Err("invalid bound".into()),
             (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
-                let proof = proof.sole().ok_or("invalid identity")?;
-                Some(squares::check(&self.problem, value, example, &[], proof, limits))
+                let proof = proof.sole().filter(|_| whole).ok_or("invalid identity")?;
+                return squares::check(&self.problem, value, example, &[], proof, &mut left);
             }
-            _ => None,
-        };
-        if let Some(checked) = squares {
-            if self.depth != 0 || self.composition.is_some() {
-                return Err("invalid sum of squares".into());
-            }
-            return checked;
+            _ => {}
         }
         let mut p = if matches!(
             self.answer,
@@ -1513,11 +1573,6 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
-        } else if matches!(
-            self.answer,
-            Answer::Bound { .. }
-        ) {
-            input::factored_model(self.problem.trim())?
         } else {
             input::parse(&self.problem)?
         };
@@ -1615,13 +1670,6 @@ impl Certificate {
                     &mut limit,
                     &mut ResourceUsage::new(limits),
                 )?;
-                return Ok(p);
-            }
-            if matches!(self.answer, Answer::Bound { .. }) {
-                if self.depth != 0 {
-                    return Err("invalid bound depth".into());
-                }
-                g.check_multipliers(&p, &self.answer, &mut limit)?;
                 return Ok(p);
             }
             g.check_example(&p, &self.answer)?;

@@ -2,7 +2,7 @@
 //!   objective - value = squares + squares * inequality rows
 //!                       + polynomials * equation rows.
 //! Floating point proposes it, exact arithmetic checks it.
-use super::{input, Answer, BoundProof, Certificate, Goal, Problem, Projection, Resources, SCHEMA};
+use super::{input, Answer, BoundProof, Certificate, Goal, Problem, Projection};
 use crate::{Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,10 @@ macro_rules! trace {
 }
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
+#[path = "goal_squares_exchange.rs"]
+mod exchange;
+#[path = "goal_squares_frame.rs"]
+mod frame;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
 #[path = "goal_squares_number.rs"]
@@ -52,14 +56,16 @@ mod wide;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub use typical::{AverageTable, Averages};
+pub(in crate::goal) use frame::{recognise, settle};
 pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use polynomial::{Monomial, Poly, Ring, DEGREE, WIDTH};
+pub(in crate::goal) use table::inverse;
 
 const BAD: &str = "invalid sum of squares";
 /// One unit of work stands for this many operations on coefficients.
 const GRAIN: usize = 1024;
 /// Work for a replay without limits.
-const REPLAY: usize = 1 << 20;
+pub(super) const REPLAY: usize = 1 << 20;
 
 fn spend(left: &mut usize, n: usize) -> Result<()> {
     *left = left.checked_sub(n).ok_or("budget exhausted")?;
@@ -131,7 +137,8 @@ pub(in crate::goal) fn reads(text: &str) -> bool {
     text.trim_start().starts_with("Model ")
         && (matches!(read(text, left), Ok(Some(_)))
             || matches!(many(text, left), Ok(Some(_)))
-            || matches!(fit(text, left), Ok(Some(_))))
+            || matches!(fit(text, left), Ok(Some(_)))
+            || matches!(exchange(text, left), Ok(Some(_))))
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -147,7 +154,7 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 /// the expression has one value.
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
-        for method in [fitted_answer, typical_answer] {
+        for method in [exchanged_answer, fitted_answer, typical_answer] {
             let mut own = *left / 2;
             let all = own;
             let found = method(text, &mut own);
@@ -182,14 +189,7 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
             };
             (answer, None)
         };
-        Ok(Some(Certificate {
-            schema: SCHEMA.into(),
-            problem: text.into(),
-            depth: 0,
-            answer,
-            projection,
-            composition: None,
-        }))
+        Ok(Some(Certificate { projection, ..Certificate::direct(text, answer) }))
     })
 }
 
@@ -260,14 +260,7 @@ fn bound(
     points: Vec<super::PointTable>,
     proof: BoundProof,
 ) -> Certificate {
-    Certificate {
-        schema: SCHEMA.into(),
-        problem: text.into(),
-        depth: 0,
-        answer: Answer::Bound { value, example, points, proof },
-        projection: None,
-        composition: None,
-    }
+    Certificate::direct(text, Answer::Bound { value, example, points, proof })
 }
 
 fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
@@ -281,34 +274,78 @@ fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let Some(k) = c.best(q.product.is_some(), left)? else { return Ok(None) };
     let Some(value) = q.value(&k.value) else { return Ok(None) };
     let (example, hidden, points) = c.example(&k.placed);
-    let proof = Squares { hidden, ..k.proof };
-    Ok(Some(bound(text, k.placed.field.write(&value), example, points, BoundProof::Squares(Box::new(proof)))))
+    let proof = Box::new(Squares { hidden, ..k.proof });
+    let value = k.placed.field.write(&value);
+    // The points came from typical pairs. Some row may ask more of them.
+    if inspect(text, &value, &example, &points, &proof, left).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(bound(text, value, example, points, BoundProof::Squares(proof))))
 }
 
-/// Check a recorded bound, or None if another method proves it.
-pub(super) fn check_bound(answer: &Answer, text: &str, limits: Option<Resources>) -> Option<Result<Problem>> {
-    let Answer::Bound { value, example, points, proof } = answer else {
-        return None;
-    };
-    match proof {
-        BoundProof::Squares(proof) => Some(check(text, value, example, points, proof, limits)),
-        BoundProof::Rank { cut } if points.is_empty() => {
-            let mut left = limits.map_or(REPLAY, |l| l.work);
-            Some(metered(&mut left, |left| {
-                let (p, fit) = fit(text, left)?.ok_or(BAD)?;
-                let mut field = Field::default();
-                let mut read = |t: &String| field.read(t);
-                let cut = read(cut)?;
-                let value = read(value)?.scaled(&sign(p.task));
-                let x: Option<Vec<_>> = p.vars.iter().map(|n| example.get(n)).collect();
-                let x = x.ok_or(BAD)?.into_iter().map(&mut read).collect::<Result<Vec<_>>>()?;
-                let valid = example.len() == x.len() && fit.best(&field, &x, &cut, left)? == Some(value);
-                valid.then_some(p).ok_or_else(|| BAD.into())
-            }))
-        }
-        BoundProof::Rank { .. } => Some(Err(BAD.into())),
-        BoundProof::Split { .. } | BoundProof::Powers => None,
+type Exchanged = (Problem, Statement<wide::Wide>, exchange::Exchange);
+
+fn exchange(text: &str, left: &mut usize) -> Result<Option<Exchanged>> {
+    let Some((p, s)) = wide(text, left)? else { return Ok(None) };
+    if p.task == Goal::Determine || s.names.len() != p.vars.len() {
+        return Ok(None);
     }
+    let own = exchange::Exchange::read(s.clone(), left)?;
+    Ok(own.map(|own| (p, s, own)))
+}
+
+fn exchanged_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, s, own)) = exchange(text, left)? else { return Ok(None) };
+    let Some((value, x)) = own.best(left)? else { return Ok(None) };
+    // A strict row can exclude the best point.
+    if s.at(&x).as_ref() != Some(&value) {
+        return Ok(None);
+    }
+    let example = p.vars.iter().zip(&x).map(|(n, x)| (n.clone(), x.to_string())).collect();
+    let value = (value * sign(p.task)).to_string();
+    Ok(Some(bound(text, value, example, vec![], BoundProof::Exchange)))
+}
+
+/// Compare the points again that an exchange of unknowns leaves.
+pub(super) fn check_exchange(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        let (p, s, own) = exchange(text, left)?.ok_or(BAD)?;
+        let (best, _) = own.best(left)?.ok_or(BAD)?;
+        let mut x = vec![];
+        for n in &p.vars {
+            x.push(super::projection::number(example.get(n).ok_or(BAD)?)?);
+        }
+        let same = super::projection::number(value)? * sign(p.task) == best;
+        let valid = same && example.len() == x.len() && s.at(&x) == Some(best);
+        valid.then_some(p).ok_or_else(|| BAD.into())
+    })
+}
+
+/// Check the example of a fit and that no other one comes closer.
+pub(super) fn check_fit(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    cut: &str,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        let (p, fit) = fit(text, left)?.ok_or(BAD)?;
+        let mut field = Field::default();
+        let cut = field.read(cut)?;
+        let value = field.read(value)?.scaled(&sign(p.task));
+        let mut x = vec![];
+        for n in &p.vars {
+            x.push(field.read(example.get(n).ok_or(BAD)?)?);
+        }
+        let valid = example.len() == x.len() && fit.best(&field, &x, &cut, left)? == Some(value);
+        valid.then_some(p).ok_or_else(|| BAD.into())
+    })
 }
 
 /// Expand a recorded proof and evaluate its example.
@@ -318,10 +355,20 @@ pub(super) fn check(
     example: &BTreeMap<String, String>,
     points: &[super::PointTable],
     proof: &Squares,
-    limits: Option<Resources>,
+    left: &mut usize,
 ) -> Result<Problem> {
-    let mut left = limits.map_or(REPLAY, |l| l.work);
-    metered(&mut left, |left| {
+    metered(left, |left| inspect(text, value, example, points, proof, left))
+}
+
+fn inspect(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    points: &[super::PointTable],
+    proof: &Squares,
+    left: &mut usize,
+) -> Result<Problem> {
+    {
         if proof.averages.is_some() {
             let q = many(text, left)?.ok_or(BAD)?;
             let mut field = Field::default();
@@ -356,7 +403,7 @@ pub(super) fn check(
             && field.value(&s.objective, &x, left)? == value
             && s.proves(field, &value, proof, left)?;
         valid.then_some(p).ok_or_else(|| BAD.into())
-    })
+    }
 }
 
 /// Squares times the product of some inequality rows. The basis polynomials

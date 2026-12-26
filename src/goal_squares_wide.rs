@@ -2,7 +2,7 @@
 //! coordinates that matter only through dot products.
 use super::{polynomial::Ring, spend, Statement};
 use crate::{Rational as Q, Result};
-use num_traits::{One, Zero};
+use num_traits::{One, Pow, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Unknowns in ascending order with their powers.
@@ -92,6 +92,20 @@ impl Statement<Wide> {
     pub(super) fn all(&self) -> impl Iterator<Item = &Wide> {
         let rows = self.equal.iter().chain(&self.least).chain(&self.apart);
         rows.chain([&self.objective])
+    }
+
+    /// The objective at a point of numbers. None if a row fails there.
+    pub(super) fn at(&self, x: &[Q]) -> Option<Q> {
+        let term = |(m, c): (&Term, &Q)| m.iter().fold(c.clone(), |v, (i, k)| v * Pow::pow(&x[*i], *k));
+        let value = |p: &Wide| p.0.iter().map(term).sum::<Q>();
+        let least = |(p, strict): (&Wide, &bool)| {
+            let v = value(p);
+            v.is_positive() || !strict && v.is_zero()
+        };
+        let holds = self.equal.iter().all(|p| value(p).is_zero())
+            && self.least.iter().zip(&self.strict).all(least)
+            && self.apart.iter().all(|p| !value(p).is_zero());
+        holds.then(|| value(&self.objective))
     }
 
     /// Unknowns whose sign some symmetry of the question changes.

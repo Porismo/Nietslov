@@ -28,6 +28,8 @@ mod frontier;
 mod images;
 #[path = "goal_implications.rs"]
 mod implications;
+#[path = "goal_inner.rs"]
+pub(in crate::goal) mod inner;
 #[path = "goal_orbit_intervals.rs"]
 mod intervals;
 #[path = "goal_orders.rs"]

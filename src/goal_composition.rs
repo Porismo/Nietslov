@@ -63,7 +63,7 @@ pub enum Plan {
 
 /// Entries are ordered by component, field and preceding values. The verifier
 /// derives the field, premises and exact number of children of every entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Composition {
     pub plan: Plan,
@@ -74,7 +74,7 @@ pub struct Composition {
 
 /// A polynomial question in declaration order. An absent projection
 /// requires replay of matching attained bounds for this exact question.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Reduction {
     pub terms: Vec<(Vec<usize>, String)>,
@@ -82,7 +82,7 @@ pub struct Reduction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<Projection>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Split {
     pub values: Vec<String>,

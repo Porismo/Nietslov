@@ -937,6 +937,21 @@ impl Crowd {
                 }
             }
         }
+        // PROBE: the weighted sum of all points is zero.
+        if std::env::var_os("CROWD_HIDDEN").is_some() && degree >= 3 {
+            for a in 0..self.kinds.len() {
+                let Some(all) = ideal.standard(&self.alone(a), degree - 2, 400) else { return Ok(None) };
+                for q in all {
+                    let mut sum = Poly::default();
+                    for (b, k) in self.kinds.iter().enumerate() {
+                        let x = Poly::unknown(k.own[0][0]);
+                        sum.combine(&self.entry(1, (a, &Poly::term(q, Q::one())), (b, &x)), &Q::one());
+                    }
+                    rows.push(sum);
+                    averages.push((usize::MAX, a, q));
+                }
+            }
+        }
         for a in 0..self.kinds.len() {
             if !self.dots.contains_key(&(a, a)) || self.kinds[a].own[0].is_empty() && self.length(&self.kinds[a], 0).is_none() {
                 continue;
