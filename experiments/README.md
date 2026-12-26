@@ -799,20 +799,32 @@ Lean once reached its recursion limit on the largest of the six. It verifies
 all six now that the kernel compares
 [polynomials with whole coefficients](../docs/reference.md#verifying-dense-rational-bounds-in-lean).
 
-## Can a bound on a subspace prove a quadratic extremum?
+## Can one identity certify a quadratic extremum on a linear subspace?
 
 Run `nietslov run quadratic-sections --output sections`. The
-[study](quadratic_sections.rs) uses the public Rust API and native
-certificate replay. Independent product bounds, comparisons of square
-coefficients and equal-coordinate witnesses give the controls.
+[study](quadratic_sections.rs) asks 13 questions through the public Rust API
+and replays every certificate. Independent product bounds, comparisons of
+square coefficients and equal-coordinate witnesses give the controls.
 No external solver is required.
 
-At the default work limit the previous release proved one of 13 cases.
-The new release proves nine, preserving the earlier ordered proof.
-Sums of squares later added the irrational endpoint. On the unit circle
-2(x² + xy) equals 1 + cos 2t + sin 2t, so the least value is (1 − √2)/2.
-The three abstentions cover two unbounded objectives and inconsistent
-equations. The engine makes no claim of infeasibility on abstention. See the [derivation and witness format](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces).
+Ten answers come back. Two objectives are unbounded and stay open, and
+contradictory equations are named as such without a certificate. On the unit
+circle 2(x² + xy) equals 1 + cos 2t + sin 2t, so the least value is
+(1 − √2)/2.
+
+A method of its own used to compare the two quadratic forms on the subspace
+and to give a direction with its length. [Sums of squares](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces)
+replaced it. On the same 13 questions, with five alternating runs:
+
+| | Own method | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 9 | 10 |
+| Work | 6,084 | 46,549 |
+| Median time of the batch, ms | 14 | 183 |
+
+The nine old answers are the same. Half of the new work goes into the three
+questions without an answer. The new answers name an exact point, and Lean
+can check the ones with a rational value.
 
 ## Can a few touching constraints prove a global bound?
 
@@ -958,7 +970,7 @@ The engine proves the bound for one typical pair of points and then
 looks for an arrangement that reaches it. See
 [points as a whole](../docs/reference.md#points-as-a-whole).
 
-## Can a target lead back to a useful question?
+## Can the prover find a value that depends on an unasked one?
 
 ```sh
 nietslov run backward-questions --output backward
@@ -966,35 +978,39 @@ nietslov verify --verifier lean - < backward/certificate0.json
 ```
 
 [This study](backward_questions.rs) requires Lean 4.37.1. For each k
-from 1 through 12 it asks five questions. The first three require an
-observation absent from the requested expression. The other two have
-varying objectives with an attainable endpoint. The solver receives
-only the model and request. The study checks the following results
-independently and replays every answer natively and in Lean.
+from 1 through 12 it asks five questions. The first three need a value that
+the request does not mention. The other two have varying objectives with an
+attainable endpoint. The solver receives only the model and request. The study
+checks the following results independently and replays every answer natively
+and in Lean.
 
-| Request | Independent control | Before | After |
-| --- | --- | ---: | ---: |
-| Find y on the circle of radius k with x ≥ k | y = 0 | 0/12 | 12/12 |
-| Find z = x²y² given k ≤ xy ≤ k | k² | 0/12 | 12/12 |
-| Maximize v = 3z + 2 with the same constraints | 3k² + 2 | 0/12 | 12/12 |
-| Minimize x²y² + z with k ≤ xy ≤ k and −1 ≤ z ≤ 2 | k² − 1 | 0/12 | 12/12 |
-| Maximize 2x²y² − 3z + 1 with those bounds | 2k² + 4 | 0/12 | 12/12 |
+| Request | Independent control | Answers |
+| --- | --- | ---: |
+| Find y on the circle of radius k with x ≥ k | y = 0 | 12/12 |
+| Find z = x²y² given k ≤ xy ≤ k | k² | 12/12 |
+| Maximize v = 3z + 2 with the same constraints | 3k² + 2 | 12/12 |
+| Minimize x²y² + z with k ≤ xy ≤ k and −1 ≤ z ≤ 2 | k² − 1 | 12/12 |
+| Maximize 2x²y² − 3z + 1 with those bounds | 2k² + 4 | 12/12 |
 
-Both builds abstained on all 36 controls. Lowering the circle cutoff by
-one allows different values of y. Raising it by one leaves no point.
-Opening the lower endpoint of z removes the minimum. The direct search
-is an additional control in the installed study.
+All 36 controls stay open. Lowering the circle cutoff by one allows different
+values of y. Raising it by one leaves no point. Opening the lower endpoint of
+z removes the minimum. The direct search is an additional control in the
+installed study.
 
-On these 96 default requests, release `788da20` used 754,119 work units
-and the new search used 762,513. Median elapsed time increased from 152
-to 159 ms across five alternating JSONL runs after a warmup. The previous
-144 reduction requests returned identical results including work. Across
-517 literal requests from earlier studies all 360 completed certificates
-were preserved. Total work rose from 380,627 to 390,651 units. These
-related examples measure specific capabilities and provide no estimate
-of general problem coverage.
+A search for such unasked questions used to run backward from the target.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced it. One identity uses all rows at once, so no question in between has
+to be guessed. On the same 96 questions, with five alternating runs:
 
-## Can a prover discover its own intermediate questions?
+| | Search for questions | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 60 | 60 |
+| Work | @BQ_WO | @BQ_WN |
+| Median time of the batch, ms | @BQ_TO | @BQ_TN |
+
+@BQ_TEXT
+
+## Can several rows together fix a value that none of them fixes alone?
 
 ```sh
 nietslov run target-reductions --output reductions
@@ -1004,44 +1020,36 @@ nietslov verify --verifier lean - < reductions/certificate0.json
 [The study](target_reductions.rs) requires Lean 4.37.1. For k from 1 through
 12, the first three families each include a fixed target, a relaxed guard
 admitting two answers and a tightened guard admitting no point. The other
-three families test a different sign condition, a change of scale and a
-chain of two independently proved facts. The engine receives only the
+three families test a different sign condition, a change of scale and
+coincident bounds on both product and sum. The engine receives only the
 model and target. The study checks the expected answers separately.
 
-| Fixed cases | Useful observation | Before | With reductions |
-| --- | --- | ---: | ---: |
-| Sum of cubes, fixed sum of squares and product, nonnegative sum | x + y | 0/12 | 12/12 |
-| Circle of radius k with x ≥ k | x | 0/12 | 12/12 |
-| Square of a product with coincident product bounds | xy | 0/12 | 12/12 |
-| Replace the nonnegative sum with x > 0 | x + y | 0/12 | 12/12 |
-| Replace y with 2y and retain x > 0 | x + 2y | 0/12 | 12/12 |
-| Coincident bounds on both product and sum | xy, then x + y | 0/12 | 12/12 |
+| Fixed cases | Answers |
+| --- | ---: |
+| Sum of cubes, fixed sum of squares and product, nonnegative sum | 12/12 |
+| Circle of radius k with x ≥ k | 12/12 |
+| Square of a product with coincident product bounds | 12/12 |
+| Replace the nonnegative sum with x > 0 | 12/12 |
+| Replace y with 2y and retain x > 0 | 12/12 |
+| Coincident bounds on both product and sum | 12/12 |
 
-All 36 variable controls returned two feasible points that agree on a
-candidate and disagree on the target. All 36 empty controls stayed open.
-The study replays each answer natively and in Lean and times the default
-and direct searches separately. These families test particular mechanisms.
-They do not estimate coverage on unrelated problems.
+All 36 variable controls returned two feasible points that disagree on the
+target. All 36 empty controls stayed open. The study replays each answer
+natively and in Lean and times the default and direct searches separately.
+These families test particular mechanisms. They do not estimate coverage on
+unrelated problems.
 
-For the release comparison, the same default requests ran on `91bf52b`
-and the proposed engine with 16,384 work units per request. Median elapsed
-times below cover five alternating JSONL batches, including process startup
-and serialization. Other builds were active. The direct search in the
-installed experiment is a separate control.
+A chain of intermediate questions used to give these answers.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced it. On the same 144 questions, with five alternating runs:
 
-| Batch | Work before | Work after | Before, ms | After, ms |
-| --- | ---: | ---: | ---: | ---: |
-| First three fixed families | 79,042 | 122,992 | 282 | 461 |
-| Sign rewrite | 72,154 | 87,454 | 173 | 199 |
-| Scaled and two-step cases | 75,934 | 125,378 | 372 | 289 |
-| Variable and empty controls | 158,094 | 261,605 | 709 | 824 |
-| 511 distinct literal requests in earlier experiments | 206,268 | 211,308 | 1,576 | 1,757 |
+| | Chain of questions | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 72 | 72 |
+| Work | @TR_WO | @TR_WN |
+| Median time of the batch, ms | @TR_TO | @TR_TN |
 
-The earlier requests retained all 358 answers and all unknown reasons.
-Eleven open requests did additional work. The original search runs first.
-For `Model real r,s; 12=r*s; s^2+r^2=25; 0>=r; find s^3+r^3`
-it uses up the default budget. With 32,768 work units the chain proves
-−91. Reversing the equations lets the same proof fit at the default.
+@TR_TEXT
 
 ## Can one counted graph answer many conditional questions?
 
@@ -2796,29 +2804,15 @@ and an independent Lean proof of equality and attainment.
 | x + y = 2k + 2, x ≥ k, y ≥ k | 0/12 | 0/12 |
 | x + y = 2k − 1, x ≥ k, y ≥ k | 0/12 | 0/12 |
 
-In the first two groups a single elimination supplies both inequalities.
-In the third the upper bound follows from a tangent to the circle. The
-fourth permits x = k and x = k + 1. The last admits no assignment.
-Neither control group warrants a determined value.
+In the first three groups a sum of squares and rows is zero everywhere, so
+each part is zero. The fourth permits x = k and x = k + 1. The last admits no
+assignment. Neither control group warrants a determined value.
 
-For a separate release comparison against d51580f, we sent 50 repetitions
-of each group per JSONL process, alternating build order over ten rounds.
-The table reports median elapsed milliseconds per batch, including
-transport and serialization. The last group uses the first three families
-with targets x + y, y and x² + y² respectively.
-
-| Batch | d51580f | Matching bounds |
-| --- | ---: | ---: |
-| 36 newly determined observations | 0.989 | 2.593 |
-| 24 variable or inconsistent observations | 0.711 | 1.940 |
-| 36 previously determined observations | 1.504 | 1.512 |
-
-Additional search costs time even when it yields no answer. The 36 prior
-results retained identical certificates, trials and work counts. Of 479
-distinct literal observation requests extracted from the existing Rust
-experiments, all 332 prior successes were unchanged. Five abstentions
-used additional work and recorded additional trials. No answer changed.
-These generated cases measure this inference rule only.
+A separate step used to prove the two bounds after everything else.
+[Sums of squares](../docs/reference.md#determining-a-value-from-matching-bounds)
+replaced it. The 60 answers and abstentions are the same. The work fell from
+147,852 to 55,869 units, and the median time of the batch rose from 47 to
+113 ms over five alternating runs.
 
 ## When is a quadratic edge optimum global?
 
@@ -3013,25 +3007,18 @@ direct strategy for every named target. The evidence includes the
 requests, answers, controls, work counts and abstentions. Replay the
 first basis with `nietslov verify --verifier lean - < basis/certificate0.json`.
 
-A separate release comparison used the same inputs against c647643
-with matching bounds. The table gives median milliseconds per batch
-over ten rounds with alternating build order and ten repetitions per
-JSONL process, including transport. The previous build rejected the
-new syntax, so the basis row includes the cost of recognizing it.
+The basis comes from linear algebra over the rows and the bounds that meet.
+A named target used to be looked up in that basis first.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced that step. On the same 312 requests, with five alternating runs:
 
-| Batch | Previous answers | New answers | Previous ms | New ms |
-| --- | ---: | ---: | ---: | ---: |
-| 73 previously open fixed targets | 0 | 73 | 9.441 | 14.524 |
-| 48 previously proved targets | 48 | 48 | 3.553 | 3.533 |
-| 36 basis requests | 0 | 24 | 1.039 | 2.269 |
-| 155 variable or infeasible targets | 0 | 0 | 16.692 | 19.873 |
+| | Lookup in the basis | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 145 | 145 |
+| Work | @OB_WO | @OB_WN |
+| Median time of the batch, ms | @OB_TO | @OB_TN |
 
-The 48 prior results were identical, including proofs and work. Work for
-the 73 new determinations rose from 71,784 to 89,558. The 155 abstentions
-rose from 108,264 to 117,094. All 332 previously answered requests among
-479 distinct literal requests in earlier Rust studies were unchanged.
-One abstention, the product of two nonnegative variables summing to one,
-used 629 work units instead of 606. These cases measure affine models only.
+@OB_TEXT These cases measure affine models only.
 
 ### Composable search
 
