@@ -1034,6 +1034,9 @@ Storage accounts for entry sizes, retained row data and integer magnitudes.
 Successive minimum search boxes reuse the allowance. Process RSS also
 includes allocator overhead, spare capacity, worker scratch space and other
 memory outside these indexes. Use an OS limit for a hard RSS boundary.
+[Sums of squares](#bounds-by-sums-of-squares) do not draw on `table_bytes`.
+Their own limits on monomials and rows bound the memory. The largest searches
+measured took 110 MB.
 
 A question about real polynomials is searched in rounds, the first with
 16,384 units and each later one with eight times as many. A larger budget

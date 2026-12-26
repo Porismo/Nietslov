@@ -779,10 +779,20 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
-    /// The question as polynomials over the reals, if it is one. An unknown
-    /// stands for the inverse of a divisor that is nowhere zero, and one for a
-    /// largest value that has to be small.
+    /// The question as polynomials over the reals, if it is one and no divisor
+    /// needs a proof that it is never zero.
     pub(in crate::goal) fn statement<P: Ring>(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+    ) -> Result<Option<Statement<P>>> {
+        let s = self.draft(p, left)?;
+        Ok(s.filter(|s| s.open.is_empty()))
+    }
+
+    /// The question where such divisors are listed. An unknown stands for the
+    /// inverse of a divisor, and one for a largest value that has to be small.
+    pub(in crate::goal) fn draft<P: Ring>(
         &self,
         p: &Problem,
         left: &mut usize,
