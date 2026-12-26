@@ -293,7 +293,8 @@ impl Count<'_, '_> {
         let high = (mul(w, a.1)? / mul(v, a.0)?).nth_root(k);
         let mut low = ceil_root(mul(w, q.1)?.div_ceil(mul(v, q.0)?), k).max(from);
         if let Some((c, d)) = cap {
-            low = low.max((mul(w, d)? / mul(v, c)?).nth_root(k) + 1);
+            let past = (mul(w, d)? / mul(v, c)?).nth_root(k);
+            low = low.max(past.checked_add(1).ok_or(LIMIT)?);
         }
         let mut count = 0;
         for x in low..=high {

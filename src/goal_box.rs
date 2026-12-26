@@ -8,6 +8,7 @@ use crate::{
     Rational,
 };
 use indexmap::IndexSet;
+use num_bigint::BigInt;
 use num_integer::{Integer, Roots};
 
 /// The least and the greatest value, as far as they are known.
@@ -135,6 +136,9 @@ impl Graph {
                 .map(|&i| (i, around(all[i], reach)))
                 .collect();
             if let Some(s) = self.spans(nodes, &fixed, &clip, left)? {
+                if !self.bounded(&s) {
+                    break;
+                }
                 if let a @ Answer::Extremum { .. } =
                     self.finite(p, nodes, &fixed, &s, left, usage)?
                 {
@@ -278,20 +282,21 @@ fn stopped(
     past: Option<i128>,
     usage: &mut ResourceUsage,
 ) -> String {
-    let q = |v: i128| Rational::from_integer(v.into());
+    // Exact, so that no end wraps around.
+    let q = |v: i128, by: i8| Rational::from_integer(BigInt::from(v) + by);
     let inside = usage.proved.take().map(|(_, v)| v);
     usage.proved = if max {
-        let inside = inside.map(|v| v.max(q(cap - 1)));
-        let past = past.map(|v| q(v - 1));
+        let inside = inside.map(|v| v.max(q(cap, -1)));
+        let past = past.map(|v| q(v, -1));
         match (inside, past) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
         .map(|v| (BoundDirection::Upper, v))
     } else {
-        let inside = inside.map(|v| v.min(q(cap + 1)));
+        let inside = inside.map(|v| v.min(q(cap, 1)));
         inside
-            .max(past.map(|v| q(v + 1)))
+            .max(past.map(|v| q(v, 1)))
             .map(|v| (BoundDirection::Lower, v))
     };
     e
@@ -327,8 +332,8 @@ fn better(max: bool, a: Answer, b: Answer) -> Answer {
 /// So far around a known end, or around zero if there is none.
 fn around((a, b): Span, reach: i128) -> Span {
     match (a, b) {
-        (Some(a), _) => (Some(a), Some(a + reach)),
-        (None, Some(b)) => (Some(b - reach), Some(b)),
+        (Some(a), _) => (Some(a), Some(a.saturating_add(reach))),
+        (None, Some(b)) => (Some(b.saturating_sub(reach)), Some(b)),
         (None, None) => (Some(-reach), Some(reach)),
     }
 }

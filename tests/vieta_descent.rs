@@ -43,3 +43,21 @@ fn every_generator_must_be_mandatory() {
         assert!(!fake.verify());
     }
 }
+
+#[test]
+fn coefficients_at_the_edge_of_the_arithmetic_are_refused() {
+    // -2^127 divided by -1, or times -1, does not fit. The count over a
+    // wide box must then abstain instead of failing or wrapping around.
+    let edge = "170141183460469231731687303715884105728";
+    for p in [
+        format!("Space a,b in 1..100000; where -a^2-b^2-{edge}*a*b=0; count"),
+        format!("Space a,b in 1..100000; where -a^2-b^2+3*a*b-{edge}=0; count"),
+    ] {
+        let r = discover(&p, DEFAULT_BUDGET);
+        if let Some(c) = r.certificate {
+            // Any answer must still be the true count, which is zero.
+            assert_eq!(c.answer, Answer::Count { count: "0".into() }, "{p}");
+            assert!(c.verify(), "{p}");
+        }
+    }
+}
