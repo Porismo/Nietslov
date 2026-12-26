@@ -4,7 +4,10 @@
 //! 2. Split what is left into parts that share no condition.
 //! 3. Remember each part by its shape, whatever its labels are.
 use super::{BoundDirection, ResourceUsage};
-use crate::{Int, Nat, Result};
+use crate::{
+    goal::rules::{may, Rule},
+    Int, Nat, Result,
+};
 use bound::Floor;
 use line::Track;
 use num_integer::Integer;
@@ -55,7 +58,7 @@ pub(super) const BOUND: i64 = 1 << 52;
 pub(super) fn small(n: i64) -> bool {
     n.unsigned_abs() < BOUND as u64
 }
-/// The first turn of a rule of choice.
+/// The first turn of a way to go on.
 const SLICE: usize = 1 << 12;
 /// More choices than this are not listed to find the sums they have.
 const MEET: i64 = 1 << 20;
@@ -278,6 +281,10 @@ pub(super) struct Row {
     op: Op,
     /// The others say it already. It only helps to prune.
     implied: bool,
+    /// The others say it together with parts that have been split off. If one
+    /// of those has no solution, this row can be news here, so it belongs to
+    /// the description of the part.
+    apart: bool,
     rhs: i64,
     terms: Vec<(u32, List)>,
     /// What breaking it by one costs when a floor is looked for. It proves
@@ -409,11 +416,15 @@ fn ends(xs: &[i64], m: Mask) -> (i64, i64) {
 }
 
 impl Row {
+    /// The terms name every unknown once.
     fn new(op: Op, implied: bool, rhs: i64, terms: Vec<(u32, List)>) -> Self {
+        let once = |i: usize| terms[..i].iter().all(|t| t.0 != terms[i].0);
+        debug_assert!((0..terms.len()).all(once));
         let price = Cell::new(0);
         Self {
             op,
             implied,
+            apart: false,
             rhs,
             terms,
             price,
@@ -465,13 +476,6 @@ impl Row {
                 }
             }
         }
-        if self.op != Op::AtMost {
-            match self.divide(&open, rhs - lo, f) {
-                None => return self.op == Op::Differ,
-                Some(false) => return false,
-                Some(true) => {}
-            }
-        }
         if self.op == Op::Equal && open.len() > 2 && !self.meet(&open, rhs, f, out) {
             return false;
         }
@@ -500,6 +504,7 @@ impl Row {
                     Rc::new(Row {
                         op: self.op,
                         implied: self.implied,
+                        apart: self.apart,
                         rhs,
                         terms: open.iter().map(|o| self.terms[o.0].clone()).collect(),
                         price: self.price.clone(),
@@ -510,47 +515,13 @@ impl Row {
         }
     }
 
-    // All terms may share a divisor that the right side does not have: None.
-    // Without one of them the rest may, which fixes its remainder.
-    fn divide(&self, open: &[(usize, i64, i64)], rest: i64, f: &mut Field) -> Option<bool> {
-        let step = |&(at, a, _): &(usize, i64, i64)| {
-            let (v, xs) = &self.terms[at];
-            bits(f.get(*v)).fold(0, |g, i| if g == 1 { 1 } else { gcd(g, xs[i] - a) })
-        };
-        let gs: Vec<i64> = open.iter().map(step).collect();
-        if gs.iter().filter(|g| **g == 1).count() > 1 {
-            return Some(true);
-        }
-        let mut after = vec![0; gs.len() + 1];
-        for i in (0..gs.len()).rev() {
-            after[i] = gcd(after[i + 1], gs[i]);
-        }
-        if after[0] > 1 && rest % after[0] != 0 {
-            return None;
-        }
-        let mut before = 0;
-        for (i, &(at, a, _)) in open.iter().enumerate() {
-            let others = gcd(before, after[i + 1]);
-            before = gcd(before, gs[i]);
-            if self.op == Op::Equal && others > 1 && gs[i] % others != 0 {
-                let (v, xs) = &self.terms[at];
-                let keep = bits(f.get(*v))
-                    .filter(|&p| (rest - (xs[p] - a)) % others == 0)
-                    .fold(0, |s, p| s | 1 << p);
-                if !f.keep(*v, keep) {
-                    return Some(false);
-                }
-            }
-        }
-        Some(true)
-    }
-
     /// Fewer choices than sums between the ends: most sums do not occur. List
     /// the sums of either half and keep the values that some pair needs.
     fn meet(&self, open: &[(usize, i64, i64)], rhs: i64, f: &mut Field, out: &mut Out) -> bool {
         let count = |o: &(usize, i64, i64)| f.get(self.terms[o.0].0).count_ones();
         let ways = (open.iter()).fold(1i64, |n, o| n.saturating_mul(count(o).into()));
-        if ways >= open.iter().map(|o| o.2 - o.1).sum() || ways > MEET {
+        let few = ways <= MEET && ways < open.iter().map(|o| o.2 - o.1).sum();
+        if !few || !may(Rule::Halves) {
             return true;
         }
         let mut order: Vec<_> = open.iter().map(|o| (count(o), o.0)).collect();
@@ -733,7 +704,11 @@ impl Group {
         if n < 2 {
             return true;
         }
-        let Some(comp) = matched(&terms, self.labels, f) else {
+        let comp = match may(Rule::Matching) {
+            true => matched(&terms, self.labels, f),
+            false => Some(vec![0; n]),
+        };
+        let Some(comp) = comp else {
             return false;
         };
         // Only a shared label ties two unknowns.
@@ -1046,9 +1021,7 @@ pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
     place: Vec<u32>,
-    /// The rank of each unknown when one sweep is best.
-    rank: Vec<u32>,
-    /// Which unknowns the last rule of choice settles first.
+    /// Which unknowns come first when shares are set.
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
@@ -1058,7 +1031,7 @@ pub(super) struct Solver<'a, W> {
     held: usize,
     steps: usize,
     pub(super) hits: usize,
-    /// Which rule of choice is on, and until when.
+    /// Which way of going on has its turn, and until when.
     way: u8,
     stop: usize,
     /// Work that is still to be charged.
@@ -1073,7 +1046,6 @@ impl<'a, W: Weight> Solver<'a, W> {
             left,
             usage,
             place: vec![GONE; count],
-            rank: vec![],
             first: vec![],
             whole: None,
             memo: Map::default(),
@@ -1081,7 +1053,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             held: 0,
             steps: 0,
             hits: 0,
-            way: 0,
+            way: name::CASES,
             stop: usize::MAX,
             toil: 0,
             least: None,
@@ -1129,9 +1101,6 @@ impl<'a, W: Weight> Solver<'a, W> {
             };
             let mut out = Out::default();
             loop {
-                if W::LEAST && !Self::afford(&st.gain, &st.vars, &mut f, cap) {
-                    return false;
-                }
                 let mut idle = true;
                 let mut next = Vec::with_capacity(old.len());
                 for (con, done) in old {
@@ -1186,11 +1155,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                 }
             }
             clock = f.clock;
-            match self.reduce(st, &mut old, &mut pairs, &mut when, &mut clock) {
-                None => return false,
-                Some(true) => continue,
-                Some(false) => {}
-            }
+            self.gather(st, &old, &mut pairs);
             let mut f = Field {
                 place: &self.place,
                 dom: &mut st.dom,
@@ -1215,44 +1180,8 @@ impl<'a, W: Weight> Solver<'a, W> {
         true
     }
 
-    /// Values that alone exceed what may still be spent.
-    fn afford(gain: &[Option<Rc<Vec<W>>>], vars: &[u32], f: &mut Field, cap: Option<i64>) -> bool {
-        let Some(cap) = cap else {
-            return true;
-        };
-        let price = |i: usize, p: usize| {
-            let g = gain[i].as_ref().unwrap();
-            g[p].cost().unwrap_or(BOUND)
-        };
-        loop {
-            let mut spare = cap - 1;
-            let mut low = vec![0; vars.len()];
-            for i in 0..vars.len() {
-                if gain[i].is_some() {
-                    low[i] = bits(f.dom[i]).map(|p| price(i, p)).min().unwrap();
-                    spare -= low[i];
-                }
-            }
-            if spare < 0 {
-                return false;
-            }
-            let before = f.clock;
-            for (i, &v) in vars.iter().enumerate() {
-                if gain[i].is_some() {
-                    let m = f.dom[i];
-                    let keep = bits(m)
-                        .filter(|&p| price(i, p) - low[i] <= spare)
-                        .fold(0, |s, p| s | 1 << p);
-                    f.keep(v, keep);
-                }
-            }
-            if f.clock == before {
-                return true;
-            }
-        }
-    }
-
-    /// The same with all conditions priced. None: nothing is cheap enough.
+    /// Drop values that cost too much with all conditions priced. None: nothing
+    /// is cheap enough.
     fn floor(
         vars: &[u32],
         gain: &[Option<Rc<Vec<W>>>],
@@ -1261,6 +1190,9 @@ impl<'a, W: Weight> Solver<'a, W> {
         f: &mut Field,
         cap: i64,
     ) -> Option<(bool, usize)> {
+        if !may(Rule::Prices) {
+            return Some((false, 0));
+        }
         let (place, cons) = (f.place, || cons.iter().map(|c| &c.0));
         let at = |v: u32| place[v as usize] as usize;
         let Some(mut b) = Floor::new(f.dom, gain, cons(), pairs.iter().map(|p| &p.0), at) else {
@@ -1273,61 +1205,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
     }
 
-    /// Rewrite without losing or adding a choice: an unknown tied to one
-    /// other only is summed out, one that another determines is replaced,
-    /// values that behave alike become one. None: impossible. True: look at
-    /// the conditions again.
-    fn reduce(
-        &self,
-        st: &mut State<W>,
-        cons: &mut [(Con, u32)],
-        pairs: &mut Vec<(Rc<Pair>, u32)>,
-        when: &mut [u32],
-        clock: &mut u32,
-    ) -> Option<bool> {
+    /// Sum out every unknown that only one pair speaks of.
+    fn gather(&self, st: &mut State<W>, cons: &[(Con, u32)], pairs: &mut Vec<(Rc<Pair>, u32)>) {
         let at = |v: u32| self.place[v as usize] as usize;
         let mut uses = vec![0u32; st.vars.len()];
-        for (c, _) in cons.iter() {
+        for (c, _) in cons {
             c.each(|v| uses[at(v)] += 1);
         }
         for (p, _) in pairs.iter() {
             uses[at(p.a)] += 1;
             uses[at(p.b)] += 1;
         }
-        // The value of a function that nothing else reads.
-        let mut again = false;
-        for (c, done) in cons.iter_mut() {
-            let Con::Table(t) = c else { continue };
-            let to = t.slots.last().unwrap().0;
-            if to != GONE && uses[at(to)] == 1 && st.gain[at(to)].is_none() {
-                let mut new = (**t).clone();
-                *new.slots.last_mut().unwrap() = (GONE, st.dom[at(to)]);
-                *c = Con::Table(Rc::new(new));
-                *done = 0;
-                st.dom[at(to)] = 0;
-                again = true;
-            }
-        }
-        self.gather(st, pairs, &mut uses);
-        if let Some(i) = self.replace(st, cons, pairs)? {
-            *clock += 1;
-            when[i] = *clock;
-            return Some(true);
-        }
-        self.merge(st, cons, pairs);
-        for (i, &m) in st.dom.iter().enumerate() {
-            if m != 0 && single(m) && uses[i] > 0 {
-                *clock += 1;
-                when[i] = *clock;
-                again = true;
-            }
-        }
-        Some(again)
-    }
-
-    /// Sum out every unknown that only one pair speaks of.
-    fn gather(&self, st: &mut State<W>, pairs: &mut Vec<(Rc<Pair>, u32)>, uses: &mut [u32]) {
-        let at = |v: u32| self.place[v as usize] as usize;
         let mut moved = true;
         while std::mem::take(&mut moved) {
             pairs.retain(|(p, _)| {
@@ -1337,6 +1225,9 @@ impl<'a, W: Weight> Solver<'a, W> {
                     (_, 1) => (b, a),
                     _ => return true,
                 };
+                if !may(Rule::Gather) {
+                    return true;
+                }
                 let back = if from == a { p.back() } else { vec![] };
                 let ok = if from == a { &back } else { &p.ok };
                 let mut sum = vec![W::unit(); 128 - st.dom[to].leading_zeros() as usize];
@@ -1358,220 +1249,15 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
     }
 
-    /// An unknown that one other determines is no unknown. Returns the one
-    /// that now stands for both.
-    #[allow(clippy::type_complexity)]
-    fn replace(
-        &self,
-        st: &mut State<W>,
-        cons: &mut [(Con, u32)],
-        pairs: &mut Vec<(Rc<Pair>, u32)>,
-    ) -> Option<Option<usize>> {
-        let at = |v: u32| self.place[v as usize] as usize;
-        // The entries of a table belong to its own unknowns.
-        let mut tabled = vec![false; st.vars.len()];
-        for (c, _) in cons.iter() {
-            if matches!(c, Con::Table(_)) {
-                c.each(|v| tabled[at(v)] = true);
-            }
-        }
-        let found = pairs.iter().enumerate().find_map(|(k, (p, _))| {
-            let (da, db) = (st.dom[at(p.a)], st.dom[at(p.b)]);
-            if !tabled[at(p.b)] && bits(da).all(|i| single(p.with(i) & db)) {
-                let to: Vec<Mask> = p.ok.iter().map(|m| m & db).collect();
-                return Some((k, p.b, p.a, to));
-            }
-            if !tabled[at(p.a)] {
-                let back = p.back();
-                if bits(db).all(|j| single(back[j] & da)) {
-                    return Some((k, p.a, p.b, back.iter().map(|m| m & da).collect()));
-                }
-            }
-            None
-        });
-        let Some((k, out, by, to)) = found else {
-            return Some(None);
-        };
-        pairs.remove(k);
-        let (o, i) = (at(out), at(by));
-        let size = 128 - st.dom[i].leading_zeros() as usize;
-        // The position of `out` behind each position of `by`.
-        let to: Vec<Option<usize>> = (0..size)
-            .map(|p| (st.dom[i] >> p & 1 == 1).then(|| first(to[p])))
-            .collect();
-        if let Some(g) = st.gain[o].take() {
-            let mut sum = vec![W::unit(); size];
-            for p in bits(st.dom[i]) {
-                sum[p] = g[to[p].unwrap()].clone();
-                if let Some(h) = &st.gain[i] {
-                    sum[p] = sum[p].times(&h[p]);
-                }
-            }
-            st.gain[i] = Some(Rc::new(sum));
-        }
-        let through = |xs: &List| -> List { to.iter().map(|q| q.map_or(0, |q| xs[q])).collect() };
-        let pull = |m: Mask| {
-            let hit = |p: &usize| to[*p].is_some_and(|q| m >> q & 1 == 1);
-            (0..size).filter(hit).fold(0, |s, p| s | 1 << p)
-        };
-        for (c, done) in cons.iter_mut() {
-            if !c.any(|v| v == out) {
-                continue;
-            }
-            *done = 0;
-            *c = match c {
-                Con::Row(r) => {
-                    let mut terms: Vec<(u32, List)> = vec![];
-                    for (v, xs) in &r.terms {
-                        if *v == out {
-                            add(&mut terms, by, through(xs));
-                        } else {
-                            add(&mut terms, *v, xs.clone());
-                        }
-                    }
-                    {
-                        let price = r.price.clone();
-                        Con::Row(Rc::new(Row {
-                            terms,
-                            price,
-                            ..**r
-                        }))
-                    }
-                }
-                Con::Group(g) => {
-                    let mut terms = g.terms.clone();
-                    for t in terms.iter_mut().filter(|t| t.0 == out) {
-                        let ys = to.iter().map(|q| q.map_or(0, |q| t.1[q]));
-                        *t = (by, ys.collect());
-                    }
-                    // Labels read off the same position differ as well.
-                    let own: Vec<_> = terms.iter().filter(|t| t.0 == by).collect();
-                    for (k, x) in own.iter().enumerate() {
-                        for y in &own[..k] {
-                            let clash = bits(st.dom[i]).filter(|&p| x.1[p] == y.1[p]);
-                            st.dom[i] &= !clash.fold(0, |s, p| s | 1 << p);
-                        }
-                    }
-                    if st.dom[i] == 0 {
-                        return None;
-                    }
-                    let labels = g.labels;
-                    Con::Group(Rc::new(Group { terms, labels }))
-                }
-                Con::Form(x) => Con::Form(Rc::new(x.renamed(out, by, &through))),
-                Con::Links(l) => Con::Links(Rc::new(l.renamed(out, by, &pull))),
-                Con::Table(_) | Con::Pair(_) => unreachable!(),
-            };
-        }
-        let mut fresh = vec![];
-        pairs.retain(|(p, _)| {
-            if p.a != out && p.b != out {
-                return true;
-            }
-            let (other, ok) = if p.a == out {
-                (p.b, p.ok.clone())
-            } else {
-                (p.a, p.back())
-            };
-            let pick = |q: &Option<usize>| q.and_then(|q| ok.get(q).copied()).unwrap_or(0);
-            let ok = to.iter().map(pick).collect();
-            fresh.push(Pair {
-                a: by,
-                b: other,
-                ok,
-            });
-            false
-        });
-        fresh.into_iter().for_each(|p| insert(pairs, p));
-        st.dom[o] = 0;
-        Some(Some(i))
-    }
-
-    /// Values of one unknown that no condition tells apart count as one.
-    fn merge(&self, st: &mut State<W>, cons: &[(Con, u32)], pairs: &[(Rc<Pair>, u32)]) {
-        let at = |v: u32| self.place[v as usize] as usize;
-        let mut kinds: Vec<Kinds> = st.dom.iter().map(|&m| Kinds::new(m)).collect();
-        for (c, _) in cons {
-            match c {
-                Con::Pair(_) => unreachable!(),
-                Con::Row(r) => {
-                    for (v, xs) in &r.terms {
-                        kinds[at(*v)].split(|p| xs[p] as u64 as Mask);
-                    }
-                }
-                Con::Group(g) => {
-                    // A label that no other unknown can take is like any other.
-                    let mut count = vec![0u32; g.labels];
-                    for (v, xs) in &g.terms {
-                        let mut mine = vec![];
-                        for p in bits(st.dom[at(*v)]) {
-                            if !mine.contains(&xs[p]) {
-                                mine.push(xs[p]);
-                                count[xs[p] as usize] += 1;
-                            }
-                        }
-                    }
-                    for (v, xs) in &g.terms {
-                        kinds[at(*v)].split(|p| match count[xs[p] as usize] {
-                            0 | 1 => 0,
-                            _ => xs[p] as Mask + 1,
-                        });
-                    }
-                }
-                Con::Table(t) => {
-                    for s in t.slots.iter().filter(|s| s.0 != GONE) {
-                        kinds[at(s.0)].split(|p| p as Mask);
-                    }
-                }
-                Con::Form(x) => x.reads(|v, xs| kinds[at(v)].split(|p| xs[p] as u64 as Mask)),
-                Con::Links(l) => {
-                    for q in &l.pairs {
-                        kinds[at(q.by)].split(|p| q.yes >> p & 1);
-                    }
-                }
-            }
-        }
-        for (p, _) in pairs {
-            let (a, b) = (at(p.a), at(p.b));
-            kinds[a].split(|i| p.with(i) & st.dom[b]);
-            if kinds[b].alike() {
-                let back = p.back();
-                kinds[b].split(|j| back[j] & st.dom[a]);
-            }
-        }
-        for (i, k) in kinds.iter().enumerate() {
-            if !k.alike() {
-                continue;
-            }
-            let mut sum = vec![W::unit(); 128 - st.dom[i].leading_zeros() as usize];
-            let mut keep = 0;
-            for c in 0..k.count {
-                let same = k.of(c);
-                sum[first(same)] = st.weigh(i, same);
-                keep |= 1 << first(same);
-            }
-            st.dom[i] = keep;
-            st.gain[i] = Some(Rc::new(sum));
-        }
-    }
-
-    /// Tidy a whole question once and look at its shape before the search.
+    /// Tidy a whole question once before the search.
     fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
-        if !self.tidy(&mut st, cap, None) || self.spare(&mut st) && !self.tidy(&mut st, cap, None) {
+        if !self.tidy(&mut st, cap, None) {
             return Ok(W::none());
         }
-        for p in self.split(st.clone(), &mut W::unit()) {
-            for (i, &v) in p.vars.iter().enumerate() {
-                self.place[v as usize] = i as u32;
-            }
-            let rank = self.sweep(&p);
-            if !rank.is_empty() {
-                self.rank.resize(self.place.len(), GONE);
-                let new = self.rank.iter_mut().zip(rank);
-                new.for_each(|(r, n)| *r = (*r).min(n));
-            }
+        if may(Rule::Spare) && self.spare(&mut st) && !self.tidy(&mut st, cap, None) {
+            return Ok(W::none());
         }
-        if W::LEAST && cap.is_none() {
+        if W::LEAST && cap.is_none() && may(Rule::Raise) {
             self.cheapest(st)
         } else {
             self.turns(st, cap)
@@ -1585,7 +1271,8 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let at = |v: u32| self.place[v as usize] as usize;
         let least = || (0..p.vars.len()).filter_map(|i| p.weigh(i, p.dom[i]).cost());
-        match Floor::new(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at) {
+        let floor = Floor::new(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at);
+        match floor.filter(|_| may(Rule::Prices)) {
             None => least().sum(),
             Some(mut b) => {
                 let (low, rounds) = b.climb(b.goal(b.top), rounds);
@@ -1612,6 +1299,9 @@ impl<'a, W: Weight> Solver<'a, W> {
         loop {
             for (way, free) in name::TURNS {
                 if way == name::LINE {
+                    if !may(Rule::Line) {
+                        continue;
+                    }
                     match self.along(&plain, None, &mut line, slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
@@ -1640,16 +1330,19 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
     }
 
-    /// No rule of choice suits every question. They take turns, each longer
+    /// No way of going on suits every question. They take turns, each longer
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let mut slice = SLICE;
         let (plain, mut shared, mut line) = (st, None, Track::New);
         self.held = 0;
-        let mut ways = [0, name::LINE, name::SHARE, 1];
+        let mut ways = [name::CASES, name::LINE, name::SHARE];
         loop {
             for way in ways {
                 if way == name::LINE {
+                    if !may(Rule::Line) {
+                        continue;
+                    }
                     match self.along(&plain, cap, &mut line, slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
@@ -1671,8 +1364,8 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
     }
 
-    /// Start the turn of a rule of choice with the question as it sees it,
-    /// if that rule can help.
+    /// Start the turn of a way with the question as it sees it, if it can
+    /// help.
     fn version<'s>(
         &mut self,
         plain: &'s State<W>,
@@ -1685,7 +1378,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.stop = self.steps + slice;
             return Ok(Some(plain));
         }
-        if !W::LEAST {
+        if !W::LEAST || !may(Rule::Share) {
             return Ok(None);
         }
         if shared.is_none() {
@@ -1827,6 +1520,15 @@ impl<'a, W: Weight> Solver<'a, W> {
             let r = find(&mut root, self.place[p.a as usize]) as usize;
             parts[which[r] as usize].pairs.push(p);
         }
+        if parts.len() > 1 {
+            for c in parts.iter_mut().flat_map(|p| &mut p.cons) {
+                if let Con::Row(r) = c {
+                    if r.implied && !r.apart {
+                        Rc::make_mut(r).apart = true;
+                    }
+                }
+            }
+        }
         parts
     }
 
@@ -1835,8 +1537,10 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.place[v as usize] = i as u32;
         }
         if W::LEAST && st.cons.iter().any(Con::is_det) {
-            if let Some(w) = self.spread(&st, cap)? {
-                return Ok(w);
+            if may(Rule::Volume) {
+                if let Some(w) = self.spread(&st, cap)? {
+                    return Ok(w);
+                }
             }
             for c in &mut st.cons {
                 if let Con::Form(f) = c {
@@ -1853,7 +1557,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
         });
-        let (key, rank) = if small.is_some() {
+        let (key, rank) = if small.is_some() || !may(Rule::Memory) {
             (None, vec![])
         } else {
             self.spend(net.size() / 1024)?;
@@ -1869,28 +1573,21 @@ impl<'a, W: Weight> Solver<'a, W> {
             (Some(key), rank)
         };
         let before = self.steps;
-        let sweep = (st.vars.iter().enumerate())
-            .map(|(i, &v)| (self.rank.get(v as usize).copied().unwrap_or(GONE), i))
-            .min()
-            .filter(|r| r.0 != GONE);
-        let ways = match sweep {
-            Some((_, i)) if self.way == 0 => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
-            _ => {
-                let step = |i: u32| self.first[st.vars[i as usize] as usize];
-                let all = 0..if self.way == name::SHARE {
-                    st.vars.len() as u32
-                } else {
-                    0
-                };
-                let now = all.map(step).min();
-                net.choose(&rank, self.way, |i| now.is_none_or(|n| step(i) == n))
-            }
+        let step = |i: u32| self.first[st.vars[i as usize] as usize];
+        let now = match self.way {
+            name::SHARE => (0..st.vars.len() as u32).map(step).min(),
+            _ => None,
         };
+        let ways = net.choose(&rank, |i| now.is_none_or(|n| step(i) == n));
         // Unknowns that can change places need only one of them tried.
         let mut kinds: Vec<(u32, Mask, u32)> = vec![];
         for (i, m) in ways {
             let twin = |k: &&mut (u32, Mask, u32)| {
-                k.1 == m && k.0 != i && net.twin(k.0, i) && self.alike(&st, k.0, i)
+                k.1 == m
+                    && k.0 != i
+                    && net.twin(k.0, i)
+                    && may(Rule::Twins)
+                    && self.alike(&st, k.0, i)
             };
             match kinds.iter_mut().find(twin) {
                 Some(k) => k.2 += 1,
@@ -2020,48 +1717,6 @@ fn insert(pairs: &mut Vec<(Rc<Pair>, u32)>, p: Pair) {
             pairs[i] = (Rc::new(Pair { ok, ..p }), 0);
         }
         Err(i) => pairs.insert(i, (Rc::new(p), 0)),
-    }
-}
-
-/// The positions of one unknown, sorted into those that behave alike.
-struct Kinds {
-    dom: Mask,
-    class: Vec<u32>,
-    count: u32,
-}
-impl Kinds {
-    fn new(dom: Mask) -> Self {
-        Self {
-            dom,
-            class: vec![0; dom.count_ones() as usize],
-            count: u32::from(dom != 0),
-        }
-    }
-    fn alike(&self) -> bool {
-        (self.count as usize) < self.class.len()
-    }
-    fn split(&mut self, mut key: impl FnMut(usize) -> Mask) {
-        if !self.alike() {
-            return;
-        }
-        let mut seen: Vec<(u32, Mask)> = Vec::with_capacity(self.class.len());
-        for (c, p) in self.class.iter_mut().zip(bits(self.dom)) {
-            let k = (*c, key(p));
-            let old = seen.iter().position(|s| *s == k);
-            *c = old.unwrap_or_else(|| {
-                seen.push(k);
-                seen.len() - 1
-            }) as u32;
-        }
-        self.count = seen.len() as u32;
-    }
-    fn of(&self, kind: u32) -> Mask {
-        let same = self
-            .class
-            .iter()
-            .zip(bits(self.dom))
-            .filter(|c| *c.0 == kind);
-        same.fold(0, |s, (_, p)| s | 1 << p)
     }
 }
 

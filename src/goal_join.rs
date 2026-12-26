@@ -88,6 +88,15 @@ pub(super) struct Plan {
     last: Vec<Id>,
 }
 
+impl Plan {
+    /// So many choices are listed to make the records.
+    pub(super) fn size(&self) -> i128 {
+        let wide = |l: &(usize, i128, i128)| (l.2 - l.1 + 1).max(0);
+        let all = self.blocks.iter();
+        all.map(|b| b.list.iter().map(wide).product::<i128>()).sum()
+    }
+}
+
 /// Every node below the given ones, in the order they are worked out.
 fn below(nodes: &IndexSet<Node>, tops: &[Id]) -> Vec<Id> {
     let mut seen = vec![false; nodes.len()];
@@ -599,11 +608,13 @@ impl Walk<'_> {
             return Ok(Some(()));
         }
         let v = self.out[self.target];
-        if self
-            .best
-            .as_ref()
-            .is_none_or(|b| if self.max { v > b.0 } else { v < b.0 })
-        {
+        // Of equal ones, that with the smaller last unknowns.
+        let first = |x: &[i128]| self.x.iter().rev().lt(x.iter().rev());
+        let better = |b: &(i128, Vec<i128>)| {
+            let ahead = if self.max { v > b.0 } else { v < b.0 };
+            ahead || v == b.0 && first(&b.1)
+        };
+        if self.best.as_ref().is_none_or(better) {
             self.best = Some((v, self.x.clone()));
         }
         Ok(Some(()))

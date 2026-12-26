@@ -345,15 +345,6 @@ impl Links {
         }
         true
     }
-
-    pub(super) fn renamed(&self, out: u32, by: u32, pull: &impl Fn(Mask) -> Mask) -> Links {
-        let mut l = self.clone();
-        for p in l.pairs.iter_mut().filter(|p| p.by == out) {
-            p.by = by;
-            p.yes = pull(p.yes);
-        }
-        l
-    }
 }
 
 /// For each point one of those that it reaches and that reach it back.

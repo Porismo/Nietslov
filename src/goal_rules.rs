@@ -41,6 +41,22 @@ rules! {
     Cofinite "cofinite" "Solve every row for an unknown of its own, and list the values where that fails.";
     PowerSums "power-sums" "Recover a set of numbers from its first power sums.";
     Composition "composition" "Ask about the parts of an expression, then combine the answers.";
+    Memory "memory" "Remember what is known about a part of a finite question, whatever its labels are.";
+    Prices "prices" "Put a price on every condition to see what a choice costs at least.";
+    Raise "raise" "Raise the allowed cost little by little.";
+    Share "share" "Let some unknowns spend at most the average share.";
+    Line "line" "Settle finite unknowns in one order and join equal states on the way.";
+    Ranks "ranks" "Keep only the order of the labels that are left.";
+    Blocks "blocks" "Count arrangements of different labels block by block.";
+    Matching "matching" "Drop labels that fit no complete assignment.";
+    Twins "twins" "Try only one of several unknowns that can trade places.";
+    Gather "gather" "Sum out an unknown that only one condition speaks of.";
+    ShortRows "short-rows" "Combine equations over lists until each has few unknowns.";
+    Halves "halves" "List the sums of both halves of an equation and let them meet.";
+    Spare "spare" "Set aside conditions that others imply.";
+    Volume "volume" "Choose a determinant row by row, within the volume that is still possible.";
+    Repeat "repeat" "Cut a long range into pieces that repeat themselves.";
+    Cases "cases" "Take an unknown divisor of a long range value by value.";
 }
 
 /// A set of rules, written as a list of names.
