@@ -1112,7 +1112,7 @@ fn real(
     left: &mut usize,
 ) -> Result<Option<Certificate>> {
     if inner && may(Rule::Inner) {
-        let all = *left / 2;
+        let all = squares::share(*left, 2);
         let mut own = all;
         let found = input::inner::discover(problem, &mut own);
         let spent = all - own;

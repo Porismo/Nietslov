@@ -566,10 +566,7 @@ impl Levels {
                 ),
                 Ok(s) => {
                     // Every open case may use its part of the work.
-                    let all = *left / (rest + 1);
-                    let mut own = all;
-                    let found = s.solve(&mut own);
-                    *left -= all - own;
+                    let found = super::lend(left, rest + 1, |left| s.solve(left));
                     rest -= 1;
                     let Ok(Some(Found {
                         value,
@@ -619,10 +616,7 @@ impl Levels {
                 Err(_) => continue,
                 Ok(s) => s,
             };
-            let all = *left / (rest + 1);
-            let mut own = all;
-            let found = s.above(value, &mut own);
-            *left -= all - own;
+            let found = super::lend(left, rest + 1, |left| s.above(value, left));
             rest -= 1;
             let Ok(Some(found)) = found else {
                 return Ok(None);

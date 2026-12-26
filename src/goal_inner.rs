@@ -211,8 +211,8 @@ fn solve(
     // Each way may use half of what is left.
     let half = |left: &mut usize, run: &dyn Fn(&mut usize) -> Result<Option<Certificate>>| {
         squares::coarse(left, |left| {
-            let mut own = *left / 2;
-            let all = own;
+            let all = squares::share(*left, 2);
+            let mut own = all;
             let found = run(&mut own);
             *left -= all - own;
             found.ok().flatten()

@@ -184,3 +184,33 @@ fn workers_share_one_counter_even_at_the_last_unit() {
         assert_eq!(short.work, limits.work);
     }
 }
+
+#[test]
+fn the_reported_work_finds_the_answer_again() {
+    // Other methods come before each of these proofs and take their share.
+    for (q, proof) in [
+        (
+            "Model positive a,b,c,d,e; a*b*c*d*e=1; minimum a+b+c+d+e",
+            json!("powers"),
+        ),
+        (
+            "Model positive p,q,r,s,a,b,c,d; a*p=b+c+d; b*q=a+c+d; c*r=a+b+d; d*s=a+b+c; minimum p+q+r+s",
+            json!("split"),
+        ),
+        (
+            "Model positive a,b,c,d; a+b+c+d=4; maximum (a*b*c*d)^2",
+            json!("inner"),
+        ),
+        (
+            "Model positive x,y,z; x*z+y*z>=8; minimum x+y+z",
+            json!("levels"),
+        ),
+    ] {
+        let d = discover(q, 16_384);
+        let c = d.certificate.unwrap_or_else(|| panic!("{q}"));
+        let own = &serde_json::to_value(&c.answer).unwrap()["proof"];
+        assert!(*own == proof || own.get(proof.as_str().unwrap()).is_some(), "{q}: {own}");
+        let again = discover(q, d.work).certificate;
+        assert_eq!(again.unwrap_or_else(|| panic!("{q}")).answer, c.answer);
+    }
+}

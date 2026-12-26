@@ -630,7 +630,7 @@ impl Graph {
             return Ok(answer);
         }
         // Leave most of the work for the other methods if this one fails.
-        let share = *left / 4;
+        let share = squares::share(*left, 4);
         let mut own = share;
         let found = squares::metered(&mut own, |own| self.multipliers(p, None, own));
         spend(left, share - own)?;
