@@ -299,7 +299,7 @@ impl<'a> Climb<'a> {
             tries: 20,
             known: vec![],
             again: 0,
-            edges: 0,
+            edges: None,
         };
         let point = hunt.first(usize::MAX, &mut self.dice, left)?;
         Ok(point.map(|(field, _, x)| Found {
@@ -395,7 +395,7 @@ impl<'a> Climb<'a> {
             tries: 0,
             known: vec![],
             again: 0,
-            edges: 0,
+            edges: (!n.inside(&v.stage.s)).then_some(0),
         };
         let share = if effort == Effort::All {
             usize::MAX
@@ -420,7 +420,7 @@ impl<'a> Climb<'a> {
             let mut rest = own;
             let next = hunt.first(share, &mut self.dice, &mut rest);
             *left -= own - rest;
-            if hunt.edges == EDGES {
+            if hunt.edges == Some(EDGES) {
                 self.edge.push(v.clone());
             }
             found = if effort == Effort::All {
@@ -623,8 +623,10 @@ struct Hunt<'a> {
     /// Points that need no second look, and how often they came up again.
     known: Vec<Vec<f64>>,
     again: u32,
-    /// How often only a strict row excluded the point.
-    edges: u32,
+    /// How often only a strict row excluded the point. Not counted where the
+    /// numerical solution keeps away from the edges, as other points have the
+    /// same value then.
+    edges: Option<u32>,
 }
 
 /// So many points on an excluded edge, and none inside, end the hunt.
@@ -655,7 +657,8 @@ impl Hunt<'_> {
             return Ok(None);
         }
         let found = self.finder.exact(&x, self.bound, left);
-        self.edges += u32::from(self.finder.edge.take());
+        let edge = self.finder.edge.take();
+        self.edges = self.edges.map(|k| k + u32::from(edge));
         found
     }
 
@@ -681,7 +684,7 @@ impl Hunt<'_> {
     ) -> Result<Option<Optimum>> {
         let start = *left;
         for k in 0..60 {
-            if k >= 12 && start - *left > share || self.again > 4 || self.edges == EDGES {
+            if k >= 12 && start - *left > share || self.again > 4 || self.edges == Some(EDGES) {
                 break;
             }
             if let Some((field, x)) = self.next(dice, left)? {
@@ -704,6 +707,21 @@ impl Numeric {
             .miss
             .max(self.outcome.slack)
             .max(self.outcome.gap)
+    }
+
+    /// Whether no strict row comes close to zero on average. A row with
+    /// products that the moments do not hold says nothing.
+    fn inside(&self, s: &Statement) -> bool {
+        let clear = |p: &Poly| {
+            let one = |(m, c): (&Monomial, &Q)| Some(float(c) * self.moments.get(m)?);
+            let parts: Option<Vec<f64>> = p.0.iter().map(one).collect();
+            parts.is_none_or(|v| {
+                let size: f64 = v.iter().map(|x| x.abs()).sum();
+                v.iter().sum::<f64>().abs() > 1e-3 * size
+            })
+        };
+        let strict = s.least.iter().zip(&s.strict).filter(|r| *r.1);
+        strict.map(|r| r.0).chain(&s.apart).all(clear)
     }
 
     /// Sizes of the unknowns under the moments.
