@@ -12,6 +12,10 @@ use std::collections::HashMap;
 /// A condition with at most so many combinations of values is a list of the
 /// allowed ones. Two conditions that say the same are then the same.
 const LISTED: usize = 1 << 13;
+/// The same where only the order of the values counts. Lists are few there.
+const RANKED: usize = 1 << 20;
+/// Making them takes at most so many small steps.
+const MOST: usize = 1 << 24;
 /// So many small steps are one unit of work.
 const TOIL: usize = 1 << 12;
 /// What is left of a condition: nothing, no way to meet it, or not known yet.
@@ -74,6 +78,24 @@ struct Team {
     plain: bool,
 }
 
+/// The unknowns take different labels, and of these only the order counts.
+/// Then the labels that are left get new numbers after each choice.
+#[derive(Default)]
+struct Ranks {
+    /// All of the first so many labels.
+    all: Vec<u32>,
+    /// What a condition is by the order of the labels, if it is only that.
+    known: HashMap<u32, Option<u32>>,
+    /// The conditions that begin at each unknown, by the number of labels.
+    begin: Vec<HashMap<usize, Rc<[Fact]>>>,
+    /// A condition when so many labels are left.
+    fewer: HashMap<(u32, usize), u32>,
+    /// The labels of the choice at hand that stay.
+    stay: u32,
+    /// Give new numbers now?
+    on: bool,
+}
+
 #[derive(Default)]
 struct Line {
     base: Vec<Mask>,
@@ -100,6 +122,9 @@ struct Line {
     webs: Vec<Web>,
     teams: Vec<Team>,
     begin: Vec<Vec<Fact>>,
+    /// The longest list.
+    most: usize,
+    ranks: Option<Ranks>,
     fresh: Vec<Fact>,
     touched: Vec<(u32, u32)>,
     key: Vec<Fact>,
@@ -109,9 +134,10 @@ struct Line {
 }
 
 impl Line {
-    fn new(base: Vec<Mask>) -> Self {
+    fn new(base: Vec<Mask>, most: usize) -> Self {
         let n = base.len();
         let mut l = Self {
+            most,
             moved: vec![false; n],
             begin: vec![vec![]; n],
             ..Self::default()
@@ -466,7 +492,7 @@ impl Line {
                 let mut words = spell(con, |v| at(v) as u64)?;
                 words.extend(own.iter().flat_map(|&m| [m as u64, (m >> 64) as u64]));
                 let words: Box<[u64]> = words.into();
-                if ways > LISTED {
+                if ways > self.most {
                     let c = self.put(Left::Other(words), wide(own[0]));
                     let own = own.clone();
                     let con = renamed(con, |v| at(v) as u32);
@@ -564,9 +590,14 @@ impl Line {
                 let mut out = vec![];
                 let sound = self.cast(con, &base, &mut out);
                 self.base = base;
-                for (scope, c) in out {
-                    let s = self.seat(&scope);
-                    self.begin[scope[0] as usize].push(fact(s, c));
+                for (scope, mut c) in out {
+                    if self.ranks.is_some() {
+                        c = self.order_of(c)?;
+                    }
+                    if c != ALL {
+                        let s = self.seat(&scope);
+                        self.begin[scope[0] as usize].push(fact(s, c));
+                    }
                 }
                 sound
             }
@@ -664,6 +695,8 @@ impl Line {
         let scope = &self.scopes[s as usize];
         let now = scope.iter().map(|&u| self.now[u as usize]);
         self.look.extend(now);
+        let anew = self.ranks.as_ref().filter(|r| r.on).map(|r| r.stay);
+        self.look.extend(anew);
         if let Some(&c) = self.fits.get(&self.look[..]) {
             return c;
         }
@@ -671,9 +704,16 @@ impl Line {
         let Left::List(sizes, ok) = &*left else {
             unreachable!()
         };
-        let doms: Vec<Mask> = (self.look[1..].iter())
+        let doms: Vec<Mask> = (self.look[1..=sizes.len()].iter())
             .map(|&d| self.mask[d as usize])
             .collect();
+        let sizes = sizes.clone();
+        if let Some(stay) = anew {
+            let c = self.anew(&sizes, ok, &doms, self.mask[stay as usize]);
+            self.bytes += 64 + 4 * self.look.len();
+            self.fits.insert(self.look[..].into(), c);
+            return c;
+        }
         let mut new = vec![0u64; ok.len()];
         let mut met = 0usize;
         for (k, &w) in ok.iter().enumerate() {
@@ -700,7 +740,8 @@ impl Line {
         } else if met == all {
             ALL
         } else {
-            self.put(Left::List(sizes.clone(), new.into()), sizes[0] as usize)
+            let size = sizes[0] as usize;
+            self.put(Left::List(sizes, new.into()), size)
         };
         self.bytes += 64 + 4 * self.look.len();
         self.fits.insert(self.look[..].into(), c);
@@ -783,9 +824,14 @@ impl Line {
             return false;
         }
         self.key.clear();
-        for u in t + 1..self.base.len() {
-            if self.now[u] != self.full[u] {
-                self.key.push(fact(u as u32, self.now[u]));
+        let anew = self.ranks.as_ref().is_some_and(|r| r.on);
+        if anew {
+            self.count_anew(t);
+        } else {
+            for u in t + 1..self.base.len() {
+                if self.now[u] != self.full[u] {
+                    self.key.push(fact(u as u32, self.now[u]));
+                }
             }
         }
         // Both lists are sorted by scope. What is about the same unknowns
@@ -799,7 +845,7 @@ impl Line {
                 (Some(a), Some(b)) => a.min(b) >> 32,
                 (a, b) => a.or(b).unwrap() >> 32,
             };
-            let (mut list, mut look) = (ALL, false);
+            let (mut list, mut look) = (ALL, anew);
             let from = self.key.len();
             while sound && fresh.get(i).is_some_and(|f| f >> 32 == s) {
                 look = true;
@@ -896,6 +942,195 @@ impl Line {
         let begin = std::mem::take(&mut self.begin[t]);
         let sound = self.step(t, p, &begin, &[], &more);
         self.begin[t] = begin;
+        sound.then(|| self.key.clone())
+    }
+}
+
+/// The labels of a set that stay, by their new numbers.
+fn closer(m: Mask, stay: Mask) -> Mask {
+    bits(stay)
+        .enumerate()
+        .filter(|&(_, p)| m >> p & 1 == 1)
+        .fold(0, |new, (k, _)| new | 1 << k)
+}
+
+impl Line {
+    /// A line for conditions that only ask in which order the labels are.
+    fn by_rank(n: usize, size: usize) -> Self {
+        let mut l = Self::new(vec![Mask::MAX >> (128 - size); n], RANKED);
+        let mut all = vec![NONE];
+        for k in 1..=size {
+            let m = Mask::MAX >> (128 - k);
+            all.push(l.domain(m, m));
+        }
+        l.ranks = Some(Ranks {
+            all,
+            begin: vec![HashMap::new(); n],
+            ..Ranks::default()
+        });
+        l
+    }
+
+    /// A condition by the order of the labels alone. None if there is more
+    /// to it.
+    fn order_of(&mut self, c: u32) -> Option<u32> {
+        let r = self.ranks.as_ref().unwrap();
+        if let Some(&new) = r.known.get(&c) {
+            return new;
+        }
+        let new = self.by_order(c, wide(self.base[0]));
+        self.ranks.as_mut().unwrap().known.insert(c, new);
+        new
+    }
+
+    /// The same condition with all combinations that take a label twice,
+    /// if it is the same for all labels in the same order.
+    fn by_order(&mut self, c: u32, size: usize) -> Option<u32> {
+        let left = self.left[c as usize].clone();
+        let Left::List(sizes, ok) = &*left else {
+            return None;
+        };
+        if sizes.len() < 2 || sizes.iter().any(|&s| s as usize != size) {
+            return None;
+        }
+        let met = |at: &[usize]| {
+            let i = at.iter().fold(0, |i, p| i * size + p);
+            ok[i / 64] >> (i % 64) & 1 == 1
+        };
+        let mut sound = true;
+        let mut least = vec![0; sizes.len()];
+        let base = vec![Mask::MAX >> (128 - size); sizes.len()];
+        let new = self.list(&base, |at| {
+            for (k, p) in at.iter().enumerate() {
+                if at[..k].contains(p) {
+                    return true;
+                }
+                least[k] = at.iter().filter(|q| *q < p).count();
+            }
+            let is = met(at);
+            sound &= is == met(&least);
+            is
+        });
+        sound.then_some(new)
+    }
+
+    /// The conditions that begin at an unknown when so many labels are left.
+    fn beginning(&mut self, t: usize, size: usize) -> Rc<[Fact]> {
+        let known = self.ranks.as_ref().and_then(|r| r.begin[t].get(&size));
+        if let Some(known) = known {
+            return known.clone();
+        }
+        let first = Mask::MAX >> (128 - size);
+        let mut new = vec![];
+        for f in self.begin[t].clone() {
+            let (s, c) = parts(f);
+            let known = self.ranks.as_ref().unwrap().fewer.get(&(c, size));
+            let less = known.copied().unwrap_or_else(|| {
+                let left = self.left[c as usize].clone();
+                let Left::List(sizes, ok) = &*left else {
+                    unreachable!()
+                };
+                let less = self.anew(sizes, ok, &vec![first; sizes.len()], first);
+                let r = self.ranks.as_mut().unwrap();
+                r.fewer.insert((c, size), less);
+                less
+            });
+            if less != ALL {
+                new.push(fact(s, less));
+            }
+        }
+        let new: Rc<[Fact]> = new.into();
+        let r = self.ranks.as_mut().unwrap();
+        r.begin[t].insert(size, new.clone());
+        new
+    }
+
+    /// The part of a list for these domains, and for the labels that stay.
+    fn anew(&mut self, sizes: &[u8], ok: &[u64], doms: &[Mask], stay: Mask) -> u32 {
+        let size = stay.count_ones() as usize;
+        let mut number = [0usize; 128];
+        bits(stay).enumerate().for_each(|(k, p)| number[p] = k);
+        let all: usize = sizes.iter().map(|_| size).product();
+        let mut new = vec![0u64; all.div_ceil(64)];
+        let mut met = 0usize;
+        for (k, &w) in ok.iter().enumerate() {
+            let mut w = w;
+            while w != 0 {
+                let mut rest = 64 * k + w.trailing_zeros() as usize;
+                w &= w - 1;
+                let (mut i, mut stride) = (0, 1);
+                let inside = sizes.iter().zip(doms).rev().all(|(&s, d)| {
+                    let p = rest % s as usize;
+                    rest /= s as usize;
+                    i += number[p] * stride;
+                    stride *= size;
+                    d >> p & 1 == 1
+                });
+                if inside {
+                    new[i / 64] |= 1 << (i % 64);
+                    met += 1;
+                }
+            }
+        }
+        self.toil += 16 + ok.len() + 2 * met;
+        let whole: usize = doms.iter().map(|d| d.count_ones() as usize).product();
+        if met == 0 {
+            NONE
+        } else if met == whole {
+            ALL
+        } else {
+            let sizes: Box<[u8]> = sizes.iter().map(|_| size as u8).collect();
+            self.put(Left::List(sizes, new.into()), size)
+        }
+    }
+
+    /// Give new numbers to the labels that later unknowns can still take.
+    fn count_anew(&mut self, t: usize) {
+        let later = &self.now[t + 1..];
+        let Some(&one) = later.first() else {
+            self.key.push(0);
+            return;
+        };
+        let size = wide(self.mask[self.full[t] as usize]);
+        let (mut id, mut stay) = (one, self.mask[one as usize]);
+        if later.iter().any(|&c| c != one) {
+            stay = later.iter().fold(0, |m, &c| m | self.mask[c as usize]);
+            id = self.domain(stay, Mask::MAX >> (128 - size));
+        }
+        let left = stay.count_ones() as usize;
+        self.key.push(left as u64);
+        for u in t + 1..self.base.len() {
+            let c = self.now[u];
+            if c != id {
+                let m = closer(self.mask[c as usize], stay);
+                let c = self.domain(m, Mask::MAX >> (128 - left));
+                self.key.push(fact(u as u32, c));
+            }
+        }
+        self.ranks.as_mut().unwrap().stay = id;
+    }
+
+    /// Set out from a state with so many labels.
+    fn labels(&mut self, t: usize, size: usize) {
+        let all = self.ranks.as_ref().unwrap().all[size];
+        self.now[t..].fill(all);
+        self.full[t..].fill(all);
+    }
+
+    /// As `open`, where only the order of the labels counts.
+    fn open_anew(&mut self, t: usize, p: usize, size: usize) -> Option<Vec<Fact>> {
+        let m = Mask::MAX >> (128 - size);
+        let mut more = vec![];
+        if t + 1 < self.base.len() {
+            match self.unary(m & !(1 << p), m) {
+                NONE => return None,
+                c => more.extend((t as u32 + 1..self.base.len() as u32).map(|u| fact(u, c))),
+            }
+        }
+        let begin = self.beginning(t, size);
+        self.ranks.as_mut().unwrap().on = false;
+        let sound = self.step(t, p, &begin, &[], &more);
+        self.ranks.as_mut().unwrap().on = true;
         sound.then(|| self.key.clone())
     }
 }
@@ -1012,7 +1247,8 @@ struct Walk<W> {
     /// The unknown at hand, and the first choice that has not met it yet.
     t: usize,
     i: usize,
-    ways: Vec<Option<Vec<Fact>>>,
+    /// What comes with each position, by the number of labels.
+    ways: Vec<Vec<Option<Vec<Fact>>>>,
     now: Vec<Kept<W>>,
     next: Vec<Kept<W>>,
     index: HashMap<Rc<[Fact]>, u32>,
@@ -1035,6 +1271,67 @@ pub(super) enum Track<W> {
     /// Some condition is of a kind that is not kept along the way, or there
     /// are too many different choices to remember.
     Shut,
+}
+
+impl<W: Weight> Walk<W> {
+    fn new(line: Line, gain: Vec<Option<Rc<Vec<W>>>>, later: Vec<i64>, key: Rc<[Fact]>) -> Self {
+        Self {
+            line,
+            gain,
+            later,
+            t: 0,
+            i: 0,
+            ways: vec![],
+            now: vec![(key, W::unit())],
+            next: vec![],
+            index: HashMap::new(),
+            sizes: (0, 0),
+            held: 0,
+        }
+    }
+
+    /// If all unknowns take different labels and only the order of these
+    /// counts.
+    fn by_rank(cons: &[Con], dom: &[Mask], toil: &mut usize) -> Option<Self> {
+        let n = dom.len();
+        let (mut groups, mut size) = (0, 0);
+        for c in cons {
+            match c {
+                Con::Group(g) => {
+                    let own = |t: &(u32, Rc<[u16]>)| (0..t.1.len()).all(|i| t.1[i] as usize == i);
+                    if g.terms.len() != n || !g.terms.iter().all(own) {
+                        return None;
+                    }
+                    size = g.terms.iter().map(|t| t.1.len()).min()?;
+                    groups += 1;
+                }
+                Con::Links(_) => return None,
+                _ => {}
+            }
+        }
+        if groups != 1 || dom.iter().any(|&m| wide(m) > size) {
+            return None;
+        }
+        let mut l = Line::by_rank(n, size);
+        for c in cons {
+            let sound = l.start(c).unwrap_or(false);
+            if !sound || l.toil > MOST {
+                *toil = l.toil;
+                return None;
+            }
+        }
+        l.begin.iter_mut().for_each(|b| b.sort_unstable());
+        l.ranks.as_mut().unwrap().on = true;
+        let mut key = vec![size as u64];
+        for (u, &m) in dom.iter().enumerate() {
+            match l.unary(m, Mask::MAX >> (128 - size)) {
+                NONE => return None,
+                ALL => {}
+                c => key.push(fact(u as u32, c)),
+            }
+        }
+        Some(Self::new(l, vec![None; n], vec![0; n + 1], key.into()))
+    }
 }
 
 impl<W: Weight> Solver<'_, W> {
@@ -1067,7 +1364,8 @@ impl<W: Weight> Solver<'_, W> {
         let Track::Open(q) = track else {
             return Ok(None);
         };
-        let end = self.steps + slice;
+        let from = self.steps;
+        let mut end = from + slice;
         while let Some(p) = q.parts.last() {
             if q.walks.is_empty() {
                 for (i, &v) in p.vars.iter().enumerate() {
@@ -1083,6 +1381,11 @@ impl<W: Weight> Solver<'_, W> {
                         Some(Some(w)) => q.walks.push(w),
                     }
                 }
+            }
+            // Where only the order counts, this is the most likely to settle
+            // a long search.
+            if q.walks.iter().any(|w| w.line.ranks.is_some()) {
+                end = from + 8 * slice;
             }
             let last = q.parts.len() == 1;
             let room = cap.zip(q.total.cost()).filter(|_| last);
@@ -1132,10 +1435,20 @@ impl<W: Weight> Solver<'_, W> {
             level[i as usize] = k as u32;
         }
         let at = |v: u32| level[self.place[v as usize] as usize];
-        let mut l = Line::new(order.iter().map(|&i| p.dom[i as usize]).collect());
-        let pairs = p.pairs.iter().map(|p| Con::Pair(p.clone()));
-        for c in p.cons.iter().filter(|c| !c.implied()).cloned().chain(pairs) {
-            if !l.start(&renamed(&c, at))? {
+        let cons = p.cons.iter().filter(|c| !c.implied()).cloned();
+        let cons = cons.chain(p.pairs.iter().map(|p| Con::Pair(p.clone())));
+        let cons: Vec<Con> = cons.map(|c| renamed(&c, at)).collect();
+        let dom: Vec<Mask> = order.iter().map(|&i| p.dom[i as usize]).collect();
+        let mut toil = 0;
+        if p.gain.iter().all(Option::is_none) {
+            if let Some(w) = Walk::by_rank(&cons, &dom, &mut toil) {
+                return Some(Some(w));
+            }
+        }
+        let mut l = Line::new(dom, LISTED);
+        l.toil = toil;
+        for c in &cons {
+            if !l.start(c)? {
                 return Some(None);
             }
         }
@@ -1148,19 +1461,7 @@ impl<W: Weight> Solver<'_, W> {
             });
             later[t] = later[t + 1] + least.unwrap_or(0);
         }
-        Some(Some(Walk {
-            line: l,
-            gain,
-            later,
-            t: 0,
-            i: 0,
-            ways: vec![],
-            now: vec![(Rc::new([]), W::unit())],
-            next: vec![],
-            index: HashMap::new(),
-            sizes: (0, 0),
-            held: 0,
-        }))
+        Some(Some(Walk::new(l, gain, later, [].into())))
     }
 
     /// Go on with one part. None if that takes too much memory.
@@ -1169,12 +1470,30 @@ impl<W: Weight> Solver<'_, W> {
         let (mut turn, mut stay) = (vec![], vec![]);
         while w.t < n {
             let (l, t) = (&mut w.line, w.t);
-            if w.ways.is_empty() {
-                w.ways = (0..wide(l.base[t]))
-                    .map(|p| (l.base[t] >> p & 1 == 1).then(|| l.open(t, p)).flatten())
-                    .collect();
-            }
             while let Some((key, old)) = w.now.get(w.i) {
+                let (mut size, mut key) = (0, &key[..]);
+                if l.ranks.is_some() {
+                    size = key[0] as usize;
+                    key = &key[1..];
+                    l.labels(t, size);
+                }
+                if w.ways.len() <= size {
+                    w.ways.resize(size + 1, vec![]);
+                }
+                if w.ways[size].is_empty() {
+                    let base = if size > 0 {
+                        Mask::MAX >> (128 - size)
+                    } else {
+                        l.base[t]
+                    };
+                    w.ways[size] = (0..wide(base))
+                        .map(|p| match size {
+                            _ if base >> p & 1 == 0 => None,
+                            0 => l.open(t, p),
+                            _ => l.open_anew(t, p, size),
+                        })
+                        .collect();
+                }
                 let doms = key.partition_point(|&f| parts(f).0 < n as u32);
                 for &f in &key[..doms] {
                     l.now[parts(f).0 as usize] = f as u32;
@@ -1187,7 +1506,9 @@ impl<W: Weight> Solver<'_, W> {
                 }
                 let here = l.mask[l.now[t] as usize];
                 for p in bits(here) {
-                    let Some(more) = &w.ways[p] else { continue };
+                    let Some(more) = &w.ways[size][p] else {
+                        continue;
+                    };
                     let new = match &w.gain[t] {
                         Some(g) => old.times(&g[p]),
                         None => old.clone(),
