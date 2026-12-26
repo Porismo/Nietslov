@@ -2,7 +2,8 @@
 //! each unknown once the value is bounded, so each bound on the value leaves
 //! a finite question, and the first one with an answer holds the best value.
 //! A product that has to be zero splits the question in two, and so does a
-//! factor that can be zero while its product is bounded.
+//! factor that can be zero while its product is bounded. Where a box cannot
+//! be listed, the unknowns that one row fixes are taken from it instead.
 use super::{Answer, Domain, Goal, Graph, Id, Node, Problem, Result, EXHAUSTED};
 use crate::{
     goal::{BoundDirection, BoundIdentity, ResourceUsage},
@@ -11,6 +12,9 @@ use crate::{
 use indexmap::IndexSet;
 use num_bigint::BigInt;
 use num_integer::{Integer, Roots};
+
+#[path = "goal_join.rs"]
+mod join;
 
 /// The least and the greatest value, as far as they are known.
 type Span = (Option<i128>, Option<i128>);
@@ -89,6 +93,8 @@ impl Graph {
         // A factor that can be zero, of a product with both ends whose other
         // factor has an end missing.
         let mut free = None;
+        // Where the box could not be listed, and the last one listed.
+        let (mut stuck, mut searched) = (None, 0);
         let mut reach = FIRST;
         while let Some(cap) = side.unwrap_or(0).checked_add(toward * reach) {
             let end = nodes.insert_full(Node::Num(cap)).0;
@@ -97,6 +103,7 @@ impl Graph {
             match self.spans(nodes, &capped, &[], left) {
                 Ok(Some(s)) if !self.bounded(&s) => {
                     free = free_factor(nodes, &s).map(|f| (f, s[f]));
+                    stuck = Some(reach);
                     break;
                 }
                 Ok(Some(s)) => match self.finite(p, nodes, &capped, &s, left, usage) {
@@ -108,12 +115,13 @@ impl Graph {
                 Err(e) => return Err(stopped(e, max, cap, past, usage)),
             }
             past = Some(cap);
+            searched = reach;
             if !max && splits == SPLITS {
                 usage.excluded_through = Some(cap.to_string());
             }
-            reach = match reach.checked_mul(8).and_then(|r| r.checked_add(7)) {
-                Some(r) if r <= i32::MAX.into() => r,
-                _ => break,
+            reach = match grow(reach) {
+                Some(r) => r,
+                None => break,
             };
         }
         // When the rows fix the best value, one point that reaches it is
@@ -140,17 +148,87 @@ impl Graph {
             }
         }
         // Where that factor is not zero, the product bounds the other one.
-        let Some((f, span)) = free.filter(|_| splits > 0) else {
-            return Ok(None);
-        };
-        let zero = nodes.insert_full(Node::Num(0)).0;
-        let one = nodes.insert_full(Node::Num(1)).0;
-        let mut cases = vec![with(&rows, (f, "=", zero)), with(&rows, (f, ">=", one))];
-        if span.0.is_none_or(|a| a < 0) {
-            let minus = nodes.insert_full(Node::Num(-1)).0;
-            cases.push(with(&rows, (f, "<=", minus)));
+        if let Some((f, span)) = free.filter(|_| splits > 0) {
+            let zero = nodes.insert_full(Node::Num(0)).0;
+            let one = nodes.insert_full(Node::Num(1)).0;
+            let mut cases = vec![with(&rows, (f, "=", zero)), with(&rows, (f, ">=", one))];
+            if span.0.is_none_or(|a| a < 0) {
+                let minus = nodes.insert_full(Node::Num(-1)).0;
+                cases.push(with(&rows, (f, "<=", minus)));
+            }
+            if let Some(a) = self.either(p, nodes, cases, splits, left, usage)? {
+                return Ok(Some(a));
+            }
         }
-        self.either(p, nodes, cases, splits, left, usage)
+        match stuck {
+            Some(stuck) => self.joined(
+                p,
+                nodes,
+                &rows,
+                side,
+                (searched, stuck, past),
+                splits,
+                left,
+                usage,
+            ),
+            None => Ok(None),
+        }
+    }
+
+    /// The bound on the value grows on from the box that could not be listed,
+    /// with the unknowns that one row fixes taken from it. Where even then a
+    /// box is too large, the bound grows in finer steps.
+    #[allow(clippy::too_many_arguments)]
+    fn joined(
+        &self,
+        p: &Problem,
+        nodes: &mut IndexSet<Node>,
+        rows: &[Row],
+        side: Option<i128>,
+        (mut last, mut reach, mut past): (i128, i128, Option<i128>),
+        splits: usize,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Result<Option<Answer>> {
+        let max = p.task == Goal::Maximum;
+        let (op, toward) = if max { (">=", -1) } else { ("<=", 1) };
+        while let Some(cap) = side.unwrap_or(0).checked_add(toward * reach) {
+            let end = nodes.insert_full(Node::Num(cap)).0;
+            let capped = with(rows, (self.target, op, end));
+            let found = match self.spans(nodes, &capped, &[], left) {
+                Ok(Some(s)) => match self.plan(nodes, &capped, &s) {
+                    join::Planned::Never => return Ok(None),
+                    join::Planned::Large => {
+                        // Half as far beyond the last box that was listed.
+                        let finer = last + (reach - last) / 2;
+                        if finer <= last {
+                            return Ok(None);
+                        }
+                        reach = finer;
+                        continue;
+                    }
+                    join::Planned::Ready(plan) => self.join(p, nodes, &plan, left, usage),
+                },
+                Ok(None) => Ok(Some(Answer::Empty)),
+                Err(e) => Err(e),
+            };
+            match found {
+                Ok(Some(a @ Answer::Extremum { .. })) => return Ok(Some(a)),
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(stopped(e, max, cap, past, usage)),
+            }
+            past = Some(cap);
+            if !max && splits == SPLITS {
+                usage.excluded_through = Some(cap.to_string());
+            }
+            last = reach;
+            reach = match grow(reach) {
+                Some(r) => r,
+                None => return Ok(None),
+            };
+        }
+        Ok(None)
     }
 
     /// The best value over cases that together hold every point.
@@ -329,6 +407,11 @@ fn stopped(
             .map(|v| (BoundDirection::Lower, v))
     };
     e
+}
+
+/// The next distance of the bound on the value: eight times as far.
+fn grow(reach: i128) -> Option<i128> {
+    Some(reach.checked_mul(8)?.checked_add(7)?).filter(|&r| r <= i32::MAX.into())
 }
 
 /// The rows and one more.

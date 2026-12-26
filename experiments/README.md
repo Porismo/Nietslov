@@ -2846,6 +2846,21 @@ The same study asks for the maximum of `(100+x)^32` over `10^7` to `10^11`
 choices of ten-value axes. The number is far too large for machine words.
 The answer `110^32` comes within the default work. One unit less must stop.
 
+It also asks for the least greatest part of a number that is a sum of two
+like powers in several ways, with 2²⁶ work units:
+
+| Question | Independent calculation | Result | Work |
+| --- | --- | ---: | ---: |
+| Sum of two cubes in two ways | Every sum of two cubes with parts up to 40 | 12 | 104,995 |
+| Sum of two fourth powers in two ways | Every sum of two fourth powers with parts up to 200 | 158 | 6,402,935 |
+| Sum of two cubes in three ways | Every sum of two cubes with parts up to 500 | 436 | 10,134,805 |
+
+The greatest part bounds the others, so each control covers every smaller
+answer. The number is too wide to list, but each sum equation gives it
+from its parts, so the search lists parts only and joins the equations on
+the number. Before that rule none of the three had an answer. One unit
+less than each answer took leaves it open.
+
 ## Can a change of orbit order turn a finite count into interval lengths?
 
 Run `nietslov run orbit-intervals --output bracelets`. The
@@ -3056,12 +3071,21 @@ more work or table space. Labeled diameter 5 now fits default work.
 Labeled diameter 6 still needs 22,932 units.
 
 The study also asks for the least greatest edge of a tetrahedron with whole
-edges, face areas and volume. A join of whole triangles on shared edges
-found 117 with 6,373,705 work units. That join is gone, and the general
-search leaves the question open: its own equation fixes the volume, but
-the range of the volume is too wide to list. The study checks the
-tetrahedron with edges 51, 52, 53, 80, 84 and 117 independently and that
-the engine claims no other diameter.
+edges, face areas and volume, and gives discovery 200 million work units.
+The growing search lists the bounds 8 and 64 on the greatest edge whole.
+At 512 the areas and the volume have too many values to list, so each
+equation that holds one of them alone gives it as an exact root of the
+edges. The search then lists edges only, face by face, the face with the
+fewest edges still open first, and checks each equation as soon as its
+unknowns are known, so faces that share edges join on them. Faces with
+512 values per edge still list too many choices, so the bound grows in
+finer steps, halfway from the last bound listed: 288 and 176 are too
+wide, and the box up to 120 holds 117. That takes 85,356,747 work units
+and 517,704 table bytes. The join of whole triangles that this search
+replaces needed 6,373,705 units. The study checks the tetrahedron with
+edges 51, 52, 53, 80, 84 and 117 independently, and that the engine's
+diameter is 117 with an example that holds and a certificate that
+replays.
 
 ### Counting modulo finite actions
 
