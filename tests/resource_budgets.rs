@@ -4,6 +4,9 @@ use nietslov::{
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
     let spec = api::specification("construct").unwrap();
@@ -42,19 +45,18 @@ fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
 
 #[test]
 fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
-    let spec = api::specification("construct").unwrap();
     // A descent has to keep the solutions it has seen. The growing search
     // and the search over finite lists only remember what they could find
     // again.
     for (name, needed) in [
-        ("other_root_example", true),
-        ("factored_example", false),
-        ("extended_budget_example", false),
-        ("resource_example", false),
-        ("partial_sums_example", false),
-        ("balanced_draws_example", false),
+        ("markov-triples", true),
+        ("four-right-triangles-in-a-ring", false),
+        ("square-from-three-weighted-squares", false),
+        ("largest-base-twelve-number", false),
+        ("five-of-twelve", false),
+        ("magic-squares-from-a-draw", false),
     ] {
-        let q = spec[name]["problem"].as_str().unwrap();
+        let q = &*worked::question(name);
         let mut limits = Resources::with_work(25000);
         let full = discover_with_resources(q, limits);
         let bytes = full.resources.unwrap().peak_table_bytes;
@@ -148,8 +150,8 @@ fn unknowns_that_nothing_reads_cost_one_visit_each() {
 
 #[test]
 fn lean_export_accepts_native_limits() {
-    let q = &api::specification("construct").unwrap()["balanced_draws_example"]["problem"];
-    let c = discover(q.as_str().unwrap(), 16384).certificate.unwrap();
+    let q = &*worked::question("magic-squares-from-a-draw");
+    let c = discover(q, 16384).certificate.unwrap();
     let mut lean = json!({"operation":"lean_source","certificate":c,"budget":{"work":0}});
     assert_eq!(execute(&lean).unwrap_err(), "budget exhausted");
     lean["budget"] = json!({"workers":2});
@@ -162,9 +164,7 @@ fn lean_export_accepts_native_limits() {
 
 #[test]
 fn workers_share_one_counter_even_at_the_last_unit() {
-    let q = api::specification("construct").unwrap()["balanced_draws_example"]["problem"]
-        .as_str()
-        .unwrap();
+    let q = &*worked::question("magic-squares-from-a-draw");
     let d = discover(q, 16384);
     for workers in [1, 2, 32] {
         let mut limits = Resources {

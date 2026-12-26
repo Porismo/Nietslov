@@ -1,10 +1,13 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{self, Certificate, DEFAULT_BUDGET},
     lean,
     library::complete,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 // The questions use words from the shared files. The rest stay as they are.
 fn discover(q: &str, work: usize) -> goal::Discovery {
@@ -113,14 +116,13 @@ fn positive_counts_and_traces_match_independent_controls() {
 #[test]
 #[ignore = "requires pinned Lean"]
 fn catalog_examples_and_guarded_lifts_replay() {
-    let spec = api::specification("construct").unwrap();
-    for key in [
-        "inverse_example",
-        "real_example",
-        "trace_example",
-        "positive_count_example",
+    for name in [
+        "shifted-square-applied-twice",
+        "power-of-a-square-root",
+        "trace-of-a-square",
+        "two-unit-fractions",
     ] {
-        let req = &spec[key];
+        let req = &worked::request(name);
         let c = solved(req["problem"].as_str().unwrap());
         assert_eq!(json!(c), execute(req).unwrap()["certificate"]);
         assert!(lean::verify_goal(&c).unwrap());

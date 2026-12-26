@@ -1,14 +1,13 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, BoundProof, Resources, DEFAULT_BUDGET},
     lean,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 fn triangle() -> String {
-    api::specification("construct").unwrap()["quadratic_contacts_example"]["problem"]
-        .as_str()
-        .unwrap()
-        .into()
+    worked::question("smallest-circle-around-three-points")
 }
 
 #[test]

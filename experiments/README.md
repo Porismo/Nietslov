@@ -8,6 +8,12 @@ standard installation. The [study](examples.rs) asks every question in
 where that answer comes from and at least one changed version. The engine has
 no code of its own for any of them.
 
+`nietslov examples` lists them. Give a name to read one and to ask it:
+
+```sh
+nietslov examples two-equal-cards | jq .request | nietslov agent
+```
+
 Every version is asked as it is written and in three
 [disguises](disguises.rs). A disguise gives the unknowns other names and other
 places, puts the conditions in another order and adds one condition that

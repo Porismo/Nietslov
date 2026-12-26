@@ -7,6 +7,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 fn solved(request: &Value) -> Value {
     let found = execute(request).unwrap();
     assert_eq!(found["status"], "found", "{request}");
@@ -93,12 +96,11 @@ fn a_bound_on_averages_says_it_has_no_export() {
 
 #[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
-    let examples = api::specification("construct").unwrap();
     let c = solved(&json!({"operation":"construct",
         "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
     assert_eq!(refusal(&c), "an irrational best value has no Lean export");
     // The proof of this one is a plain identity.
-    let c = solved(&examples["principal_minors_example"]);
+    let c = solved(&worked::request("products-with-a-given-sum"));
     assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));
     // Native replay never stands in for the pinned Lean.
     let mut c =
@@ -110,7 +112,6 @@ fn a_missing_lean_is_reported_only_where_lean_could_help() {
 
 #[test]
 fn a_refusal_does_not_wait_for_a_replay() {
-    let examples = api::specification("construct").unwrap();
     let names: Vec<_> = (0..300).map(|i| format!("x{i}")).collect();
     let once: Vec<_> = names
         .chunks(3)
@@ -120,13 +121,13 @@ fn a_refusal_does_not_wait_for_a_replay() {
         "Space {} in 0..1; where {}; count", names.join(","), once.join(" & "))});
     let determinant = "factored search has no Lean export";
     for (request, reason) in [
-        (&examples["other_root_example"], "Lean table limit"),
-        (&examples["determinant_extremum_example"], determinant),
-        (&cover, "Lean table limit"),
+        (worked::request("markov-triples"), "Lean table limit"),
+        (worked::request("largest-determinant-of-bits"), determinant),
+        (cover, "Lean table limit"),
         // This table has a proof, so its replay comes first.
-        (&examples["edge_counts_example"], "budget exhausted"),
+        (worked::request("trees-on-five-points"), "budget exhausted"),
     ] {
-        let c = solved(request);
+        let c = solved(&request);
         // One unit of work is too little to replay any of these answers.
         let mut request = json!({"operation":"verify","certificate":c,"budget":1});
         assert_eq!(execute(&request).unwrap_err(), "budget exhausted");

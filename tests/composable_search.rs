@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, discover_with_resources, Answer, BoundDirection, BoundIdentity, Resources},
     lean, Rational,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 const RECIP: &str = "Count 1/a+1/b+1/c+1/d+1/e+1/f=1 over positive integers";
 const VARIABLE: &str = "Model real a,b,c,d,e; a>0; b>0; c>0; d>0; a+b+c+d+e>0; find a+b+c+d+e";
@@ -167,9 +170,8 @@ fn a_value_that_no_point_reaches_is_proved_as_a_bound() {
 
 #[test]
 fn asymmetric_terms_and_wrong_attainment_are_rejected() {
-    let spec = api::specification("construct").unwrap();
-    for field in ["capacity_example", "spectral_example"] {
-        let v = execute(&spec[field]).unwrap();
+    for name in ["least-permanent", "commutator-of-two-matrices"] {
+        let v = execute(&worked::request(name)).unwrap();
         let mut c: nietslov::goal::Certificate =
             serde_json::from_value(v["certificate"].clone()).unwrap();
         assert!(c.verify());
@@ -183,7 +185,7 @@ fn asymmetric_terms_and_wrong_attainment_are_rejected() {
         // Another constant moves the value, and the old proof with it.
         c.problem.push_str("+1");
         assert!(!c.verify());
-        let mut next = spec[field].clone();
+        let mut next = worked::request(name);
         next["problem"] = json!(c.problem);
         let next = execute(&next).unwrap();
         let expected = (value + Rational::from_integer(1.into())).to_string();

@@ -1,12 +1,11 @@
-use nietslov::{
-    api,
-    goal::{discover, Answer, BoundProof},
-};
+use nietslov::goal::{discover, Answer, BoundProof};
+
+#[path = "common/worked.rs"]
+mod worked;
 
 #[test]
 fn replay_binds_every_edge_exponent_and_budget() {
-    let q = &api::specification("construct").unwrap()["energy_example"];
-    let p = q["problem"].as_str().unwrap();
+    let p = &*worked::question("five-charges-on-a-sphere");
     let c = discover(p, 500000).certificate.unwrap();
     // 3 + 1/8^(1/2) + 3/6^(1/2)
     assert!(matches!(&c.answer, Answer::Bound { value, .. }

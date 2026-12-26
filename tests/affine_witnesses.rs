@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn prove(problem: &str, want: &str) -> Certificate {
     let d = discover(problem, DEFAULT_BUDGET);
@@ -62,8 +65,7 @@ fn a_forced_expression_cannot_replace_existence() {
 
 #[test]
 fn the_public_request_and_every_guard_survive_replay() {
-    let spec = api::specification("construct").unwrap();
-    let q = &spec["affine_example"];
+    let q = &worked::request("difference-of-two-sums");
     let result = execute(q).unwrap();
     let mut c = prove(q["problem"].as_str().unwrap(), "3");
     assert_eq!(result["certificate"], serde_json::json!(c));

@@ -78,6 +78,7 @@ The last command reports `"valid": true` and `"binding": "against_input"`: the p
 | Ask in the small expression language | `nietslov construct '{"problem":"Determine (r+s)^2 given r+s=13"}'` |
 | Reconstruct readings from fewer sites | `nietslov decode '[[2,1,0],[0,1,1]]' --live '[3,5]'` |
 | Look up any operation, with an example | `nietslov describe decode` |
+| Read and ask a worked example | `nietslov examples two-equal-cards` |
 | Serve a program or an agent | `nietslov agent --jsonl` |
 | Repeat a published experiment | `nietslov run observations --output readings` |
 

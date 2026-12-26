@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, discover_direct, Answer, CompositionPlan, DEFAULT_BUDGET},
     lean,
 };
+
+#[path = "common/worked.rs"]
+mod worked;
 
 #[test]
 fn matching_extrema_certify_only_the_requested_quantity() {
@@ -71,7 +74,7 @@ fn no_answer_from_one_bound_or_a_vacuous_identity() {
 
 #[test]
 fn replay_binds_both_directions_and_the_assignment() {
-    let request = &api::specification("construct").unwrap()["matching_bounds_example"];
+    let request = &worked::request("two-limits-that-meet");
     let result = execute(request).unwrap();
     let q = request["problem"].as_str().unwrap();
     let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();

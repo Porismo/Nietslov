@@ -2,8 +2,14 @@
 //! few different values. Every answer has to replay, and no altered copy may.
 mod common;
 
-use common::sound;
-use nietslov::goal::{discover, Answer, BoundProof, DEFAULT_BUDGET};
+use common::sound_without;
+use nietslov::goal::{
+    discover_with_resources, Answer, BoundProof, Certificate, Resources, Rule, Rules,
+    DEFAULT_BUDGET,
+};
+
+/// A sum of squares proves most of these as well.
+const NO_SQUARES: Rules = Rules::NONE.with(Rule::Squares);
 
 fn names(n: usize) -> Vec<String> {
     (1..=n).map(|i| format!("x{i}")).collect()
@@ -14,8 +20,16 @@ fn powers(n: usize, k: u32) -> String {
     list.join("+")
 }
 
+fn discover(problem: &str) -> Option<Certificate> {
+    let limits = Resources {
+        without: NO_SQUARES,
+        ..Resources::with_work(DEFAULT_BUDGET)
+    };
+    discover_with_resources(problem, limits).certificate
+}
+
 fn open_cases(problem: &str) -> (String, usize) {
-    match sound(problem) {
+    match sound_without(NO_SQUARES, problem) {
         (value, BoundProof::Levels { cases }) => (value, cases.len()),
         (_, proof) => panic!("{problem}: {proof:?}"),
     }
@@ -46,8 +60,7 @@ fn a_few_points_can_be_all() {
     }
     // No point has this sum.
     let empty = format!("{sum} x<=1; y<=1; z<=1; w<=1; maximum x*y*z*w");
-    let found = discover(&empty, DEFAULT_BUDGET).certificate;
-    let found = found.map(|c| c.answer);
+    let found = discover(&empty).map(|c| c.answer);
     assert!(!matches!(found, Some(Answer::Bound { .. })), "{found:?}");
 }
 
@@ -90,8 +103,9 @@ fn a_question_that_only_looks_symmetric_keeps_all_values() {
         // Too few unknowns for the degree.
         "Model real x,y,z; x+y+z=0; x^2+y^2+z^2=1; minimum x^8+y^8+z^8",
     ] {
-        let found = discover(problem, DEFAULT_BUDGET).certificate;
-        let Some(c) = found else { continue };
+        let Some(c) = discover(problem) else {
+            continue;
+        };
         let Answer::Bound { proof, .. } = &c.answer else {
             panic!("{problem}: {:?}", c.answer)
         };

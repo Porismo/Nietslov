@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Assumption, Certificate, Resources, DEFAULT_BUDGET},
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 const BUMBY: &str = "Bumby 1967";
 const TOGBE: &str = "Togbé and Yuan 2011, Lemmas 2.1–2.3";
@@ -54,7 +57,7 @@ fn prove(p: &str, expected: &str, source: Option<(&str, &str)>) -> Certificate {
 
 #[test]
 fn positive_roots_are_not_the_entire_natural_domain() {
-    let q = &api::specification("construct").unwrap()["complete_projection_example"];
+    let q = &worked::request("largest-over-two-roots");
     let p = q["problem"].as_str().unwrap();
     let c = prove(p, "76", None);
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);

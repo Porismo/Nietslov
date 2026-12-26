@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean, Rational,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 const WORK: usize = 500_000;
 
@@ -19,7 +22,7 @@ fn prove(p: &str, expected: &str) -> Certificate {
 
 #[test]
 fn scaled_ratios_and_independent_components() {
-    let q = &api::specification("construct").unwrap()["ratio_sum_example"];
+    let q = &worked::request("ratios-named-by-equations");
     let p = q["problem"].as_str().unwrap();
     let c = prove(p, "9/2");
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);

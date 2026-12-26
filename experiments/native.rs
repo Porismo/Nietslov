@@ -484,6 +484,7 @@ pub use equivalence::study as equivalence;
 pub use exact_covers::study as exact_covers;
 pub use exact_observations::study as exact_observations;
 pub use exact_scalars::study as exact_scalars;
+pub(crate) use examples::read as example;
 pub use examples::study as examples;
 pub use execution_plans::study as execution_plans;
 pub use exploration::exploration;

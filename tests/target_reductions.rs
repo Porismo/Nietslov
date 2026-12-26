@@ -7,6 +7,9 @@ use nietslov::{
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 const SCALED: &str = "Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3";
 const CHAIN: &str = "Model real x,y; x*y>=2; x*y<=2; x+y>=3; x+y<=3; find x^3+y^3";
 const SIGN: &str = "Model real x,y; x^2+y^2=25; x*y=-12; x>0; find x^3-y^3";
@@ -39,8 +42,7 @@ fn inferred_coordinates_and_original_witnesses() {
     assert_eq!(r.value, "7");
     assert_eq!(json!(r.terms), json!([[[0, 1], "2"], [[1, 0], "1"]]));
     assert_eq!(r.projection.as_ref().unwrap().excluded[0].0, "-7");
-    let spec = api::specification("construct").unwrap();
-    let result = execute(&spec["reductions_example"]).unwrap();
+    let result = execute(&worked::request("cubes-from-a-product")).unwrap();
     assert_eq!(json!(c), result["certificate"]);
     assert_eq!(result["reduction_search"]["samples"], 2);
     assert!(result["reduction_search"]["refuted"].as_u64().unwrap() > 0);

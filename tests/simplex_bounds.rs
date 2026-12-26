@@ -1,13 +1,14 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn the_global_identity_and_witness_are_both_required() {
-    let spec = api::specification("construct").unwrap();
-    let q = spec["simplex_bounds_example"]["problem"].as_str().unwrap();
+    let q = &*worked::question("quadratic-on-shares");
     let d = discover(q, DEFAULT_BUDGET);
     let c = d.certificate.unwrap();
     let Answer::Bound { value, example, .. } = &c.answer else {

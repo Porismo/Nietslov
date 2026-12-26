@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(q: &str, expected: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
@@ -20,7 +23,7 @@ fn solved(q: &str, expected: &str) -> Certificate {
 
 #[test]
 fn one_root_is_shared_across_the_whole_model() {
-    let req = &api::specification("construct").unwrap()["quadratic_example"];
+    let req = &worked::request("fourth-powers-from-sum-and-product");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap(), "487");
     assert_eq!(json!(c), result["certificate"]);

@@ -18,7 +18,8 @@ stateful caller. Each returns `Result<serde_json::Value, String>`.
   optional arguments and examples.
   Use `nietslov NAME --help` for one operation.
 - Pass a JSON argument object to `nietslov NAME` or use `-` for stdin.
-  The human shortcuts are `list`, `run NAME [--output DIR]`, and
+  The human shortcuts are `rules`, `examples [NAME]`, `list`,
+  `run NAME [--output DIR]`, and
   `decode [ROWS] [--model MODEL] [--relations TABLES] [--live VALUES]`.
 - A command that checks supplied evidence prints its verdict and succeeds
   only when `valid` is true. It exits with status 1 when `valid` is false
@@ -67,6 +68,8 @@ other errors separately. An unsupported `construct` reading can also return
 | Operation | Arguments | Result |
 | --- | --- | --- |
 | `describe` | Optional `name` | Complete operation catalog or one specification. |
+| `rules` | None | Every [general rule](#the-rules-of-the-search) of the search with one line on what it does. |
+| `examples` | Optional `name` | Names and titles of the [worked examples](../experiments/README.md#worked-examples), or one of them with its request, its answer and its changed versions. |
 | `list` | None | Experiment names, questions and requirements. |
 | `run` | `name`, optional `output` | Recomputed report and optional evidence in a new directory. |
 | `spectrum` | `system`, optional `answers`, `budget` | [Discover a common domain](#discovering-a-common-domain), its values and possible zero tests. |
@@ -1408,7 +1411,7 @@ short list of all choices. A search for a best value that stops early can still
 give [a bound](#bounds-from-a-stopped-search).
 
 ```sh
-nietslov describe construct | jq '.edge_counts_example' | nietslov agent
+nietslov examples trees-on-five-points | jq .request | nietslov agent
 nietslov run finite-questions --output finite
 ```
 
@@ -2289,7 +2292,7 @@ scalar names in a single declaration. Give the trace, trace of the square
 and either the determinant or trace of the cube as rational constants
 in any order. In the latter case Newton's identities recover the determinant.
 Repeat the same matrix
-in each expression. Run `nietslov describe construct` for `trace_power_example`.
+in each expression, as in `nietslov examples trace-of-a-seventh-power`.
 From these three invariants the characteristic polynomial determines a
 third-order recurrence for all power traces. A companion matrix witnesses
 the givens. Lean proves the recurrence for arbitrary matrix entries and
@@ -3258,9 +3261,9 @@ it creates an evidence directory. Use matching builds from one revision.
 
 ### Further extremum certificates
 
-`construct` uses the ordinary model grammar for all bounds. Inspect
-`sum_of_squares_example` and `polar_example` through `nietslov describe
-construct`. The answer gives an exact value and an attaining assignment.
+`construct` uses the ordinary model grammar for all bounds. See
+`nietslov examples quartic-on-a-sphere` and `nietslov examples
+best-turn-of-a-frame`. The answer gives an exact value and an attaining assignment.
 Native replay reconstructs the reduction. Lean checks the original bound and
 existence. A finite search for a point never proves a global bound on its own.
 
@@ -3443,7 +3446,7 @@ There is no Lean export for these certificates.
 ### Quadratic bounds on affine faces
 
 ```sh
-nietslov describe construct | jq '.convex_faces_example' | nietslov agent
+nietslov examples nearest-point-in-a-corner | jq .request | nietslov agent
 nietslov run convex-faces --output faces
 ```
 
@@ -3465,7 +3468,7 @@ leaves the question open.
 ### Verifying dense rational bounds in Lean
 
 ```sh
-nietslov describe construct | jq '.tangent_arithmetic_example' | nietslov agent
+nietslov examples quadratic-with-large-fractions | jq .request | nietslov agent
 nietslov run tangent-arithmetic --output tangent-proofs
 ```
 
@@ -3478,7 +3481,7 @@ assignment and attainment at the submitted point.
 ### Certifying quadratic extrema on linear subspaces
 
 ```sh
-nietslov describe construct | jq '.quadratic_sections_example' | nietslov agent
+nietslov examples product-on-a-circle-of-a-sphere | jq .request | nietslov agent
 nietslov run quadratic-sections --output sections
 ```
 
@@ -3523,7 +3526,7 @@ open.
 ### Proving bounds from touching quadratic constraints
 
 ```sh
-nietslov describe construct | jq '.quadratic_contacts_example' | nietslov agent
+nietslov examples smallest-circle-around-three-points | jq .request | nietslov agent
 nietslov run quadratic-contacts --output contacts
 ```
 
@@ -3547,7 +3550,7 @@ export is missing.
 ### Proving affine bounds by duality
 
 ```sh
-nietslov describe construct | jq '.affine_duality_example' | nietslov agent
+nietslov examples least-mean-square-of-a-number | jq .request | nietslov agent
 nietslov run affine-duality --output moments
 ```
 
@@ -3592,7 +3595,7 @@ outside this figure. Replaying a linear extremum needs only the system.
 
 ```sh
 nietslov construct '{"problem":"Model real x,y; x^2+y^2=1; maximum x*y+x"}'
-nietslov describe construct | jq '.separation_example' | nietslov agent
+nietslov examples largest-discriminant | jq .request | nietslov agent
 nietslov run cubic-moments --output cubics
 ```
 

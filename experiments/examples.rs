@@ -97,80 +97,131 @@ fn changed(manifest: &Value, c: &Change) -> Result<Value> {
     Ok(m)
 }
 
+/// An example as it is, or one of its changes.
+struct Version<'a> {
+    name: &'a str,
+    problem: Value,
+    manifest: Value,
+    expected: &'a Value,
+    open: Option<&'a str>,
+}
+
+impl Version<'_> {
+    fn request(&self, e: &Example) -> Result<Value> {
+        let mut request = match (&self.problem, &self.manifest) {
+            (Value::Null, Value::Object(_)) => {
+                json!({"operation": "manifest", "manifest": self.manifest})
+            }
+            (Value::String(_) | Value::Object(_), Value::Null) => {
+                json!({"operation": "construct", "problem": self.problem})
+            }
+            _ => return Err("needs a problem or a manifest".into()),
+        };
+        for (key, value) in [("include", &e.include), ("budget", &e.budget)] {
+            if !value.is_null() {
+                request[key] = value.clone();
+            }
+        }
+        Ok(request)
+    }
+}
+
+fn versions(e: &Example) -> Result<Vec<Version<'_>>> {
+    let mut out = vec![Version {
+        name: "as it is",
+        problem: e.problem.clone(),
+        manifest: e.manifest.clone(),
+        expected: &e.expected,
+        open: e.open.as_deref(),
+    }];
+    for c in &e.changed {
+        out.push(Version {
+            name: &c.change,
+            problem: c.problem.clone(),
+            manifest: match e.manifest {
+                Value::Null => Value::Null,
+                _ => changed(&e.manifest, c)?,
+            },
+            expected: &c.expected,
+            open: c.open.as_deref(),
+        });
+    }
+    Ok(out)
+}
+
+fn files() -> Result<Map<String, Value>> {
+    serde_json::from_str(FILES).map_err(|e| e.to_string())
+}
+
+fn parse(name: &str, file: &Value) -> Result<Example> {
+    Example::deserialize(file).map_err(|e| format!("{name}: {e}"))
+}
+
+/// All names with their titles, or one example with a request for each of its
+/// versions.
+pub(crate) fn read(name: Option<&str>) -> Result<Value> {
+    let files = files()?;
+    let Some(name) = name else {
+        let all = files.iter();
+        let all = all.map(|(name, e)| json!({"name": name, "title": e["title"]}));
+        return Ok(json!({"examples": all.collect::<Vec<_>>()}));
+    };
+    let file = files.get(name).ok_or(format!("unknown example {name}"))?;
+    let e = parse(name, file)?;
+    let mut out = json!({"name": name, "title": e.title, "source": e.source});
+    let mut changed = vec![];
+    for (k, v) in versions(&e)?.iter().enumerate() {
+        let mut own = json!({"change": v.name});
+        let to = if k == 0 { &mut out } else { &mut own };
+        to["request"] = v.request(&e)?;
+        to["expected"] = v.expected.clone();
+        if let Some(why) = v.open {
+            to["open"] = json!(why);
+        }
+        if k > 0 {
+            changed.push(own);
+        }
+    }
+    out["changed"] = json!(changed);
+    Ok(out)
+}
+
 fn questions(name: &str, e: &Example) -> Result<Vec<Question>> {
     if e.title.is_empty() || e.source.is_empty() || e.changed.is_empty() {
         return Err("needs a title, a source and a changed version".into());
     }
-    let first = (
-        "as it is".to_owned(),
-        e.problem.clone(),
-        e.manifest.clone(),
-        &e.expected,
-        e.open.is_some(),
-    );
-    let mut versions = vec![first];
-    for c in &e.changed {
-        let manifest = match e.manifest {
-            Value::Null => Value::Null,
-            _ => changed(&e.manifest, c)?,
-        };
-        let open = c.open.is_some();
-        versions.push((
-            c.change.clone(),
-            c.problem.clone(),
-            manifest,
-            &c.expected,
-            open,
-        ));
-    }
     let mut out = vec![];
-    for (version, problem, manifest, expected, open) in versions {
+    for v in versions(e)? {
         for disguise in 0..=DISGUISES {
-            let seed = name.bytes().chain(version.bytes());
+            let seed = name.bytes().chain(v.name.bytes());
             let seed = seed.fold(disguise, |s, b| s.wrapping_mul(31).wrapping_add(b.into()));
             let mut dice = Dice::new(seed);
             let mut names = Names::default();
-            let mut request = match (&problem, &manifest) {
-                (Value::Null, Value::Object(_)) => {
-                    let mut m = manifest.clone();
-                    if disguise > 0 {
-                        (m, names) = disguises::declaration(&m, &mut dice);
-                    }
-                    json!({"operation": "manifest", "manifest": m})
+            let mut request = v.request(e)?;
+            if disguise > 0 {
+                if let Value::Object(_) = v.manifest {
+                    (request["manifest"], names) = disguises::declaration(&v.manifest, &mut dice);
+                } else if let Value::String(text) = &v.problem {
+                    let (text, own) = disguises::text(text, v.expected.is_object(), &mut dice);
+                    (request["problem"], names) = (json!(text), own);
+                } else {
+                    request["problem"] = disguises::operator(&v.problem, &mut dice);
                 }
-                (Value::String(text), Value::Null) => {
-                    let mut text = text.clone();
-                    if disguise > 0 {
-                        (text, names) = disguises::text(&text, expected.is_object(), &mut dice);
-                    }
-                    json!({"operation": "construct", "problem": text})
-                }
-                (Value::Object(_), Value::Null) => {
-                    let mut q = problem.clone();
-                    if disguise > 0 {
-                        q = disguises::operator(&q, &mut dice);
-                    }
-                    json!({"operation": "construct", "problem": q})
-                }
-                _ => return Err("needs a problem or a manifest".into()),
-            };
-            if !e.include.is_null() {
-                request["include"] = e.include.clone();
             }
-            let work = e.budget.as_u64().unwrap_or(DEFAULT_BUDGET as u64);
             // A question about an unknown polynomial has no rules to choose from.
-            request["budget"] = match problem.is_object() {
+            let work = e.budget.as_u64().unwrap_or(DEFAULT_BUDGET as u64);
+            request["budget"] = match v.problem.is_object() {
                 true => json!(work),
                 false => json!({"work": work}),
             };
             out.push(Question {
                 example: name.into(),
-                version: version.clone(),
+                version: v.name.into(),
                 disguise,
                 request,
                 names,
-                expected: expected.clone(),
-                open,
+                expected: v.expected.clone(),
+                open: v.open.is_some(),
             });
         }
     }
@@ -256,11 +307,10 @@ pub(super) fn all<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -
 }
 
 pub fn study() -> Result<Value> {
-    let files: Map<String, Value> = serde_json::from_str(FILES).map_err(|e| e.to_string())?;
+    let files = files()?;
     let mut list = vec![];
     for (name, file) in &files {
-        let e: Example =
-            serde_json::from_value(file.clone()).map_err(|e| format!("{name}: {e}"))?;
+        let e = parse(name, file)?;
         list.extend(questions(name, &e).map_err(|e| format!("{name}: {e}"))?);
     }
     let found = all(&list, ask);
@@ -288,11 +338,11 @@ pub fn study() -> Result<Value> {
             }
         }
     }
-    let needed = rules(&list, &report)?;
     if !wrong.is_empty() {
         let (n, of) = (wrong.len(), list.len());
         return Err(format!("{n} of {of} questions fail:\n{}", wrong.join("\n")));
     }
+    let needed = rules(&list, &report)?;
     let few: Vec<&str> = needed
         .iter()
         .filter(|(_, by)| by.len() < NEEDED)

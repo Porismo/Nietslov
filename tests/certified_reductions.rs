@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Certificate, DEFAULT_BUDGET},
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solve(problem: &str) -> Certificate {
     let d = discover(problem, DEFAULT_BUDGET);
@@ -31,42 +34,41 @@ fn unexported(problem: &str) -> Certificate {
 
 #[test]
 fn check_reductions_against_the_input() {
-    let spec = api::specification("construct").unwrap();
     for key in [
-        "moments",
-        "reciprocal_system",
-        "square_forms",
-        "interpolation",
-        "symmetric_vertex",
-        "radical_pairs",
-        "section",
-        "power_caps",
-        "shared_quadratic",
-        "trace_moments",
-        "cancellation",
+        "four-numbers-from-power-sums",
+        "product-from-two-mixed-sums",
+        "fourth-powers-from-three-products",
+        "polynomial-through-five-points",
+        "reachable-product",
+        "nested-square-roots",
+        "sum-on-a-slice",
+        "points-on-an-ellipse",
+        "two-circles",
+        "trace-of-a-fifth-power",
+        "equations-whose-squares-cancel",
     ] {
-        let req = &spec[format!("{key}_example")];
+        let req = &worked::request(key);
         let problem = req["problem"].as_str().unwrap();
         let c = solve(problem);
         assert_eq!(execute(req).unwrap()["certificate"], json!(c));
         assert!(discover(problem, 0).certificate.is_none());
         let mut bad = json!(c);
         match key {
-            "moments" => bad["answer"]["example"]["a"] = json!("0"),
-            "square_forms" => bad["composition"]["plan"] = json!("moments"),
-            "symmetric_vertex" => bad["answer"]["example"]["b"] = json!("3"),
-            "radical_pairs" => bad["answer"]["pairs"][1][1] = json!("0"),
-            "cancellation" => bad["answer"]["values"][0] = json!("99"),
-            "shared_quadratic" => bad["projection"]["quadratic"]["square"] = json!("1"),
-            "power_caps" => bad["answer"]["count"] = json!("0"),
-            "section" => bad["answer"]["proof"]["squares"]["steps"] = json!([]),
+            "four-numbers-from-power-sums" => bad["answer"]["example"]["a"] = json!("0"),
+            "fourth-powers-from-three-products" => bad["composition"]["plan"] = json!("moments"),
+            "reachable-product" => bad["answer"]["example"]["b"] = json!("3"),
+            "nested-square-roots" => bad["answer"]["pairs"][1][1] = json!("0"),
+            "equations-whose-squares-cancel" => bad["answer"]["values"][0] = json!("99"),
+            "two-circles" => bad["projection"]["quadratic"]["square"] = json!("1"),
+            "points-on-an-ellipse" => bad["answer"]["count"] = json!("0"),
+            "sum-on-a-slice" => bad["answer"]["proof"]["squares"]["steps"] = json!([]),
             _ => bad["answer"]["value"] = json!("0"),
         }
         let tampered: Certificate = serde_json::from_value(bad).unwrap();
         assert!(!tampered.verify(), "{key}");
         assert!(tampered.lean_source().is_err(), "{key}");
     }
-    let req = &spec["unit_fractions_example"];
+    let req = &worked::request("three-unit-fractions");
     let problem = req["problem"].as_str().unwrap();
     let c = unexported(problem);
     assert_eq!(c.problem, problem);
@@ -162,9 +164,7 @@ fn shared_terms_cancel_without_losing_either_branch() {
 
 #[test]
 fn scaled_identity_keeps_the_rational_certificate() {
-    let spec = api::specification("construct").unwrap();
-    let problem = spec["cancellation_example"]["problem"].as_str().unwrap();
-    let c = solve(problem);
+    let c = solve(&worked::question("equations-whose-squares-cancel"));
     let source = c.lean_source().unwrap();
     let identity = source.lines().find(|s| s.contains("have ident :")).unwrap();
     assert!(!identity.contains('/'));

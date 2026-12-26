@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, discover_with_resources, Answer, Resources, DEFAULT_BUDGET},
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(problem: &str, expected: &str) {
     let d = discover(problem, DEFAULT_BUDGET);
@@ -59,9 +62,7 @@ fn same_image_different_roles_and_constraints() {
 
 #[test]
 fn storage_is_reused_and_interrupted_search_never_claims_minimality() {
-    let q = api::specification("construct").unwrap()["shared_images_example"]["problem"]
-        .as_str()
-        .unwrap();
+    let q = &*worked::question("square-plus-cube-in-two-ways");
     let mut limits = Resources::default();
     let d = discover_with_resources(q, limits);
     assert_eq!(d.factorization.unwrap().variables, 4);
@@ -118,13 +119,12 @@ fn reject_unsupported_directions_and_unattained_limits() {
 
 #[test]
 fn native_verification_binds_value_proof_and_witness() {
-    let spec = api::specification("construct").unwrap();
     for (name, kind) in [
-        ("principal_minors_example", "bound"),
-        ("ordered_gaps_example", "bound"),
-        ("shared_images_example", "extremum"),
+        ("products-with-a-given-sum", "bound"),
+        ("least-fourth-powers", "bound"),
+        ("square-plus-cube-in-two-ways", "extremum"),
     ] {
-        let d = execute(&spec[name]).unwrap();
+        let d = execute(&worked::request(name)).unwrap();
         assert_eq!(d["answer"]["kind"], kind);
         let mut req = json!({"operation":"verify","certificate":d["certificate"]});
         assert_eq!(execute(&req).unwrap()["valid"], true);

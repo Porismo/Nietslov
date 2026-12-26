@@ -54,7 +54,7 @@ pub struct Rules(u64);
 impl Rules {
     pub const NONE: Self = Self(0);
 
-    pub fn with(self, rule: Rule) -> Self {
+    pub const fn with(self, rule: Rule) -> Self {
         Self(self.0 | 1 << rule as u64)
     }
 

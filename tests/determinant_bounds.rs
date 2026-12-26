@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover_with_resources as solve, Answer, Certificate, Resources, DEFAULT_BUDGET},
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn prove(p: &str, v: &str) -> Certificate {
     let limits = Resources::with_work(DEFAULT_BUDGET);
@@ -20,7 +23,7 @@ fn prove(p: &str, v: &str) -> Certificate {
 
 #[test]
 fn determinant_checks_domain_orientation_and_attainment() {
-    let q = &api::specification("construct").unwrap()["determinant_extremum_example"];
+    let q = &worked::request("largest-determinant-of-bits");
     let p = q["problem"].as_str().unwrap();
     let c = prove(p, "3");
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);
@@ -83,7 +86,7 @@ fn determinant_checks_domain_orientation_and_attainment() {
 
 #[test]
 fn short_search_preserves_only_the_available_evidence() {
-    let q = &api::specification("construct").unwrap()["determinant_extremum_example"];
+    let q = &worked::request("largest-determinant-of-bits");
     let p = q["problem"].as_str().unwrap();
     let limits = Resources::with_work(DEFAULT_BUDGET);
     let full = solve(p, limits);

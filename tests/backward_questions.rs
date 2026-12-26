@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, discover_direct, Answer, Certificate, Resources, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 const LINES: &str = "Model real x,y,z; x+y=10; x>=5; y>=5; x*z=20; find z";
 const THROUGH: &str = "Model real x,y,z,v; x*y>=7; x*y<=7; z=x^2*y^2; v=3*z+2; maximum v";
@@ -39,9 +42,14 @@ fn follow_dependencies_and_prove_the_original_goal() {
     assert_eq!(steps.len(), 2);
     assert!(steps[0].projection.is_none() && steps[1].projection.is_some());
     assert!(b.projection.is_none());
-    let spec = api::specification("construct").unwrap();
-    for (name, cert) in [("backward_example", c), ("reduced_bound_example", b)] {
-        assert_eq!(execute(&spec[name]).unwrap()["certificate"], json!(cert));
+    for (name, cert) in [
+        ("value-pinned-by-its-limits", c),
+        ("product-between-equal-limits", b),
+    ] {
+        assert_eq!(
+            execute(&worked::request(name)).unwrap()["certificate"],
+            json!(cert)
+        );
     }
     proved(MAX, "22");
     proved(

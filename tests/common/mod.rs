@@ -2,7 +2,9 @@
 //! of the certificate with one number changed.
 use nietslov::{
     execute,
-    goal::{discover, Answer, BoundProof, Certificate, Resources, DEFAULT_BUDGET},
+    goal::{
+        discover_with_resources, Answer, BoundProof, Certificate, Resources, Rules, DEFAULT_BUDGET,
+    },
 };
 use serde_json::{json, Value};
 
@@ -40,14 +42,27 @@ pub fn verifies(c: &Value) -> bool {
 }
 
 /// The best value, after its replay and that of every altered copy.
+#[allow(dead_code)]
 pub fn sound(problem: &str) -> (String, BoundProof) {
-    let d = discover(problem, DEFAULT_BUDGET);
+    sound_without(Rules::NONE, problem)
+}
+
+/// The same from a search that may not use some rules.
+pub fn sound_without(without: Rules, problem: &str) -> (String, BoundProof) {
+    let search = |work| {
+        let limits = Resources {
+            without,
+            ..Resources::with_work(work)
+        };
+        discover_with_resources(problem, limits)
+    };
+    let d = search(DEFAULT_BUDGET);
     let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));
     assert_eq!(c.problem, problem);
     let left = Resources::with_work(d.work);
     assert!(c.verify_with_resources(left).unwrap(), "{problem}");
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-    assert!(discover(problem, 1).certificate.is_none());
+    assert!(search(1).certificate.is_none());
     let request = json!({"operation":"verify","certificate":c,"budget":0});
     assert!(execute(&request).is_err());
     let own = serde_json::to_value(&c).unwrap();
