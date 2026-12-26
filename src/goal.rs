@@ -38,7 +38,7 @@ mod roots;
 #[path = "goal_sum.rs"]
 mod sum;
 pub use finite::IndexTrial;
-pub use input::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
+pub use input::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 pub use roots::{LinearFactor, RootSearch};
 
 // The original problem travels with a projection. Admission and the
@@ -896,15 +896,6 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut deferred = input::Deferred::default();
     let (mut parsed, reading) = prepare_observation(problem, &mut deferred);
     let mut result = search(problem, &mut parsed, reading, deferred, usage);
-    if result.certificate.is_none() && result.work < budget {
-        if let Ok(p) = &parsed {
-            if let Some(input::Space::Factored(g)) = &p.space {
-                let mut left = budget - result.work;
-                result.partial = g.consequence(problem, p.task, &mut left);
-                result.work = budget - left;
-            }
-        }
-    }
     // A dense relaxation can miss a bounded integer search or the geometry
     // of a distance objective. Keep the work from both attempts.
     if result.certificate.is_none()
@@ -1124,6 +1115,7 @@ fn direct_search(
     usage: &mut ResourceUsage,
 ) -> Discovery {
     let mut result = Discovery::default();
+    usage.proved = None;
     let p = match parsed {
         Ok(p) => p,
         Err(e) => {
@@ -1238,6 +1230,8 @@ fn direct_search(
             }
             Err(e) => {
                 result.reason = Some(e);
+                let proved = usage.proved.take().filter(|_| p.space.is_some());
+                result.partial = proved.map(|b| PartialBound::new(problem, b));
                 return result;
             }
             Ok(None) => {}

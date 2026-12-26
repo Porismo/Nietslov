@@ -3,7 +3,7 @@
 //! 1. Remove impossible values and conditions that always hold.
 //! 2. Split what is left into parts that share no condition.
 //! 3. Remember each part by its shape, whatever its labels are.
-use super::ResourceUsage;
+use super::{BoundDirection, ResourceUsage};
 use crate::{Int, Nat, Result};
 use bound::Floor;
 use num_integer::Integer;
@@ -966,6 +966,8 @@ pub(super) struct Solver<'a, W> {
     stop: usize,
     /// Work that is still to be charged.
     toil: usize,
+    /// Nothing at all is cheaper.
+    pub(super) least: Option<i64>,
 }
 
 impl<'a, W: Weight> Solver<'a, W> {
@@ -982,7 +984,14 @@ impl<'a, W: Weight> Solver<'a, W> {
             way: 0,
             stop: usize::MAX,
             toil: 0,
+            least: None,
         }
+    }
+
+    /// Tell what an interrupted search has ruled out.
+    pub(super) fn leave(self, base: Option<i64>) {
+        let low = self.least.zip(base).map(|(a, b)| Int::from(a + b));
+        self.usage.proved = low.map(|v| (BoundDirection::Lower, v.into()));
     }
 
     fn spend(&mut self, n: usize) -> Result<()> {
@@ -1484,6 +1493,7 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// more and more. Knowing how much may be spent rules out a lot.
     fn cheapest(&mut self, st: State<W>) -> Result<W> {
         let mut low = self.low(&st, 8 * ROUNDS);
+        self.least = Some(low);
         let worst = |(i, m): (usize, &Mask)| {
             let g = st.gain[i].as_ref()?;
             bits(*m).filter_map(|p| g[p].cost()).max()
@@ -1501,6 +1511,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                             Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
                                 low += gap;
                                 gap *= 2;
+                                self.least = Some(low);
                             }
                             result => break result,
                         }

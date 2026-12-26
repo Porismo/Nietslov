@@ -1,7 +1,8 @@
 //! Read a graph of expressions over finite lists as one question about
 //! positions. Every way to ask about finitely many choices ends here.
-use super::OVERFLOW;
-use super::{super::scalar_value, assignment, Domain, Goal, Graph, Id, Measure, Node, Problem};
+use super::{
+    super::scalar_value, assignment, compare, Domain, Goal, Graph, Id, Measure, Node, Problem,
+};
 use crate::{
     goal::{
         parts::{Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND},
@@ -16,7 +17,7 @@ use std::{
     sync::Arc,
 };
 
-const EMPTY: &str = "empty conditioning space";
+pub(super) const EMPTY: &str = "empty conditioning space";
 /// An unknown with more values than this is read as two digits.
 const WIDE: usize = 128;
 const DIGIT: usize = BASE as usize;
@@ -509,7 +510,7 @@ impl<'a> Reader<'a> {
             Value::One(_, xs) => i128::from(xs[p]) * i128::from(k),
             v => i128::from(ends(v).0) * i128::from(k),
         };
-        Some((v, move |p| holds(op, at(a, p, d), at(b, p, c))))
+        Some((v, move |p| compare(op, &at(a, p, d), &at(b, p, c))))
     }
 
     fn sum(&self, of: &[(i64, Id)]) -> Option<Sum> {
@@ -794,17 +795,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn holds(op: &str, a: i128, b: i128) -> bool {
-    match op {
-        "=" => a == b,
-        "!=" => a != b,
-        "<" => a < b,
-        "<=" => a <= b,
-        ">" => a > b,
-        _ => a >= b,
-    }
-}
-
 impl Sum {
     fn read(&mut self, v: u32, xs: &[i64], k: i64) -> Option<()> {
         let list = self.reads.entry(v).or_insert_with(|| vec![0; xs.len()]);
@@ -838,7 +828,7 @@ impl Graph {
     ) -> Result<Answer> {
         *left = left.checked_sub(1).ok_or("budget exhausted")?;
         self.chosen(p, left, usage)
-            .unwrap_or_else(|| Err(OVERFLOW.into()))
+            .unwrap_or_else(|| self.listed(p, left))
     }
 
     /// None: some number is too large.
@@ -926,9 +916,17 @@ impl Graph {
                 Ok(t) => value(Q::new(t.1, t.0.into())),
             });
         }
+        // The search only knows how to make a whole number small.
+        let stopped = |e, usage: &mut ResourceUsage| {
+            usage.proved = usage.proved.take().map(|(side, v)| match sign {
+                1 => (side, v / Int::from(by)),
+                _ => (crate::goal::BoundDirection::Upper, -v / Int::from(by)),
+            });
+            Err(e)
+        };
         if self.witness {
             return Some(match q.best(left, usage)? {
-                Err(e) => Err(e),
+                Err(e) => stopped(e, usage),
                 Ok(None) => none(self),
                 Ok(Some((v, at))) => {
                     let place = |xs: &[i64], low: usize| match xs.len() > WIDE {
@@ -944,7 +942,7 @@ impl Graph {
             });
         }
         Some(match q.least(left, usage)? {
-            Err(e) => Err(e),
+            Err(e) => stopped(e, usage),
             Ok(c) => match c.0 {
                 None => none(self),
                 Some(v) => value(Q::from_integer((sign * v).into())),

@@ -15,15 +15,17 @@ mod alike;
 #[path = "goal_attainment.rs"]
 mod attainment;
 pub(in crate::goal) use attainment::cone;
+#[path = "goal_box.rs"]
+mod boxes;
 #[path = "goal_choices.rs"]
 mod choices;
-#[path = "goal_consequence.rs"]
-mod consequence;
-pub use consequence::{
-    Bound as PartialBound, Direction as BoundDirection, Step as BoundStep, SCHEMA as BOUND_SCHEMA,
-};
 #[path = "goal_images.rs"]
 mod images;
+#[path = "goal_listing.rs"]
+mod listing;
+#[path = "goal_partial.rs"]
+mod partial;
+pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
 #[path = "goal_paths.rs"]
 mod paths;
 #[path = "goal_sublevel.rs"]
@@ -333,6 +335,7 @@ impl Graph {
     pub(super) fn from_axes(
         domains: &[&[i32]],
         drawn: Vec<(Vec<usize>, bool)>,
+        guards: &[model::Guard],
         (fixed, tests, filters): (&[Expr], &[Expr], &[space::Predicate]),
         fold: &space::Fold,
         target: &Expr,
@@ -351,6 +354,16 @@ impl Graph {
         for e in fixed {
             let e = g.intern(e, true).ok()?;
             g.rows.push((e, "=", zero));
+        }
+        for guard in guards {
+            let (e, op) = guard.stated();
+            let e = g.intern(e, true).ok()?;
+            let other = match op {
+                "whole" => g.nodes.insert_full(Node::Call("floor".into(), vec![e])).0,
+                _ => zero,
+            };
+            let op = if op == "whole" { "=" } else { op };
+            g.rows.push((e, op, other));
         }
         let atoms = tests
             .iter()
@@ -470,6 +483,9 @@ impl Graph {
         if let Some(a) = self.coefficient_bound(p, left)? {
             return Ok(a);
         }
+        if let Some(a) = self.boxed(p, left, usage)? {
+            return Ok(a);
+        }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {
             "no bounded integer factorization"
         } else {
@@ -481,8 +497,8 @@ impl Graph {
 
 pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
     let p = read(s.trim())?;
-    if matches!(&p.space,Some(space::Plan::Factored(g)) if g.search.is_some() || g.images.is_some())
-    {
+    let finite = |g: &Graph| g.search.is_some() || g.images.is_some() || g.closed(p.task);
+    if matches!(&p.space, Some(space::Plan::Factored(g)) if finite(g)) {
         Ok(p)
     } else {
         Err("no sublevel representation".into())
@@ -690,6 +706,15 @@ fn evaluate<'a>(
 }
 
 impl Node {
+    fn args(&self, mut see: impl FnMut(Id)) {
+        match self {
+            Node::Var(_) | Node::Num(_) => {}
+            Node::Power(a, _) => see(*a),
+            Node::Binary(_, a, b) => [*a, *b].into_iter().for_each(see),
+            Node::Det(ids) | Node::Call(_, ids) => ids.iter().copied().for_each(see),
+        }
+    }
+
     fn value(&self, x: &[i128], out: &[i128]) -> Result<i128> {
         Ok(match *self {
             Node::Var(j) => x[j],
@@ -823,7 +848,8 @@ impl Graph {
         if self.witness && matches!(a, Answer::Empty) {
             return Ok(());
         }
-        if !self.witness && self.search.is_none() && self.images.is_none() {
+        let least = self.search.is_some() || self.images.is_some() || self.closed(p.task);
+        if !self.witness && !least {
             return Ok(());
         }
         let bad = if self.witness {
@@ -870,18 +896,24 @@ impl Graph {
     }
 
     fn holds<T: Ord>(&self, out: &[T]) -> bool {
+        (self.rows.iter()).all(|&(i, op, j)| compare(op, &out[i], &out[j])) && self.apart(out)
+    }
+
+    /// Do all values differ that have to?
+    fn apart<T: Ord>(&self, out: &[T]) -> bool {
         let mut seen = BTreeSet::new();
-        self.rows.iter().all(|&(i, op, j)| {
-            let (a, b) = (&out[i], &out[j]);
-            match op {
-                "=" => a == b,
-                "!=" => a != b,
-                ">" => a > b,
-                "<" => a < b,
-                ">=" => a >= b,
-                "<=" => a <= b,
-                _ => unreachable!(),
-            }
-        }) && self.distinct.iter().all(|&i| seen.insert(&out[i]))
+        self.distinct.iter().all(|&i| seen.insert(&out[i]))
+    }
+}
+
+fn compare<T: Ord>(op: &str, a: &T, b: &T) -> bool {
+    match op {
+        "=" => a == b,
+        "!=" => a != b,
+        ">" => a > b,
+        "<" => a < b,
+        ">=" => a >= b,
+        "<=" => a <= b,
+        _ => unreachable!(),
     }
 }

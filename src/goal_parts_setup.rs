@@ -767,7 +767,11 @@ impl Question {
         self.within(|| {
             let (state, count, base, _) = self.state::<W>()?;
             let mut s = Solver::new(count, left, usage);
-            Some(s.start(state, cap).map(|w| w.times(&base)))
+            let w = s.start(state, cap).map(|w| w.times(&base));
+            if w.is_err() {
+                s.leave(base.cost());
+            }
+            Some(w)
         })
     }
 
@@ -790,10 +794,11 @@ impl Question {
         self.within(|| {
             let (mut state, count, base, digits) = self.state::<Cost>()?;
             let mut s = Solver::new(count, left, usage);
-            Some((|| {
+            let found = (|| {
                 let Some(v) = s.start(state.clone(), None)?.0 else {
                     return Ok(None);
                 };
+                s.least = Some(v);
                 let mut at = vec![0; self.sizes.len()];
                 for i in (0..at.len() - self.helpers).rev() {
                     let (d, all) = (&digits[i], self.sizes[i]);
@@ -809,7 +814,11 @@ impl Question {
                     }
                 }
                 Ok(Some((v + base.0.unwrap(), at)))
-            })())
+            })();
+            if found.is_err() {
+                s.leave(base.0);
+            }
+            Some(found)
         })
     }
 

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 mod factored;
 pub(in crate::goal) use factored::cone;
 pub(super) use factored::{read as factored_model, sublevel};
-pub use factored::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
+pub use factored::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
 mod list;
 #[path = "goal_measure.rs"]

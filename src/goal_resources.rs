@@ -1,6 +1,6 @@
 //! Caller-owned limits for one goal search or certificate replay.
-use super::DEFAULT_BUDGET;
-use crate::Result;
+use super::{BoundDirection, DEFAULT_BUDGET};
+use crate::{Rational, Result};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex};
@@ -59,6 +59,9 @@ pub struct ResourceUsage {
     /// Last target through which an entire minimum-search box was excluded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_through: Option<String>,
+    /// What an interrupted search for a best value has ruled out.
+    #[serde(skip)]
+    pub(super) proved: Option<(BoundDirection, Rational)>,
 }
 
 impl ResourceUsage {
@@ -70,6 +73,7 @@ impl ResourceUsage {
             required_table_bytes: None,
             required_work: None,
             excluded_through: None,
+            proved: None,
         }
     }
 

@@ -18,7 +18,8 @@ fn verify_every_cut_and_every_additional_condition() {
     let c = check(p, 125);
     let mut tiny = Resources::with_work(DEFAULT_BUDGET);
     tiny.table_bytes = 1;
-    assert!(c.verify_with_resources(tiny).is_err());
+    // Memory only saves work. Without it the answer is the same or missing.
+    assert_ne!(c.verify_with_resources(tiny), Ok(false));
     // Deleting one cut admits 15 four-edge graphs on four vertices.
     for (q, n) in [
         (p.replace("e0+e1+e2+e3>0 & ", ""), 140),

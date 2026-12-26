@@ -31,20 +31,64 @@ fn attainment_alone_cannot_certify_a_minimum() {
     assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
 }
 
+/// The least `t` that some values up to it allow.
+fn least(sound: impl Fn(u64, [u64; 4]) -> bool) -> String {
+    let ways = |t: u64| {
+        (1..=t.pow(4)).any(|n| {
+            let x = std::array::from_fn(|i| (n - 1) / t.pow(i as u32) % t + 1);
+            sound(t, x)
+        })
+    };
+    (1..20).find(|&t| ways(t)).unwrap().to_string()
+}
+fn square(n: u64) -> bool {
+    n.isqrt().pow(2) == n
+}
+
 #[test]
 fn joins_preserve_guards_domains_and_output_coordinates() {
     for s in [
-        JOIN.replace("s^2", "r^2"),
+        // Nothing bounds d.
         JOIN.replace("d<=t; ", ""),
         JOIN.replace("natural", "positive"),
-        JOIN.replace("a<=t", "a<t"),
-        JOIN.replace("s^2", "s^2+t"),
         JOIN.replace("a>0", "a>0 | d=0"),
+        // Nothing at all is possible, whatever t is.
         JOIN.replace("b>0", "b>0; a=2"),
         JOIN.replace("p^2", "p^2; p=4"),
         JOIN.replace("c,d", "c,c"),
     ] {
         assert!(discover(&s, DEFAULT_BUDGET).certificate.is_none(), "{s}");
+    }
+    let ring = |[a, b, c, d]: [u64; 4]| {
+        [(a, b), (b, c), (c, d)]
+            .iter()
+            .all(|(x, y)| square(x * x + y * y))
+    };
+    let ties = |[a, _, _, d]: [u64; 4]| d * d + a * a;
+    for (s, value) in [
+        (
+            JOIN.replace("s^2", "r^2"),
+            least(|_, x| ring(x) && ties(x) == x[2].pow(2) + x[3].pow(2)),
+        ),
+        (
+            JOIN.replace("a<=t", "a<t"),
+            least(|t, x| ring(x) && square(ties(x)) && x[0] < t),
+        ),
+        (
+            JOIN.replace("s^2", "s^2+t"),
+            least(|t, x| ring(x) && ties(x) >= t && square(ties(x) - t)),
+        ),
+    ] {
+        let mut c = discover(&s, DEFAULT_BUDGET).certificate.unwrap();
+        assert!(c.verify(), "{s}");
+        assert!(
+            matches!(&c.answer, Answer::Extremum{value: v, ..} if *v == value),
+            "{s}"
+        );
+        if let Answer::Extremum { example, .. } = &mut c.answer {
+            example.insert("b".into(), "1".into());
+        }
+        assert!(!c.verify());
     }
     let swapped = JOIN
         .replace("a^2+b^2=p^2", "p^2=b^2+a^2")
@@ -68,13 +112,36 @@ fn additive_fibres_use_the_original_domain() {
     example.insert("v".into(), "0".into());
     assert!(!c.verify());
     for problem in [
+        // u^2+5*v^2 leaves w free.
         SUM.replace("3*w^2", "3*v^2"),
-        SUM.replace("t^2", "t^3"),
-        SUM.replace("w>0", "w>0; w=u"),
         SUM.replace("natural", "real"),
     ] {
         let d = discover(&problem, DEFAULT_BUDGET);
         assert!(d.factorization.is_none(), "{problem}");
+    }
+    let total = |u: u64, v: u64, w: u64| u * u + 2 * v * v + 3 * w * w;
+    let least = |sound: &dyn Fn(u64, u64, u64, u64) -> bool| {
+        let all = |t: u64, top: u64| {
+            (1..=top.pow(3)).any(|n| {
+                let [u, v, w] = [0, 1, 2].map(|i| (n - 1) / top.pow(i) % top + 1);
+                sound(t, u, v, w)
+            })
+        };
+        (1..20).find(|&t| all(t, 30)).unwrap().to_string()
+    };
+    for (problem, value) in [
+        (
+            SUM.replace("t^2", "t^3"),
+            least(&|t, u, v, w| total(u, v, w) == t.pow(3)),
+        ),
+        (
+            SUM.replace("w>0", "w>0; w=u"),
+            least(&|t, u, v, w| total(u, v, w) == t * t && w == u),
+        ),
+    ] {
+        let c = discover(&problem, DEFAULT_BUDGET).certificate.unwrap();
+        assert!(c.verify());
+        assert!(matches!(&c.answer, Answer::Extremum{value: v, ..} if *v == value));
     }
     let zero = SUM.replace("u>0; v>0; w>0; ", "");
     let c = discover(&zero, DEFAULT_BUDGET).certificate.unwrap();
@@ -91,17 +158,22 @@ fn compact_only_complete_distinctness_graphs() {
     ] {
         let d = discover(&s, 512);
         assert_eq!(d.factorization.unwrap().all_different, k);
+        assert!(discover(&s, d.work - 1).certificate.is_none());
         let c = d.certificate.unwrap();
         assert!(c.verify());
         assert_eq!(c.answer, Answer::Count { count: n.into() });
     }
-    assert!(discover(BITS, 511).certificate.is_none());
 }
 
 #[test]
 fn shared_arithmetic_preserves_aliases_powers_multiplicity_and_shape() {
     let s="Space a,b,c,d,e,f,g,h,j in [1]; x in [-2,-2,3]; let l=x+a; let r=l*l; where max(r,1)=1; count";
     let c = discover(s, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    assert_eq!(c.answer, Answer::Count { count: "2".into() });
+    // The third value has more than six hundred digits.
+    let c = discover(&s.replace("l*l", "(l^32)^32"), DEFAULT_BUDGET);
+    let c = c.certificate.unwrap();
     assert!(c.verify());
     assert_eq!(c.answer, Answer::Count { count: "2".into() });
     let matrix = "Space a,b,c,d,e,f,g,h,j in 0..1; maximum det([[a,b,c],[d,e,f],[g,h,j]])";
@@ -113,7 +185,6 @@ fn shared_arithmetic_preserves_aliases_powers_multiplicity_and_shape() {
         s.replace("l*l", "r*r"),
         s.replace("l*l", "l*l; let r=0"),
         s.replace("l*l", "l/0"),
-        s.replace("l*l", "(l^32)^32"),
         s.replace("count", "count junk"),
     ] {
         assert!(
@@ -138,16 +209,22 @@ fn roots_and_coefficients_must_be_exact() {
 fn explicit_work_limits_reach_the_finite_search() {
     use nietslov::goal::MAX_EXTENDED_BUDGET;
     assert_eq!(MAX_EXTENDED_BUDGET, usize::MAX);
-    // Stop safely at the first tuple when the entire product fits.
+    // Ten unknowns are free and the last one reaches 111 at most.
     let q = "Space a,b,c,d,e,f,g,h,j,k,l in 1..11; maximum (a+100)^32";
-    let size = 11usize.pow(11);
-    let at = discover(q, size);
-    assert_eq!(at.work, 1);
-    assert_eq!(at.reason.as_deref(), Some("integer evaluation limit"));
-    let below = discover(q, size - 1);
-    assert_eq!(below.work, 0);
-    assert_eq!(
-        below.reason.as_deref(),
-        Some("finite product exceeds budget")
-    );
+    let value = nietslov::Nat::from(111u8).pow(32).to_string();
+    for work in [DEFAULT_BUDGET, usize::MAX] {
+        let c = discover(q, work).certificate.unwrap();
+        assert_eq!(
+            c.answer,
+            Answer::Value {
+                value: value.clone()
+            }
+        );
+        assert!(c.verify());
+    }
+    // Such numbers leave only a visit to every choice, one unit each.
+    let all = q.replace("(a+100)", "(a+b+c+d+e+f+g+h+j+k+l+100)");
+    let short = discover(&all, 1000);
+    assert_eq!(short.work, 1000);
+    assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
 }

@@ -7,12 +7,11 @@ use crate::polynomial::Terms;
 mod descent;
 use crate::{
     goal::{Answer, ResourceUsage, Trial},
-    Int, Rational as Q, Result,
+    Rational as Q, Result,
 };
 use num_traits::Zero;
 
 const BAD: &str = "invalid finite space";
-const EMPTY: &str = "empty conditioning space";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Choice {
@@ -119,10 +118,6 @@ impl Predicate {
             .and_then(|s| s.strip_suffix(')'))
             .ok_or(BAD)?;
         Self::read(inner, depth + 1, atom)
-    }
-
-    fn holds(&self, terms: &[Q]) -> bool {
-        self.test(&|i| terms[i].cmp(&Q::zero()))
     }
 
     pub(super) fn test(&self, compare: &impl Fn(usize) -> std::cmp::Ordering) -> bool {
@@ -464,9 +459,6 @@ impl Space {
 
     // The same question as one graph of expressions.
     fn graph(&self, p: &Problem) -> Option<(super::factored::Graph, Goal)> {
-        if !p.guards.is_empty() {
-            return None;
-        }
         let (fixed, tests, target) = self.stated(p)?;
         let mut domains = vec![&[][..]; self.axes.len()];
         let mut drawn: Vec<(Vec<usize>, bool)> = vec![];
@@ -480,46 +472,24 @@ impl Space {
             }
         }
         let conditions = (fixed, tests, self.filters.as_slice());
-        super::factored::Graph::from_axes(&domains, drawn, conditions, &self.fold, target)
-    }
-
-    // None: some number is too large or the question has no graph.
-    fn integers(
-        &self,
-        p: &Problem,
-        left: &mut usize,
-        trace: &mut Vec<Trial>,
-        usage: &mut ResourceUsage,
-    ) -> Option<Result<Answer>> {
-        let (graph, goal) = self.graph(p)?;
-        let before = trace.len();
-        let mut ask = |goal| {
-            let task = Problem::observation(goal, p.vars.clone());
-            graph.solve(&task, left, trace, usage)
-        };
-        let mut answer = ask(goal);
-        if matches!(self.fold, Fold::Find) && answer.is_ok() {
-            let most = ask(Goal::Maximum);
-            if most.is_err() {
-                answer = most;
-            } else if most != answer {
-                answer = Err("quantity varies".into());
-            }
-        }
-        if answer
-            .as_ref()
-            .is_err_and(|e| e == super::factored::OVERFLOW)
-        {
-            trace.truncate(before);
-            return None;
-        }
-        Some(answer)
+        super::factored::Graph::from_axes(
+            &domains, drawn, &p.guards, conditions, &self.fold, target,
+        )
     }
 
     fn table_proof(&self, p: &Problem, a: &Answer) -> Option<String> {
         let (graph, goal) = self.graph(p)?;
         let q = Problem::observation(goal, p.vars.clone());
         graph.table_proof(&q, a).ok()
+    }
+
+    /// The side of a best value, if one is asked.
+    pub(super) fn best(&self) -> Option<Goal> {
+        match self.fold {
+            Fold::Minimum => Some(Goal::Minimum),
+            Fold::Maximum => Some(Goal::Maximum),
+            _ => None,
+        }
     }
 
     pub(in crate::goal) fn solve(
@@ -529,88 +499,18 @@ impl Space {
         trace: &mut Vec<Trial>,
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
-        (self.integers(p, left, trace, usage)).unwrap_or_else(|| self.listed(p, left, trace))
-    }
-
-    // Visit every choice and compute with exact fractions of any size.
-    fn listed(&self, p: &Problem, left: &mut usize, trace: &mut Vec<Trial>) -> Result<Answer> {
-        let (fixed, tests, target) = self.stated(p).ok_or(BAD)?;
-        trace.push(Trial {
-            depth: 0,
-            equations: fixed.len() + tests.len() + p.guards.len(),
-            coordinates: self.axes.len(),
-            parameters: None,
-            index: None,
-        });
-        let mut facts: Vec<(Expr, Q)> = (self.axes.iter())
-            .map(|a| (Expr::Variable(a.coordinate), Q::zero()))
-            .collect();
-        let mut at = vec![0];
-        let (mut count, mut sum) = (0u64, Q::zero());
-        let mut found: Option<Q> = None;
-        while let Some(&j) = at.last() {
-            let i = at.len() - 1;
-            let axis = &self.axes[i];
-            if j == axis.values.len() {
-                at.pop();
-                at.last_mut().into_iter().for_each(|j| *j += 1);
-                continue;
-            }
-            let mut before = at[i - axis.preceding..i].iter();
-            let fits = match axis.choice {
-                Choice::Independent => true,
-                Choice::Draw => before.all(|&k| k != j),
-                Choice::Pick => before.all(|&k| k < j),
-            };
-            if fits {
-                *left = left.checked_sub(1).ok_or("budget exhausted")?;
-                facts[i].1 = Q::from_integer(axis.values[j].into());
-                if i + 1 < self.axes.len() {
-                    at.push(0);
-                    continue;
-                }
-                // Every expression needs a value, also those that a
-                // condition would leave out.
-                let value = |e: &Expr| e.evaluate(&facts);
-                let fixed = fixed.iter().map(value).collect::<Result<Vec<_>>>()?;
-                let tests = tests.iter().map(value).collect::<Result<Vec<_>>>()?;
-                let mut x = value(target)?;
-                let mut keep = fixed.iter().all(Zero::is_zero);
-                keep &= self.filters.iter().all(|f| f.holds(&tests));
-                for g in &p.guards {
-                    keep &= g.at(&facts)?;
-                }
-                if keep {
-                    if let Fold::Probability(event) = &self.fold {
-                        x = Q::from_integer(u8::from(event.holds(&tests)).into());
-                    }
-                    count += 1;
-                    match (&self.fold, &found) {
-                        (Fold::Find, Some(v)) if x != *v => {
-                            return Err("quantity varies".into());
-                        }
-                        (Fold::Maximum, Some(v)) if x <= *v => {}
-                        (Fold::Minimum, Some(v)) if x >= *v => {}
-                        (Fold::Maximum | Fold::Minimum | Fold::Find, _) => found = Some(x),
-                        _ => sum += x,
-                    }
-                }
-            }
-            at[i] += 1;
-        }
-        let value = match self.fold {
-            Fold::Count => {
-                let count = count.to_string();
-                return Ok(Answer::Count { count });
-            }
-            Fold::Sum => sum,
-            _ if count == 0 => return Err(EMPTY.into()),
-            Fold::Expectation | Fold::Probability(_) => sum / Int::from(count),
-            _ => found.ok_or(EMPTY)?,
+        let (graph, goal) = self.graph(p).ok_or(BAD)?;
+        let mut ask = |goal| {
+            let task = Problem::observation(goal, p.vars.clone());
+            graph.solve(&task, left, trace, usage)
         };
-        Ok(Answer::Value {
-            value: value.to_string(),
-        })
+        let answer = ask(goal);
+        if !matches!(self.fold, Fold::Find) {
+            return answer;
+        }
+        let same = answer.and_then(|a| Ok((ask(Goal::Maximum)? == a).then_some(a)));
+        usage.proved = None;
+        same?.ok_or_else(|| "quantity varies".into())
     }
 
     // Lean enumerates input positions independently. In particular it never

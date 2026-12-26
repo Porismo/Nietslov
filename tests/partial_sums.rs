@@ -71,27 +71,43 @@ fn compare_overlapping_filters_with_all_assignments() {
 }
 
 #[test]
-fn limits_do_not_truncate_a_space_or_a_condition() {
+fn many_unknowns_and_repeated_rows_are_counted_in_full() {
     let names = |n: usize| {
         (0..n)
             .map(|i| format!("x{i}"))
             .collect::<Vec<_>>()
             .join(",")
     };
-    for p in [
-        format!("Space {} in 0..1; where x0=0; count", names(129)),
-        format!(
-            "Space {} in 0..1; where {}; count",
-            names(10),
-            vec!["x0=0"; 513].join(" & ")
+    for (p, expected) in [
+        (
+            format!("Space {} in 0..1; where x0=0; count", names(129)),
+            nietslov::Nat::from(1u8) << 128,
         ),
-        format!(
-            "Space {} in 0..1; where x0=1{}; count",
-            names(10),
-            " ".repeat(16384)
+        (
+            format!(
+                "Space {} in 0..1; where {}; count",
+                names(10),
+                vec!["x0=0"; 513].join(" & ")
+            ),
+            nietslov::Nat::from(512u32),
+        ),
+        (
+            format!(
+                "Space {} in 0..1; where x0=1{}; count",
+                names(10),
+                " ".repeat(16384)
+            ),
+            nietslov::Nat::from(512u32),
         ),
     ] {
-        assert!(discover(&p, DEFAULT_BUDGET).certificate.is_none());
+        let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(
+            c.answer,
+            Answer::Count {
+                count: expected.to_string()
+            }
+        );
+        assert!(c.verify());
     }
 }
 
