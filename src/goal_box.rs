@@ -45,7 +45,7 @@ impl Graph {
                 let mut g = Self {
                     nodes: self.nodes.clone(),
                     domains: (spans.iter())
-                        .map(|&(a, b)| Domain::Finite((a as i32..=b as i32).collect()))
+                        .map(|&(a, b)| Domain::Finite((a as i64..=b as i64).collect()))
                         .collect(),
                     rows: self.rows.clone(),
                     distinct: self.distinct.clone(),

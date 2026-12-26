@@ -2,6 +2,7 @@
 //! positions. Every way to ask about finitely many choices ends here.
 use super::{
     super::scalar_value, assignment, compare, Domain, Goal, Graph, Id, Measure, Node, Problem,
+    EXHAUSTED,
 };
 use crate::{
     goal::{
@@ -25,6 +26,9 @@ const DIGIT: usize = BASE as usize;
 const ENTRIES: usize = 1 << 16;
 /// So many listed values in all.
 const ROOM: usize = 1 << 24;
+/// So many of them are a unit of work. A value of a function counts more often.
+const TOIL: usize = 1 << 14;
+const CALL: usize = 256;
 
 /// A whole number of the question, made of earlier ones.
 enum Part {
@@ -57,6 +61,8 @@ struct Reader<'a> {
     seats: Vec<Vec<i64>>,
     values: Vec<Value>,
     room: usize,
+    /// Small steps that are not paid for yet.
+    toil: usize,
     /// The first unknown of the search for each unknown here. A second one
     /// follows for the high digit of a long list.
     first: Vec<u32>,
@@ -147,12 +153,17 @@ fn ends(v: &Value) -> (i64, i64) {
 }
 
 impl<'a> Reader<'a> {
-    fn new(graph: &'a Graph) -> Option<Self> {
+    /// None: some number is too large.
+    fn new(graph: &'a Graph, left: &mut usize) -> Result<Option<Self>> {
         let lists = graph.domains.iter().map(|d| match d {
-            Domain::Finite(xs) => Some(xs.iter().map(|&x| x.into()).collect()),
+            Domain::Finite(xs) => (xs.iter())
+                .map(|&x| Some(x).filter(|x| x.abs() < BOUND))
+                .collect(),
             _ => None,
         });
-        let lists: Vec<Vec<i64>> = lists.collect::<Option<_>>()?;
+        let Some(lists) = lists.collect::<Option<Vec<Vec<i64>>>>() else {
+            return Ok(None);
+        };
         let seats = lists.iter().map(|xs| (0..xs.len() as i64).collect());
         let mut r = Self {
             graph,
@@ -162,23 +173,38 @@ impl<'a> Reader<'a> {
             lists,
             values: vec![],
             room: ROOM,
+            toil: 0,
             first: vec![],
             holes: vec![],
         };
         for n in &graph.nodes {
-            let (at, by) = r.whole(n)?;
-            // A constant needs no common divisor.
-            let place = match r.values[at] {
-                Value::Known(x) if by > 1 => {
-                    let g = x.gcd(&by);
-                    (r.put(Part::Num(x / g))?, by / g)
-                }
-                _ => (at, by),
+            let place = r.reduced(n);
+            r.pay(left)?;
+            let Some(place) = place else {
+                return Ok(None);
             };
             r.place.push(place);
         }
         r.count();
-        Some(r)
+        Ok(Some(r))
+    }
+
+    fn pay(&mut self, left: &mut usize) -> Result<()> {
+        *left = left.checked_sub(self.toil / TOIL).ok_or(EXHAUSTED)?;
+        self.toil %= TOIL;
+        Ok(())
+    }
+
+    fn reduced(&mut self, n: &Node) -> Option<(Id, i64)> {
+        let (at, by) = self.whole(n)?;
+        // A constant needs no common divisor.
+        Some(match self.values[at] {
+            Value::Known(x) if by > 1 => {
+                let g = x.gcd(&by);
+                (self.put(Part::Num(x / g))?, by / g)
+            }
+            _ => (at, by),
+        })
     }
 
     /// Number the unknowns of the search.
@@ -196,6 +222,7 @@ impl<'a> Reader<'a> {
         let v = self.value(&part)?;
         if let Value::One(_, xs) = &v {
             self.room = self.room.checked_sub(xs.len())?;
+            self.toil += xs.len();
         }
         self.parts.push(part);
         self.values.push(v);
@@ -206,6 +233,9 @@ impl<'a> Reader<'a> {
         self.values.clear();
         for i in 0..self.parts.len() {
             let v = self.value(&self.parts[i])?;
+            if let Value::One(_, xs) = &v {
+                self.toil += xs.len();
+            }
             self.values.push(v);
         }
         self.count();
@@ -358,9 +388,17 @@ impl<'a> Reader<'a> {
 
     /// Any other function of a few numbers, as a list of its values.
     fn look(&mut self, name: &str, args: &[(Id, i64)]) -> Option<(Id, i64)> {
+        // A function of a function is one of what that one reads.
+        let inner = match args {
+            [(i, _)] => match (&self.parts[*i], &self.values[*i]) {
+                (Part::Look(ids, look), Value::Many(..)) => Some((ids.clone(), look.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
         let mut lists: Vec<Vec<i64>> = vec![];
-        let mut size = 1usize;
-        for &(i, _) in args {
+        let mut size = inner.as_ref().map_or(1, |(_, look)| look.values.len());
+        for &(i, _) in args.iter().filter(|_| inner.is_none()) {
             let list = match &self.values[i] {
                 Value::Many(lo, hi) if hi - lo >= ENTRIES as i64 => return None,
                 Value::Many(lo, hi) => (*lo..=*hi).collect(),
@@ -376,10 +414,15 @@ impl<'a> Reader<'a> {
             lists.push(list);
         }
         self.room = self.room.checked_sub(size)?;
+        self.toil += CALL * size;
         let mut reason = None;
         let mut values: Vec<Option<Q>> = Vec::with_capacity(size);
+        let (mut all, bound) = (Int::one(), Int::from(BOUND));
         for mut k in 0..size {
             let mut at = vec![Q::zero(); args.len()];
+            if let Some((_, look)) = &inner {
+                at[0] = Q::new(look.values[k].into(), args[0].1.into());
+            }
             for ((x, list), (_, d)) in at.iter_mut().zip(&lists).zip(args).rev() {
                 *x = Q::new(list[k % list.len()].into(), (*d).into());
                 k /= list.len();
@@ -389,10 +432,13 @@ impl<'a> Reader<'a> {
                 [a, b] if name == "/" => Ok(a / b),
                 _ => scalar_value(name, at),
             };
-            values.push(v.map_err(|e| reason = Some(e)).ok());
+            let v = v.map_err(|e| reason = Some(e)).ok();
+            if let Some(v) = v.as_ref().filter(|v| !v.is_integer()) {
+                all = Some(all.lcm(v.denom())).filter(|n| *n < bound)?;
+            }
+            values.push(v);
         }
-        let all = (values.iter().flatten()).fold(Int::one(), |n, v| n.lcm(v.denom()));
-        let by = i64::try_from(&all).ok().filter(|n| *n < BOUND)?;
+        let by = i64::try_from(&all).ok()?;
         let whole = |v: &Option<Q>| match v {
             None => Some(0),
             Some(v) => i64::try_from(v.numer() * (&all / v.denom())).ok(),
@@ -401,7 +447,13 @@ impl<'a> Reader<'a> {
         if list.iter().any(|x| x.abs() >= BOUND) {
             return None;
         }
-        let ids: Vec<Id> = args.iter().map(|a| a.0).collect();
+        let ids: Vec<Id> = match inner {
+            Some((ids, look)) => {
+                lists.clone_from(&look.args);
+                ids
+            }
+            None => args.iter().map(|a| a.0).collect(),
+        };
         if let Some(reason) = reason {
             let holes = values.iter().map(|v| i64::from(v.is_none())).collect();
             let hole = self.tabled(ids.clone(), lists.clone(), holes)?;
@@ -465,12 +517,19 @@ impl<'a> Reader<'a> {
 
     /// Conditions on one unknown shorten its list, which can leave others
     /// with one unknown. False: nothing is left.
-    fn shorten(&mut self, rows: &[(Id, &'static str, Id)]) -> Option<bool> {
+    fn shorten(
+        &mut self,
+        rows: &[(Id, &'static str, Id)],
+        left: &mut usize,
+    ) -> Option<Result<bool>> {
         loop {
+            if let Err(e) = self.pay(left) {
+                return Some(Err(e));
+            }
             match self.cut(rows) {
                 Some(true) => self.evaluate()?,
-                Some(false) => return Some(true),
-                None => return Some(false),
+                Some(false) => return Some(Ok(true)),
+                None => return Some(Ok(false)),
             }
         }
     }
@@ -857,7 +916,10 @@ impl Graph {
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<Answer>> {
-        let mut r = Reader::new(self)?;
+        let mut r = match Reader::new(self, left) {
+            Ok(r) => r?,
+            Err(e) => return Some(Err(e)),
+        };
         // A function has to have a value whatever the conditions leave out.
         for (hole, reason) in &r.holes {
             let mut q = r.choice()?;
@@ -885,8 +947,10 @@ impl Graph {
                 Err(EMPTY.into())
             }
         };
-        if !r.shorten(given)? {
-            return Some(none(self));
+        match r.shorten(given, left)? {
+            Ok(true) => {}
+            Ok(false) => return Some(none(self)),
+            Err(e) => return Some(Err(e)),
         }
         let mut q = r.question(given, false)?;
         if p.task == Goal::Count {
@@ -915,13 +979,14 @@ impl Graph {
                 Ok(n) => n,
                 Err(e) => return Some(Err(e)),
             };
-            let some = if r.shorten(&self.rows)? {
-                match r.question(&self.rows, true)?.count(left, usage)? {
-                    Ok(n) => n,
-                    Err(e) => return Some(Err(e)),
-                }
-            } else {
-                Default::default()
+            let some = match r.shorten(&self.rows, left)? {
+                Ok(true) => r.question(&self.rows, true)?.count(left, usage)?,
+                Ok(false) => Ok(Default::default()),
+                Err(e) => Err(e),
+            };
+            let some = match some {
+                Ok(n) => n,
+                Err(e) => return Some(Err(e)),
             };
             return Some(value(Q::new(some.into(), all.into())));
         }

@@ -1481,6 +1481,15 @@ Six unchanged requests returned identical responses in 376 and 374 µs.
 These local medians use seven alternating samples of 100 batches after
 warmup and exclude Lean.
 
+A `Space` is now cut into pieces that repeat themselves, so it can also ask for
+[much more](../docs/reference.md#long-ranges) than remainders of the unknown. The
+study asks 64 such questions about ranges of up to 22,339 integers. Their
+conditions change inside the range, always hold, or use `floor`, `gcd`, `abs`
+or `max`. They ask for counts, sums of polynomials and best values. A plain
+loop over every integer gives the same answers. The preceding engine (4c90d09)
+answered four of the 64 and refused the rest, two of them only because of a
+condition that always holds.
+
 ## Which bounds on the observation can be attained?
 
 Run `nietslov run observation-bounds --output bounds` with Lean 4.37.1
