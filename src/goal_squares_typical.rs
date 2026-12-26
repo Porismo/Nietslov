@@ -88,7 +88,7 @@ impl Crowd {
         };
         let mut own = *left / 2;
         let all = own;
-        let placed = seeker.best(&mut own);
+        let placed = seeker.best(&mut own, &mut |p, left| self.fits(p, left));
         *left -= all - own;
         let Some(placed) = placed? else {
             return Ok(None);
@@ -103,9 +103,11 @@ impl Crowd {
             }
         }
         let lowest = self.s.objective.degree().max(2);
+        let aim = rational(&value).map(|q| self.aimed(&q));
+        let aim = aim.as_ref().unwrap_or(self);
         for degree in lowest..=TOP {
             for level in 1..=2 {
-                let Some(r) = self.relax(degree, level, left)? else {
+                let Some(r) = aim.relax(degree, level, left)? else {
                     continue;
                 };
                 let mut size = plain.clone();
@@ -124,10 +126,12 @@ impl Crowd {
                         }
                     }
                 }
-                if !n.converged || n.bound < goal - 1e-5 * goal.abs().max(1.0) {
+                // Rough numbers below the goal can still round to a proof.
+                let short = n.bound < goal - 1e-3 * goal.abs().max(1.0);
+                if !n.bound.is_finite() || n.converged && short {
                     continue;
                 }
-                let proof = self.prove(&r, &n, &size, degree, &placed, &value, left)?;
+                let proof = aim.prove(&r, &n, &size, degree, &placed, &value, left)?;
                 let Some(proof) = proof else { continue };
                 if self.proves(placed.field.clone(), &value, &proof, left)? {
                     return Ok(Some(Known {
@@ -139,6 +143,21 @@ impl Crowd {
             }
         }
         Ok(None)
+    }
+
+    /// Whether placed points meet every row of the question, rows over all
+    /// elements too, with the value that the search found.
+    fn fits(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
+        let value = placed
+            .field
+            .float(&self.average_of(&placed.field, &placed.points, left)?);
+        let (example, hidden, points) = self.example(placed);
+        let mut field = Field::default();
+        let found = self.attains(&mut field, &example, &hidden, &points, left)?;
+        Ok(found.is_some_and(|(v, _)| {
+            let v = field.float(&v);
+            (v - value).abs() <= 1e-9 * v.abs().max(1.0)
+        }))
     }
 
     /// An exact certificate. The points show where its squares vanish.
@@ -351,6 +370,19 @@ impl Crowd {
     /// Repeat the steps and expand the identity for the average over all
     /// choices of typical elements.
     pub fn proves(
+        &self,
+        field: Field,
+        value: &Poly,
+        proof: &Squares,
+        left: &mut usize,
+    ) -> Result<bool> {
+        match rational(value) {
+            Some(q) => self.aimed(&q).replays(field, value, proof, left),
+            None => self.replays(field, value, proof, left),
+        }
+    }
+
+    fn replays(
         &self,
         field: Field,
         value: &Poly,

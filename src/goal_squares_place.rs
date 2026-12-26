@@ -435,11 +435,19 @@ pub(super) struct Seeker<'a> {
     soft: Vec<Pull>,
     dice: Dice,
     tries: usize,
-    /// Totals with all dot products.
-    found: Vec<(f64, Vec<f64>)>,
+    /// Totals with all dot products, the points and the pull that placed
+    /// them.
+    found: Vec<Found>,
 }
 
 const TRIES: usize = 48;
+
+struct Found {
+    total: f64,
+    dots: Vec<f64>,
+    x: Vec<f64>,
+    pull: usize,
+}
 
 impl<'a> Seeker<'a> {
     pub fn new(crowd: &'a Crowd) -> Option<Self> {
@@ -506,40 +514,99 @@ impl<'a> Seeker<'a> {
         Some(x)
     }
 
-    /// Exact points with the lowest value found.
-    pub fn best(&mut self, left: &mut usize) -> Result<Option<Placed>> {
+    /// Exact points with the lowest value found that `fits` accepts.
+    pub fn best(
+        &mut self,
+        left: &mut usize,
+        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+    ) -> Result<Option<Placed>> {
         // The same lowest value again and again will not change.
         while self.tries < TRIES {
-            let same = self.found.iter().filter(|x| near(x.0, self.low())).count();
+            let same = self
+                .found
+                .iter()
+                .filter(|x| near(x.total, self.low()))
+                .count();
             if self.tries >= 12 && same >= 6 {
                 break;
             }
             self.search(left)?;
         }
         let low = self.low();
-        let list: Vec<_> = self
-            .found
-            .iter()
-            .filter(|x| near(x.0, low))
+        let list: Vec<usize> = (0..self.found.len())
+            .filter(|k| near(self.found[*k].total, low))
             .take(6)
             .collect();
-        for (total, dots) in list {
-            let mut globals = vec![];
-            if self.shared() {
-                globals.push(self.stop(dots).unwrap_or(0.0));
+        for &k in &list {
+            if let Some(out) = self.exact(k, fits, left)? {
+                return Ok(Some(out));
             }
-            let out = self
-                .crowd
-                .exact_place(dots, &globals, *total, self.dot, left)?;
-            if out.is_some() {
-                return Ok(out);
+        }
+        // Equally good points may move freely. A small pull towards large
+        // dot products picks a simple one among them.
+        for k in list.into_iter().take(3) {
+            let (pull, x) = (self.found[k].pull, self.found[k].x.clone());
+            if self.simplest(pull, x, left)? {
+                let last = self.found.len() - 1;
+                if near(self.found[last].total, low) {
+                    if let Some(out) = self.exact(last, fits, left)? {
+                        return Ok(Some(out));
+                    }
+                }
             }
         }
         Ok(None)
     }
 
+    fn exact(
+        &self,
+        k: usize,
+        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+        left: &mut usize,
+    ) -> Result<Option<Placed>> {
+        let Found { total, dots, .. } = &self.found[k];
+        let mut globals = vec![];
+        if self.shared() {
+            globals.push(self.stop(dots).unwrap_or(0.0));
+        }
+        let out = self
+            .crowd
+            .exact_place(dots, &globals, *total, self.dot, left)?;
+        match out {
+            Some(out) if fits(&out, left)? => Ok(Some(out)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Settle again with a pull towards a large sum of fourth powers of the
+    /// dot products that fades away. Whether the points count as found.
+    fn simplest(&mut self, pull: usize, x: Vec<f64>, left: &mut usize) -> Result<bool> {
+        let d = self.crowd.dimension;
+        let radius = self.radius;
+        let base = &self.soft[pull];
+        let (low, high) = base
+            .values
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v.0), b.max(v.0))
+            });
+        let spread = (high - low).max(1e-9);
+        let mut p = Points { x, d, radius };
+        for by in [1e-2, 1e-4, 1e-6, 0.0] {
+            let pull = Pull::new(radius, |t| {
+                Some(base.at(t).0 - by * spread * (t / radius).powi(4))
+            });
+            let Some(pull) = pull else { return Ok(false) };
+            p.settle(&pull, 3000, left)?;
+        }
+        self.measure(&p, pull)
+    }
+
     fn low(&self) -> f64 {
-        self.found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min)
+        self.found
+            .iter()
+            .map(|x| x.total)
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The best value of the only shared number for these dot products.
@@ -576,8 +643,16 @@ impl<'a> Seeker<'a> {
             d,
             radius: self.radius,
         };
-        p.settle(&self.soft[self.tries % self.soft.len()], 1500, left)?;
+        let pull = self.tries % self.soft.len();
+        p.settle(&self.soft[pull], 1500, left)?;
         self.tries += 1;
+        self.measure(&p, pull)?;
+        Ok(())
+    }
+
+    /// Keep points that meet every row of a pair, with their value.
+    fn measure(&mut self, p: &Points, pull: usize) -> Result<bool> {
+        let d = p.d;
         let mut dots: Vec<f64> = vec![];
         for (j, b) in p.x.chunks(d).enumerate() {
             dots.extend(p.x.chunks(d).take(j).map(|a| dot(a, b)));
@@ -586,22 +661,27 @@ impl<'a> Seeker<'a> {
         let mut total = 0.0;
         if self.shared() {
             let Some(g) = self.stop(&dots) else {
-                return Ok(());
+                return Ok(false);
             };
             self.globals = vec![g];
         }
         for v in &dots {
             let Some(x) = self.whole(*v) else {
-                return Ok(());
+                return Ok(false);
             };
             let slack = 1e-6 * self.radius.max(1.0);
             if self.crowd.s.least.iter().any(|p| p.at(&x) < -slack) {
-                return Ok(());
+                return Ok(false);
             }
             total += self.crowd.s.objective.at(&x) / count;
         }
-        self.found.push((total, dots));
-        Ok(())
+        self.found.push(Found {
+            total,
+            dots,
+            x: p.x.clone(),
+            pull,
+        });
+        Ok(true)
     }
 }
 
