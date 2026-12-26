@@ -327,3 +327,45 @@ fn a_factor_that_can_be_zero_splits_the_search() {
         assert!(!c.verify(), "{s}");
     }
 }
+
+/// The least greatest part of a number that is a sum of two like powers in
+/// so many ways, by brute force over parts up to `top`.
+fn least_part(power: u32, ways: usize, top: u64) -> String {
+    let mut sums = std::collections::BTreeMap::<u64, Vec<u64>>::new();
+    for a in 1..=top {
+        for b in a..=top {
+            sums.entry(a.pow(power) + b.pow(power)).or_default().push(b);
+        }
+    }
+    // The ways with the least greatest parts, listed from the least.
+    let least = sums.values().filter_map(|b| b.iter().rev().nth(ways - 1));
+    least.min().unwrap().to_string()
+}
+
+/// A row that holds an unknown alone, as c*y^k, gives it as an exact root, so
+/// only the other unknowns are listed, and rows that share unknowns join on
+/// them.
+#[test]
+fn unknowns_that_a_row_fixes_are_solved_and_rows_join_on_them() {
+    let two = "Model natural a,b,c,d,n; a>0; a<=b; a<c; c<=d; a^3+b^3=n; c^3+d^3=n; minimum b";
+    let cases = [
+        (two.to_string(), least_part(3, 2, 40)),
+        (two.replace('3', "4"), least_part(4, 2, 200)),
+        (
+            two.replace("d; a", "d; c<e; e<=f; a")
+                .replace("d,n", "d,e,f,n")
+                .replace("=n; m", "=n; e^3+f^3=n; m"),
+            least_part(3, 3, 500),
+        ),
+    ];
+    for (s, expected) in cases {
+        let mut c = discover(&s, 1 << 26).certificate.expect(&s);
+        assert!(c.verify(), "{s}");
+        let Answer::Extremum { value, .. } = &mut c.answer else {
+            panic!("{s}")
+        };
+        assert_eq!(*value, expected, "{s}");
+        *value = format!("{expected}1");
+        assert!(!c.verify(), "{s}");
+    }
+}

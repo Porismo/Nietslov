@@ -1167,7 +1167,7 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | Field | Default | Scope |
 | --- | --- | --- |
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
-| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), solutions a descent has seen, remembered counts of fraction sums, ordered row heads and matching pairs, and affine program cells |
+| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), solutions a descent has seen, remembered counts of fraction sums, ordered row heads and matching pairs, what each equation of a box over whole numbers allows, and affine program cells |
 | `workers` | automatic | Positive upper bound on parallel workers for counts of fraction sums, also limited by available CPUs and jobs |
 | `without` | none | Names of [rules](#the-rules-of-the-search) that the search may not use |
 
@@ -1756,8 +1756,16 @@ value but not every unknown, the search looks for a point with that value in
 growing boxes. A product that has to be zero, such as
 `(x^3-27)*(x^3-125)=0`, splits the question in two, at most eight times, and
 the better answer of the parts is the answer. A finite question lists at most
-65,536 values of each unknown. A minimum that stops early reports in
-`excluded_through` the bound up to which every value is ruled out.
+65,536 values of each unknown. Where an unknown has more, an equation that
+holds it alone, as c·y^k beside terms without it, gives it as an exact root
+once the rest are known, where only one root can hold. The search then lists only the other unknowns,
+equation by equation, the one with the fewest unknowns still open first, and
+at most 4,194,304 choices for each. It remembers what each equation allows,
+sorted by the unknowns it shares with the ones before, and checks every
+equation as soon as its unknowns are known. Where an equation has more
+choices, the bound on the value grows in finer steps, halfway from the last
+one listed. A minimum that stops early reports in `excluded_through` the
+bound up to which every value is ruled out.
 
 ```sh
 nietslov construct '{"problem":"Model natural x,y,z,t; x>0; y>0; z>0; 16*x^4+26*y^4+31*z^4=t^4; minimum t","budget":{"work":350000,"table_bytes":65536}}'
@@ -1771,7 +1779,8 @@ contains an attaining assignment. Native verification checks the original
 equations and inequalities and repeats the search. An empty answer of such a
 search repeats the search of its box. There is no Lean export.
 Work charges every node and row in each round that narrows the ranges, each
-listed choice and the first dense attempt. The default budget is 16,384.
+listed choice, each node worked out for an equation that is checked or
+solved, and the first dense attempt. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.

@@ -66,7 +66,7 @@ pub(super) fn count(n: i64) -> [usize; 2] {
     [total, classes.len()]
 }
 pub fn study() -> Result<Value> {
-    let work = 20_000_000;
+    let work = 200_000_000;
     let limits = || Some(crate::goal::Resources::with_work(work));
     let mut report =
         super::declarations::compare(include_str!("declarations/integer-simplices.jsonl"))?;
@@ -131,19 +131,17 @@ pub fn study() -> Result<Value> {
     if check(&known)? != 117 {
         return Err("incorrect control".into());
     }
-    // The join of whole triangles on shared edges that found it is gone.
-    // The general search cannot list the volume, which its own equation
-    // fixes, so the diameter is open. A claimed one must still hold.
-    if let Some(c) = result.certificate() {
-        let answer = json!(c.proof.answer);
-        if !c.verify_against(&m, limits())?
-            || m.discover(0)?.certificate().is_some()
-            || answer["value"] != json!(check(&answer["example"])?.to_string())
-            || answer["value"] != json!("117")
-        {
-            return Err("diameter replay".into());
-        }
+    // Each face equation fixes its area and the volume equation fixes the
+    // volume, so the search lists edges only, face by face.
+    let c = result.certificate().ok_or("missing diameter proof")?;
+    let answer = json!(c.proof.answer);
+    if !c.verify_against(&m, limits())?
+        || m.discover(0)?.certificate().is_some()
+        || answer["value"] != json!(check(&answer["example"])?.to_string())
+        || answer["value"] != json!("117")
+    {
+        return Err("diameter replay".into());
     }
-    report["diameter"] = json!({"certificate":result.certificate(),"reason":result.result.reason,"work":result.result.work,"control":known});
+    report["diameter"] = json!({"certificate":c,"work":result.result.work,"control":known});
     Ok(report)
 }
