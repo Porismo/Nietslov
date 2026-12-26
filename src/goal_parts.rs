@@ -51,6 +51,10 @@ pub(super) type Mask = u128;
 pub(super) type List = Arc<[i64]>;
 /// Every number met on the way stays below this, so sums cannot overflow.
 pub(super) const BOUND: i64 = 1 << 52;
+/// Is it below? The least number of all has no absolute value.
+pub(super) fn small(n: i64) -> bool {
+    n.unsigned_abs() < BOUND as u64
+}
 /// The first turn of a rule of choice.
 const SLICE: usize = 1 << 12;
 /// More choices than this are not listed to find the sums they have.

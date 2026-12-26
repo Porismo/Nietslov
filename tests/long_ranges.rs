@@ -245,6 +245,42 @@ fn manifests_take_long_ranges() {
 }
 
 #[test]
+fn the_least_and_the_largest_number_are_numbers() {
+    for (text, value) in [
+        (
+            "Space x in [-9223372036854775808,1]; y in 0..3; where abs(x)>y; count",
+            "5",
+        ),
+        (
+            "Space x in [-9223372036854775808,1]; y in 0..3; sum x+y",
+            "-36893488147419103216",
+        ),
+        (
+            "Space x,y in [-9223372036854775808,1]; minimum x*y",
+            "-9223372036854775808",
+        ),
+        (
+            "Space x in -9223372036854775808..9223372036854775807; maximum abs(x)",
+            "9223372036854775808",
+        ),
+        (
+            "Space x in -9223372036854775808..9223372036854775807; minimum -2*x^2",
+            "-170141183460469231731687303715884105728",
+        ),
+        (
+            "Space x in -9223372036854775808..-9223372036854775700; sum x",
+            "-1005347552017170557186",
+        ),
+        (
+            "Space draw a,b from [-9223372036854775808,-9223372036854775808,3]; where a<b; count",
+            "2",
+        ),
+    ] {
+        assert_eq!(asked(text).0, value, "{text}");
+    }
+}
+
+#[test]
 #[ignore = "requires pinned Lean"]
 fn lean_counts_whole_blocks() {
     for text in [
