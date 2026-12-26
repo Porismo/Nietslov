@@ -341,8 +341,7 @@ impl Choice {
     /// together, with chosen points and the others on top of the first.
     pub fn best(&self, c: &Crowd, left: &mut usize) -> Result<Option<Picked>> {
         let Some(w) = &c.whole else { return Ok(None) };
-        let hidden = w.s.names.iter().any(|n| n.starts_with('~'));
-        if !c.globals.is_empty() || !w.shared.is_empty() || hidden || w.points.is_none() {
+        if !plain(c) {
             return Ok(None);
         }
         let gains = self.gains();
@@ -431,6 +430,9 @@ impl Choice {
         let Some(choose) = &a.chosen else {
             return Ok(false);
         };
+        if !plain(c) || !hidden.is_empty() {
+            return Ok(false);
+        }
         let mut field = Field::default();
         if c.attains(&mut field, example, hidden, points, left)?
             .is_none()
@@ -465,16 +467,25 @@ impl Choice {
             };
             return Ok(choose.margin.is_none() && *proof == bare);
         }
-        let Some(margin) = &choose.margin else {
+        // One element alone has no pair whose rows could break.
+        let Some(margin) = choose.margin.as_ref().filter(|_| choose.count > 0) else {
             return Ok(false);
         };
-        let v = field.read(margin)?;
-        if field.sign(&v) != Some(Ordering::Greater) {
+        let v = Field::default().read(margin)?;
+        if !super::rational(&v).is_some_and(|v| v.is_positive()) {
             return Ok(false);
         }
         let plain = self.crowd(c, choose.count + 1, Slack::Without)?;
         plain.replays(Field::default(), &v, proof, left)
     }
+}
+
+/// Whether the elements have only their points and marks: no numbers that
+/// all share or that stand for pairs, and nothing hidden.
+fn plain(c: &Crowd) -> bool {
+    let Some(w) = &c.whole else { return false };
+    let hidden = w.s.names.iter().any(|n| n.starts_with('~'));
+    c.globals.is_empty() && w.shared.is_empty() && !hidden && w.points.is_some()
 }
 
 /// The most elements whose mark can be one, as a row over all elements
