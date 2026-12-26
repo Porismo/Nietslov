@@ -338,6 +338,8 @@ struct Claim {
     /// equal.
     tree: Tree,
     kind: Kind,
+    /// How many unknowns had another expression when the row was found.
+    since: usize,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -383,12 +385,30 @@ fn parts(block: &SquareBlock, names: &[String], left: &mut usize) -> Result<Vec<
     Ok(out)
 }
 
+/// The squares and the multiples of equations in an identity.
+fn sums(
+    blocks: &[SquareBlock],
+    equations: &[(usize, String)],
+    names: &[String],
+    left: &mut usize,
+) -> Result<(Vec<Square>, Vec<Zeros>)> {
+    let mut squares = vec![];
+    for block in blocks {
+        squares.extend(parts(block, names, left)?.into_iter().map(|x| x.0));
+    }
+    let zeros = equations.iter().map(|(i, by)| {
+        let (by, rows) = (Poly::read(by, names)?, vec![*i]);
+        Ok(Zeros { by, rows })
+    });
+    Ok((squares, zeros.collect::<Result<_>>()?))
+}
+
 struct Writer {
     stage: Stage,
-    /// The rows of the question, and then the equations that were found.
+    /// The rows of the question, and then the rows that were found.
     claims: Vec<Claim>,
     given: usize,
-    /// The row whose square is the objective.
+    /// The row of which a power is the objective.
     squared: Option<usize>,
     /// The row of the question behind each row of the statement, and how many
     /// times larger it is.
@@ -404,11 +424,12 @@ struct Writer {
 
 impl Writer {
     fn proof(&self, claim: usize) -> String {
-        if claim >= self.given {
-            return format!("(level h{claim})");
-        }
         let last = claim + 1 == self.given;
-        let path = "h".to_string() + &".2".repeat(claim) + if last { "" } else { ".1" };
+        let path = if claim < self.given {
+            "h".to_string() + &".2".repeat(claim) + if last { "" } else { ".1" }
+        } else {
+            format!("h{claim}")
+        };
         let how = match self.claims[claim].kind {
             Kind::Least(true) => "wide",
             Kind::Least(false) => "gap",
@@ -421,9 +442,14 @@ impl Writer {
     fn known(&self) -> Result<Known> {
         let at = self.places.len();
         let row = |(claim, k): &(usize, Q), more: &Q, poly: &Poly| {
-            let (by, degree) = after(&self.claims[*claim].tree, &self.places, self.names.len());
+            let own = &self.claims[*claim];
+            let (by, degree) = after(&own.tree, &self.places[own.since..], self.names.len());
+            let places = match own.since {
+                0 => format!("at{at}"),
+                n => format!("(at{at}.drop {n})"),
+            };
             Row {
-                tree: format!("(.after row{claim} at{at})"),
+                tree: format!("(.after row{claim} {places})"),
                 proof: self.proof(*claim),
                 by: k * more * by,
                 degree,
@@ -497,6 +523,27 @@ impl Writer {
         let old = self.names[i].replace(format!("w{i}")).ok_or(BAD)?;
         self.script += &format!("    obtain ⟨w{i}, s{k}⟩ := shift {old} {text}\n    subst s{k}\n");
         self.replace(i, Tree::both('+', &Tree::Unknown(i), by));
+        Ok(())
+    }
+
+    /// A new row of the statement and its proof.
+    fn add(&mut self, p: &Poly, kind: Kind, shown: &str) -> Result<()> {
+        let (k, own, zero) = (self.claims.len(), tree(p, 0), Tree::Number(Int::zero()));
+        let text = own.text(&self.texts())?;
+        let (text, how) = match kind {
+            Kind::Equal => (format!("{text} = (0 : K)"), "eq"),
+            _ => (format!("(0 : K) ≤ {text}"), "le"),
+        };
+        self.script += &format!("    have m{k} := {how} {shown}\n    have h{k} : {text} := m{k}\n");
+        let tree = Tree::both('-', &own, &zero);
+        self.data += &format!("def row{k} : Tree := {}\n", tree.data());
+        let since = self.places.len();
+        self.claims.push(Claim {
+            text,
+            tree,
+            kind,
+            since,
+        });
         Ok(())
     }
 
@@ -638,7 +685,7 @@ impl Writer {
                     self.shift(self.index(n)?, &by)?;
                 }
             }
-            Step::Square { row } => {
+            Step::Square { row } | Step::Power { row, .. } => {
                 self.squared = Some(*row);
                 self.stage.apply(step.clone(), left)?;
             }
@@ -646,23 +693,30 @@ impl Writer {
                 let found = self.vanish(squares, equations, left)?;
                 let before = self.stage.s.equal.len();
                 self.stage.apply(step.clone(), left)?;
-                for p in &self.stage.s.equal[before..] {
-                    let shown = found.iter().find(|x| x.0 == *p).ok_or(BAD)?;
-                    let (k, own) = (self.claims.len(), tree(p, 0));
-                    let text = format!("{} = (0 : K)", own.text(&self.texts())?);
-                    self.script += &format!(
-                        "    have m{k} := eq {}\n    have h{k} : {text} := m{k}\n",
-                        shown.1
-                    );
-                    let tree = Tree::both('-', &own, &Tree::Number(Int::zero()));
-                    self.data += &format!("def row{k} : Tree := {}\n", tree.data());
+                let new = self.stage.s.equal[before..].to_vec();
+                for p in new {
+                    let shown = found.iter().find(|x| x.0 == p).ok_or(BAD)?;
                     self.sources.push(Source::Row(self.equal.len()));
-                    self.equal.push(Some((k, Q::one())));
-                    let kind = Kind::Equal;
-                    self.claims.push(Claim { text, tree, kind });
+                    self.equal.push(Some((self.claims.len(), Q::one())));
+                    self.add(&p, Kind::Equal, &shown.1)?;
                 }
             }
+            Step::Floor {
+                squares, equations, ..
+            } => {
+                let known = self.known()?;
+                let (squares, zeros) = sums(squares, equations, &self.stage.s.names, left)?;
+                self.stage.apply(step.clone(), left)?;
+                let p = self.stage.s.least.last().ok_or(BAD)?.clone();
+                let own = Tree::both('-', &tree(&p, 0), &Tree::Number(Int::zero()));
+                let (by, degree) = measure(&own, &[]);
+                let size = (&by.into(), degree);
+                let shown = known.show(&own.data(), size, &squares, &zeros, false)?;
+                self.least.push(Some((self.claims.len(), Q::one())));
+                self.add(&p, Kind::Least(false), &shown)?;
+            }
             Step::Sort { .. } => return Err(refused("a bound with sorted unknowns")),
+            Step::Sign { .. } => return Err(refused("a bound from the sign of a factor")),
             _ => return Err(refused("a bound with a change of coordinates")),
         }
         Ok(())
@@ -984,6 +1038,7 @@ pub(in crate::goal) fn lean(
                 Tree::both('-', &b, &a)
             },
             kind,
+            since: 0,
         });
     }
     let plain: Vec<Poly> = (0..count).map(Poly::unknown).collect();
@@ -1214,7 +1269,7 @@ impl Bounded<'_> {
             data: "def at0 : List (Nat × Tree) := []\n".into(),
             script: String::new(),
         };
-        let (mut squares, mut zeros) = (vec![], vec![]);
+        let mut zeros = vec![];
         let last = proof
             .steps
             .iter()
@@ -1236,16 +1291,9 @@ impl Bounded<'_> {
             }
             w.step(step, left)?;
         }
-        for block in &proof.squares {
-            let own = parts(block, &w.stage.s.names, left)?;
-            squares.extend(own.into_iter().map(|x| x.0));
-        }
-        for (i, by) in &proof.equations {
-            zeros.push(Zeros {
-                by: Poly::read(by, &w.stage.s.names)?,
-                rows: vec![*i],
-            });
-        }
+        let names = &w.stage.s.names;
+        let (squares, more) = sums(&proof.squares, &proof.equations, names, left)?;
+        zeros.extend(more);
         if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
             return Err(BAD.into());
         }
@@ -1253,12 +1301,12 @@ impl Bounded<'_> {
         let own = format!("(.after {gain} at{})", w.places.len());
         let known = w.known()?;
         let bounded = if let Some(row) = w.squared {
-            // The row and its least value, by their squares.
+            // The row and its least value, by their powers.
             let (c, d) = w.stage.squared.clone().ok_or(BAD)?;
             let one = Poly::constant(Q::one());
             let least = &worth * &c + d;
             let (a, b) = (tree(&w.stage.s.least[row], 0), Tree::number(&least));
-            let square = |t: &Tree| Tree::both('*', t, t);
+            let power = |t: &Tree| Tree::Power(t.clone().into(), w.stage.power);
             let single = |by: Q, rows: Vec<usize>| Square {
                 by,
                 rows,
@@ -1269,7 +1317,7 @@ impl Bounded<'_> {
                 known.show(&t.data(), (&by.into(), degree), squares, zeros, false)
             };
             let first = show(&a, &[single(Q::one(), vec![row])], &[])?;
-            let second = show(&Tree::both('-', &square(&a), &square(&b)), &squares, &zeros)?;
+            let second = show(&Tree::both('-', &power(&a), &power(&b)), &squares, &zeros)?;
             let gap = Tree::both('-', &a, &b);
             let (unit, top) = measure(&gap, &[]);
             let above = Known {

@@ -5,7 +5,7 @@
 use super::{
     input,
     rules::{may, Rule},
-    Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection,
+    Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection, DEFAULT_BUDGET,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
@@ -48,6 +48,8 @@ pub(super) mod points;
 mod polynomial;
 #[path = "goal_squares_rank.rs"]
 mod rank;
+#[path = "goal_squares_rise.rs"]
+mod rise;
 #[path = "goal_squares_round.rs"]
 mod round;
 #[path = "goal_squares_rows.rs"]
@@ -108,6 +110,11 @@ fn spend(left: &mut usize, n: usize) -> Result<()> {
 
 /// One part of the work that is left. A little work is not divided, so the
 /// work that a short search reports finds the same answer again.
+pub(in crate::goal) fn share(left: usize, of: usize) -> usize {
+    (left / of).max(2048).min(left)
+}
+
+/// The same for single operations.
 fn part(left: usize, of: usize) -> usize {
     (left / of).max(2048 * GRAIN).min(left)
 }
@@ -248,13 +255,18 @@ pub(in crate::goal) fn discover(
             return crowded(text, left);
         }
         // Lean checks a direct proof, so a small question looks for one first.
+        // Its share does not depend on a small budget, so the work that such a
+        // proof reports finds it again.
         let mut again = true;
         if small(text) {
-            let (all, share) = (*left, part(*left, 2));
-            if let Ok(Some(c)) = lend(left, 2, |left| direct(text, partial, left)) {
+            let share = part(*left, 2).max(DEFAULT_BUDGET / 2 * GRAIN).min(*left);
+            let mut own = share;
+            let found = direct(text, partial, &mut own);
+            *left -= share - own;
+            if let Ok(Some(c)) = found {
                 return Ok(Some(c));
             }
-            again = all - *left > share / 4;
+            again = share - own > share / 4;
         }
         type Method = fn(&str, &mut usize) -> Result<Option<Certificate>>;
         let special: [(Rule, Method); 2] =
@@ -1187,7 +1199,7 @@ impl Statement {
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.level(&stage.value(value)) else {
+        let Some(level) = stage.level(&stage.value(value, left)?) else {
             return Ok(false);
         };
         let s = &stage.s;
