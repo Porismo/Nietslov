@@ -8,6 +8,7 @@ use super::{Answer, Domain, Goal, Graph, Id, Node, Problem, Result, EXHAUSTED};
 use crate::{
     goal::{
         rules::{may, Rule},
+        squares::metered,
         BoundDirection, BoundIdentity, ResourceUsage,
     },
     Rational,
@@ -210,7 +211,10 @@ impl Graph {
                         reach = finer;
                         continue;
                     }
-                    join::Planned::Ready(plan) => self.join(p, nodes, &plan, left, usage),
+                    // The join counts single steps.
+                    join::Planned::Ready(plan) => {
+                        metered(left, |left| self.join(p, nodes, &plan, left, usage))
+                    }
                 },
                 Ok(None) => Ok(Some(Answer::Empty)),
                 Err(e) => Err(e),
