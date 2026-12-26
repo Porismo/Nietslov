@@ -234,13 +234,13 @@ fn a_rational_coordinate_skips_irrational_points() {
 }
 
 #[test]
-fn earlier_proofs_come_first() {
+fn a_combination_of_the_rows_comes_before_turning_points() {
     for (problem, identity) in [
         // A linear combination of the rows needs no name.
         ("Model real x,y; x-y=1; x+y=3; minimum x^2", Value::Null),
         (
             "Model real x,y; x^2+y^2=41; x*y=20; x>0; minimum x^3+y^3",
-            json!("constant"),
+            json!("critical"),
         ),
     ] {
         assert_eq!(ask(problem)["answer"]["identity"], identity, "{problem}");
@@ -290,13 +290,7 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     use BoundIdentity::*;
     let solved = discover("Model positive x; minimum 4*x+9/x", DEFAULT_BUDGET);
     let certificate = solved.certificate.unwrap();
-    let identities = [
-        None,
-        Some(Linear),
-        Some(Sublevel),
-        Some(Critical),
-        Some(Constant),
-    ];
+    let identities = [None, Some(Linear), Some(Sublevel), Some(Critical)];
     // The least value 12 at x = 3/2, and the value 13 at x = 1.
     for (bound, x) in [("12", "3/2"), ("13", "1")] {
         for identity in identities {

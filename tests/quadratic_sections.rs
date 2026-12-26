@@ -5,21 +5,13 @@ fn feasible_stationary_points_are_not_global_proofs() {
     let problem = "Model real x,y; x^2+y^2=1; maximum x^2+2*y^2";
     let mut c = discover(problem, DEFAULT_BUDGET).certificate.unwrap();
     assert!(c.verify());
-    let Answer::NormalizedExtremum {
-        value,
-        direction,
-        squared_norm,
-        ..
-    } = &mut c.answer
-    else {
+    let Answer::Bound { value, example, .. } = &mut c.answer else {
         panic!()
     };
     *value = "1".into();
-    direction.insert("x".into(), "1".into());
-    direction.insert("y".into(), "0".into());
-    *squared_norm = "1".into();
+    example.insert("x".into(), "1".into());
+    example.insert("y".into(), "0".into());
     assert!(!c.verify());
-    // Zero diagonal with a nonzero off-diagonal cannot be semidefinite.
     c.problem = "Model real x,y; x^2+y^2=1; maximum x^2+x*y".into();
     assert!(!c.verify());
 }
@@ -33,8 +25,7 @@ fn same_section_in_different_coordinates() {
     ] {
         let d = discover(s, DEFAULT_BUDGET);
         let mut c = d.certificate.unwrap();
-        assert!(c.verify());
-        assert!(c.lean_source().is_err());
+        assert!(c.verify() && c.lean_source().is_ok());
         assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
         // Less work gives nothing or another proof of the same value.
         let less = discover(s, d.work - 1);
@@ -42,14 +33,11 @@ fn same_section_in_different_coordinates() {
         assert!(less.certificate.is_none_or(
             |a| a.verify() && matches!(a.answer, Answer::Bound { value, .. } if value == "9/2")
         ));
-        let Answer::NormalizedExtremum {
-            value, companion, ..
-        } = &mut c.answer
-        else {
+        let Answer::Bound { value, example, .. } = &mut c.answer else {
             panic!()
         };
         assert_eq!(value, "9/2");
-        assert!(companion.take().is_some());
+        example.values_mut().for_each(|x| *x = "1".into());
         assert!(!c.verify());
     }
 }
@@ -101,5 +89,5 @@ fn long_sums_keep_their_final_term_and_the_lowering_budget() {
     let q = format!("{base}{}(2/3)*x*y", "(1/3)*x*y+".repeat(60));
     let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
     assert!(c.verify());
-    assert!(matches!(c.answer,Answer::NormalizedExtremum{value,..} if value=="31/3"));
+    assert!(matches!(c.answer,Answer::Bound{value,..} if value=="31/3"));
 }

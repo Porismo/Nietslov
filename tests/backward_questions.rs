@@ -29,22 +29,10 @@ fn proved(p: &str, expected: &str) -> Certificate {
 
 #[test]
 fn follow_dependencies_and_prove_the_original_goal() {
-    let c = proved(LINES, "4");
-    let r = &c.composition.as_ref().unwrap().reductions[0];
-    assert_eq!(r.value, "5");
-    assert_eq!(json!(r.terms), json!([[[1, 0, 0], "1"]]));
-    assert_eq!(
-        proved(THROUGH, "149").composition.unwrap().reductions[0].value,
-        "7"
-    );
-    let b = proved(MIN, "8");
-    let steps = &b.composition.as_ref().unwrap().reductions;
-    assert_eq!(steps.len(), 2);
-    assert!(steps[0].projection.is_none() && steps[1].projection.is_some());
-    assert!(b.projection.is_none());
+    proved(THROUGH, "149");
     for (name, cert) in [
-        ("value-pinned-by-its-limits", c),
-        ("product-between-equal-limits", b),
+        ("value-pinned-by-its-limits", proved(LINES, "4")),
+        ("product-between-equal-limits", proved(MIN, "8")),
     ] {
         assert_eq!(
             execute(&worked::request(name)).unwrap()["certificate"],
@@ -59,7 +47,7 @@ fn follow_dependencies_and_prove_the_original_goal() {
 }
 
 #[test]
-fn reject_tampered_chains_and_unattained_endpoints() {
+fn reject_tampered_proofs_and_unattained_endpoints() {
     let reject = |mut c: Certificate, edit: fn(&mut Certificate)| {
         edit(&mut c);
         assert!(!c.verify());
@@ -70,22 +58,15 @@ fn reject_tampered_chains_and_unattained_endpoints() {
         c.problem = c.problem.replace("minimum", "maximum")
     });
     reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions.reverse()
-    });
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions.clear()
-    });
-    reject(c.clone(), |c| {
-        if let Answer::Extremum { weights, .. } = &mut c.answer {
-            weights.last_mut().unwrap().1 = "-1".into();
+        if let Answer::Bound { value, .. } = &mut c.answer {
+            *value = "9".into();
         }
     });
     reject(c, |c| {
-        if let Answer::Extremum { example, .. } = &mut c.answer {
+        if let Answer::Bound { example, .. } = &mut c.answer {
             example.insert("z".into(), "0".into());
         }
     });
-    reject(proved(THROUGH, "149"), |c| c.projection = None);
     for p in [
         MIN.replace("z>=", "z>"),
         MIN.replace("<=3", "<=2"),

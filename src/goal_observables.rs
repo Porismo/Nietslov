@@ -25,15 +25,6 @@ struct Hull {
 }
 
 impl Problem {
-    pub(in crate::goal) fn needs_observables(&self) -> bool {
-        self.task == Goal::Determine
-            && self.target.as_ref().is_some_and(|(_, ts, _)| !affine(ts))
-            && self
-                .guards
-                .iter()
-                .any(|g| matches!(g.test, Test::Nonnegative))
-    }
-
     // A positive maximum disproves tightness. Move halfway to its
     // witness so this guard has slack without losing any earlier slack.
     fn forced_zero(&self, bound: &Answer, point: &mut [Q], left: &mut usize) -> Result<bool> {
@@ -187,38 +178,24 @@ impl Problem {
         trace: &mut Vec<Trial>,
         emit: bool,
     ) -> Result<(Answer, String)> {
-        if self.task != Goal::Observables && !self.needs_observables() {
+        if self.task != Goal::Observables {
             return Err(MISSING.into());
         }
         let h = self.hull(left, trace, emit)?;
-        let answer = if let Some((e, ts, _)) = &self.target {
-            charge(left, ts.len() + 1)?;
-            let value = e.on_space(&h.origin, &h.axes.basis)?.ok_or(MISSING)?;
-            Answer::Determined {
-                value: value.to_string(),
-                example: self
-                    .vars
-                    .iter()
-                    .cloned()
-                    .zip(h.point.iter().map(ToString::to_string))
-                    .collect(),
+        let mut basis = vec![];
+        for &i in &h.axes.pivots {
+            let mut a = vec![String::from("0"); self.vars.len()];
+            a[i] = "1".into();
+            for (&j, d) in h.axes.free.iter().zip(&h.axes.basis) {
+                a[j] = (-&d[i]).to_string();
             }
-        } else {
-            let mut basis = vec![];
-            for &i in &h.axes.pivots {
-                let mut a = vec![String::from("0"); self.vars.len()];
-                a[i] = "1".into();
-                for (&j, d) in h.axes.free.iter().zip(&h.axes.basis) {
-                    a[j] = (-&d[i]).to_string();
-                }
-                basis.push((a, h.origin[i].to_string()));
-            }
-            Answer::Observables {
-                variables: self.vars.clone(),
-                basis,
-                free_columns: h.axes.free.clone(),
-                points: self.points(&h, left)?,
-            }
+            basis.push((a, h.origin[i].to_string()));
+        }
+        let answer = Answer::Observables {
+            variables: self.vars.clone(),
+            basis,
+            free_columns: h.axes.free.clone(),
+            points: self.points(&h, left)?,
         };
         let source = if emit {
             self.hull_proof(&h, &answer)?
@@ -244,65 +221,57 @@ impl Problem {
             facts.push(fact);
             names.push(format!("axis{i}"));
         }
-        let theorem = match answer {
-            Answer::Determined { value, .. } => {
-                let expr = self.target.as_ref().ok_or(MISSING)?.0.lean();
-                let claim = format!("{claim} → {expr} = ({value}:K)");
-                proof += "  grind (ringSteps := 500000)";
-                self.guarded_theorem(answer, &params, &claim, &proof)?
-            }
-            Answer::Observables {
-                points,
-                free_columns,
-                ..
-            } => {
-                let mut witnesses = vec![];
-                for (i, p) in points.iter().enumerate() {
-                    let bind = p
-                        .iter()
-                        .enumerate()
-                        .map(|(j, x)| format!("let v{j} : Rat := {x}; "))
-                        .collect::<String>();
-                    let mut tests = self.guards.iter().map(|g| g.claim()).collect::<Vec<_>>();
-                    tests.extend(
-                        self.original
-                            .iter()
-                            .map(|e| format!("{} = 0", e.lean_over("Rat"))),
-                    );
-                    for (k, &j) in free_columns.iter().enumerate() {
-                        let cmp = if i == k + 1 { ">" } else { "=" };
-                        tests.push(format!("v{j} {cmp} ({}:Rat)", points[0][j]));
-                    }
-                    witnesses.push(format!("({bind}{})", tests.join(" ∧ ")));
-                }
-                let (witness, exact) = scalar::conjunction(&witnesses);
-                let rhs = if facts.is_empty() {
-                    "True".into()
-                } else {
-                    facts.join(" ∧ ")
-                };
-                let proof = if names.is_empty() {
-                    "by intros; trivial".into()
-                } else {
-                    let body = names
-                        .into_iter()
-                        .rev()
-                        .reduce(|tail, x| format!("(And.intro {x} {tail})"))
-                        .unwrap();
-                    format!("{proof}  exact {body}")
-                };
-                let mut s = self.theorem(
-                    &params,
-                    &format!("({witness}) ∧ ({claim} → {rhs})"),
-                    &format!("And.intro {exact} ({proof})"),
-                );
-                for j in 0..self.vars.len() {
-                    s = s.replace(&format!("v{j}"), &format!("_v{j}"));
-                }
-                s
-            }
-            _ => return Err(MISSING.into()),
+        let Answer::Observables {
+            points,
+            free_columns,
+            ..
+        } = answer
+        else {
+            return Err(MISSING.into());
         };
+        let mut witnesses = vec![];
+        for (i, p) in points.iter().enumerate() {
+            let bind = p
+                .iter()
+                .enumerate()
+                .map(|(j, x)| format!("let v{j} : Rat := {x}; "))
+                .collect::<String>();
+            let mut tests = self.guards.iter().map(|g| g.claim()).collect::<Vec<_>>();
+            tests.extend(
+                self.original
+                    .iter()
+                    .map(|e| format!("{} = 0", e.lean_over("Rat"))),
+            );
+            for (k, &j) in free_columns.iter().enumerate() {
+                let cmp = if i == k + 1 { ">" } else { "=" };
+                tests.push(format!("v{j} {cmp} ({}:Rat)", points[0][j]));
+            }
+            witnesses.push(format!("({bind}{})", tests.join(" ∧ ")));
+        }
+        let (witness, exact) = scalar::conjunction(&witnesses);
+        let rhs = if facts.is_empty() {
+            "True".into()
+        } else {
+            facts.join(" ∧ ")
+        };
+        let proof = if names.is_empty() {
+            "by intros; trivial".into()
+        } else {
+            let body = names
+                .into_iter()
+                .rev()
+                .reduce(|tail, x| format!("(And.intro {x} {tail})"))
+                .unwrap();
+            format!("{proof}  exact {body}")
+        };
+        let mut theorem = self.theorem(
+            &params,
+            &format!("({witness}) ∧ ({claim} → {rhs})"),
+            &format!("And.intro {exact} ({proof})"),
+        );
+        for j in 0..self.vars.len() {
+            theorem = theorem.replace(&format!("v{j}"), &format!("_v{j}"));
+        }
         Ok(format!(
             "{}{theorem}\n#print axioms certified\n",
             projection::HEADER

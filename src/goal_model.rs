@@ -29,8 +29,6 @@ mod observables;
 mod parameter;
 #[path = "goal_real.rs"]
 mod real;
-#[path = "goal_reductions.rs"]
-mod reductions;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;

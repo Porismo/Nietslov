@@ -6,18 +6,11 @@ use super::{
     Answer, Goal, Int, Problem, Terms, Test, Q,
 };
 use crate::{
-    goal::{
-        coordinate, projection,
-        rules::{may, Rule},
-        BoundIdentity, Trial,
-    },
+    goal::{coordinate, projection, BoundIdentity, Trial},
     linear, Result,
 };
 use indexmap::IndexSet;
 use num_traits::{One, Signed, Zero};
-
-#[path = "goal_sections.rs"]
-mod sections;
 
 const LIMIT: &str = "bound projection limit";
 const INVALID: &str = "invalid observation bound";
@@ -368,37 +361,6 @@ impl Problem {
             let answer = self.turning_point(left)?;
             return answer.ok_or_else(|| "a quotient needs a single free coordinate".into());
         }
-        // For quadratic forms project before lifting products.
-        let quadratic = self
-            .target
-            .as_ref()
-            .is_some_and(|(_, t, _)| t.iter().all(|(m, _)| m.iter().sum::<usize>() == 2));
-        if quadratic && may(Rule::Sections) {
-            if let Some(a) = sections::derive(self, left)? {
-                return Ok(a);
-            }
-        }
-        match self.endpoint(left, trace, None) {
-            Err(e) if e != "budget exhausted" => {
-                if !quadratic && may(Rule::Sections) {
-                    if let Some(a) = sections::derive(self, left)? {
-                        return Ok(a);
-                    }
-                }
-                Err(e)
-            }
-            result => result,
-        }
-    }
-
-    // A projected interval can give both identities in one elimination.
-    // Keep an opposite tight row only when establishing constancy.
-    fn endpoint(
-        &self,
-        left: &mut usize,
-        trace: &mut Vec<Trial>,
-        opposite: Option<&mut Vec<(usize, String)>>,
-    ) -> Result<Answer> {
         let f = Frame::new(self, left)?;
         let rows = f.constraints(left)?;
         let n = f.query.len();
@@ -413,7 +375,6 @@ impl Problem {
         point[0] = Q::one();
         let minimum = self.task == Goal::Minimum;
         let mut weights = vec![];
-        let mut tight = None;
         let found = extend(rows, &mut point, left, 2, &mut |rows, t| {
             let Some((x, row)) = rows
                 .iter()
@@ -430,25 +391,17 @@ impl Problem {
                 return false;
             };
             t[1] = x;
-            let weights_of = |r: &Constraint| {
-                let scale = r.row[1].abs();
-                r.row[n..]
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, w)| !w.is_zero())
-                    .map(|(i, w)| (i, (w / &scale).to_string()))
-                    .collect()
-            };
             for r in rows {
                 let v = linear::project(&r.row, &t[..2]);
                 if v.is_negative() || r.strict && v.is_zero() {
                     return false;
                 }
-                if opposite.is_some() && tight.is_none() && v.is_zero() && r.row[1].is_negative() {
-                    tight = Some(weights_of(r));
-                }
             }
-            weights = weights_of(row);
+            let scale = row.row[1].abs();
+            weights = (row.row[n..].iter().enumerate())
+                .filter(|(_, w)| !w.is_zero())
+                .map(|(i, w)| (i, (w / &scale).to_string()))
+                .collect();
             true
         })?;
         if !found {
@@ -475,11 +428,6 @@ impl Problem {
             identity: None,
         };
         f.check(&a, left)?;
-        // A later row, back substitution or the original domain can reject
-        // this endpoint. Only its checked proof can supply the other bound.
-        if let (Some(out), Some(weights)) = (opposite, tight) {
-            *out = weights;
-        }
         Ok(a)
     }
 
@@ -496,9 +444,6 @@ impl Problem {
         if self.objective.is_some() {
             return Err(INVALID.into());
         }
-        if matches!(a, Answer::NormalizedExtremum { .. }) {
-            return sections::check(self, a, left);
-        }
         // Each of the named proofs has its own check, and none is made here.
         if matches!(
             a,
@@ -512,112 +457,7 @@ impl Problem {
         Frame::new(self, left)?.check(a, left)
     }
 
-    pub(in crate::goal) fn determine_by_bounds(
-        &mut self,
-        left: &mut usize,
-        trace: &mut Vec<Trial>,
-        emit: bool,
-    ) -> Result<(Answer, String)> {
-        let (answer, steps) = self.bound_equality(left, trace, emit)?;
-        if !emit {
-            return Ok((answer, steps));
-        }
-        let Answer::Determined { value, .. } = &answer else {
-            return Err(INVALID.into());
-        };
-        let (params, claim, intro) = self.bound_context();
-        let target = self.target.as_ref().ok_or(INVALID)?.0.lean();
-        let claim = format!("{claim} → {target} = ({value} : K)");
-        let proof = format!("by\n  intro guard{intro}\n{steps}");
-        let theorem = self.guarded_theorem(&answer, &params, &claim, &proof)?;
-        Ok((
-            answer,
-            format!("{}{theorem}\n#print axioms certified\n", projection::HEADER),
-        ))
-    }
-
-    pub(super) fn bound_equality(
-        &mut self,
-        left: &mut usize,
-        trace: &mut Vec<Trial>,
-        emit: bool,
-    ) -> Result<(Answer, String)> {
-        if self.task != Goal::Determine
-            || self.target.is_none()
-            || self.finite.is_some()
-            || self.quotient.is_some()
-            || !self
-                .guards
-                .iter()
-                .any(|g| matches!(g.test, Test::Nonnegative))
-        {
-            return Err(MISSING.into());
-        }
-        let result = self.match_bounds(left, trace, emit);
-        self.task = Goal::Determine;
-        result
-    }
-
-    fn match_bounds(
-        &mut self,
-        left: &mut usize,
-        trace: &mut Vec<Trial>,
-        emit: bool,
-    ) -> Result<(Answer, String)> {
-        self.task = Goal::Minimum;
-        let mut opposite = vec![];
-        let lower = self.endpoint(left, trace, Some(&mut opposite))?;
-        let Answer::Extremum {
-            value,
-            example,
-            identity,
-            ..
-        } = &lower
-        else {
-            return Err(INVALID.into());
-        };
-        self.task = Goal::Maximum;
-        let upper = if identity.is_none() && !opposite.is_empty() {
-            let bound = Answer::Extremum {
-                value: value.clone(),
-                example: example.clone(),
-                weights: opposite,
-                identity: None,
-            };
-            self.check_bound(&bound, left)?;
-            bound
-        } else {
-            self.extremum(left, trace)?
-        };
-        // Only linear bounds share one implication and existence check.
-        let compatible = |bound: &Answer| matches!(bound, Answer::Extremum { value: v, identity: None, .. } if v == value);
-        if !compatible(&lower) || !compatible(&upper) {
-            return Err(MISSING.into());
-        }
-        let answer = Answer::Determined {
-            value: value.clone(),
-            example: example.clone(),
-        };
-        if !emit {
-            return Ok((answer, String::new()));
-        }
-        let (hi, upper_steps) = self.bound_steps(&upper, *left)?;
-        self.task = Goal::Minimum;
-        let (lo, lower_steps) = self.bound_steps(&lower, *left)?;
-        self.task = Goal::Determine;
-        let indent = |s: String| s.replace('\n', "\n  ");
-        let steps = format!(
-            "  have lo : 0 ≤ {lo} := by\n  {}\n  have hi : 0 ≤ {hi} := by\n  {}\n  grind",
-            indent(lower_steps),
-            indent(upper_steps)
-        );
-        Ok((answer, steps))
-    }
-
     pub(in crate::goal) fn bound_lean(&self, a: &Answer, mut left: usize) -> Result<String> {
-        if matches!(a, Answer::NormalizedExtremum { .. }) {
-            return Err("normalized extremum has no Lean export".into());
-        }
         if let Answer::AlgebraicExtremum { .. }
         | Answer::Extremum {
             identity: Some(BoundIdentity::Critical),
@@ -706,18 +546,14 @@ mod tests {
     use crate::goal::{input::parse, DEFAULT_BUDGET};
 
     #[test]
-    fn rejected_endpoint_leaves_no_opposite_bound() {
+    fn an_excluded_endpoint_is_no_bound() {
         for q in [
             "Model real x; x>=1; x<=1; x<1; minimum x",
             "Model real x; x>=1; x<=1; x!=1; minimum x",
         ] {
             let p = parse(q).unwrap();
-            let mut opposite = vec![];
-            let mut left = DEFAULT_BUDGET;
-            assert!(p
-                .endpoint(&mut left, &mut vec![], Some(&mut opposite))
-                .is_err());
-            assert!(opposite.is_empty());
+            let bound = p.extremum(&mut { DEFAULT_BUDGET }, &mut vec![]);
+            assert!(bound.is_err());
         }
     }
 }

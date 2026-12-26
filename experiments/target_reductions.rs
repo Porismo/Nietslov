@@ -100,15 +100,12 @@ pub fn study() -> Result<Value> {
         } else if expected.is_some() {
             return Err(format!("missed {p}"));
         }
-        let pair = d
-            .reduction_search
-            .as_ref()
-            .and_then(|r| r.counterexample.as_ref());
-        if pair.is_some() != (*control == "variable") {
+        let varies = d.counterexample.is_some();
+        if varies != (*control == "variable") {
             return Err(format!("unexpected variation evidence for {p}"));
         }
-        counterexamples += usize::from(pair.is_some());
-        evidence.push(json!({"family":family,"control":control,"problem":p,"expected":expected,"certificate":d.certificate,"work":d.work,"reason":d.reason,"search":d.reduction_search,"direct":baseline}));
+        counterexamples += usize::from(varies);
+        evidence.push(json!({"family":family,"control":control,"problem":p,"expected":expected,"certificate":d.certificate,"work":d.work,"reason":d.reason,"counterexample":d.counterexample,"direct":baseline}));
     }
     let measure = |solve: fn(&str, usize) -> crate::goal::Discovery| {
         super::sample(1, || {

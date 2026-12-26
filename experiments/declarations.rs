@@ -38,7 +38,6 @@ pub(crate) fn compare(data: &str) -> Result<Value> {
                 | Answer::Integral { value, .. }
                 | Answer::Value { value }
                 | Answer::Count { count: value }
-                | Answer::NormalizedExtremum { value, .. }
                 | Answer::Bound { value, .. }
                 | Answer::Extremum { value, .. }
                     if expected.is_string() =>

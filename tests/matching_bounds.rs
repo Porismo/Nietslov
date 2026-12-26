@@ -1,6 +1,6 @@
 use nietslov::{
     execute,
-    goal::{discover, discover_direct, Answer, CompositionPlan, DEFAULT_BUDGET},
+    goal::{discover, discover_direct, Answer, DEFAULT_BUDGET},
     lean,
 };
 
@@ -9,22 +9,12 @@ mod worked;
 
 #[test]
 fn matching_extrema_certify_only_the_requested_quantity() {
-    // Sums of squares prove the answers on the circle.
-    let bounds = Some(CompositionPlan::Bounds);
-    for (q, expected, plan) in [
-        ("Model real x,y; x+y=10; x>=5; y>=5; find x", "5", &bounds),
-        ("Model real x,y; x^2+y^2=25; x>=5; find x", "5", &None),
-        ("Model real x,y; x^2+y^2=25; x<=-5; find x", "-5", &None),
-        (
-            "Model real x,y; 3*x+3*y=2; x>=1/3; y>=1/3; find x",
-            "1/3",
-            &bounds,
-        ),
-        (
-            "Model real x,y,z; x+y=10; y>=5; x>=5; find 2*x-3",
-            "7",
-            &bounds,
-        ),
+    for (q, expected) in [
+        ("Model real x,y; x+y=10; x>=5; y>=5; find x", "5"),
+        ("Model real x,y; x^2+y^2=25; x>=5; find x", "5"),
+        ("Model real x,y; x^2+y^2=25; x<=-5; find x", "-5"),
+        ("Model real x,y; 3*x+3*y=2; x>=1/3; y>=1/3; find x", "1/3"),
+        ("Model real x,y,z; x+y=10; y>=5; x>=5; find 2*x-3", "7"),
     ] {
         assert!(discover_direct(q, DEFAULT_BUDGET).certificate.is_none());
         let d = discover(q, DEFAULT_BUDGET);
@@ -33,7 +23,6 @@ fn matching_extrema_certify_only_the_requested_quantity() {
             .unwrap_or_else(|| panic!("{q}: {:?}", d.reason));
         assert_eq!(c.problem, q);
         assert!(matches!(&c.answer, Answer::Determined { value, .. } if value==expected));
-        assert_eq!(&c.composition.as_ref().map(|c| c.plan), plan);
         assert!(c.verify());
         assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
         // With less work another rule can still reach the same answer.

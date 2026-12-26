@@ -69,7 +69,7 @@ pub fn study() -> Result<Value> {
         }
         evidence.push(json!({"family":family,"problem":p,"expected":expected,
             "certificate":d.certificate,"work":d.work,"reason":d.reason,
-            "search":d.reduction_search,"direct":baseline}));
+            "counterexample":d.counterexample,"direct":baseline}));
     }
     Ok(json!({"cases":evidence,"answered":answered,"direct":direct}))
 }

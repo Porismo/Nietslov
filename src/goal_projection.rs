@@ -1,7 +1,7 @@
 //! Eliminate all hidden variables, leaving only the requested observation.
 //! Each new equation carries its expression in the original equations.
 //! Neither the order of elimination nor the search is trusted by replay.
-use super::{roots, Answer, Problem, Q};
+use super::{roots, Answer, Counterexample, Problem, Q};
 use crate::{questions, Int, Result};
 use num_integer::Integer;
 use num_traits::{One, Zero};
@@ -577,45 +577,60 @@ pub(super) fn model_point(p: &Problem, left: &mut usize) -> Result<Option<Vec<Q>
     Ok(p.satisfies(&values).then_some(values))
 }
 
-// Look for disagreement on small integral slices. The remaining coordinates
-// can be rational. A missed slice is never a proof of an empty fibre.
-pub(super) fn probes(p: &Problem, left: &mut usize) -> Result<Vec<Vec<Q>>> {
+// Most of the work that a search for two different values may take.
+const PROBES: usize = 4096;
+
+/// Two points of the model where the asked expression differs. Give one
+/// unknown a small whole value at a time and solve for the others. Finding
+/// none proves nothing.
+pub(super) fn apart(p: &Problem, left: &mut usize) -> Option<Counterexample> {
+    let own = p.task == super::Goal::Determine && p.finite.is_none();
+    if !own || p.space.is_some() || p.quotient.is_some() || p.original.len() != p.rows.len() {
+        return None;
+    }
+    let (_, terms, den) = p.target.as_ref()?;
     let n = p.vars.len();
-    let mut system = generators(p)?;
+    let mut system = generators(p).ok()?;
     system.pop(); // no condition on the answer
-    let basis = system
-        .into_iter()
-        .map(|f| Row { f, weights: vec![] })
-        .collect::<Vec<_>>();
-    let mut points = vec![];
-    let mut seen = std::collections::BTreeSet::new();
-    // Reserve work for proving hypotheses. Expand the integer radius with
-    // the remaining work, sharing it between slice count and witness cost.
-    let allowance = *left / 2;
-    let radius = allowance.isqrt() as i64;
-    let mut probes = allowance;
-    'slices: for seed in std::iter::once(0).chain((1..=radius).flat_map(|x| [x, -x])) {
-        for j in 0..n {
-            if spend(&mut probes, 1).is_err() {
-                break 'slices;
-            }
-            let mut point = vec![None; n];
-            point[j] = Some(Q::from_integer(seed.into()));
-            point.push(Some(Q::zero()));
-            match witness(p, &basis, &mut point, &mut probes) {
-                Ok(true) => {
-                    let x = point.into_iter().take(n).flatten().collect::<Vec<_>>();
-                    if seen.insert(x.clone()) {
-                        points.push(x)
-                    }
+    let one = |f| Row { f, weights: vec![] };
+    let basis: Vec<_> = system.into_iter().map(one).collect();
+    let mut probes = PROBES.min(*left);
+    let before = probes;
+    let mut first: Option<(Vec<Q>, Q)> = None;
+    let mut find = || {
+        for seed in std::iter::once(0).chain((1..).flat_map(|x| [x, -x])) {
+            for j in 0..n {
+                spend(&mut probes, 1).ok()?;
+                let mut point = vec![None; n];
+                point[j] = Some(Q::from_integer(seed.into()));
+                point.push(Some(Q::zero()));
+                if !witness(p, &basis, &mut point, &mut probes).ok()? {
+                    continue;
                 }
-                Ok(false) => (),
-                Err(_) => break 'slices,
+                let x: Vec<Q> = point.into_iter().take(n).flatten().collect();
+                spend(&mut probes, terms.len()).ok()?;
+                let value = Problem::evaluate_terms(terms, &x) / den;
+                match &first {
+                    Some((y, v)) if *v != value => {
+                        let named = |x: &[Q]| {
+                            let x = x.iter().map(ToString::to_string);
+                            p.vars.iter().cloned().zip(x).collect()
+                        };
+                        return Some(Counterexample {
+                            points: [named(y), named(&x)],
+                            values: [v.to_string(), value.to_string()],
+                        });
+                    }
+                    Some(_) => {}
+                    None => first = Some((x, value)),
+                }
             }
         }
-    }
-    spend(left, allowance - probes)?;
-    Ok(points)
+        None
+    };
+    let found = find();
+    *left -= before - probes;
+    found
 }
 
 // A projected optimum can lie outside the original variety. Try to lift

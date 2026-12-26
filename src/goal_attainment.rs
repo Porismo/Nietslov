@@ -2,7 +2,7 @@
 //! expression DAG that attain them.
 use super::{Domain, Graph, Id, Node, EXHAUSTED};
 use crate::{
-    goal::{Answer, BoundIdentity as Identity, Goal, Problem},
+    goal::{squares::metered, Answer, BoundIdentity as Identity, Goal, Problem},
     Int, Rational as Q, Result,
 };
 use num_traits::Zero;
@@ -70,7 +70,7 @@ impl Graph {
         // Leave most of the work for the other methods if this one fails.
         let share = *left / 4;
         let mut own = share;
-        let found = self.multipliers(p, None, &mut own);
+        let found = metered(&mut own, |own| self.multipliers(p, None, own));
         spend(left, share - own)?;
         match found {
             Err(e) if e == EXHAUSTED => Ok(None),

@@ -127,11 +127,11 @@ impl Roots {
         Ok(x)
     }
     // Prefer short exact forms close to the number.
-    fn near(x: f64, roots: &[u64]) -> Self {
+    fn near(x: f64, roots: &[u64], left: &mut usize) -> Result<Self> {
         let short = |q: &Q, limit: u64| q.denom().bits() + q.numer().bits() <= limit;
         let q = super::search::rational(x, 1e-9);
         if short(&q, 26) {
-            return Self::rational(q);
+            return Ok(Self::rational(q));
         }
         let r = super::search::rational(x * x, 1e-9);
         if short(&r, 30) {
@@ -139,16 +139,16 @@ impl Roots {
                 if x < 0.0 {
                     y.0.values_mut().for_each(|q| *q = -&*q);
                 }
-                return y;
+                return Ok(y);
             }
         }
         for &d in roots {
-            let s = super::search::recognize(x, d, 1e-9);
+            let s = super::search::recognize(x, d, 1e-9, left)?;
             if s.root() > 0 {
-                return Self::from_surd(&s);
+                return Ok(Self::from_surd(&s));
             }
         }
-        Self::rational(q)
+        Ok(Self::rational(q))
     }
 }
 
@@ -285,6 +285,7 @@ impl System {
         let mut pairs: BTreeMap<usize, Roots> = BTreeMap::new();
         let short = |q: &Q| q.numer().bits() + q.denom().bits() <= 26;
         let near = |v: f64| super::search::rational(v, 1e-9);
+        spend(left, self.given * self.given)?;
         for i in 0..self.given {
             for j in (i + 1..self.given).filter(|&j| (x[i] - x[j]).abs() > 1e-6) {
                 let (s, p) = (near(x[i] + x[j]), near(x[i] * x[j]));
@@ -329,7 +330,8 @@ impl System {
                     for i in 0..m {
                         for j in 0..=i {
                             let g: f64 = c.axes.iter().map(|a| x[a[i]] * x[a[j]]).sum();
-                            let g = Roots::near(g, &roots).surd().unwrap_or_else(Surd::zero);
+                            let g = Roots::near(g, &roots, left)?.surd();
+                            let g = g.unwrap_or_else(Surd::zero);
                             table[i][j] = g.clone();
                             table[j][i] = g;
                         }
@@ -339,9 +341,11 @@ impl System {
                 }
             }
             for v in (0..self.given).filter(|v| !inside.contains(v)) {
-                let y = pairs.get(&v).cloned();
-                p.values
-                    .insert(v, y.unwrap_or_else(|| Roots::near(x[v], &roots)));
+                let y = match pairs.get(&v) {
+                    Some(y) => y.clone(),
+                    None => Roots::near(x[v], &roots, left)?,
+                };
+                p.values.insert(v, y);
             }
             if self.attains(&mut p, value, left)? {
                 return Ok(Some(p));

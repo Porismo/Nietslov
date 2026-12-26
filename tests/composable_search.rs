@@ -46,17 +46,18 @@ fn reciprocal_sections_recover_multiplicity_and_follow_resources() {
 }
 
 #[test]
-fn broader_observations_and_failed_constant_proofs() {
-    let r = discover(VARIABLE, 200_000).reduction_search.unwrap();
-    assert!(r.samples > 8 && r.candidates > 16 && r.counterexample.is_some());
+fn open_values_and_constants_under_a_weaker_condition() {
     let wide="Model real a,b,c,d,e,f,g,h,j; a>0; b>0; c>0; d>0; a+b+c+d+e+f+g+h+j>=0; find a+b+c+d+e+f+g+h+j";
-    assert!(discover(wide, 200_000).reduction_search.unwrap().candidates > 16);
+    for open in [VARIABLE, wide] {
+        let d = discover(open, 200_000);
+        assert!(d.certificate.is_none() && d.counterexample.is_some());
+    }
     for mode in ["minimum", "maximum"] {
         let text = CONTROL.replace("minimum", mode);
         let c = discover(&text, 200_000).certificate.unwrap();
         assert!(c.verify());
         assert!(
-            matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Constant),value,..} if value=="189")
+            matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Critical),value,..} if value=="189")
         );
         let mut bad = c.clone();
         bad.problem = text.replace("x>0", "x!=0");

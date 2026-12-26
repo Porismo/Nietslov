@@ -14,7 +14,7 @@ pub use assume::Assumption;
 mod calculus;
 #[path = "goal_composition.rs"]
 mod composition;
-pub use composition::{Composition, Plan as CompositionPlan, Reduction, Split as CompositionSplit};
+pub use composition::{Composition, Plan as CompositionPlan, Split as CompositionSplit};
 #[path = "goal_finite.rs"]
 mod finite;
 #[path = "goal_input.rs"]
@@ -27,8 +27,6 @@ mod identities;
 mod parts;
 #[path = "goal_projection.rs"]
 mod projection;
-#[path = "goal_square_forms.rs"]
-mod square_forms;
 #[path = "goal_squares.rs"]
 mod squares;
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
@@ -98,7 +96,6 @@ pub enum BoundIdentity {
     Linear,
     Sublevel,
     Critical,
-    Constant,
 }
 
 /// A real algebraic number. If the ends agree, it is that rational number.
@@ -221,15 +218,6 @@ pub enum Answer {
     AlgebraicExtremum {
         value: AlgebraicNumber,
         example: BTreeMap<String, AlgebraicNumber>,
-    },
-    /// Normalize direction in the given form. If a companion is present,
-    /// first add companion / sqrt(value) to direction.
-    NormalizedExtremum {
-        value: String,
-        direction: BTreeMap<String, String>,
-        squared_norm: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        companion: Option<BTreeMap<String, String>>,
     },
     /// Every element of the declared field except these sorted rationals.
     Cofinite {
@@ -354,23 +342,12 @@ pub struct Clause {
     pub statements: Vec<String>,
 }
 
-/// Diagnostic evidence only. Both assignments satisfy the original model.
+/// Two points that satisfy the model and give the asked expression
+/// different values. There is no single value to find.
 #[derive(Debug, Serialize)]
 pub struct Counterexample {
     pub points: [BTreeMap<String, String>; 2],
     pub values: [String; 2],
-    /// A proposed feature on which the assignments agree, when found.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub same_on: Option<Vec<(Vec<usize>, String)>>,
-}
-
-#[derive(Debug, Default, Serialize)]
-pub struct ReductionSearch {
-    pub samples: usize,
-    pub candidates: usize,
-    pub refuted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counterexample: Option<Counterexample>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -379,7 +356,7 @@ pub struct Discovery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partial: Option<PartialBound>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reduction_search: Option<ReductionSearch>,
+    pub counterexample: Option<Counterexample>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourceUsage>,
     /// Structural reductions of a model beyond dense expansion limits.
@@ -888,12 +865,26 @@ fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Probl
     if inner {
         g.check_inner(&p, problem, answer, left)?;
     } else {
-        g.check_multipliers(&p, answer, left)?;
+        squares::metered(left, |left| g.check_multipliers(&p, answer, left))?;
     }
     Ok(p)
 }
 
 fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
+    let mut result = rounds(problem, usage);
+    // Two points can show that the rows leave the asked value open.
+    let left = usage.limits.work.saturating_sub(result.work);
+    if result.certificate.is_none() && result.goal == Some(Goal::Determine) && left > 0 {
+        if let Ok(p) = input::parse(problem) {
+            let mut own = left;
+            result.counterexample = projection::apart(&p, &mut own);
+            result.work += left - own;
+        }
+    }
+    result
+}
+
+fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     if let Some(result) = identities::discover(problem, usage.limits.work) {
         return result;
     }
@@ -926,10 +917,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     }
     // A method that fails uses up its share. Growing rounds let a large
     // budget find what a small one does, and about as soon.
-    let (mut round, mut last, mut tried, mut partial) = (DEFAULT_BUDGET, 0, 0, None);
-    // Many unknowns make squares slow. Splitting takes many quick steps, so it
-    // may use far more of them, though never over a quarter of what is left.
-    let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
+    let (mut round, mut last, mut partial) = (DEFAULT_BUDGET, 0, None);
     loop {
         left = budget - spent;
         let share = if left / 2 < round { left } else { round };
@@ -940,15 +928,6 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         // The same work again means that nothing was cut short.
         let settled = share == left || result.work == last;
         last = result.work;
-        let quick = ((budget - spent) / 4).min(round.saturating_mul(512));
-        if result.certificate.is_none() && !settled && quick / 2 > tried && many() {
-            let mut left = quick;
-            if let Some(c) = split(problem, &mut left) {
-                result.settle(c);
-            }
-            spent += quick - left;
-            tried = quick;
-        }
         result.work = spent;
         if result.certificate.is_some() {
             return result;
@@ -1044,7 +1023,7 @@ fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
     };
     Some(Certificate::direct(
         problem,
-        g.multipliers(&p, None, left).ok()??,
+        squares::metered(left, |left| g.multipliers(&p, None, left)).ok()??,
     ))
 }
 
@@ -1141,80 +1120,6 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result.work = next.work;
         }
     }
-    // Constancy plus an example proves both extrema. Only this stronger
-    // conclusion transfers. Two differing values never rule out a bound.
-    let extremum = parsed.as_ref().is_ok_and(|p| {
-        matches!(p.task, Goal::Minimum | Goal::Maximum)
-            && p.space.is_none()
-            && p.objective.is_none()
-            && !p.guards.is_empty()
-    });
-    if result.certificate.is_some()
-        || result.work >= budget
-        || (!extremum && result.reason.as_deref() != Some(projection::UNKNOWN))
-    {
-        return result;
-    }
-    let Ok(mut p) = parsed else { return result };
-    let mut left = budget - result.work;
-    let mut plan = CompositionPlan::Bounds;
-    let mut attempt = if extremum || !may(Rule::Bounds) {
-        Err(projection::UNKNOWN.to_owned())
-    } else {
-        p.determine_by_bounds(&mut left, &mut result.trials, false)
-    };
-    if attempt.as_ref().is_err_and(|e| e != "budget exhausted")
-        && left > 0
-        && !extremum
-        && p.needs_observables()
-        && may(Rule::Observables)
-    {
-        plan = CompositionPlan::Observables;
-        attempt = p.observables(&mut left, &mut result.trials, false);
-    }
-    let mut reductions = vec![];
-    let mut projection = None;
-    if attempt.as_ref().is_err_and(|e| e != "budget exhausted") && left > 0 && may(Rule::Reductions)
-    {
-        plan = CompositionPlan::Reductions;
-        attempt = p
-            .reduce_target(&mut left, &mut result.trials, &mut result.reduction_search)
-            .map(|(answer, proof, chain)| {
-                projection = proof;
-                reductions = chain;
-                (answer, String::new())
-            });
-    }
-    match attempt {
-        Ok((answer, _)) => {
-            let answer = match answer {
-                Answer::Determined { value, example } if extremum => Answer::Extremum {
-                    value,
-                    example,
-                    weights: vec![],
-                    identity: Some(BoundIdentity::Constant),
-                },
-                other => other,
-            };
-            result.reason = None;
-            result.certificate = Some(Certificate {
-                schema: SCHEMA.into(),
-                assumptions: vec![],
-                problem: problem.into(),
-                depth: 0,
-                answer,
-                projection,
-                composition: Some(Composition {
-                    reductions,
-                    plan,
-                    steps: vec![],
-                }),
-            });
-        }
-        Err(e) if e == "budget exhausted" => result.reason = Some(e),
-        Err(_) => (),
-    }
-    result.work = budget - left;
     result
 }
 
@@ -1356,7 +1261,6 @@ fn direct_search(
                     schema: SCHEMA.into(),
                     assumptions: vec![],
                     composition: (p.task == Goal::Observables).then_some(Composition {
-                        reductions: vec![],
                         plan: CompositionPlan::Observables,
                         steps: vec![],
                     }),
@@ -1425,33 +1329,13 @@ fn direct_search(
     if project {
         // A factor that is nonzero on the domain can be cancelled before
         // projection.
-        let mut plan = None;
-        if p.rows.len() >= 2
+        let reduced = p.rows.len() >= 2
             && p.guards.iter().any(|g| g.cancellable().is_some())
             && !p.affine()
-            && may(Rule::Relations)
+            && may(Rule::Relations);
+        if let Some(Ok((answer, _))) =
+            reduced.then(|| projection::relations::reduce(p, &mut left, false))
         {
-            plan = projection::relations::reduce(p, &mut left, false)
-                .ok()
-                .map(|(a, _)| (a, CompositionPlan::Relations));
-        }
-        if plan.is_none()
-            && p.target
-                .as_ref()
-                .is_some_and(|(_, ts, _)| ts.iter().any(|(m, _)| m.iter().sum::<usize>() > 2))
-        {
-            if may(Rule::SquareForms) {
-                plan = square_forms::reduce(p, &mut left, false)
-                    .map(|(a, _)| (a, CompositionPlan::SquareForms))
-                    .ok();
-            }
-            if plan.is_none() && may(Rule::Products) {
-                plan = square_forms::products::reduce(p, &mut left, false)
-                    .map(|(a, _)| (a, CompositionPlan::Products))
-                    .ok();
-            }
-        }
-        if let Some((answer, plan)) = plan {
             result.work = initial - left;
             result.certificate = Some(Certificate {
                 schema: SCHEMA.into(),
@@ -1461,8 +1345,7 @@ fn direct_search(
                 answer,
                 projection: None,
                 composition: Some(Composition {
-                    reductions: vec![],
-                    plan,
+                    plan: CompositionPlan::Relations,
                     steps: vec![],
                 }),
             });
@@ -1527,7 +1410,6 @@ fn direct_search(
                 answer,
                 projection: None,
                 composition: plan.map(|plan| Composition {
-                    reductions: vec![],
                     plan,
                     steps: vec![],
                 }),
@@ -1699,19 +1581,7 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth != 0 {
             return Err("invalid composition header".into());
         }
-        if proof.plan == CompositionPlan::Reductions && proof.steps.is_empty() {
-            return input::parse(&self.problem)?.check_reductions(
-                &proof.reductions,
-                &self.answer,
-                self.projection.as_ref(),
-                work,
-                emit,
-            );
-        }
-        if self.projection.is_some()
-            || !proof.reductions.is_empty()
-            || proof.plan == CompositionPlan::Reductions
-        {
+        if self.projection.is_some() {
             return Err("invalid composition header".into());
         }
         if matches!(
@@ -1731,24 +1601,14 @@ impl Certificate {
         }
         if matches!(
             proof.plan,
-            CompositionPlan::SquareForms
-                | CompositionPlan::Products
-                | CompositionPlan::Relations
-                | CompositionPlan::Bounds
-                | CompositionPlan::Observables
+            CompositionPlan::Relations | CompositionPlan::Observables
         ) {
             let mut p = input::parse(&self.problem)?;
             let mut left = work;
-            let (answer, source) = if proof.plan == CompositionPlan::Bounds {
-                p.determine_by_bounds(&mut left, &mut vec![], emit)?
-            } else if proof.plan == CompositionPlan::Observables {
+            let (answer, source) = if proof.plan == CompositionPlan::Observables {
                 p.observables(&mut left, &mut vec![], emit)?
-            } else if proof.plan == CompositionPlan::Relations {
-                projection::relations::reduce(&p, &mut left, emit)?
-            } else if proof.plan == CompositionPlan::Products {
-                square_forms::products::reduce(&p, &mut left, emit)?
             } else {
-                square_forms::reduce(&p, &mut left, emit)?
+                projection::relations::reduce(&p, &mut left, emit)?
             };
             if answer != self.answer || !proof.steps.is_empty() {
                 return Err("invalid algebraic decomposition".into());
@@ -2027,10 +1887,9 @@ impl Certificate {
                 return Err("unexpected polynomial identity".into())
             }
             Answer::RealRoots { .. } => return input::equation::lean(&p, &mut { work }),
-            Answer::Extremum { .. }
-            | Answer::Bound { .. }
-            | Answer::AlgebraicExtremum { .. }
-            | Answer::NormalizedExtremum { .. } => return Err("unexpected extremum".into()),
+            Answer::Extremum { .. } | Answer::Bound { .. } | Answer::AlgebraicExtremum { .. } => {
+                return Err("unexpected extremum".into())
+            }
             Answer::Derivative { .. } | Answer::Antiderivative { .. } | Answer::Integral { .. } => {
                 return calculus::proof(&p, &self.answer)
             }

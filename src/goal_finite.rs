@@ -9,8 +9,6 @@ use crate::{grid, polynomial::Terms, Int, Nat, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde::Serialize;
 use serde_json::{json, Value};
-#[path = "goal_quadratic_slice.rs"]
-mod slice;
 #[path = "goal_fraction_sums.rs"]
 mod sums;
 
@@ -283,12 +281,6 @@ pub(super) fn solve(
     trials: &mut Vec<Trial>,
     usage: &mut super::ResourceUsage,
 ) -> Result<Answer> {
-    // Independent powers share many residuals in the original graph.
-    // Use quadratic sections for coupled coordinates when they fit.
-    let slice = slice::prepare(p, domain).filter(|f| f.coupled(*left));
-    if let Some(f) = slice.filter(|_| may(Rule::Slices)) {
-        return f.count(p, left, trials);
-    }
     if let Some(s) = fraction_sum(p, domain) {
         return s.count(left, usage);
     }
@@ -516,9 +508,6 @@ fn forced_axes(p: &Problem, bound: u32, leaf: &str) -> Option<String> {
 // Independently filter the original predicates. When the domain was not
 // bounded in the question, prove containment before using the enumeration.
 pub(super) fn proof(p: &Problem, domain: Domain, answer: &Answer) -> Result<String> {
-    if let (Some(f), Answer::Count { count }) = (slice::prepare(p, domain), answer) {
-        return Ok(f.proof(p, count));
-    }
     if fraction_sum(p, domain).is_some() {
         return Err(UNEXPORTED.into());
     }

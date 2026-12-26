@@ -1,6 +1,6 @@
 use nietslov::{
     api, execute,
-    goal::{discover, discover_direct, Answer, CompositionPlan, DEFAULT_BUDGET},
+    goal::{discover, discover_direct, Answer, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
@@ -89,17 +89,8 @@ fn reduce_polynomials_only_after_previous_search_is_inconclusive() {
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
         assert!(matches!(&c.answer, Answer::Determined{value:v,..} if v==value));
-        assert_eq!(
-            c.composition.as_ref().unwrap().plan,
-            CompositionPlan::Observables
-        );
         assert!(c.verify());
     }
-    let old = discover("Model real x,y; x+y=10; x>=5; y>=5; find x", DEFAULT_BUDGET);
-    assert_eq!(
-        old.certificate.unwrap().composition.unwrap().plan,
-        CompositionPlan::Bounds
-    );
     for q in [BASIS, PRODUCT] {
         let d = discover(q, DEFAULT_BUDGET);
         assert_eq!(

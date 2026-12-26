@@ -32,19 +32,12 @@ rules! {
     Powers "powers" "Balance a sum of powers against the powers in its rows.";
     Inner "inner" "Ask about one inner expression first, then about the rest.";
     TurningPoint "turning-point" "Compare the values where every derivative is zero.";
-    Sections "sections" "Compare two quadratic forms on the space that the linear rows leave.";
     Sublevel "sublevel" "Bound the best value over whole numbers more and more loosely until a point meets the bound.";
     OtherRoot "other-root" "Step from one whole solution to the next by the other root of one unknown.";
     FractionSums "fraction-sums" "Take the terms of a sum of fractions that reach the average, then ask about the others.";
-    Bounds "bounds" "Fix a value between equal lower and upper bounds.";
-    Observables "observables" "Express the target by the expressions that the rows fix.";
-    Reductions "reductions" "Replace the target step by step by expressions with a known value.";
     Relations "relations" "Divide by factors that are never zero before anything is eliminated.";
-    SquareForms "square-forms" "Solve for the squares of linear forms, then try their signs.";
-    Products "products" "Solve for products of unknowns, then for the unknowns.";
     RealRoots "real-roots" "Cut the line at the real roots of all conditions on one unknown.";
     Cofinite "cofinite" "Solve every row for an unknown of its own, and list the values where that fails.";
-    Slices "slices" "Count the whole points of a quadratic line by line.";
     PowerSums "power-sums" "Recover a set of numbers from its first power sums.";
     Composition "composition" "Ask about the parts of an expression, then combine the answers.";
 }

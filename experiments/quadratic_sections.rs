@@ -35,10 +35,7 @@ pub fn study() -> Result<Value> {
     for &(problem, expected) in CASES {
         let d = discover(problem, DEFAULT_BUDGET);
         if let Some(c) = &d.certificate {
-            let (Answer::NormalizedExtremum { value, .. }
-            | Answer::Extremum { value, .. }
-            | Answer::Bound { value, .. }) = &c.answer
-            else {
+            let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &c.answer else {
                 return Err("unexpected answer type".into());
             };
             if Some(value.as_str()) != expected || c.problem != problem || !c.verify() {

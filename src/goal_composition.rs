@@ -45,18 +45,10 @@ pub enum Plan {
     Determined,
     /// Recover a multiset from a full sequence of power sums.
     Moments,
-    /// Resolve signs of independent linear forms with determined squares.
-    SquareForms,
-    /// Propagate known products through a rank-one symmetric matrix.
-    Products,
     /// Eliminate among the premises before reducing the observation.
     Relations,
-    /// Both attained bounds coincide on the original constrained model.
-    Bounds,
     /// Eliminate dependent coordinates using the proven affine hull.
     Observables,
-    /// Reuse proven intermediate equalities in a final projection.
-    Reductions,
     /// A finite range that holds every integer point has none.
     IntegerRange,
     /// No residues for this modulus satisfy the integer equations.
@@ -70,20 +62,8 @@ pub enum Plan {
 pub struct Composition {
     pub plan: Plan,
     pub steps: Vec<Split>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reductions: Vec<Reduction>,
 }
 
-/// A polynomial question in declaration order. An absent projection
-/// requires replay of matching attained bounds for this exact question.
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Reduction {
-    pub terms: Vec<(Vec<usize>, String)>,
-    pub value: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<Projection>,
-}
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Split {
@@ -643,7 +623,6 @@ fn search(
     let mut reason = INVALID.to_string();
     for &plan in plans {
         let mut proof = Composition {
-            reductions: vec![],
             plan,
             steps: vec![],
         };
@@ -721,7 +700,6 @@ pub(super) fn discover(
                 return Ok((
                     answer,
                     Composition {
-                        reductions: vec![],
                         plan: Plan::Moments,
                         steps: vec![],
                     },
@@ -760,7 +738,6 @@ pub(super) fn discover(
                     return Ok((
                         step.apply(&expr)?,
                         Composition {
-                            reductions: vec![],
                             plan: Plan::Determined,
                             steps: vec![step],
                         },

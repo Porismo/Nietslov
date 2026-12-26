@@ -291,7 +291,7 @@ impl Graph {
     }
 
     /// The least value that weighted rows prove and a point attains. A caller
-    /// may know such a point already.
+    /// may know such a point already. The meter counts single operations.
     pub(in crate::goal) fn multipliers(
         &self,
         p: &Problem,
@@ -331,36 +331,45 @@ impl Graph {
         let Some(s) = self.system(p.task, true, left)? else {
             return Ok(None);
         };
-        let Some(found) = search::propose(&s, left)? else {
+        let Some(mut search) = search::Search::new(&s) else {
             return Ok(None);
         };
-        for (value, mut weights, shares) in found.candidates() {
-            // A share is written as a weight whose number lies after the rows.
-            let rows = s.equal.len() + s.least.len();
-            weights.extend(shares.into_iter().map(|(i, c)| (rows + i, c)));
-            if !s.proves(&value, &weights, left)? {
-                continue;
-            }
-            let shown = signed(&value).to_string();
-            let (example, points) = match known {
-                Some(x) if self.reaches(p, x, &shown, left)? => (x.clone(), vec![]),
-                _ => {
-                    let Some(point) = s.exact(&found.x, &value, left)? else {
-                        continue;
-                    };
-                    point.write(&p.vars)
+        while let Some(found) = search.next(left)? {
+            let mut tried = vec![];
+            for way in found.roundings() {
+                let rounded = found.rounded(way, left)?;
+                if tried.contains(&rounded) {
+                    continue;
                 }
-            };
-            let weights = weights
-                .into_iter()
-                .map(|(i, w)| (i, w.to_string()))
-                .collect();
-            return Ok(Some(Answer::Bound {
-                value: shown,
-                example,
-                points,
-                proof: BoundProof::Split { weights },
-            }));
+                tried.push(rounded.clone());
+                let (value, mut weights, shares) = rounded;
+                // A share is written as a weight whose number lies after the rows.
+                let rows = s.equal.len() + s.least.len();
+                weights.extend(shares.into_iter().map(|(i, c)| (rows + i, c)));
+                if !s.proves(&value, &weights, left)? {
+                    continue;
+                }
+                let shown = signed(&value).to_string();
+                let (example, points) = match known {
+                    Some(x) if self.reaches(p, x, &shown, left)? => (x.clone(), vec![]),
+                    _ => {
+                        let Some(point) = s.exact(&found.x, &value, left)? else {
+                            continue;
+                        };
+                        point.write(&p.vars)
+                    }
+                };
+                let weights = weights
+                    .into_iter()
+                    .map(|(i, w)| (i, w.to_string()))
+                    .collect();
+                return Ok(Some(Answer::Bound {
+                    value: shown,
+                    example,
+                    points,
+                    proof: BoundProof::Split { weights },
+                }));
+            }
         }
         Ok(None)
     }
@@ -669,7 +678,6 @@ impl System {
             return Ok(None);
         };
         let n = self.width();
-        spend(left, (n + rules.len()).pow(2) * 64)?;
         let logs = |q: &Q| {
             let f = |n: &crate::Int| {
                 let b = n.bits().saturating_sub(60);
@@ -685,7 +693,7 @@ impl System {
             .iter()
             .map(|(m, c)| (m.iter().map(|&(v, k)| (v, k as f64)).collect(), logs(c)))
             .collect();
-        let Some(y) = search::geometric(n, &r, &t) else {
+        let Some(y) = search::geometric(n, &r, &t, left)? else {
             return Ok(None);
         };
         // Directions that change neither a rule nor a term are free. Move

@@ -376,7 +376,7 @@ pub const CATALOG: &[Experiment] = &[
     },
     Experiment {
         name: "quadratic-sections",
-        title: "Can a bound on a linear subspace certify the original quadratic extremum?",
+        title: "Can one identity certify a quadratic extremum on a linear subspace?",
         requires: &[],
         native: Some(experiments::quadratic_sections),
     },
@@ -826,13 +826,13 @@ pub const CATALOG: &[Experiment] = &[
     },
     Experiment {
         name: "backward-questions",
-        title: "Can the prover work backwards from a target to useful observations and bounds?",
+        title: "Can the prover find a value that depends on an unasked one?",
         requires: LEAN,
         native: Some(experiments::backward_questions),
     },
     Experiment {
         name: "target-reductions",
-        title: "Can proven intermediate observations determine an open target?",
+        title: "Can several rows together fix a value that none of them fixes alone?",
         requires: LEAN,
         native: Some(experiments::target_reductions),
     },

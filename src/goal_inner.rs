@@ -212,7 +212,7 @@ fn solve(
             let Some(space::Plan::Factored(g)) = &p.space else {
                 return Ok(None);
             };
-            let found = g.multipliers(&p, known, left)?;
+            let found = squares::metered(left, |left| g.multipliers(&p, known, left))?;
             Ok(found.map(|answer| Certificate::direct(text, answer)))
         };
         if let Some(c) =

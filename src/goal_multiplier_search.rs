@@ -1,8 +1,10 @@
 //! Floating point proposals: a good local point, the weights of the rows there
 //! and nearby rational numbers. Nothing here is evidence.
 use super::{spend, surd::Surd, Poly, System};
-use crate::{Rational as Q, Result};
+use crate::{goal::squares::FAST, Rational as Q, Result};
+use num_integer::Integer;
 use num_traits::ToPrimitive;
+use std::{cell::Cell, sync::LazyLock};
 
 type Term = (f64, Vec<(usize, i32)>);
 type Fast = Vec<Term>;
@@ -137,12 +139,29 @@ fn least(rows: &[Vec<f64>], rhs: &[f64], damp: f64) -> Vec<f64> {
     x
 }
 
-pub(super) fn rational(x: f64, tolerance: f64) -> Q {
+/// A fraction in lowest terms.
+type Pair = (i128, i128);
+
+fn bits((n, d): Pair) -> u32 {
+    256 - n.unsigned_abs().leading_zeros() - d.leading_zeros()
+}
+
+fn exact((n, d): Pair) -> Q {
+    Q::new(n.into(), d.into())
+}
+
+/// The first continued fraction of `x` within the tolerance, or a worse one
+/// with more than `most` bits.
+fn convergent(x: f64, tolerance: f64, most: u32) -> Pair {
     let eps = tolerance * x.abs().max(1.0);
     let (mut a, mut b, mut c, mut d) = (1i128, 0i128, x.floor() as i128, 1i128);
     let mut r = x - x.floor();
     for _ in 0..40 {
-        if (c as f64 / d as f64 - x).abs() <= eps || r.abs() < 1e-14 || d > 1 << 50 {
+        if (c as f64 / d as f64 - x).abs() <= eps
+            || r.abs() < 1e-14
+            || d > 1 << 50
+            || bits((c, d)) > most
+        {
             break;
         }
         r = 1.0 / r;
@@ -154,37 +173,50 @@ pub(super) fn rational(x: f64, tolerance: f64) -> Q {
         let k = k as i128;
         (a, b, c, d) = (c, d, k * c + a, k * d + b);
     }
-    Q::new(c.into(), d.into())
+    (c, d)
 }
 
+pub(super) fn rational(x: f64, tolerance: f64) -> Q {
+    exact(convergent(x, tolerance, u32::MAX))
+}
+
+/// All fractions with at most 60 above and below.
+static SMALL: LazyLock<Vec<Pair>> = LazyLock::new(|| {
+    let below = |k: i128| {
+        (-60..=60)
+            .filter(move |m| m.gcd(&k) == 1)
+            .map(move |m| (m, k))
+    };
+    (1..=60).flat_map(below).filter(|b| b.0 != 0).collect()
+});
+
 /// A short number a + b * sqrt(d), rational if possible.
-pub(super) fn recognize(x: f64, d: u64, tolerance: f64) -> Surd {
-    let q = rational(x, tolerance);
-    let bits = |q: &Q| q.numer().bits() + q.denom().bits();
-    if d == 0 || bits(&q) <= 20 {
-        return q.into();
+pub(super) fn recognize(x: f64, d: u64, tolerance: f64, left: &mut usize) -> Result<Surd> {
+    let q = convergent(x, tolerance, u32::MAX);
+    if d == 0 || bits(q) <= 20 {
+        return Ok(exact(q).into());
     }
     let r = (d as f64).sqrt();
-    let zero = || Q::from_integer(0.into());
-    let b = rational(x / r, tolerance);
-    let mut best = if bits(&b) < bits(&q) {
-        (bits(&b), zero(), b)
+    let b = convergent(x / r, tolerance, u32::MAX);
+    let mut best = if bits(b) < bits(q) {
+        (bits(b), (0, 1), b)
     } else {
-        (bits(&q), q, zero())
+        (bits(q), q, (0, 1))
     };
     if best.0 > 20 {
-        for k in 1..=60i64 {
-            for m in (-60..=60i64).filter(|m| *m != 0) {
-                let b = Q::new(m.into(), k.into());
-                let a = rational(x - m as f64 / k as f64 * r, tolerance);
-                let size = bits(&a) + bits(&b) + 4;
-                if size < best.0 && size <= 24 {
-                    best = (size, a, b);
-                }
+        spend(left, SMALL.len() * 16 / FAST)?;
+        for &b in SMALL.iter() {
+            let most = 24.min(best.0 - 1) - 4;
+            let Some(most) = most.checked_sub(bits(b)) else {
+                continue;
+            };
+            let a = convergent(x - b.0 as f64 / b.1 as f64 * r, tolerance, most);
+            if bits(a) <= most {
+                best = (bits(a) + bits(b) + 4, a, b);
             }
         }
     }
-    Surd::new(best.1, best.2, d)
+    Ok(Surd::new(exact(best.1), exact(best.2), d))
 }
 
 /// Minimize a sum of exponentials under linear rows by damped Newton steps.
@@ -192,7 +224,8 @@ pub(super) fn geometric(
     n: usize,
     rules: &[(Vec<(usize, f64)>, f64)],
     terms: &[(Vec<(usize, f64)>, f64)],
-) -> Option<Vec<f64>> {
+    left: &mut usize,
+) -> Result<Option<Vec<f64>>> {
     let m = rules.len();
     let mut dense = vec![vec![0.0; n]; m];
     for (row, (e, _)) in dense.iter_mut().zip(rules) {
@@ -213,6 +246,7 @@ pub(super) fn geometric(
             .sum()
     };
     for _ in 0..200 {
+        spend(left, (n + m).pow(3) / FAST + 1)?;
         let mut k = vec![vec![0.0; n + m]; n + m];
         let mut b = vec![0.0; n + m];
         let mut total = 0.0;
@@ -227,7 +261,7 @@ pub(super) fn geometric(
             }
         }
         if !total.is_finite() {
-            return None;
+            return Ok(None);
         }
         for (v, row) in k.iter_mut().enumerate() {
             row.iter_mut().for_each(|x| *x /= total);
@@ -256,7 +290,7 @@ pub(super) fn geometric(
             break;
         }
     }
-    y.iter().all(|y| y.is_finite()).then_some(y)
+    Ok(y.iter().all(|y| y.is_finite()).then_some(y))
 }
 
 /// Use the directions that no row sees to set some coordinates to zero.
@@ -308,9 +342,9 @@ pub(super) struct Found {
 pub(super) type Candidate = (Surd, Vec<(usize, Surd)>, Vec<(usize, Surd)>);
 
 impl Found {
-    /// Nearby exact values, first without a root and then with likely ones.
-    pub fn candidates(&self) -> Vec<Candidate> {
-        let mut out = vec![];
+    /// Ways to round to exact values: a root to use and a tolerance. The first
+    /// ones have no root, then come the roots that the numbers suggest.
+    pub fn roundings(&self) -> impl Iterator<Item = (u64, f64)> {
         let mut roots = vec![0];
         let some = self.weights.iter().take(4).map(|w| w.1);
         for x in [self.value].into_iter().chain(some) {
@@ -337,25 +371,24 @@ impl Found {
                 roots.push(d);
             }
         }
-        for d in roots {
-            for t in [1e-6, 1e-7, 1e-8, 1e-9] {
-                let list = |w: &[(usize, f64)]| -> Vec<(usize, Surd)> {
-                    w.iter()
-                        .map(|&(i, w)| (i, recognize(w, d, t)))
-                        .filter(|w| !w.1.is_zero())
-                        .collect()
-                };
-                let c = (
-                    recognize(self.value, d, t),
-                    list(&self.weights),
-                    list(&self.shares),
-                );
-                if !out.contains(&c) {
-                    out.push(c);
+        let with = |d| [1e-6, 1e-7, 1e-8, 1e-9].map(|t| (d, t));
+        roots.into_iter().flat_map(with)
+    }
+
+    /// The value, the weights and the shares, rounded in one of these ways.
+    pub fn rounded(&self, (d, t): (u64, f64), left: &mut usize) -> Result<Candidate> {
+        let mut list = |w: &[(usize, f64)]| -> Result<Vec<(usize, Surd)>> {
+            let mut out = vec![];
+            for &(i, w) in w {
+                let w = recognize(w, d, t, left)?;
+                if !w.is_zero() {
+                    out.push((i, w));
                 }
             }
-        }
-        out
+            Ok(out)
+        };
+        let (weights, shares) = (list(&self.weights)?, list(&self.shares)?);
+        Ok((recognize(self.value, d, t, left)?, weights, shares))
     }
 }
 
@@ -369,6 +402,9 @@ struct Numeric {
     // Limits of single unknowns. The descent never leaves them.
     limits: Vec<(f64, f64)>,
     in_limits: Vec<bool>,
+    /// The factors of all terms, and the steps taken since the last payment.
+    size: usize,
+    steps: Cell<usize>,
 }
 
 impl Numeric {
@@ -397,7 +433,12 @@ impl Numeric {
             .collect()
     }
 
+    fn count(&self, steps: usize) {
+        self.steps.set(self.steps.get() + steps);
+    }
+
     fn merit(&self, z: &[f64], y: &[f64], r: f64, weight: f64, g: &mut [f64]) -> f64 {
+        self.count(self.size + self.n);
         let x = &self.place(z)[..];
         g.fill(0.0);
         let mut v = 0.0;
@@ -427,14 +468,16 @@ impl Numeric {
         v
     }
 
-    fn descend(&self, x: &mut Vec<f64>, y: &[f64], r: f64, weight: f64, steps: usize) {
+    /// Up to 400 steps, until the slope is as small as `near`.
+    fn descend(&self, x: &mut Vec<f64>, y: &[f64], (r, weight): (f64, f64), near: f64) {
         let mut g = vec![0.0; self.n];
         let mut v = self.merit(x, y, r, weight, &mut g);
         let mut past: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = Default::default();
-        for _ in 0..steps {
-            if dot(&g, &g).sqrt() < 1e-10 * (1.0 + v.abs()) {
+        for _ in 0..400 {
+            if dot(&g, &g).sqrt() < near * (1.0 + v.abs()) {
                 return;
             }
+            self.count(4 * self.n * (past.len() + 1));
             let mut d: Vec<_> = g.iter().map(|g| -g).collect();
             let mut keep = vec![];
             for (s, t, q) in past.iter().rev() {
@@ -518,6 +561,7 @@ impl Numeric {
             if on.is_empty() {
                 return out;
             }
+            self.count(self.n * on.len() * on.len());
             let w = least(&a, &g, 1e-12);
             let bad = on
                 .iter()
@@ -535,8 +579,9 @@ impl Numeric {
         }
     }
 
-    // Newton on slopes and active rows together.
-    fn polish(&self, x: &mut [f64], y: &mut [f64]) {
+    /// Newton on slopes and active rows together. Says whether the point is
+    /// good to the last digits, with rows that balance the objective there.
+    fn polish(&self, x: &mut [f64], y: &mut [f64]) -> bool {
         let n = self.n;
         let on: Vec<usize> = (0..self.rows.len())
             .filter(|&i| i < self.equal || y[i].abs() > 1e-6 || at(&self.rows[i], x).abs() < 1e-7)
@@ -563,6 +608,7 @@ impl Numeric {
                     k[n + j][v] = c[v];
                 }
             }
+            self.count(k.len().pow(3));
             let d = least(&k, &b, 1e-13);
             let z: Vec<_> = x.iter().zip(&d).map(|(x, d)| x + d).collect();
             let mut w = y.to_vec();
@@ -572,115 +618,171 @@ impl Numeric {
             let c = miss(&z, &w);
             let smaller = dot(&c, &c) < dot(&b, &b);
             if !smaller {
-                return;
+                break;
             }
             x.copy_from_slice(&z);
             y.copy_from_slice(&w);
             b = c;
         }
+        let mut g = vec![0.0; n];
+        slope(&self.f, x, 1.0, &mut g);
+        dot(&b[..n], &b[..n]).sqrt() < 1e-7 * (1.0 + dot(&g, &g).sqrt())
+            && self.gap(x) < 1e-9
+            && y[self.equal..].iter().all(|y| *y > -1e-7)
     }
 }
 
-pub(super) fn propose(s: &System, left: &mut usize) -> Result<Option<Found>> {
-    let n = s.width();
-    let mut rows: Vec<_> = s.equal.iter().chain(&s.least).map(fast).collect();
-    let declared = rows.len();
-    // Bring large rows to a common size. The rows of names stay as they are.
-    let first = s.equal.len() - usize::from(s.scale.is_some()) - (n - s.given);
-    let sizes: Vec<f64> = rows
-        .iter_mut()
-        .enumerate()
-        .map(|(i, r)| {
-            if (first..first + n - s.given).contains(&i) {
-                return 1.0;
+/// The search for good points, start by start.
+pub(super) struct Search<'a> {
+    s: &'a System,
+    q: Numeric,
+    /// Where the rows of the names begin, and what each row was divided by.
+    first: usize,
+    sizes: Vec<f64>,
+    seed: u64,
+    starts: std::ops::Range<usize>,
+    best: f64,
+}
+
+impl<'a> Search<'a> {
+    pub fn new(s: &'a System) -> Option<Self> {
+        let n = s.width();
+        let mut rows: Vec<_> = s.equal.iter().chain(&s.least).map(fast).collect();
+        let declared = rows.len();
+        // Bring large rows to a common size. The rows of names stay as they are.
+        let first = s.equal.len() - usize::from(s.scale.is_some()) - (n - s.given);
+        let sizes: Vec<f64> = rows
+            .iter_mut()
+            .enumerate()
+            .map(|(i, r)| {
+                if (first..first + n - s.given).contains(&i) {
+                    return 1.0;
+                }
+                let top = r.iter().fold(1e-9f64, |a, t| a.max(t.0.abs()));
+                r.iter_mut().for_each(|t| t.0 /= top);
+                top
+            })
+            .collect();
+        rows.extend(
+            (0..n)
+                .filter(|&v| s.nonnegative[v])
+                .map(|v| vec![(1.0, vec![(v, 1)])]),
+        );
+        let mut limits = vec![(f64::NEG_INFINITY, f64::INFINITY); n];
+        let mut in_limits = vec![false; rows.len()];
+        for (i, row) in rows.iter().enumerate().skip(s.equal.len()) {
+            let slope = match row[..] {
+                [(c, ref m)] if m.len() == 1 && m[0].1 == 1 => Some((0.0, c, m[0].0)),
+                [(b, ref k), (c, ref m)] if k.is_empty() && m.len() == 1 && m[0].1 == 1 => {
+                    Some((b, c, m[0].0))
+                }
+                _ => None,
+            };
+            if let Some((b, c, v)) = slope {
+                let l: &mut (f64, f64) = &mut limits[v];
+                if c > 0.0 {
+                    l.0 = l.0.max(-b / c);
+                } else {
+                    l.1 = l.1.min(-b / c);
+                }
+                in_limits[i] = true;
             }
-            let top = r.iter().fold(1e-9f64, |a, t| a.max(t.0.abs()));
-            r.iter_mut().for_each(|t| t.0 /= top);
-            top
-        })
-        .collect();
-    rows.extend(
-        (0..n)
-            .filter(|&v| s.nonnegative[v])
-            .map(|v| vec![(1.0, vec![(v, 1)])]),
-    );
-    let mut limits = vec![(f64::NEG_INFINITY, f64::INFINITY); n];
-    let mut in_limits = vec![false; rows.len()];
-    for (i, row) in rows.iter().enumerate().skip(s.equal.len()) {
-        let slope = match row[..] {
-            [(c, ref m)] if m.len() == 1 && m[0].1 == 1 => Some((0.0, c, m[0].0)),
-            [(b, ref k), (c, ref m)] if k.is_empty() && m.len() == 1 && m[0].1 == 1 => {
-                Some((b, c, m[0].0))
-            }
-            _ => None,
-        };
-        if let Some((b, c, v)) = slope {
-            let l: &mut (f64, f64) = &mut limits[v];
-            if c > 0.0 {
-                l.0 = l.0.max(-b / c);
-            } else {
-                l.1 = l.1.min(-b / c);
-            }
-            in_limits[i] = true;
         }
+        if limits.iter().any(|l| l.0 > l.1) {
+            return None;
+        }
+        let f = fast(&s.objective);
+        let size = rows.iter().chain([&f]).flatten().map(|t| t.1.len() + 1);
+        let q = Numeric {
+            n,
+            size: size.sum(),
+            f,
+            rows,
+            equal: s.equal.len(),
+            declared,
+            limits,
+            in_limits,
+            steps: Cell::new(0),
+        };
+        Some(Self {
+            s,
+            q,
+            first,
+            sizes,
+            seed: 0x9e37_79b9_7f4a_7c15,
+            starts: 0..8,
+            best: f64::INFINITY,
+        })
     }
-    if limits.iter().any(|l| l.0 > l.1) {
-        return Ok(None);
+
+    fn random(&mut self) -> f64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed >> 11) as f64 / (1u64 << 53) as f64
     }
-    let q = Numeric {
-        n,
-        f: fast(&s.objective),
-        rows,
-        equal: s.equal.len(),
-        declared,
-        limits,
-        in_limits,
-    };
-    let size: usize = q.rows.iter().chain([&q.f]).map(Vec::len).sum();
-    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let mut random = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed >> 11) as f64 / (1u64 << 53) as f64
-    };
-    let mut best: Option<(f64, Vec<f64>, Vec<f64>)> = None;
-    for round in 0..8 {
-        spend(left, size * 2_000)?;
-        let wide = [1.0, 0.5, 2.0, 1.0][round % 4];
+
+    /// Pay for the steps since the last time.
+    fn pay(&self, left: &mut usize) -> Result<()> {
+        spend(left, self.q.steps.take() / FAST + 1)
+    }
+
+    /// The next point that is better than all before.
+    pub fn next(&mut self, left: &mut usize) -> Result<Option<Found>> {
+        while let Some(start) = self.starts.next() {
+            let found = self.start([1.0, 0.5, 2.0, 1.0][start % 4], left)?;
+            self.pay(left)?;
+            let Some((v, x)) = found else {
+                continue;
+            };
+            if v < self.best - 1e-9 * (1.0 + v.abs()) {
+                self.best = v;
+                let found = self.found(v, x);
+                self.pay(left)?;
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Reach the rows from a random point, then weigh the objective against
+    /// them. Rough steps are enough far away, and Newton's steps finish.
+    fn start(&mut self, wide: f64, left: &mut usize) -> Result<Option<(f64, Vec<f64>)>> {
+        let (n, given) = (self.q.n, self.s.given);
         let mut x: Vec<f64> = (0..n)
             .map(|v| {
-                let (l, h) = q.limits[v];
+                let (l, h) = self.q.limits[v];
                 match (l.is_finite(), h.is_finite()) {
-                    (true, true) => l + (h - l) * random(),
-                    (true, false) => l + wide * (0.2 + random()),
-                    (false, true) => h - wide * (0.2 + random()),
-                    _ => wide * (2.0 * random() - 1.0),
+                    (true, true) => l + (h - l) * self.random(),
+                    (true, false) => l + wide * (0.2 + self.random()),
+                    (false, true) => h - wide * (0.2 + self.random()),
+                    _ => wide * (2.0 * self.random() - 1.0),
                 }
             })
             .collect();
+        let q = &self.q;
         // Start every named sum at its own value.
-        for i in s.given..n {
-            let row = &q.rows[first + i - s.given];
+        for i in given..n {
+            let row = &q.rows[self.first + i - given];
             x[i] = 0.0;
             x[i] = at(row, &x);
         }
         let mut y = vec![0.0; q.rows.len()];
-        // Reach the rows first, then weigh the objective against them.
         let mut z = q.unplace(&x);
-        q.descend(&mut z, &y, 1.0, 0.0, 400);
+        q.descend(&mut z, &y, (1.0, 0.0), 1e-3);
         x = q.place(&z);
         let mut g = vec![0.0; n];
         slope(&q.f, &x, 1.0, &mut g);
         let weight = 1.0 / dot(&g, &g).sqrt().clamp(1.0, 1e12);
-        let mut r = 10.0;
-        let mut before = f64::INFINITY;
+        let (mut r, mut near) = (10.0, 1e-2);
+        let (mut before, mut least, mut stalled) = (f64::INFINITY, f64::INFINITY, 0);
         for _ in 0..40 {
-            q.descend(&mut z, &y, r, weight, 400);
+            self.pay(left)?;
+            q.descend(&mut z, &y, (r, weight), near);
             x = q.place(&z);
             let gap = q.gap(&x);
             if !gap.is_finite() {
-                break;
+                return Ok(None);
             }
             for (i, row) in q.rows.iter().enumerate().filter(|r| !q.in_limits[r.0]) {
                 y[i] -= r * at(row, &x);
@@ -688,76 +790,86 @@ pub(super) fn propose(s: &System, left: &mut usize) -> Result<Option<Found>> {
                     y[i] = y[i].max(0.0);
                 }
             }
+            stalled = if gap < 0.9 * least { 0 } else { stalled + 1 };
+            least = least.min(gap);
+            if stalled > 9 && gap > 1e-4 {
+                return Ok(None);
+            }
+            let closer = gap < before / 4.0;
+            if gap < 1e-9 || gap < 1e-5 && closer {
+                let mut x = x.clone();
+                let mut y: Vec<f64> = y.iter().map(|y| y / weight).collect();
+                if q.polish(&mut x, &mut y) {
+                    return Ok(Some((at(&q.f, &x), x)));
+                }
+            }
             if gap < 1e-9 {
                 break;
             }
-            if gap > before / 4.0 {
+            if closer {
+                near = near.min(gap * 0.1);
+            } else {
                 r = (r * 4.0).min(1e8);
+                near *= 0.1;
             }
+            near = near.max(1e-10);
             before = gap;
         }
-        y.iter_mut().for_each(|y| *y /= weight);
-        // A gap that is no number is not close either.
-        let close = q.gap(&x) < 1e-4;
-        if !close {
-            continue;
+        // Rows can fail to balance at the best point, for example where they
+        // only touch. The point itself may still be good.
+        if q.gap(&x) < 1e-4 {
+            y.iter_mut().for_each(|y| *y /= weight);
+            q.polish(&mut x, &mut y);
         }
-        q.polish(&mut x, &mut y);
-        let v = at(&q.f, &x);
-        if q.gap(&x) < 1e-6
-            && best
-                .as_ref()
-                .is_none_or(|b| v < b.0 - 1e-9 * (1.0 + v.abs()))
-        {
-            best = Some((v, x, y));
-        }
+        Ok((q.gap(&x) < 1e-6).then(|| (at(&q.f, &x), x)))
     }
-    let Some((value, x, _)) = best else {
-        return Ok(None);
-    };
-    let w = q.weights(&x);
-    // Rows inside one piece may be used freely there, so they need no weight.
-    let parts = s.parts();
-    let weights: Vec<_> = w[..q.declared]
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(i, w)| {
-            let row = &q.rows[*i];
-            let first = row.iter().flat_map(|t| &t.1).next().map(|x| parts[x.0]);
-            w.abs() > 1e-9
-                && row
-                    .iter()
-                    .flat_map(|t| &t.1)
-                    .any(|x| Some(parts[x.0]) != first)
-        })
-        .collect();
-    // What every piece is worth at the point.
-    let mut worth = vec![0.0; n];
-    let used = [(1.0, &q.f)]
-        .into_iter()
-        .chain(weights.iter().map(|&(i, w)| (-w, &q.rows[i])));
-    for (scale, row) in used {
-        for (c, m) in row {
-            if let Some(&(v, _)) = m.first() {
-                worth[parts[v]] += scale * m.iter().fold(*c, |a, &(v, k)| a * x[v].powi(k));
+
+    fn found(&self, value: f64, x: Vec<f64>) -> Found {
+        let (q, n) = (&self.q, self.q.n);
+        let w = q.weights(&x);
+        // Rows inside one piece may be used freely there, so they need no weight.
+        let parts = self.s.parts();
+        let weights: Vec<_> = w[..q.declared]
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(i, w)| {
+                let row = &q.rows[*i];
+                let first = row.iter().flat_map(|t| &t.1).next().map(|x| parts[x.0]);
+                w.abs() > 1e-9
+                    && row
+                        .iter()
+                        .flat_map(|t| &t.1)
+                        .any(|x| Some(parts[x.0]) != first)
+            })
+            .collect();
+        // What every piece is worth at the point.
+        let mut worth = vec![0.0; n];
+        let used = [(1.0, &q.f)]
+            .into_iter()
+            .chain(weights.iter().map(|&(i, w)| (-w, &q.rows[i])));
+        for (scale, row) in used {
+            for (c, m) in row {
+                if let Some(&(v, _)) = m.first() {
+                    worth[parts[v]] += scale * m.iter().fold(*c, |a, &(v, k)| a * x[v].powi(k));
+                }
             }
         }
+        let shares = worth
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.abs() > 1e-7)
+            .map(|(i, w)| (i, -w))
+            .collect();
+        let weights = weights
+            .into_iter()
+            .map(|(i, w)| (i, w / self.sizes[i]))
+            .collect();
+        Found {
+            value,
+            weights,
+            shares,
+            x,
+        }
     }
-    let shares = worth
-        .iter()
-        .enumerate()
-        .filter(|(_, w)| w.abs() > 1e-7)
-        .map(|(i, w)| (i, -w))
-        .collect();
-    let weights = weights
-        .into_iter()
-        .map(|(i, w)| (i, w / sizes[i]))
-        .collect();
-    Ok(Some(Found {
-        value,
-        weights,
-        shares,
-        x,
-    }))
 }
