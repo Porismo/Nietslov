@@ -3720,7 +3720,11 @@ others on top of a chosen one. Unless a row over all points limits the count,
 or every point that helps is chosen, `averages.chosen.margin` is a positive v
 and the identity says that −v is a sum of squares and tables for one more
 point, all chosen, without the rows over all points. Points with room to spare
-are moved to directions with rational coordinates.
+are moved to directions with rational coordinates. The search places as many
+points as may be chosen first, with half of its work: points that lie
+tightly, such as 24 directions 60 degrees apart in four dimensions, are often
+found only all together, and fewer are among them. Then it adds one point at a
+time.
 
 **Rows that set one point apart.** A row that every real number meets, such
 as `x^2+1>0`, is left out before the points are read. A row that fixes one
