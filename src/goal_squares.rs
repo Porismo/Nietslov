@@ -13,6 +13,8 @@ macro_rules! trace {
 }
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
+#[path = "goal_squares_guide.rs"]
+mod guide;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
 #[path = "goal_squares_lean.rs"]

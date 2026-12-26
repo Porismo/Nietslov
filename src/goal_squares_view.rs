@@ -199,6 +199,17 @@ impl View {
         }
     }
 
+    /// These coordinates in terms of the stage.
+    pub fn places(&self) -> Vec<Poly> {
+        match &self.map {
+            Map::Shift(centre) => {
+                let all = centre.iter().enumerate();
+                all.map(|(i, c)| Poly::unknown(i).minus(&Poly::constant(c.clone()))).collect()
+            }
+            Map::Merge(base, _) => base.iter().map(|m| Poly::term(*m, Q::one())).collect(),
+        }
+    }
+
     /// Where optimal points may lie, in the coordinates of the stage.
     pub fn region(
         &self,
@@ -451,7 +462,7 @@ pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (
     (centre, plain, inner)
 }
 
-impl Finder<'_> {
+impl Finder {
     /// Points that meet all rows. Later rounds start around the middle of
     /// the earlier points, so that no side of the domain is preferred.
     pub fn samples(&self, dice: &mut super::point::Dice, left: &mut usize) -> Result<Vec<Vec<f64>>> {

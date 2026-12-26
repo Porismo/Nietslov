@@ -447,8 +447,16 @@ impl Stage {
             }
         }
         sizes.truncate(6);
+        // The weights that leave the most freedom.
+        let mut best = (vec![], vec![]);
         for size in sizes {
-            let mut all = self.motions(&size, left)?;
+            let all = self.motions(&size, left)?;
+            if all.len() > best.1.len() {
+                best = (size, all);
+            }
+        }
+        let (size, mut all) = best;
+        if !all.is_empty() {
             let mut moves = vec![];
             let mut fixed = vec![];
             while !all.is_empty() {

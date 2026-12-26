@@ -865,9 +865,34 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result = other_methods(problem, usage);
             result.work += spent;
         }
+        // Splitting only had a share so far. It gets what the others leave.
+        if result.certificate.is_none() && budget - result.work > first {
+            let mut left = budget - result.work;
+            if let Some(c) = split(problem, &mut left) {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = Some(c);
+            }
+            result.work = budget - left;
+        }
     }
     usage.limits.work = budget;
     result
+}
+
+fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
+    let p = input::factored_model(problem.trim()).ok()?;
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return None;
+    };
+    Some(Certificate {
+        schema: SCHEMA.into(),
+        problem: problem.into(),
+        depth: 0,
+        answer: g.multipliers(&p, left).ok()??,
+        projection: None,
+        composition: None,
+    })
 }
 
 fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {

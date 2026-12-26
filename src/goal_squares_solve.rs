@@ -1,5 +1,6 @@
 //! Try relaxations of growing size until one of them proves a value.
 use super::{
+    guide::Guide,
     number::{rational, Field},
     point::{Dice, Finder, Region},
     polynomial::{float, Monomial, Poly},
@@ -37,7 +38,7 @@ impl Statement {
     /// The least and the largest value of the objective, if they agree.
     pub fn between(&self, left: &mut usize) -> Result<Option<(Found, Squares)>> {
         // Points with different values show at once that they do not.
-        let samples = Finder::new(self).samples(&mut Dice::new(1), left)?;
+        let samples = Finder::plain(self).samples(&mut Dice::new(1), left)?;
         let values: Vec<f64> = samples.iter().map(|x| self.objective.at(x)).collect();
         let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
         if high < low || high - low > 1e-6 * low.abs().max(1.0) {
@@ -123,7 +124,7 @@ impl<'a> Climb<'a> {
         if s.objective.degree() == 0 {
             return self.constant(stage, left);
         }
-        let samples = Finder::new(s).samples(&mut self.dice, left)?;
+        let samples = Finder::plain(s).samples(&mut self.dice, left)?;
         let (centre, plain, inner) = layout(&samples, s.names.len(), &s.symmetries(left)?);
         trace!("centre {} size {plain:.1?} {inner:.1?}", centre.iter().map(Q::to_string).collect::<Vec<_>>().join(" "));
         let mut views = vec![];
@@ -183,9 +184,10 @@ impl<'a> Climb<'a> {
         let mut hunt = Hunt {
             question: self.question,
             stage,
-            finder: Finder::new(&stage.s),
+            finder: Finder::plain(&stage.s),
             bound: float(&value),
             around: Region::even(stage.s.names.len()),
+            guide: None,
             tries: 20,
             known: vec![],
             again: 0,
@@ -240,12 +242,14 @@ impl<'a> Climb<'a> {
             return Ok((None, false));
         }
         // A point whose value meets the bound shows that the bound is tight.
+        let around = v.region(&n.moments, samples, &mut ideal, left)?;
         let mut hunt = Hunt {
             question: self.question,
             stage: &v.stage,
-            finder: Finder::new(&v.stage.s),
+            finder: Finder::new(&v.stage.s, &around.size()),
             bound: n.bound,
-            around: v.region(&n.moments, samples, &mut ideal, left)?,
+            around,
+            guide: Some(Guide::new(v.stage.s.names.len(), &v.places(), &r, &n, &size)),
             tries: 0,
             known: vec![],
             again: 0,
@@ -336,6 +340,10 @@ impl<'a> Climb<'a> {
                     open.push(hunt.whole(&field, &x, left)?);
                 }
                 while let Some(full) = open.pop() {
+                    // The equations that were solved must hold there too.
+                    if hunt.whole(&field, &full, left)? != full {
+                        continue;
+                    }
                     let x = v.inward(&field, &full, left)?;
                     hunt.note(&field, &full);
                     if v.meets(&field, &x, left)? && r.touch(scalars, &mut faces, &field, &x, left)? {
@@ -361,9 +369,10 @@ impl<'a> Climb<'a> {
 struct Hunt<'a> {
     question: &'a Statement,
     stage: &'a Stage,
-    finder: Finder<'a>,
+    finder: Finder,
     bound: f64,
     around: Region,
+    guide: Option<Guide>,
     tries: u32,
     /// Points that need no second look, and how often they came up again.
     known: Vec<Vec<f64>>,
@@ -379,8 +388,9 @@ impl Hunt<'_> {
         } else {
             self.around.apart((0.05 * f64::from(self.tries)).min(1.0), dice)
         };
+        let guide = self.guide.as_ref().filter(|_| self.tries % 4 > 1);
         self.tries += 1;
-        let Some(x) = self.finder.approach(start, self.bound, left)? else {
+        let Some(x) = self.finder.approach(start, self.bound, guide, left)? else {
             return Ok(None);
         };
         let live = self.stage.s.live();
