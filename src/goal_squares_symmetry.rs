@@ -49,9 +49,15 @@ fn key(kind: u8, p: &Poly) -> (u8, Vec<(Monomial, Q)>) {
 impl Rows {
     fn new(s: &Statement) -> Self {
         let mut list = vec![];
-        let least = s.least.iter().zip(&s.strict).map(|(p, s)| (1 + u8::from(*s), p));
+        let least = s
+            .least
+            .iter()
+            .zip(&s.strict)
+            .map(|(p, s)| (1 + u8::from(*s), p));
         let all = (s.equal.iter().map(|p| (0, p))).chain(least);
-        let all = all.chain(s.apart.iter().map(|p| (3, p))).chain([(4, &s.objective)]);
+        let all = all
+            .chain(s.apart.iter().map(|p| (3, p)))
+            .chain([(4, &s.objective)]);
         for (kind, p) in all.filter(|x| !x.1.is_zero()) {
             list.push((kind, normal(kind, p)));
         }
@@ -112,7 +118,13 @@ impl Rows {
     }
 
     /// Extend equal colourings to a permutation from one to the other.
-    fn matching(&self, a: Vec<u64>, b: Vec<u64>, tries: &mut usize, left: &mut usize) -> Result<Option<Permutation>> {
+    fn matching(
+        &self,
+        a: Vec<u64>,
+        b: Vec<u64>,
+        tries: &mut usize,
+        left: &mut usize,
+    ) -> Result<Option<Permutation>> {
         let (a, b) = (self.refine(a, left)?, self.refine(b, left)?);
         let mut classes: BTreeMap<u64, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
         for (i, c) in a.iter().enumerate() {
@@ -195,7 +207,10 @@ mod tests {
     fn order(rows: &[&str], objective: &str, names: &[&str]) -> usize {
         let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
         let s = Statement {
-            equal: rows.iter().map(|r| Poly::read(r, &names).unwrap()).collect(),
+            equal: rows
+                .iter()
+                .map(|r| Poly::read(r, &names).unwrap())
+                .collect(),
             objective: Poly::read(objective, &names).unwrap(),
             names,
             ..Statement::default()

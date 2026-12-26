@@ -39,6 +39,7 @@ mod posets;
 mod rectangles;
 #[path = "goal_rows_lean.rs"]
 mod rows_lean;
+pub(in crate::goal) use rows_lean::Tree;
 #[path = "goal_signs.rs"]
 mod signs;
 #[path = "goal_sublevel.rs"]
@@ -157,7 +158,10 @@ impl Graph {
                 let Some((Expr::Number(k), xs)) = xs.split_first() else {
                     return Err(SYNTAX.into());
                 };
-                let ids = xs.iter().map(|x| self.intern(x, axes)).collect::<Result<Vec<_>>>()?;
+                let ids = xs
+                    .iter()
+                    .map(|x| self.intern(x, axes))
+                    .collect::<Result<Vec<_>>>()?;
                 return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
             }
             _ => return Err(SYNTAX.into()),
@@ -166,7 +170,8 @@ impl Graph {
     }
 
     fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
-        ids.into_iter().reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
+        ids.into_iter()
+            .reduce(|a, b| self.nodes.insert_full(Node::Binary('+', a, b)).0)
     }
 
     /// The trace of a power of a square matrix, from products of its lower
@@ -175,7 +180,11 @@ impl Graph {
         let n = a.len().isqrt();
         let entry = |g: &mut Self, a: &[Id], b: &[Id], i: usize, j: usize| {
             let terms: Vec<Id> = (0..n)
-                .map(|r| g.nodes.insert_full(Node::Binary('*', a[i * n + r], b[r * n + j])).0)
+                .map(|r| {
+                    g.nodes
+                        .insert_full(Node::Binary('*', a[i * n + r], b[r * n + j]))
+                        .0
+                })
                 .collect();
             g.sum(terms).ok_or_else(|| SYNTAX.to_string())
         };
@@ -191,7 +200,9 @@ impl Graph {
         let half = powers.last().unwrap().clone();
         let diagonal: Vec<Id> = match k as usize - powers.len() {
             0 => (0..n).map(|i| a[i * n + i]).collect(),
-            rest => (0..n).map(|i| entry(self, &half, &powers[rest - 1], i, i)).collect::<Result<_>>()?,
+            rest => (0..n)
+                .map(|i| entry(self, &half, &powers[rest - 1], i, i))
+                .collect::<Result<_>>()?,
         };
         self.sum(diagonal).ok_or_else(|| SYNTAX.into())
     }
@@ -229,7 +240,9 @@ impl Graph {
         if let Some(rest) = s.strip_prefix('-') {
             let zero = self.nodes.insert_full(Node::Num(0)).0;
             let rest = self.pieces(rest, symbols, depth)?;
-            return Ok(Some(self.nodes.insert_full(Node::Binary('-', zero, rest)).0));
+            return Ok(Some(
+                self.nodes.insert_full(Node::Binary('-', zero, rest)).0,
+            ));
         }
         let (base, power) = match outermost(s, ['^', '^'])[..] {
             [(_, a)] => (a, None),
@@ -239,11 +252,17 @@ impl Graph {
             },
             _ => return Ok(None),
         };
-        let Some(inner) = base.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')')) else {
+        let Some(inner) = base
+            .trim()
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+        else {
             return Ok(None);
         };
         let inner = self.pieces(inner, symbols, depth)?;
-        Ok(Some(power.map_or(inner, |k| self.nodes.insert_full(Node::Power(inner, k)).0)))
+        Ok(Some(power.map_or(inner, |k| {
+            self.nodes.insert_full(Node::Power(inner, k)).0
+        })))
     }
 
     fn summand(&mut self, s: &str, symbols: &model::Symbols) -> Result<Id> {
@@ -802,7 +821,10 @@ impl Graph {
         // A largest value is only read at the top of the objective.
         let end = if p.task == Goal::Maximum { '<' } else { '>' };
         let mut ends = vec![self.target];
-        while let Some(at) = ends.iter().position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end)) {
+        while let Some(at) = ends
+            .iter()
+            .position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end))
+        {
             let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
                 unreachable!()
             };
@@ -835,8 +857,12 @@ impl Graph {
                                     Node::Binary('*', x, y) => open.extend([(*x, k), (*y, k)]),
                                     Node::Power(x, j) => open.push((*x, k * j)),
                                     _ => {
-                                        let by = get(i).map(|b| s.inverse(b, left)).map_or(Ok(None), fit)?;
-                                        let all = by.map(|by| (0..k).try_fold(p.clone(), |p, _| p.product(&by, left)));
+                                        let by = get(i)
+                                            .map(|b| s.inverse(b, left))
+                                            .map_or(Ok(None), fit)?;
+                                        let all = by.map(|by| {
+                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left))
+                                        });
                                         out = all.map_or(Ok(None), fit)?;
                                     }
                                 }
@@ -899,7 +925,14 @@ impl Graph {
                 "!=" => s.apart.push(row),
                 ">=" | ">" | "<=" | "<" => {
                     let mut p = P::default();
-                    p.combine(&row, &if op.starts_with('>') { Q::one() } else { -Q::one() });
+                    p.combine(
+                        &row,
+                        &if op.starts_with('>') {
+                            Q::one()
+                        } else {
+                            -Q::one()
+                        },
+                    );
                     s.least.push(p);
                     s.strict.push(op.len() == 1);
                 }

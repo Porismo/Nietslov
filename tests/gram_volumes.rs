@@ -46,7 +46,8 @@ fn value(p: &str) -> String {
 
 #[test]
 fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
-    let [gram, triangle] = [GRAM, TRIANGLE].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
+    let [gram, triangle] =
+        [GRAM, TRIANGLE].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
     for (c, problem) in [
         (&gram, GRAM.replacen("a*c+b*d", "a*d+b*c", 1)),
         (&gram, GRAM.replacen("a*c+b*d", "a*c+b*c", 1)),
@@ -67,5 +68,8 @@ fn inconsistent_axes_scales_and_guards_need_their_own_proof() {
         assert!(!changed.verify(), "{problem}");
     }
     // Two other sides of the same triangle.
-    assert_eq!(value(&TRIANGLE.replace("c-e,d-f", "c-a,d-b")), value(TRIANGLE));
+    assert_eq!(
+        value(&TRIANGLE.replace("c-e,d-f", "c-a,d-b")),
+        value(TRIANGLE)
+    );
 }

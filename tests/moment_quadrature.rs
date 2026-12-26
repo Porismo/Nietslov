@@ -5,7 +5,10 @@ const FOUR:&str="Model real x,y; nonnegative u,v; x>=-3; x<=3; y>=-3; y<=3; u+v=
 #[test]
 fn endpoint_and_irrational_witnesses() {
     // The best nodes are the ends -2 and 3, and the two roots of x^2 = 2.
-    for (q, v, nodes) in [(Q, "7", ["-2", "3"]), (FOUR, "4", ["0 + -1*sqrt(2)", "0 + 1*sqrt(2)"])] {
+    for (q, v, nodes) in [
+        (Q, "7", ["-2", "3"]),
+        (FOUR, "4", ["0 + -1*sqrt(2)", "0 + 1*sqrt(2)"]),
+    ] {
         let r = discover(q, DEFAULT_BUDGET);
         let c = r.certificate.unwrap();
         let Answer::Bound { value, example, .. } = &c.answer else {
@@ -40,7 +43,8 @@ fn endpoint_and_irrational_witnesses() {
                 }
             }
             // Only the weights tell the two nodes apart.
-            let same = i == 3 && matches!(&c.answer, Answer::Bound { example, .. } if example["u"] == example["v"]);
+            let same = i == 3
+                && matches!(&c.answer, Answer::Bound { example, .. } if example["u"] == example["v"]);
             assert_eq!(changed.verify(), same, "{i}");
         }
     }

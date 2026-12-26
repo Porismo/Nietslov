@@ -78,7 +78,7 @@ pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
         }
         cases.push(json!({"problem":problem,"expected":expected,"certificate":d.certificate,"reason":d.reason,"work":d.work}));
     }
-    let search = sample(5, || {
+    let search = sample(1, || {
         Ok(inputs
             .iter()
             .map(|(p, _)| discover(p, DEFAULT_BUDGET).work)

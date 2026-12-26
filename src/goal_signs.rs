@@ -90,8 +90,14 @@ type Rows<P> = BTreeMap<P, Vec<(Q, Q, Sign)>>;
 fn rows<P: Ring>(s: &Statement<P>) -> Rows<P> {
     let zero = Sign::of(&Q::zero());
     let apart = Sign { zero: false, ..ANY };
-    let least = s.least.iter().zip(&s.strict).map(|(p, strict)| (p, Sign::least(*strict)));
-    let all = least.chain(s.equal.iter().map(|p| (p, zero))).chain(s.apart.iter().map(|p| (p, apart)));
+    let least = s
+        .least
+        .iter()
+        .zip(&s.strict)
+        .map(|(p, strict)| (p, Sign::least(*strict)));
+    let all = least
+        .chain(s.equal.iter().map(|p| (p, zero)))
+        .chain(s.apart.iter().map(|p| (p, apart)));
     let mut out = Rows::new();
     for (p, sign) in all {
         if let Some((key, by, more)) = p.shape() {
@@ -104,13 +110,25 @@ fn rows<P: Ring>(s: &Statement<P>) -> Rows<P> {
 impl Graph {
     /// Whether no value among these is ever zero. `values` holds their
     /// polynomials and those of all parts.
-    pub(super) fn nowhere_zero<P: Ring>(&self, ids: &[Id], values: &[Option<P>], s: &Statement<P>) -> bool {
+    pub(super) fn nowhere_zero<P: Ring>(
+        &self,
+        ids: &[Id],
+        values: &[Option<P>],
+        s: &Statement<P>,
+    ) -> bool {
         let rows = rows(s);
         let mut known = HashMap::new();
-        ids.iter().all(|i| !self.sign(*i, values, &rows, &mut known).zero)
+        ids.iter()
+            .all(|i| !self.sign(*i, values, &rows, &mut known).zero)
     }
 
-    fn sign<P: Ring>(&self, id: Id, values: &[Option<P>], rows: &Rows<P>, known: &mut HashMap<Id, Sign>) -> Sign {
+    fn sign<P: Ring>(
+        &self,
+        id: Id,
+        values: &[Option<P>],
+        rows: &Rows<P>,
+        known: &mut HashMap<Id, Sign>,
+    ) -> Sign {
         if let Some(s) = known.get(&id) {
             return *s;
         }

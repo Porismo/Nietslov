@@ -41,10 +41,15 @@ impl Monomial {
     pub fn divides(self, o: Self) -> bool {
         // A larger exponent borrows the guard bit above its byte.
         let fits = |a: u128, b: u128| ((b & LANES | GUARD) - (a & LANES)) & GUARD == GUARD;
-        self.0.iter().zip(&o.0).all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
+        self.0
+            .iter()
+            .zip(&o.0)
+            .all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
     }
     pub fn join(self, o: Self) -> Self {
-        o.powers().fold(self, |m, (i, k)| m.times(Self::power(i, k.saturating_sub(m.get(i)))))
+        o.powers().fold(self, |m, (i, k)| {
+            m.times(Self::power(i, k.saturating_sub(m.get(i))))
+        })
     }
     /// The exponents modulo two.
     pub fn signs(self) -> u32 {
@@ -196,7 +201,9 @@ impl Poly {
     pub fn read(s: &str, names: &[String]) -> Result<Self> {
         let mut p = Self::default();
         for (m, c) in read(s, names)? {
-            let m = m.into_iter().fold(Monomial::ONE, |m, (i, k)| m.times(Monomial::power(i, k)));
+            let m = m
+                .into_iter()
+                .fold(Monomial::ONE, |m, (i, k)| m.times(Monomial::power(i, k)));
             if p.0.insert(m, c).is_some() {
                 return Err(BAD.into());
             }
@@ -258,12 +265,18 @@ impl Sum {
         let one = |(m, c): &(Term, Q)| {
             let k = m.iter().find(|x| x.0 == i)?.1;
             let lower = m.iter().map(|&(j, l)| (j, if j == i { l - 1 } else { l }));
-            Some((lower.filter(|x| x.1 > 0).collect(), c * Q::from_integer(k.into())))
+            Some((
+                lower.filter(|x| x.1 > 0).collect(),
+                c * Q::from_integer(k.into()),
+            ))
         };
         Self(self.0.iter().filter_map(one).collect())
     }
     pub fn at(&self, x: &[f64]) -> f64 {
-        let term = |(m, c): &(Term, Q)| m.iter().fold(float(c), |v, &(i, k)| v * x[i].powi(k as i32));
+        let term = |(m, c): &(Term, Q)| {
+            m.iter()
+                .fold(float(c), |v, &(i, k)| v * x[i].powi(k as i32))
+        };
         self.0.iter().map(term).sum()
     }
 }
@@ -310,7 +323,8 @@ pub(super) fn read(s: &str, names: &[String]) -> Result<Vec<(Term, Q)>> {
                 None => (factor, 1),
             };
             let i = names.iter().position(|n| n == name).ok_or(BAD)?;
-            if k == 0 || k > DEGREE || m.insert(i, k).is_some() || m.values().sum::<u32>() > DEGREE {
+            if k == 0 || k > DEGREE || m.insert(i, k).is_some() || m.values().sum::<u32>() > DEGREE
+            {
                 return Err(BAD.into());
             }
         }
@@ -401,10 +415,16 @@ mod tests {
     #[test]
     fn packed_exponents() {
         let m = Monomial::power(0, 7).times(Monomial::power(31, 53));
-        assert_eq!((m.degree(), m.get(0), m.get(31), m.signs()), (60, 7, 53, 1 | 1 << 31));
+        assert_eq!(
+            (m.degree(), m.get(0), m.get(31), m.signs()),
+            (60, 7, 53, 1 | 1 << 31)
+        );
         let (a, b) = (Monomial::power(3, 9), Monomial::power(3, 8));
         assert!(b.divides(a) && !a.divides(b) && !a.divides(m));
-        assert_eq!(a.join(m).powers().collect::<Vec<_>>(), [(0, 7), (3, 9), (31, 53)]);
+        assert_eq!(
+            a.join(m).powers().collect::<Vec<_>>(),
+            [(0, 7), (3, 9), (31, 53)]
+        );
         // The last unknown is the smallest one of its degree.
         assert!(Monomial::power(0, 1) > Monomial::power(1, 1));
         assert!(Monomial::power(1, 2) > Monomial::power(0, 1));

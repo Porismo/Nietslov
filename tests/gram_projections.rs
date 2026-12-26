@@ -38,7 +38,8 @@ fn value(p: &str) -> String {
 
 #[test]
 fn inconsistent_or_incomplete_systems_need_their_own_proof() {
-    let [frame, edge, pairs] = [FRAME, EDGE, PAIRS].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
+    let [frame, edge, pairs] =
+        [FRAME, EDGE, PAIRS].map(|p| discover(p, DEFAULT_BUDGET).certificate.unwrap());
     for (c, p) in [
         (&frame, FRAME.replace("d*b+c*a", "d*a+c*b")),
         (&frame, FRAME.replace("d*b+c*a", "d*d+c*c")),

@@ -20,12 +20,15 @@ struct Fast(Vec<(f64, Vec<(usize, i32)>)>);
 
 impl Fast {
     fn new(p: &Sum) -> Self {
-        Self(p.terms().map(|(m, c)| (float(c), m.map(|(i, k)| (i, k as i32)).collect())).collect())
+        Self(
+            p.terms()
+                .map(|(m, c)| (float(c), m.map(|(i, k)| (i, k as i32)).collect()))
+                .collect(),
+        )
     }
     fn at(&self, x: &[f64]) -> f64 {
-        let term = |(c, m): &(f64, Vec<(usize, i32)>)| {
-            m.iter().fold(*c, |v, &(i, k)| v * x[i].powi(k))
-        };
+        let term =
+            |(c, m): &(f64, Vec<(usize, i32)>)| m.iter().fold(*c, |v, &(i, k)| v * x[i].powi(k));
         self.0.iter().map(term).sum()
     }
     /// The size of its terms. Rounding errors are proportional to it.
@@ -98,7 +101,11 @@ impl System {
             }
             rows.push(row);
         }
-        rows.extend(active.iter().map(|p| vec![Self::part(width, None, (*p).clone())]));
+        rows.extend(
+            active
+                .iter()
+                .map(|p| vec![Self::part(width, None, (*p).clone())]),
+        );
         Self {
             width,
             height: active.len(),
@@ -307,7 +314,9 @@ impl Finder {
             rows: vec![vec![System::part(n, None, p.clone())]],
         };
         let equal = s.equal.iter().filter(|p| !p.is_zero());
-        let rows: Vec<_> = (equal.clone().chain(&s.least).chain([&s.objective])).map(one).collect();
+        let rows: Vec<_> = (equal.clone().chain(&s.least).chain([&s.objective]))
+            .map(one)
+            .collect();
         Self {
             equal: equal.cloned().collect(),
             price: rows.iter().map(System::price).sum(),
@@ -356,13 +365,9 @@ impl Finder {
         if let Some(g) = guide {
             let more = |x: &[f64]| residual(x).into_iter().chain(g.at(x)).collect();
             let steep = |x: &[f64]| slope(x).into_iter().chain(g.slope(x)).collect();
-            trace!("      from {start:.2?}");
-            let (x, miss) = descend(start, (60, 1e-6, self.price + g.price), more, steep, left)?;
-            trace!("      guided {x:.2?} miss {miss:.1e}");
-            start = x;
+            start = descend(start, (60, 1e-6, self.price + g.price), more, steep, left)?.0;
         }
         let (x, miss) = descend(start, (200, 1e-11, self.price), residual, slope, left)?;
-        trace!("      approach {x:.2?} miss {miss:.1e}");
         Ok((miss < 1e-5).then_some(x))
     }
 
@@ -381,7 +386,10 @@ impl Finder {
         let equal = self.equal.len();
         let shape = |k: usize, v: f64| if k < equal { v } else { v.min(0.0) };
         let residual = |x: &[f64]| -> Vec<f64> {
-            own.iter().enumerate().map(|(k, r)| shape(k, r.at(x)[0])).collect()
+            own.iter()
+                .enumerate()
+                .map(|(k, r)| shape(k, r.at(x)[0]))
+                .collect()
         };
         let slope = |x: &[f64]| -> Vec<Vec<f64>> {
             let row = |(k, r): (usize, &System)| {
@@ -404,7 +412,13 @@ impl Finder {
     /// Whether a point meets the rows and the bound up to rounding errors.
     fn close(&self, x: &[f64], bound: f64) -> bool {
         let large = x.iter().fold(1.0f64, |a, v| a.max(v.abs()));
-        let slack = |p: &Fast| 1e-9 * p.0.iter().map(|t| t.0.abs() * large.powi(t.1.iter().map(|x| x.1).sum())).sum::<f64>();
+        let slack = |p: &Fast| {
+            1e-9 * p
+                .0
+                .iter()
+                .map(|t| t.0.abs() * large.powi(t.1.iter().map(|x| x.1).sum()))
+                .sum::<f64>()
+        };
         let (last, rows) = self.rows.split_last().unwrap();
         let near = (last.at(x)[0] - bound).abs() < 1e-5 * bound.abs().max(1.0);
         let holds = |(k, r): (usize, &System)| {
@@ -415,7 +429,12 @@ impl Finder {
     }
 
     /// The point, if short fractions near its coordinates are optimal.
-    fn fractions(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+    fn fractions(
+        &self,
+        x: &[f64],
+        bound: f64,
+        left: &mut usize,
+    ) -> Result<Option<(Field, Vec<Poly>)>> {
         let s = &self.s;
         for t in [1e-7, 1e-5, 1e-3] {
             let near = |v: &f64| simplest(v - t, v + t).filter(|q| q.denom() < &Int::from(5000));
@@ -439,7 +458,12 @@ impl Finder {
     }
 
     /// Exact coordinates near a point that is almost optimal.
-    pub fn exact(&self, x: &[f64], bound: f64, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+    pub fn exact(
+        &self,
+        x: &[f64],
+        bound: f64,
+        left: &mut usize,
+    ) -> Result<Option<(Field, Vec<Poly>)>> {
         let s = &self.s;
         // Most points are short fractions already.
         if let Some(found) = self.fractions(x, bound, left)? {
@@ -450,7 +474,13 @@ impl Finder {
             let least = &self.rows[self.equal.len()..self.rows.len() - 1];
             let holds = |r: &System| r.at(x)[0].abs() < tolerance && size(&r.slope(x)[0]) > 1e-4;
             let active: Vec<&Sum> = (self.equal.iter())
-                .chain(s.least.iter().zip(least).filter(|p| holds(p.1)).map(|p| p.0))
+                .chain(
+                    s.least
+                        .iter()
+                        .zip(least)
+                        .filter(|p| holds(p.1))
+                        .map(|p| p.0),
+                )
                 .collect();
             let mut system = System::stationary(s, &active, bound);
             let mut z = x.to_vec();
@@ -459,12 +489,10 @@ impl Finder {
                 continue;
             };
             self.pin(&mut system, &mut z, bound, left)?;
-            trace!("        pinned {z:.6?}");
             if let Some(found) = self.fractions(&z[..s.names.len()], bound, left)? {
                 return Ok(Some(found));
             }
             let Some(z) = refine(&system, &z, left)? else {
-                trace!("        not refined");
                 continue;
             };
             let z = &z[..s.names.len()];
@@ -478,7 +506,6 @@ impl Finder {
                     None => break,
                 }
             }
-            trace!("      read {} of {}: {:?}", out.len(), s.names.len(), out.iter().map(|x| field.write(x)).collect::<Vec<_>>());
             if out.len() == s.names.len() && self.good(&field, &out, bound, left)? {
                 return Ok(Some((field, out)));
             }
@@ -492,19 +519,30 @@ impl Finder {
         Ok(near && self.s.attained(field, x, left)?)
     }
 
-    fn polish(&self, system: &System, z: Vec<f64>, bound: f64, left: &mut usize) -> Result<Option<Vec<f64>>> {
+    fn polish(
+        &self,
+        system: &System,
+        z: Vec<f64>,
+        bound: f64,
+        left: &mut usize,
+    ) -> Result<Option<Vec<f64>>> {
         let n = self.s.names.len();
         let limits = (100, 1e-14, system.price());
         let (z, miss) = descend(z, limits, |z| system.at(z), |z| system.slope(z), left)?;
         let value = self.s.objective.at(&z);
         let near = (value - bound).abs() < 1e-4 * bound.abs().max(1.0);
-        trace!("        polish miss {miss:.1e} near {near} feasible {} {:.1?}", self.feasible(&z[..n], 1e-9), &z[n..]);
         let fits = miss < system.noise(&z).clamp(1e-9, 1e-5);
         Ok((fits && near && self.feasible(&z[..n], 1e-9)).then_some(z))
     }
 
     /// Give simple values to coordinates that can still move.
-    fn pin(&self, system: &mut System, z: &mut Vec<f64>, bound: f64, left: &mut usize) -> Result<()> {
+    fn pin(
+        &self,
+        system: &mut System,
+        z: &mut Vec<f64>,
+        bound: f64,
+        left: &mut usize,
+    ) -> Result<()> {
         let n = self.s.names.len();
         for i in 0..n {
             let j = system.slope(z);
@@ -546,7 +584,10 @@ fn multipliers(system: &System, x: &[f64]) -> Vec<f64> {
     let mut z = x.to_vec();
     z.resize(system.width + system.height, 0.0);
     let (r, j) = (system.at(&z), system.slope(&z));
-    let own: Vec<Vec<f64>> = j[..system.width].iter().map(|r| r[system.width..].to_vec()).collect();
+    let own: Vec<Vec<f64>> = j[..system.width]
+        .iter()
+        .map(|r| r[system.width..].to_vec())
+        .collect();
     let by = |row: &Vec<f64>| -row.iter().zip(&r).map(|(a, b)| a * b).sum::<f64>();
     inverse(own, system.height, 1e-12).iter().map(by).collect()
 }
@@ -556,13 +597,24 @@ fn multipliers(system: &System, x: &[f64]) -> Vec<f64> {
 /// relative size of `cut`. Squares of the rows would lose them.
 fn inverse(mut a: Vec<Vec<f64>>, n: usize, cut: f64) -> Vec<Vec<f64>> {
     let m = a.len();
-    let mut b: Vec<Vec<f64>> = (0..m).map(|i| (0..m).map(|k| f64::from(u8::from(i == k))).collect()).collect();
+    let mut b: Vec<Vec<f64>> = (0..m)
+        .map(|i| (0..m).map(|k| f64::from(u8::from(i == k))).collect())
+        .collect();
     let mut order: Vec<usize> = (0..n).collect();
     let (mut rank, mut top) = (0, 0.0);
     while rank < m.min(n) {
         let k = rank;
-        let size = |c: usize| a[k..].iter().map(|r| r[order[c]] * r[order[c]]).sum::<f64>().sqrt();
-        let (best, long) = (k..n).map(|c| (c, size(c))).fold((k, 0.0), |p, q| if q.1 > p.1 { q } else { p });
+        let size = |c: usize| {
+            a[k..]
+                .iter()
+                .map(|r| r[order[c]] * r[order[c]])
+                .sum::<f64>()
+                .sqrt()
+        };
+        let (best, long) =
+            (k..n)
+                .map(|c| (c, size(c)))
+                .fold((k, 0.0), |p, q| if q.1 > p.1 { q } else { p });
         top = f64::max(top, long);
         if long <= cut * top {
             break;
@@ -587,7 +639,9 @@ fn inverse(mut a: Vec<Vec<f64>>, n: usize, cut: f64) -> Vec<Vec<f64>> {
     for k in (0..rank).rev() {
         let mut row = std::mem::take(&mut b[k]);
         for &c in &order[k + 1..rank] {
-            row.iter_mut().zip(&out[c]).for_each(|(x, y)| *x -= a[k][c] * y);
+            row.iter_mut()
+                .zip(&out[c])
+                .for_each(|(x, y)| *x -= a[k][c] * y);
         }
         row.iter_mut().for_each(|x| *x /= a[k][order[k]]);
         out[order[k]] = row;
@@ -613,7 +667,11 @@ fn refined(system: &System, z: &[f64], cut: f64, left: &mut usize) -> Result<Opt
     let height = j.len();
     let unit = 60f64.exp2();
     let inverse: Option<Vec<Vec<Int>>> = (inverse(j, n, cut).iter())
-        .map(|r| r.iter().map(|v| Int::from_f64((v * unit).round())).collect())
+        .map(|r| {
+            r.iter()
+                .map(|v| Int::from_f64((v * unit).round()))
+                .collect()
+        })
         .collect();
     let start = |v: &f64| Some(Int::from_f64((v * unit).round())? << (BITS - 60));
     let start: Option<Vec<Int>> = z.iter().map(start).collect();
@@ -621,7 +679,10 @@ fn refined(system: &System, z: &[f64], cut: f64, left: &mut usize) -> Result<Opt
         return Ok(None);
     };
     let terms = system.rows.iter().flatten().flat_map(|p| p.exact.terms());
-    let price = terms.map(|(m, _)| m.map(|x| x.1 as usize).sum::<usize>() + 1).sum::<usize>() + n * height;
+    let price = terms
+        .map(|(m, _)| m.map(|x| x.1 as usize).sum::<usize>() + 1)
+        .sum::<usize>()
+        + n * height;
     let mut before = u64::MAX;
     for _ in 0..80 {
         spend(left, long(price, BITS))?;
@@ -652,13 +713,19 @@ fn recognise(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly
     if v.bits() < BITS / 2 {
         return Ok(Some(Poly::default()));
     }
-    let near = |field: &Field, p: &Poly| field.digits(p, BITS).is_some_and(|d| (d - v).bits() < BITS / 2);
+    let near = |field: &Field, p: &Poly| {
+        field
+            .digits(p, BITS)
+            .is_some_and(|d| (d - v).bits() < BITS / 2)
+    };
     if let Some(p) = quadratic(field, v, left)? {
         return Ok(Some(p));
     }
     // A square root of such a number.
     if let Some(y) = quadratic(field, &((v * v) >> BITS), left)? {
-        let Some(root) = field.sqrt(&y) else { return Ok(None) };
+        let Some(root) = field.sqrt(&y) else {
+            return Ok(None);
+        };
         for p in [root.clone(), root.scaled(&-Q::one())] {
             if near(field, &p) {
                 return Ok(Some(p));
@@ -672,9 +739,15 @@ fn recognise(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly
         if powers.len() < 4 {
             continue;
         }
-        let Some(c) = relation(&powers, left)? else { continue };
-        let Some(top) = c.iter().rposition(|c| !c.is_zero()) else { return Ok(None) };
-        let list = c[..=top].iter().map(|k| Poly::constant(Q::new(k.clone(), c[top].clone())));
+        let Some(c) = relation(&powers, left)? else {
+            continue;
+        };
+        let Some(top) = c.iter().rposition(|c| !c.is_zero()) else {
+            return Ok(None);
+        };
+        let list = c[..=top]
+            .iter()
+            .map(|k| Poly::constant(Q::new(k.clone(), c[top].clone())));
         let list: Vec<Poly> = list.collect();
         let x = Q::new(v.clone(), Int::one() << BITS);
         for digits in [8, 16, 32, 64] {
@@ -692,7 +765,10 @@ fn recognise(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly
 /// A number of the field, or the root of a quadratic equation over it.
 fn quadratic(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly>> {
     let basis = field.basis();
-    let known = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<Vec<Int>>>();
+    let known = basis
+        .iter()
+        .map(|m| field.digits(m, BITS))
+        .collect::<Option<Vec<Int>>>();
     let Some(known) = known else { return Ok(None) };
     let combine = |c: &[Int], by: &Int| {
         let mut p = Poly::default();
@@ -718,7 +794,9 @@ fn quadratic(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly
     let rest = combine(&c[known.len() + 1..], &-&c[0]);
     let mut inside = field.times(&half, &half);
     inside.combine(&rest, &Q::one());
-    let Some(root) = field.sqrt(&inside) else { return Ok(None) };
+    let Some(root) = field.sqrt(&inside) else {
+        return Ok(None);
+    };
     Ok([Q::one(), -Q::one()].into_iter().find_map(|sign| {
         let mut p = half.clone();
         p.combine(&root, &sign);
@@ -792,9 +870,15 @@ pub(super) fn shorten(b: &mut [Vec<Int>], left: &mut usize) -> Result<()> {
             let twice = &l[k][j] * Int::from(2);
             if twice.abs() > d[j + 1] {
                 spend(left, long(j + 3, d[j + 1].bits()) + b[k].len())?;
-                let q = num_integer::Integer::div_floor(&(twice + &d[j + 1]), &(&d[j + 1] * Int::from(2)));
+                let q = num_integer::Integer::div_floor(
+                    &(twice + &d[j + 1]),
+                    &(&d[j + 1] * Int::from(2)),
+                );
                 let (head, tail) = b.split_at_mut(k);
-                tail[0].iter_mut().zip(&head[j]).for_each(|(x, y)| *x -= &q * y);
+                tail[0]
+                    .iter_mut()
+                    .zip(&head[j])
+                    .for_each(|(x, y)| *x -= &q * y);
                 let v = &q * &d[j + 1];
                 l[k][j] -= v;
                 for i in 0..j {
@@ -839,10 +923,14 @@ impl Region {
         let n = middle.len();
         let all = spectrum(joint, n);
         let top = all.last().map_or(0.0, |x| x.0);
-        let axes = all.into_iter().filter(|(w, _)| *w > 1e-6 * top && *w > 1e-12);
+        let axes = all
+            .into_iter()
+            .filter(|(w, _)| *w > 1e-6 * top && *w > 1e-12);
         Self {
             spread: (0..n).map(|i| joint[i * n + i].max(0.0).sqrt()).collect(),
-            axes: axes.map(|(w, v)| v.iter().map(|x| x * w.sqrt()).collect()).collect(),
+            axes: axes
+                .map(|(w, v)| v.iter().map(|x| x * w.sqrt()).collect())
+                .collect(),
             middle,
         }
     }
@@ -862,7 +950,8 @@ impl Region {
     /// Each unknown on its own.
     pub fn apart(&self, by: f64, dice: &mut Dice) -> Vec<f64> {
         let all = self.middle.iter().zip(&self.spread);
-        all.map(|(m, d)| m + by * (d + 0.02) * dice.normal()).collect()
+        all.map(|(m, d)| m + by * (d + 0.02) * dice.normal())
+            .collect()
     }
     /// All unknowns together. This meets a pair of opposite points and a
     /// circle of points exactly.
@@ -894,12 +983,16 @@ mod tests {
         ] {
             let v = digits(&mut Field::default(), text);
             let mut field = Field::default();
-            let p = recognise(&mut field, &v, &mut { 1 << 24 }).unwrap().unwrap_or_else(|| panic!("{text}"));
+            let p = recognise(&mut field, &v, &mut { 1 << 24 })
+                .unwrap()
+                .unwrap_or_else(|| panic!("{text}"));
             assert!((field.digits(&p, BITS).unwrap() - v).bits() < 100, "{text}");
         }
         let mut field = Field::default();
         let v = digits(&mut Field::default(), "0 + 1*root([-1, -1, 0, 1], 1, 2)");
-        let p = recognise(&mut field, &v, &mut { 1 << 24 }).unwrap().unwrap();
+        let p = recognise(&mut field, &v, &mut { 1 << 24 })
+            .unwrap()
+            .unwrap();
         assert_eq!(field.power(&p, 3), {
             let mut q = p.clone();
             q.add(Monomial::ONE, Q::one());

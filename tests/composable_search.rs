@@ -105,9 +105,27 @@ fn a_value_that_no_point_reaches_is_proved_as_a_bound() {
     for (p, direction, value, open, closed) in [
         ("Model positive x,y; x*y=1; minimum x", Lower, "0", "", ""),
         ("Model real x,y; minimum x^2+(x*y-1)^2", Lower, "0", "", ""),
-        ("Model real x; x<2; maximum x^3-x", Upper, "6", "x<2", "x<=2"),
-        ("Model positive a,b; a+b=1; maximum 7*a^2+7*b^2", Upper, "7", "positive", "nonnegative"),
-        ("Model real x,y,z; x*z>1; minimum x^2+y^2+z^2", Lower, "2", ">1", ">=1"),
+        (
+            "Model real x; x<2; maximum x^3-x",
+            Upper,
+            "6",
+            "x<2",
+            "x<=2",
+        ),
+        (
+            "Model positive a,b; a+b=1; maximum 7*a^2+7*b^2",
+            Upper,
+            "7",
+            "positive",
+            "nonnegative",
+        ),
+        (
+            "Model real x,y,z; x*z>1; minimum x^2+y^2+z^2",
+            Lower,
+            "2",
+            ">1",
+            ">=1",
+        ),
     ] {
         let d = discover(p, 1 << 16);
         assert!(d.certificate.is_none() && d.reason.is_some(), "{p}");
@@ -124,7 +142,9 @@ fn a_value_that_no_point_reaches_is_proved_as_a_bound() {
         assert!(bad.iter().all(|b| !b.verify(4096).unwrap_or(false)), "{p}");
         // With its boundary the same model has an answer.
         if !open.is_empty() {
-            let c = discover(&p.replace(open, closed), 1 << 16).certificate.unwrap();
+            let c = discover(&p.replace(open, closed), 1 << 16)
+                .certificate
+                .unwrap();
             assert_eq!(json!(c.answer)["value"], value);
         }
     }

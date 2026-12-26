@@ -44,7 +44,9 @@ pub(super) struct Table {
 impl Block {
     /// Typical sizes of the basis.
     pub fn scale(&self, size: &[f64]) -> Vec<f64> {
-        let one = |(i, m): (usize, &Monomial)| m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i]);
+        let one = |(i, m): (usize, &Monomial)| {
+            m.at(size) * self.table.as_ref().map_or(1.0, |t| t.heavy[i])
+        };
         self.basis.iter().enumerate().map(one).collect()
     }
 }
@@ -111,16 +113,24 @@ pub(super) fn sign_changes(s: &Statement, live: &[usize]) -> Vec<u32> {
 /// cycle of them stays open. Equations only couple the unknowns of each term.
 pub(super) fn cliques(s: &Statement) -> Vec<Vec<usize>> {
     let live = s.live();
-    let mut near: BTreeMap<usize, BTreeSet<usize>> = live.iter().map(|&i| (i, BTreeSet::new())).collect();
+    let mut near: BTreeMap<usize, BTreeSet<usize>> =
+        live.iter().map(|&i| (i, BTreeSet::new())).collect();
     let mut couple = |group: Vec<usize>| {
         for i in &group {
-            near.get_mut(i).unwrap().extend(group.iter().filter(|k| *k != i));
+            near.get_mut(i)
+                .unwrap()
+                .extend(group.iter().filter(|k| *k != i));
         }
     };
     for p in &s.least {
         couple(live.iter().filter(|i| p.uses(**i)).copied().collect());
     }
-    for m in s.equal.iter().chain([&s.objective]).flat_map(|p| p.0.keys()) {
+    for m in s
+        .equal
+        .iter()
+        .chain([&s.objective])
+        .flat_map(|p| p.0.keys())
+    {
         couple(m.powers().map(|x| x.0).collect());
     }
     let mut out: Vec<Vec<usize>> = vec![];
@@ -254,7 +264,12 @@ impl Relaxation {
         }
         let claim = ideal.reduce(&s.objective.times(&weight), left)?;
         let unit = ideal.reduce(&weight, left)?;
-        if claim.0.keys().chain(unit.0.keys()).any(|m| !seen.contains(m)) {
+        if claim
+            .0
+            .keys()
+            .chain(unit.0.keys())
+            .any(|m| !seen.contains(m))
+        {
             return Ok(None);
         }
         let mut out = Self {
@@ -275,7 +290,9 @@ impl Relaxation {
                 for i in 0..=j {
                     for (m, c) in &b.products[index(i, j)].0 {
                         if !self.claim.0.contains_key(m) && !self.unit.0.contains_key(m) {
-                            rows.entry(*m).or_default().push(((k, i, j), c.is_positive()));
+                            rows.entry(*m)
+                                .or_default()
+                                .push(((k, i, j), c.is_positive()));
                         }
                     }
                 }
@@ -285,7 +302,9 @@ impl Relaxation {
         loop {
             let before = dead.len();
             for cells in rows.values_mut() {
-                cells.retain(|((k, i, j), _)| !dead.contains(&(*k, *i)) && !dead.contains(&(*k, *j)));
+                cells.retain(|((k, i, j), _)| {
+                    !dead.contains(&(*k, *i)) && !dead.contains(&(*k, *j))
+                });
                 let one = cells.iter().all(|c| c.0 .1 == c.0 .2 && c.1 == cells[0].1);
                 if one {
                     dead.extend(cells.iter().map(|c| (c.0 .0, c.0 .1)));
@@ -296,7 +315,9 @@ impl Relaxation {
             }
         }
         for (k, b) in self.blocks.iter_mut().enumerate() {
-            let keep: Vec<_> = (0..b.basis.len()).filter(|i| !dead.contains(&(k, *i))).collect();
+            let keep: Vec<_> = (0..b.basis.len())
+                .filter(|i| !dead.contains(&(k, *i)))
+                .collect();
             if keep.len() < b.basis.len() {
                 let mut products = vec![];
                 for (at, &j) in keep.iter().enumerate() {
@@ -379,7 +400,9 @@ impl Relaxation {
             let by = m.at(size);
             let mut row = gather(&row, by);
             let top = (row.iter().flat_map(|r| &r.1)).fold(0.0f64, |a, e| a.max(e.2.abs()));
-            row.iter_mut().flat_map(|r| &mut r.1).for_each(|e| e.2 /= top);
+            row.iter_mut()
+                .flat_map(|r| &mut r.1)
+                .for_each(|e| e.2 /= top);
             program.rows.push(row);
             program.right.push(right * by / top);
             keys.push((m, top / by));

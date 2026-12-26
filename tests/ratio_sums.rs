@@ -1,8 +1,7 @@
 use nietslov::{
     api, execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
-    lean,
-    Rational,
+    lean, Rational,
 };
 use serde_json::json;
 

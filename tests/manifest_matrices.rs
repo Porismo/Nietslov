@@ -101,8 +101,12 @@ fn given_inequality_between_matrix_expressions_is_used() {
             let c = m.discover(DEFAULT_BUDGET).unwrap().certificate().unwrap();
             assert!(c.verify_against(&m, None).unwrap());
             assert_eq!(json!(c.proof.answer)["value"], (r * r / 2).to_string());
-            assert!(!c.verify_against(&commutators(n, r + 2, true), None).unwrap_or(false));
-            assert!(!c.verify_against(&commutators(n, r, false), None).unwrap_or(false));
+            assert!(!c
+                .verify_against(&commutators(n, r + 2, true), None)
+                .unwrap_or(false));
+            assert!(!c
+                .verify_against(&commutators(n, r, false), None)
+                .unwrap_or(false));
             assert!(m.discover(0).unwrap().certificate().is_none());
         }
     }
@@ -126,7 +130,10 @@ fn given_inequality_serves_any_number_of_unknowns() {
         let r = execute(&json!({"operation":"manifest","manifest":m})).unwrap();
         assert_eq!(r["answer"]["value"], "72");
         let mut c = r["certificate"].clone();
-        let verify = |c: &Value| execute(&json!({"operation":"verify","manifest":m,"certificate":c})).unwrap()["valid"].clone();
+        let verify = |c: &Value| {
+            execute(&json!({"operation":"verify","manifest":m,"certificate":c})).unwrap()["valid"]
+                .clone()
+        };
         assert_eq!(verify(&c), true);
         c["proof"]["answer"]["value"] = json!("71");
         assert_eq!(verify(&c), false);

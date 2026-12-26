@@ -162,7 +162,10 @@ pub(super) fn compile(compiler: &Compiler, d: &Declaration) -> Result<Option<Str
             return Ok(None);
         };
         for (range, places) in ranges {
-            let Some(row) = points.term(require, &places).filter(|r| !r.contains(['&', '|'])) else {
+            let Some(row) = points
+                .term(require, &places)
+                .filter(|r| !r.contains(['&', '|']))
+            else {
                 return Ok(None);
             };
             text += &format!("; all {range}: {row}");

@@ -409,7 +409,10 @@ pub(in crate::goal) fn cheapest(
     cost: Vec<Q>,
     left: &mut usize,
 ) -> Result<Option<Vec<Q>>> {
-    for r in rows.iter_mut().filter(|r| r.last().is_some_and(Signed::is_negative)) {
+    for r in rows
+        .iter_mut()
+        .filter(|r| r.last().is_some_and(Signed::is_negative))
+    {
         r.iter_mut().for_each(|x| *x = -std::mem::take(x));
     }
     spend(left, (rows.len() + 2) * cost.len())?;

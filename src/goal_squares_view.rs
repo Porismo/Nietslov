@@ -119,7 +119,8 @@ impl View {
             from.push(Origin::Row(k));
         }
         let typical = |m: &Monomial| {
-            let v = samples.iter().map(|x| m.at(x).powi(2)).sum::<f64>() / samples.len().max(1) as f64;
+            let v =
+                samples.iter().map(|x| m.at(x).powi(2)).sum::<f64>() / samples.len().max(1) as f64;
             safe(v.sqrt())
         };
         let own = Statement {
@@ -204,7 +205,8 @@ impl View {
         match &self.map {
             Map::Shift(centre) => {
                 let all = centre.iter().enumerate();
-                all.map(|(i, c)| Poly::unknown(i).minus(&Poly::constant(c.clone()))).collect()
+                all.map(|(i, c)| Poly::unknown(i).minus(&Poly::constant(c.clone())))
+                    .collect()
             }
             Map::Merge(base, _) => base.iter().map(|m| Poly::term(*m, Q::one())).collect(),
         }
@@ -221,7 +223,9 @@ impl View {
         let n = self.stage.s.names.len();
         let mut joint = vec![0.0; n * n];
         let Map::Shift(centre) = &self.map else {
-            let mean = |f: &dyn Fn(&Vec<f64>) -> f64| samples.iter().map(f).sum::<f64>() / samples.len().max(1) as f64;
+            let mean = |f: &dyn Fn(&Vec<f64>) -> f64| {
+                samples.iter().map(f).sum::<f64>() / samples.len().max(1) as f64
+            };
             let middle: Vec<f64> = (0..n).map(|i| mean(&|x| x[i])).collect();
             for i in 0..n {
                 for k in 0..n {
@@ -233,7 +237,10 @@ impl View {
         // The equations may have replaced a product by other ones.
         let mut of = |m: Monomial, left: &mut usize| -> Result<Option<f64>> {
             let p = ideal.form(m, left)?;
-            Ok(p.0.iter().map(|(m, c)| Some(float(c) * moments.get(m)?)).sum())
+            Ok(p.0
+                .iter()
+                .map(|(m, c)| Some(float(c) * moments.get(m)?))
+                .sum())
         };
         let mut own = vec![];
         for i in 0..n {
@@ -265,7 +272,10 @@ impl View {
     pub fn roots(&self) -> Vec<usize> {
         let last = |i: &usize| match &self.map {
             Map::Shift(_) => *i,
-            Map::Merge(base, _) => base.iter().position(|m| *m == Monomial::power(*i, 1)).unwrap_or(*i),
+            Map::Merge(base, _) => base
+                .iter()
+                .position(|m| *m == Monomial::power(*i, 1))
+                .unwrap_or(*i),
         };
         self.stage.named.values().map(last).collect()
     }
@@ -284,9 +294,27 @@ impl View {
         Ideal::new(&self.s.equal, |i| self.local(i), degree, left)
     }
 
-    pub fn relax(&self, reach: Reach, ideal: &mut Ideal, left: &mut usize) -> Result<Option<Relaxation>> {
-        let Reach { degree, level, power } = reach;
-        Relaxation::new(&self.s, &self.groups, vec![], ideal, degree, level, power, left)
+    pub fn relax(
+        &self,
+        reach: Reach,
+        ideal: &mut Ideal,
+        left: &mut usize,
+    ) -> Result<Option<Relaxation>> {
+        let Reach {
+            degree,
+            level,
+            power,
+        } = reach;
+        Relaxation::new(
+            &self.s,
+            &self.groups,
+            vec![],
+            ideal,
+            degree,
+            level,
+            power,
+            left,
+        )
     }
 
     /// Relaxations of growing size.
@@ -295,7 +323,12 @@ impl View {
         let equations = s.equal.iter().any(|p| !p.is_zero());
         let own = s.objective.degree().next_multiple_of(2);
         let rows = s.equal.iter().chain(&s.least);
-        let top = rows.map(Poly::degree).chain([own]).max().unwrap_or(0).next_multiple_of(2);
+        let top = rows
+            .map(Poly::degree)
+            .chain([own])
+            .max()
+            .unwrap_or(0)
+            .next_multiple_of(2);
         let count = s.least.iter().filter(|p| p.degree() > 0).count();
         let levels = match (equations, count) {
             (_, 0) => 0..=0,
@@ -306,7 +339,11 @@ impl View {
         };
         let mut out = vec![];
         for degree in (own..=(top + 4).min(super::DEGREE)).step_by(2) {
-            out.extend(levels.clone().map(|level| Reach { degree, level, power: 0 }));
+            out.extend(levels.clone().map(|level| Reach {
+                degree,
+                level,
+                power: 0,
+            }));
         }
         if count == 0 && !equations {
             let more = (1..=2).map(|power| Reach {
@@ -332,8 +369,17 @@ impl View {
         let names = &self.stage.s.names;
         let mut rest = s.objective.minus(value).times(&s.weight(power));
         let mut squares = vec![];
-        for Piece { rows: own, basis, gram, .. } in blocks {
-            let basis: Vec<Poly> = basis.into_iter().map(|mut b| b.remove(&0).unwrap_or_default()).collect();
+        for Piece {
+            rows: own,
+            basis,
+            gram,
+            ..
+        } in blocks
+        {
+            let basis: Vec<Poly> = basis
+                .into_iter()
+                .map(|mut b| b.remove(&0).unwrap_or_default())
+                .collect();
             let mut sum = super::weave(&basis, &gram, left)?;
             for r in &own {
                 sum = sum.product(&s.least[*r], left)?;
@@ -348,7 +394,9 @@ impl View {
             }
             let mut entries = vec![];
             for (i, row) in gram.iter().enumerate() {
-                let line = row[..=i].iter().map(|p| Ok(self.outward(p, left)?.write(names)));
+                let line = row[..=i]
+                    .iter()
+                    .map(|p| Ok(self.outward(p, left)?.write(names)));
                 entries.push(line.collect::<Result<_>>()?);
             }
             squares.push(SquareBlock {
@@ -392,7 +440,13 @@ impl View {
         for (i, k) in all.powers() {
             half = half.times(Monomial::power(i, k / 2));
             if k % 2 == 1 {
-                rows.push(self.stage.s.least.iter().position(|p| *p == Poly::unknown(i))?);
+                rows.push(
+                    self.stage
+                        .s
+                        .least
+                        .iter()
+                        .position(|p| *p == Poly::unknown(i))?,
+                );
             }
         }
         Some((rows, Poly::term(half, Q::one())))
@@ -414,7 +468,9 @@ fn express(m: Monomial, base: &[Monomial]) -> Option<Monomial> {
 fn independent(base: &[Monomial]) -> bool {
     let mut done: Vec<(usize, Vec<Q>)> = vec![];
     base.iter().all(|m| {
-        let mut row: Vec<Q> = (0..super::WIDTH).map(|i| Q::from_integer(m.get(i).into())).collect();
+        let mut row: Vec<Q> = (0..super::WIDTH)
+            .map(|i| Q::from_integer(m.get(i).into()))
+            .collect();
         for (p, other) in &done {
             let c = &row[*p] / &other[*p];
             row.iter_mut().zip(other).for_each(|(x, y)| *x -= &c * y);
@@ -437,13 +493,21 @@ fn safe(v: f64) -> f64 {
 
 /// A short centre of some points, and typical sizes around zero and around
 /// that centre. Unknowns that can change places share a centre.
-pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (Vec<Q>, Vec<f64>, Vec<f64>) {
+pub(super) fn layout(
+    samples: &[Vec<f64>],
+    n: usize,
+    group: &[Permutation],
+) -> (Vec<Q>, Vec<f64>, Vec<f64>) {
     let (mut centre, mut plain, mut inner) = (vec![], vec![], vec![]);
     for i in 0..n {
         let orbit = orbit(group, i);
         let count = ((samples.len() * orbit.len()) as f64).max(1.0);
         let mean = |f: &dyn Fn(f64) -> f64| -> f64 {
-            samples.iter().map(|x| orbit.iter().map(|&i| f(x[i])).sum::<f64>()).sum::<f64>() / count
+            samples
+                .iter()
+                .map(|x| orbit.iter().map(|&i| f(x[i])).sum::<f64>())
+                .sum::<f64>()
+                / count
         };
         let m = mean(&|x| x);
         let second = mean(&|x| x * x).sqrt();
@@ -465,19 +529,37 @@ pub(super) fn layout(samples: &[Vec<f64>], n: usize, group: &[Permutation]) -> (
 impl Finder {
     /// Points that meet all rows. Later rounds start around the middle of
     /// the earlier points, so that no side of the domain is preferred.
-    pub fn samples(&self, dice: &mut super::point::Dice, left: &mut usize) -> Result<Vec<Vec<f64>>> {
+    pub fn samples(
+        &self,
+        dice: &mut super::point::Dice,
+        left: &mut usize,
+    ) -> Result<Vec<Vec<f64>>> {
         let n = self.width();
         let mut all: Vec<Vec<f64>> = vec![];
         for round in 0..3 {
             let count = all.len().max(1) as f64;
-            let middle: Vec<f64> = (0..n).map(|i| all.iter().map(|x| x[i]).sum::<f64>() / count).collect();
-            let square = |x: &Vec<f64>| x.iter().zip(&middle).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+            let middle: Vec<f64> = (0..n)
+                .map(|i| all.iter().map(|x| x[i]).sum::<f64>() / count)
+                .collect();
+            let square = |x: &Vec<f64>| {
+                x.iter()
+                    .zip(&middle)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>()
+            };
             let total = all.iter().map(square).sum::<f64>() / count / n.max(1) as f64;
-            let spread = if round == 0 { 1.0 } else { total.sqrt().clamp(0.1, 100.0) };
+            let spread = if round == 0 {
+                1.0
+            } else {
+                total.sqrt().clamp(0.1, 100.0)
+            };
             let mut next = vec![];
             for k in 0..20 {
                 let far = [0.5, 1.0, 2.0, 4.0][k % 4] * spread;
-                next.extend(self.meet(middle.iter().map(|m| m + far * dice.normal()).collect(), left)?);
+                next.extend(self.meet(
+                    middle.iter().map(|m| m + far * dice.normal()).collect(),
+                    left,
+                )?);
             }
             if next.len() > 4 {
                 all = next;

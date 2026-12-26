@@ -39,9 +39,11 @@ mod projection;
 mod square_forms;
 #[path = "goal_squares.rs"]
 mod squares;
-pub use squares::{AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep};
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
+pub use squares::{
+    AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep,
+};
 #[path = "goal_resources.rs"]
 mod resources;
 pub use resources::{ResourceUsage, Resources};
@@ -838,7 +840,11 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     // is left of the budget after them.
     // Their share does not depend on a small budget, so the work that they
     // report finds the same answer again.
-    let first = left.min(if able { DEFAULT_BUDGET - DEFAULT_BUDGET / 4 } else { left });
+    let first = left.min(if able {
+        DEFAULT_BUDGET - DEFAULT_BUDGET / 4
+    } else {
+        left
+    });
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
     result.work += read;
@@ -1607,10 +1613,7 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
-        } else if matches!(
-            self.answer,
-            Answer::Bound { .. }
-        ) {
+        } else if matches!(self.answer, Answer::Bound { .. }) {
             input::factored_model(self.problem.trim())?
         } else {
             input::parse(&self.problem)?
@@ -1821,7 +1824,7 @@ impl Certificate {
         }
         let p = self.checked(true, limits)?;
         if let Some((value, example, _, proof)) = self.squares()? {
-            return squares::lean::lean(&self.problem, value, example, proof, &mut { work });
+            return squares::lean::lean(&self.problem, value, example, proof, work);
         }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);

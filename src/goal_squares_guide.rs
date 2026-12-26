@@ -28,20 +28,32 @@ impl Guide {
         let mut groups = vec![];
         for ((b, z), scale) in r.blocks.iter().zip(&n.outcome.z).zip(&n.scale) {
             let m = b.basis.len();
-            let typical = b.factor.0.iter().map(|(k, c)| float(c).abs() * k.at(size)).sum::<f64>().max(1e-300);
+            let typical = b
+                .factor
+                .0
+                .iter()
+                .map(|(k, c)| float(c).abs() * k.at(size))
+                .sum::<f64>()
+                .max(1e-300);
             let top = (0..m).map(|i| z[i * m + i]).fold(0.0, f64::max);
             let rows: Vec<Vec<f64>> = if top < 1e-6 * typical {
                 // The factor vanishes by itself.
                 let one = b.basis.iter().position(|k| *k == Monomial::ONE);
-                one.map(|k| (0..m).map(|i| f64::from(u8::from(i == k))).collect()).into_iter().collect()
+                one.map(|k| (0..m).map(|i| f64::from(u8::from(i == k))).collect())
+                    .into_iter()
+                    .collect()
             } else {
                 let all = spectrum(z, m).into_iter().filter(|x| x.0 < 1e-6 * top);
-                all.map(|(_, v)| v.iter().zip(scale).map(|(v, s)| v / s).collect()).collect()
+                all.map(|(_, v)| v.iter().zip(scale).map(|(v, s)| v / s).collect())
+                    .collect()
             };
             if rows.is_empty() || b.factor.degree() == 0 && b.basis == [Monomial::ONE] {
                 continue;
             }
-            let rows = rows.into_iter().map(|r| r.into_iter().map(|v| v / typical).collect()).collect();
+            let rows = rows
+                .into_iter()
+                .map(|r| r.into_iter().map(|v| v / typical).collect())
+                .collect();
             groups.push(Group {
                 factor: Part::new(places.len(), &b.factor),
                 basis: b.basis.clone(),
@@ -66,7 +78,11 @@ impl Guide {
         for g in &self.groups {
             let f = g.factor.at(&y);
             let m: Vec<f64> = g.basis.iter().map(|m| m.at(&y)).collect();
-            out.extend(g.rows.iter().map(|r| f * r.iter().zip(&m).map(|(a, b)| a * b).sum::<f64>()));
+            out.extend(
+                g.rows
+                    .iter()
+                    .map(|r| f * r.iter().zip(&m).map(|(a, b)| a * b).sum::<f64>()),
+            );
         }
         out
     }

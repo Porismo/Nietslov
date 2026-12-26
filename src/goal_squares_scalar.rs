@@ -98,7 +98,11 @@ impl Extension {
         let (prime, images) = odd.filter(|p| prime(*p)).take(400).find_map(|p| {
             let mut images = vec![];
             for i in 0..field.len() {
-                let f: Option<Vec<u64>> = field.equation(i).iter().map(|c| image(c, &images, p)).collect();
+                let f: Option<Vec<u64>> = field
+                    .equation(i)
+                    .iter()
+                    .map(|c| image(c, &images, p))
+                    .collect();
                 images.push(zero(f?, p)?);
             }
             Some((p, images))
@@ -135,14 +139,25 @@ impl Scalars for Extension {
             return Some(self.number(&q));
         }
         let unit = tolerance * v.abs().max(1.0);
-        let list = [v].into_iter().chain(self.basis.iter().map(|b| self.field.float(b)));
-        let list: Vec<Int> = list.map(|x| Int::from_f64((x / unit).round())).collect::<Option<_>>()?;
+        let list = [v]
+            .into_iter()
+            .chain(self.basis.iter().map(|b| self.field.float(b)));
+        let list: Vec<Int> = list
+            .map(|x| Int::from_f64((x / unit).round()))
+            .collect::<Option<_>>()?;
         let n = list.len();
-        let row = |i: usize| (0..n).map(move |j| Int::from(u8::from(i == j))).chain([list[i].clone()]);
+        let row = |i: usize| {
+            (0..n)
+                .map(move |j| Int::from(u8::from(i == j)))
+                .chain([list[i].clone()])
+        };
         let mut rows: Vec<Vec<Int>> = (0..n).map(|i| row(i).collect()).collect();
         super::point::reduce(&mut rows);
         let c = rows.swap_remove(0);
-        let top = c[..n].iter().map(|c| c.to_f64().unwrap_or(f64::MAX).abs()).fold(0.0, f64::max);
+        let top = c[..n]
+            .iter()
+            .map(|c| c.to_f64().unwrap_or(f64::MAX).abs())
+            .fold(0.0, f64::max);
         if c[0].is_zero() || 8.0 * top.powi(n as i32 - 1) * tolerance > 0.05 {
             return None;
         }
@@ -159,7 +174,9 @@ impl Scalars for Extension {
         image(a, &self.images, self.prime)
     }
     fn split(&self, own: &Field, a: &Poly) -> Option<BTreeMap<Monomial, Poly>> {
-        let place: Vec<usize> = (0..self.field.len()).map(|i| own.find(&self.field, i)).collect::<Option<_>>()?;
+        let place: Vec<usize> = (0..self.field.len())
+            .map(|i| own.find(&self.field, i))
+            .collect::<Option<_>>()?;
         let mut out: BTreeMap<Monomial, Poly> = BTreeMap::new();
         for (m, c) in &a.0 {
             let (mut inner, mut rest) = (Monomial::ONE, *m);
@@ -215,15 +232,17 @@ pub(super) fn invert(a: u64, p: u64) -> u64 {
 fn prime(p: u64) -> bool {
     let twos = (p - 1).trailing_zeros();
     // These bases decide every number below 2^64.
-    [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37].into_iter().all(|b| {
-        let mut x = power(b, (p - 1) >> twos, p);
-        x == 1
-            || (0..twos).any(|_| {
-                let hit = x == p - 1;
-                x = multiply(x, x, p);
-                hit
-            })
-    })
+    [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
+        .into_iter()
+        .all(|b| {
+            let mut x = power(b, (p - 1) >> twos, p);
+            x == 1
+                || (0..twos).any(|_| {
+                    let hit = x == p - 1;
+                    x = multiply(x, x, p);
+                    hit
+                })
+        })
 }
 
 fn image(a: &Poly, x: &[u64], p: u64) -> Option<u64> {
@@ -278,7 +297,9 @@ fn zero(f: Vec<u64>, p: u64) -> Option<u64> {
             k >>= 1;
         }
         out.resize(out.len().max(c.len()), 0);
-        out.iter_mut().zip(&c).for_each(|(x, y)| *x = (*x + p - y) % p);
+        out.iter_mut()
+            .zip(&c)
+            .for_each(|(x, y)| *x = (*x + p - y) % p);
         trim(out)
     };
     // Keep the linear factors, then split them until one is left.

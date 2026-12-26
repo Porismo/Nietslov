@@ -4146,7 +4146,12 @@ proved separately, and `projection.identity` holds both proofs.
 **Lean.** `lean_source` exports identities with a rational value whose steps
 are `opposite`, `solve`, `express` or `shift`. The theorem states the original
 question over any ordered field, with the real roots that the example needs as
-a premise.
+a premise. The export contains the [checker](../lean/Squares.lean), which
+proves once that such an identity gives a bound. The rest is the identity
+itself as data, and Lean's kernel computes that both sides agree. A change of
+coordinates, a common multiplier, averages and irrational numbers in the value
+or the squares give `no Lean export` with the reason. So does an example whose
+rows do not follow from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without

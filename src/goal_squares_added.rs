@@ -57,11 +57,20 @@ struct Rules(Vec<Rule>);
 impl Rules {
     fn new(equations: &[Wide]) -> Self {
         let one = |(row, p): (usize, &Wide)| {
-            let lead = p.0.keys().max_by_key(|m| Graded((*m).clone())).filter(|m| !m.is_empty())?.clone();
+            let lead =
+                p.0.keys()
+                    .max_by_key(|m| Graded((*m).clone()))
+                    .filter(|m| !m.is_empty())?
+                    .clone();
             let by = p.0[&lead].recip();
             let rest = p.0.iter().filter(|x| *x.0 != lead);
             let rest = rest.map(|(m, c)| (m.clone(), -(c * &by))).collect();
-            Some(Rule { row, lead, rest, by })
+            Some(Rule {
+                row,
+                lead,
+                rest,
+                by,
+            })
         };
         Self(equations.iter().enumerate().filter_map(one).collect())
     }
@@ -69,7 +78,10 @@ impl Rules {
     /// Rewrite until no rule fits. `used` collects the multiples of the
     /// equations.
     fn apply(&self, p: &Wide, used: &mut BTreeMap<usize, Wide>, left: &mut usize) -> Result<Wide> {
-        let mut open: BTreeMap<Graded, Q> = p.0.iter().map(|(m, c)| (Graded(m.clone()), c.clone())).collect();
+        let mut open: BTreeMap<Graded, Q> =
+            p.0.iter()
+                .map(|(m, c)| (Graded(m.clone()), c.clone()))
+                .collect();
         let mut out = Wide::default();
         while let Some((Graded(m), c)) = open.pop_last() {
             spend(left, 4 + self.0.len())?;
@@ -137,7 +149,9 @@ impl Statement<Wide> {
                 seen.entry(m).or_default()[usize::from(sign(c))] = true;
             }
             let keep = |(m, c): (&Term, &Q)| {
-                m.is_empty() || seen[m][usize::from(!sign(c))] || goal.0.get(m).is_some_and(|g| sign(g) == sign(c))
+                m.is_empty()
+                    || seen[m][usize::from(!sign(c))]
+                    || goal.0.get(m).is_some_and(|g| sign(g) == sign(c))
             };
             let good: Vec<bool> = rows.iter().map(|r| r.1 .0.iter().all(keep)).collect();
             spend(left, rows.iter().map(|r| r.1 .0.len()).sum())?;
@@ -149,23 +163,36 @@ impl Statement<Wide> {
         }
         let n = rows.len();
         let held = |(m, g): (&Term, &Q)| {
-            m.is_empty() || rows.iter().any(|r| r.1 .0.get(m).is_some_and(|c| sign(c) == sign(g)))
+            m.is_empty()
+                || rows
+                    .iter()
+                    .any(|r| r.1 .0.get(m).is_some_and(|c| sign(c) == sign(g)))
         };
         if n > ROWS || !goal.0.iter().all(held) {
             return Ok(None);
         }
         // One equation for every term, up to a factor.
         let mut lines: BTreeSet<Vec<Q>> = BTreeSet::new();
-        let terms: BTreeSet<&Term> = rows.iter().flat_map(|r| r.1 .0.keys()).filter(|m| !m.is_empty()).collect();
+        let terms: BTreeSet<&Term> = rows
+            .iter()
+            .flat_map(|r| r.1 .0.keys())
+            .filter(|m| !m.is_empty())
+            .collect();
         for m in terms {
             spend(left, n + 1)?;
             let all = rows.iter().map(|r| &r.1).chain([&goal]);
-            let mut line: Vec<Q> = all.map(|p| p.0.get(m).cloned().unwrap_or_else(Q::zero)).collect();
+            let mut line: Vec<Q> = all
+                .map(|p| p.0.get(m).cloned().unwrap_or_else(Q::zero))
+                .collect();
             let by = line.iter().find(|v| !v.is_zero()).unwrap().recip();
             line.iter_mut().for_each(|v| *v *= &by);
             lines.insert(line);
         }
-        let cost = rows.iter().map(|r| constant(&r.1)).chain([Q::zero()]).collect();
+        let cost = rows
+            .iter()
+            .map(|r| constant(&r.1))
+            .chain([Q::zero()])
+            .collect();
         let Some(by) = cheapest(lines.into_iter().collect(), cost, left)? else {
             return Ok(None);
         };
@@ -192,7 +219,12 @@ impl Statement<Wide> {
     }
 
     /// A point with this value. Every row of the sum is zero there.
-    fn reached(&self, value: &Q, proof: &Squares, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+    fn reached(
+        &self,
+        value: &Q,
+        proof: &Squares,
+        left: &mut usize,
+    ) -> Result<Option<(Field, Vec<Poly>)>> {
         let n = self.names.len();
         if proof.squares.iter().any(|b| self.strict[b.rows[0]]) {
             return Ok(None);
@@ -202,7 +234,9 @@ impl Statement<Wide> {
         let mut dice = Dice::new(1);
         for k in 0..24 {
             let far = [1.0, 0.3, 3.0, 0.1][k % 4];
-            let start = (0..n).map(|_| if k == 0 { 1.0 } else { far * dice.normal() }).collect();
+            let start = (0..n)
+                .map(|_| if k == 0 { 1.0 } else { far * dice.normal() })
+                .collect();
             let Some(x) = finder.approach(start, bound, None, left)? else {
                 continue;
             };
@@ -235,16 +269,27 @@ impl Statement<Wide> {
         rest.combine(&Wide::constant(value.clone()), &-Q::one());
         for block in &proof.squares {
             let n = block.basis.len();
-            if block.gram.len() != n || block.gram.iter().enumerate().any(|(i, r)| r.len() != i + 1) {
+            if block.gram.len() != n || block.gram.iter().enumerate().any(|(i, r)| r.len() != i + 1)
+            {
                 return Err(BAD.into());
             }
-            let half = block.gram.iter().map(|r| r.iter().map(|v| number(v)).collect()).collect::<Result<Vec<Vec<Q>>>>()?;
-            let gram: Vec<Vec<Q>> = (0..n).map(|i| (0..n).map(|j| half[i.max(j)][i.min(j)].clone()).collect()).collect();
+            let half = block
+                .gram
+                .iter()
+                .map(|r| r.iter().map(|v| number(v)).collect())
+                .collect::<Result<Vec<Vec<Q>>>>()?;
+            let gram: Vec<Vec<Q>> = (0..n)
+                .map(|i| (0..n).map(|j| half[i.max(j)][i.min(j)].clone()).collect())
+                .collect();
             spend(left, n * n * n)?;
             if !semidefinite(&gram) {
                 return Ok(false);
             }
-            let basis = block.basis.iter().map(|b| polynomial(b)).collect::<Result<Vec<_>>>()?;
+            let basis = block
+                .basis
+                .iter()
+                .map(|b| polynomial(b))
+                .collect::<Result<Vec<_>>>()?;
             let mut sum = Wide::default();
             for (b, row) in basis.iter().zip(&gram) {
                 let mut r = Wide::default();

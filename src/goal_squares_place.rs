@@ -44,7 +44,10 @@ impl Pull {
         for i in 0..=PIECES {
             let next = if i < PIECES { at(i) } else { None };
             let last = values.last().copied();
-            values.push(next.filter(|v| v.0.is_finite() && v.1.is_finite()).or(last.map(|(v, d)| (v + step * d, d)))?);
+            values.push(
+                next.filter(|v| v.0.is_finite() && v.1.is_finite())
+                    .or(last.map(|(v, d)| (v + step * d, d)))?,
+            );
         }
         Some(Self { radius, values })
     }
@@ -57,7 +60,10 @@ impl Pull {
         let ((a, c), (b, d)) = (self.values[i], self.values[i + 1]);
         let (c, d) = (c * step, d * step);
         let (p, q) = (3.0 * (b - a) - 2.0 * c - d, c + d - 2.0 * (b - a));
-        (a + u * (c + u * (p + u * q)), (c + u * (2.0 * p + 3.0 * u * q)) / step)
+        (
+            a + u * (c + u * (p + u * q)),
+            (c + u * (2.0 * p + 3.0 * u * q)) / step,
+        )
     }
 }
 
@@ -124,7 +130,11 @@ impl Points {
                 used.push(a);
                 q.iter_mut().zip(y).for_each(|(q, y)| *q -= a * y);
             }
-            let by = seen.last().map_or(0.1 * (self.radius / size).sqrt(), |(s, y, _)| dot(s, y) / dot(y, y));
+            let by = seen
+                .last()
+                .map_or(0.1 * (self.radius / size).sqrt(), |(s, y, _)| {
+                    dot(s, y) / dot(y, y)
+                });
             q.iter_mut().for_each(|v| *v *= by);
             for ((s, y, by), a) in seen.iter().zip(used.iter().rev()) {
                 let b = by * dot(y, &q);
@@ -175,7 +185,8 @@ impl Points {
 /// The start of one search. After random points come points that the shifts
 /// of the coordinates and some multiplications of their places permute.
 fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
-    let random = |count: usize, dice: &mut Dice| (0..count).map(|_| dice.normal()).collect::<Vec<f64>>();
+    let random =
+        |count: usize, dice: &mut Dice| (0..count).map(|_| dice.normal()).collect::<Vec<f64>>();
     let mut groups = vec![];
     if n > d {
         for unit in 2..d {
@@ -188,7 +199,8 @@ fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
                 powers.push(next);
             }
             let whole = powers.len() < d && powers.last().unwrap() * unit % d == 1;
-            let same = |g: &Vec<usize>| powers.iter().all(|p| g.contains(p)) && g.len() == powers.len();
+            let same =
+                |g: &Vec<usize>| powers.iter().all(|p| g.contains(p)) && g.len() == powers.len();
             // Large orbits, and one small orbit of points that the
             // multiplications fix.
             let size = d * powers.len();
@@ -208,7 +220,9 @@ fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
         let mut p = random(d, dice);
         if small {
             // The average over the multiplications.
-            p = (0..d).map(|k| powers.iter().map(|u| p[k * u % d]).sum()).collect();
+            p = (0..d)
+                .map(|k| powers.iter().map(|u| p[k * u % d]).sum())
+                .collect();
         }
         for u in &powers[..if small { 1 } else { powers.len() }] {
             for s in 0..d {
@@ -234,7 +248,10 @@ fn read(field: &mut Field, v: f64) -> Option<Poly> {
     };
     let mut rows = (0..3).map(row).collect::<Option<Vec<_>>>()?;
     reduce(&mut rows);
-    let c: Vec<i64> = rows[0][..3].iter().map(ToPrimitive::to_i64).collect::<Option<_>>()?;
+    let c: Vec<i64> = rows[0][..3]
+        .iter()
+        .map(ToPrimitive::to_i64)
+        .collect::<Option<_>>()?;
     if c[2] == 0 || c.iter().any(|c| c.abs() > 400) {
         return None;
     }
@@ -242,7 +259,11 @@ fn read(field: &mut Field, v: f64) -> Option<Poly> {
     let half = q(-c[1], 2 * c[2]);
     let inside = &half * &half - q(c[0], c[2]);
     let root = field.sqrt(&Poly::constant(inside))?;
-    let sign = if v > float(&half) { Q::one() } else { -Q::one() };
+    let sign = if v > float(&half) {
+        Q::one()
+    } else {
+        -Q::one()
+    };
     let mut out = Poly::constant(half);
     out.combine(&root, &sign);
     Some(out)
@@ -257,18 +278,30 @@ pub(super) fn spans(
     rank: usize,
     left: &mut usize,
 ) -> Result<bool> {
-    let table: Vec<Vec<Poly>> = (0..n).map(|i| (0..n).map(|j| entry(i, j)).collect()).collect();
+    let table: Vec<Vec<Poly>> = (0..n)
+        .map(|i| (0..n).map(|j| entry(i, j)).collect())
+        .collect();
     let mut floats: HashMap<String, f64> = HashMap::new();
     let mut near: Vec<Vec<f64>> = vec![];
     for row in &table {
-        near.push(row.iter().map(|p| *floats.entry(format!("{p:?}")).or_insert_with(|| field.float(p))).collect());
+        near.push(
+            row.iter()
+                .map(|p| {
+                    *floats
+                        .entry(format!("{p:?}"))
+                        .or_insert_with(|| field.float(p))
+                })
+                .collect(),
+        );
     }
     spend(left, 4 * n * n)?;
     let top = (0..n).fold(0.0f64, |a, i| a.max(near[i][i]));
     // Choose the rows by elimination in floating point.
     let mut chosen: Vec<usize> = vec![];
     loop {
-        let Some(k) = (0..n).max_by(|a, b| near[*a][*a].total_cmp(&near[*b][*b])) else { break };
+        let Some(k) = (0..n).max_by(|a, b| near[*a][*a].total_cmp(&near[*b][*b])) else {
+            break;
+        };
         let by = near[k][k];
         if by < 1e-6 * top {
             break;
@@ -284,7 +317,10 @@ pub(super) fn spans(
         }
     }
     let r = chosen.len();
-    let part: Vec<Vec<Poly>> = chosen.iter().map(|&i| chosen.iter().map(|&j| table[i][j].clone()).collect()).collect();
+    let part: Vec<Vec<Poly>> = chosen
+        .iter()
+        .map(|&i| chosen.iter().map(|&j| table[i][j].clone()).collect())
+        .collect();
     if !field.positive(&part) {
         return Ok(false);
     }
@@ -297,28 +333,49 @@ pub(super) fn spans(
         .collect();
     spend(left, 8 * r * r * r)?;
     for k in 0..r {
-        let Some(p) = (k..r).find(|&i| !rows[i][k].is_zero()) else { return Ok(false) };
+        let Some(p) = (k..r).find(|&i| !rows[i][k].is_zero()) else {
+            return Ok(false);
+        };
         rows.swap(k, p);
-        let Some(by) = field.inverse(&rows[k][k]) else { return Ok(false) };
+        let Some(by) = field.inverse(&rows[k][k]) else {
+            return Ok(false);
+        };
         rows[k].iter_mut().for_each(|x| *x = field.times(x, &by));
         let pivot = rows[k].clone();
         for (i, row) in rows.iter_mut().enumerate() {
             if i != k && !row[k].is_zero() {
                 let c = row[k].scaled(&-Q::one());
-                row.iter_mut().zip(&pivot).for_each(|(x, y)| x.combine(&field.times(&c, y), &Q::one()));
+                row.iter_mut()
+                    .zip(&pivot)
+                    .for_each(|(x, y)| x.combine(&field.times(&c, y), &Q::one()));
             }
         }
     }
     let inverse: Vec<Vec<Poly>> = rows.into_iter().map(|r2| r2[r..].to_vec()).collect();
-    let exact: Option<Vec<Vec<Q>>> = table.iter().map(|r| r.iter().map(rational).collect()).collect();
-    let small: Option<Vec<Vec<Q>>> = inverse.iter().map(|r| r.iter().map(rational).collect()).collect();
+    let exact: Option<Vec<Vec<Q>>> = table
+        .iter()
+        .map(|r| r.iter().map(rational).collect())
+        .collect();
+    let small: Option<Vec<Vec<Q>>> = inverse
+        .iter()
+        .map(|r| r.iter().map(rational).collect())
+        .collect();
     spend(left, 2 * n * n * r)?;
     if let (Some(table), Some(inverse)) = (exact, small) {
         // Whole numbers after a common denominator is cleared.
         let clear = |m: &[Vec<Q>]| {
-            let by = m.iter().flatten().fold(Int::one(), |l, q| num_integer::lcm(l, q.denom().clone()));
-            let list: Option<Vec<Vec<i128>>> =
-                m.iter().map(|r| r.iter().map(|q| (q.numer() * (&by / q.denom())).to_i128()).collect()).collect();
+            let by = m
+                .iter()
+                .flatten()
+                .fold(Int::one(), |l, q| num_integer::lcm(l, q.denom().clone()));
+            let list: Option<Vec<Vec<i128>>> = m
+                .iter()
+                .map(|r| {
+                    r.iter()
+                        .map(|q| (q.numer() * (&by / q.denom())).to_i128())
+                        .collect()
+                })
+                .collect();
             Some((by.to_i128()?, list?))
         };
         if let (Some((a, table)), Some((b, inverse))) = (clear(&table), clear(&inverse)) {
@@ -326,12 +383,19 @@ pub(super) fn spans(
             let ok = (0..n).all(|j| {
                 let own: Option<Vec<i128>> = inverse
                     .iter()
-                    .map(|r| r.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| s.checked_add(x.checked_mul(table[*k][j])?)))
+                    .map(|r| {
+                        r.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| {
+                            s.checked_add(x.checked_mul(table[*k][j])?)
+                        })
+                    })
                     .collect();
                 own.is_some_and(|own| {
                     (0..=j).all(|i| {
-                        let sum = own.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| s.checked_add(x.checked_mul(table[*k][i])?));
-                        sum.is_some() && sum == a.checked_mul(b).and_then(|c| c.checked_mul(table[i][j]))
+                        let sum = own.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| {
+                            s.checked_add(x.checked_mul(table[*k][i])?)
+                        });
+                        sum.is_some()
+                            && sum == a.checked_mul(b).and_then(|c| c.checked_mul(table[i][j]))
                     })
                 })
             });
@@ -342,14 +406,18 @@ pub(super) fn spans(
         let own: Vec<Poly> = (inverse.iter())
             .map(|r| {
                 let mut sum = Poly::default();
-                r.iter().zip(&chosen).for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][j]), &Q::one()));
+                r.iter()
+                    .zip(&chosen)
+                    .for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][j]), &Q::one()));
                 sum
             })
             .collect();
         for i in 0..=j {
             spend(left, 8 * r)?;
             let mut sum = table[i][j].scaled(&-Q::one());
-            own.iter().zip(&chosen).for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][i]), &Q::one()));
+            own.iter()
+                .zip(&chosen)
+                .for_each(|(x, k)| sum.combine(&field.times(x, &table[*k][i]), &Q::one()));
             if !field.reduce(sum).is_zero() {
                 return Ok(false);
             }
@@ -407,8 +475,14 @@ impl<'a> Seeker<'a> {
         let rows = s.least.iter().filter(|p| p.uses(crowd.globals[0]));
         let active: Vec<&Poly> = rows.collect();
         for sharp in [5.0, 20.0, 2.0] {
-            let own = |x: &[f64]| active.iter().map(|p| (-sharp * p.at(x) / radius).min(40.0).exp()).sum();
-            out.soft.extend(Pull::new(radius, |v| out.whole(v).map(|x| own(&x))));
+            let own = |x: &[f64]| {
+                active
+                    .iter()
+                    .map(|p| (-sharp * p.at(x) / radius).min(40.0).exp())
+                    .sum()
+            };
+            out.soft
+                .extend(Pull::new(radius, |v| out.whole(v).map(|x| own(&x))));
         }
         (!out.soft.is_empty()).then_some(out)
     }
@@ -427,7 +501,11 @@ impl<'a> Seeker<'a> {
     /// All numbers of a pair with this dot product.
     fn whole(&self, v: f64) -> Option<Vec<f64>> {
         let mut x = vec![0.0; self.crowd.s.names.len()];
-        self.crowd.globals.iter().zip(&self.globals).for_each(|(g, v)| x[*g] = *v);
+        self.crowd
+            .globals
+            .iter()
+            .zip(&self.globals)
+            .for_each(|(g, v)| x[*g] = *v);
         x[self.dot] = v;
         self.crowd.solve(&mut x, &self.crowd.dots[&(0, 0)].1)?;
         Some(x)
@@ -444,13 +522,20 @@ impl<'a> Seeker<'a> {
             self.search(left)?;
         }
         let low = self.low();
-        let list: Vec<_> = self.found.iter().filter(|x| near(x.0, low)).take(6).collect();
+        let list: Vec<_> = self
+            .found
+            .iter()
+            .filter(|x| near(x.0, low))
+            .take(6)
+            .collect();
         for (total, dots) in list {
             let mut globals = vec![];
             if self.shared() {
                 globals.push(self.stop(dots).unwrap_or(0.0));
             }
-            let out = self.crowd.exact_place(dots, &globals, *total, self.dot, left)?;
+            let out = self
+                .crowd
+                .exact_place(dots, &globals, *total, self.dot, left)?;
             if out.is_some() {
                 return Ok(out);
             }
@@ -464,7 +549,9 @@ impl<'a> Seeker<'a> {
 
     /// The best value of the only shared number for these dot products.
     fn stop(&self, dots: &[f64]) -> Option<f64> {
-        let [g] = self.crowd.globals[..] else { return None };
+        let [g] = self.crowd.globals[..] else {
+            return None;
+        };
         let s = &self.crowd.s;
         let rise = s.objective.derivative(g).at(&vec![0.0; s.names.len()]);
         let mut best: Option<f64> = None;
@@ -489,7 +576,11 @@ impl<'a> Seeker<'a> {
     fn search(&mut self, left: &mut usize) -> Result<()> {
         let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
         let x = start(n, d, self.tries, &mut self.dice);
-        let mut p = Points { x, d, radius: self.radius };
+        let mut p = Points {
+            x,
+            d,
+            radius: self.radius,
+        };
         p.settle(&self.soft[self.tries % self.soft.len()], 1500, left)?;
         self.tries += 1;
         let mut dots: Vec<f64> = vec![];
@@ -499,18 +590,21 @@ impl<'a> Seeker<'a> {
         let count = self.count();
         let mut total = 0.0;
         if self.shared() {
-            let Some(g) = self.stop(&dots) else { return Ok(()) };
+            let Some(g) = self.stop(&dots) else {
+                return Ok(());
+            };
             self.globals = vec![g];
         }
         for v in &dots {
-            let Some(x) = self.whole(*v) else { return Ok(()) };
+            let Some(x) = self.whole(*v) else {
+                return Ok(());
+            };
             let slack = 1e-6 * self.radius.max(1.0);
             if self.crowd.s.least.iter().any(|p| p.at(&x) < -slack) {
                 return Ok(());
             }
             total += self.crowd.s.objective.at(&x) / count;
         }
-        trace!("    try {}: total {total:.9}", self.tries);
         self.found.push((total, dots));
         Ok(())
     }
@@ -531,7 +625,12 @@ impl Crowd {
         for (at, &i) in open.iter().enumerate() {
             let later = &open[at + 1..];
             let mut found: Option<Vec<f64>> = None;
-            for p in self.s.equal.iter().filter(|p| p.uses(i) && !later.iter().any(|j| p.uses(*j))) {
+            for p in self
+                .s
+                .equal
+                .iter()
+                .filter(|p| p.uses(i) && !later.iter().any(|j| p.uses(*j)))
+            {
                 let mut c = [0.0; super::DEGREE as usize + 1];
                 for (m, v) in &p.0 {
                     let k = m.get(i);
@@ -543,7 +642,11 @@ impl Crowd {
                     [_] => vec![0.0],
                     [a, b] => {
                         let v = -c[a] / c[b];
-                        let mut list = if v > 0.0 { vec![v.powf(1.0 / (b - a) as f64)] } else { vec![] };
+                        let mut list = if v > 0.0 {
+                            vec![v.powf(1.0 / (b - a) as f64)]
+                        } else {
+                            vec![]
+                        };
                         list.extend((a > 0).then_some(0.0));
                         list
                     }
@@ -551,7 +654,10 @@ impl Crowd {
                 };
                 found = Some(match found {
                     None => roots,
-                    Some(old) => old.into_iter().filter(|v| roots.iter().any(|w| (v - w).abs() < 1e-7)).collect(),
+                    Some(old) => old
+                        .into_iter()
+                        .filter(|v| roots.iter().any(|w| (v - w).abs() < 1e-7))
+                        .collect(),
                 });
             }
             // Among several values the best one counts.
@@ -594,7 +700,6 @@ impl Crowd {
             (g.0, g.1) = (g.0 + dots[k], g.1 + 1);
             pairs[k] = groups.len() - 1;
         }
-        trace!("    {} different dot products", groups.len());
         if groups.len() > 40 {
             return Ok(None);
         }
@@ -602,7 +707,6 @@ impl Crowd {
         let mut points = vec![];
         for (sum, count) in groups {
             let Some(v) = read(&mut field, sum / count as f64) else {
-                trace!("    cannot read {}", sum / count as f64);
                 return Ok(None);
             };
             let mut x = vec![Poly::default(); self.s.names.len()];
@@ -610,12 +714,10 @@ impl Crowd {
             points.push((x, 2 * count));
         }
         if !self.complete(&mut field, &mut points, globals, open)? {
-            trace!("    cannot complete");
             return Ok(None);
         }
         for (x, _) in &points {
             if !self.s.attained(&field, x, left)? {
-                trace!("    a row fails at {:?}", x.iter().map(|x| field.write(x)).collect::<Vec<_>>());
                 return Ok(None);
             }
         }
@@ -633,14 +735,22 @@ impl Crowd {
             points[pairs[j * (j - 1) / 2 + i]].0[t].clone()
         };
         if !spans(&field, &entry, n, self.dimension, left)? {
-            trace!("    not a table of points");
             return Ok(None);
         }
-        Ok(Some(Placed { field, points, pairs }))
+        Ok(Some(Placed {
+            field,
+            points,
+            pairs,
+        }))
     }
 
     /// The objective over all pairs.
-    pub fn average_of(&self, field: &Field, points: &[(Vec<Poly>, usize)], left: &mut usize) -> Result<Poly> {
+    pub fn average_of(
+        &self,
+        field: &Field,
+        points: &[(Vec<Poly>, usize)],
+        left: &mut usize,
+    ) -> Result<Poly> {
         let count: usize = points.iter().map(|x| x.1).sum();
         let mut sum = Poly::default();
         for (x, n) in points {
@@ -659,25 +769,40 @@ impl Crowd {
         open: &[usize],
     ) -> Result<bool> {
         // Coefficients of the powers of one unknown, if all else is known.
-        let parts = |p: &Poly, i: usize, x: &[Poly], field: &Field| -> Result<BTreeMap<u32, Poly>> {
-            let mut out: BTreeMap<u32, Poly> = BTreeMap::new();
-            let left = &mut usize::MAX.clone();
-            for (m, c) in &p.0 {
-                let k = m.get(i);
-                let v = field.value(&Poly::term(m.over(Monomial::power(i, k)), c.clone()), x, left)?;
-                out.entry(k).or_default().combine(&v, &Q::one());
-            }
-            out.retain(|_, v| !v.is_zero());
-            Ok(out)
-        };
+        let parts =
+            |p: &Poly, i: usize, x: &[Poly], field: &Field| -> Result<BTreeMap<u32, Poly>> {
+                let mut out: BTreeMap<u32, Poly> = BTreeMap::new();
+                let left = &mut usize::MAX.clone();
+                for (m, c) in &p.0 {
+                    let k = m.get(i);
+                    let v = field.value(
+                        &Poly::term(m.over(Monomial::power(i, k)), c.clone()),
+                        x,
+                        left,
+                    )?;
+                    out.entry(k).or_default().combine(&v, &Q::one());
+                }
+                out.retain(|_, v| !v.is_zero());
+                Ok(out)
+            };
         // A shared number is where the first row stops it.
         for (&g, &near) in self.globals.iter().zip(globals) {
             let mut best: Option<(f64, Poly)> = None;
-            for p in self.s.least.iter().chain(&self.s.equal).filter(|p| p.uses(g) && !open.iter().any(|i| p.uses(*i))) {
+            for p in self
+                .s
+                .least
+                .iter()
+                .chain(&self.s.equal)
+                .filter(|p| p.uses(g) && !open.iter().any(|i| p.uses(*i)))
+            {
                 for (x, _) in points.iter() {
                     let c = parts(p, g, x, field)?;
-                    let (Some(a), true) = (c.get(&1), c.keys().all(|k| *k < 2)) else { continue };
-                    let Some(by) = field.inverse(&a.scaled(&-Q::one())) else { continue };
+                    let (Some(a), true) = (c.get(&1), c.keys().all(|k| *k < 2)) else {
+                        continue;
+                    };
+                    let Some(by) = field.inverse(&a.scaled(&-Q::one())) else {
+                        continue;
+                    };
                     let v = field.times(&c.get(&0).cloned().unwrap_or_default(), &by);
                     let miss = (field.float(&v) - near).abs();
                     if best.as_ref().is_none_or(|b| miss < b.0) {
@@ -685,7 +810,9 @@ impl Crowd {
                     }
                 }
             }
-            let Some((miss, v)) = best else { return Ok(false) };
+            let Some((miss, v)) = best else {
+                return Ok(false);
+            };
             if miss > 1e-4 * near.abs().max(1.0) {
                 return Ok(false);
             }
@@ -699,7 +826,12 @@ impl Crowd {
             for (at, &i) in open.iter().enumerate() {
                 let later = &open[at + 1..];
                 let mut found = None;
-                for p in self.s.equal.iter().filter(|p| p.uses(i) && !later.iter().any(|j| p.uses(*j))) {
+                for p in self
+                    .s
+                    .equal
+                    .iter()
+                    .filter(|p| p.uses(i) && !later.iter().any(|j| p.uses(*j)))
+                {
                     let c = parts(p, i, x, field)?;
                     let keys: Vec<u32> = c.keys().copied().collect();
                     let value = match keys[..] {

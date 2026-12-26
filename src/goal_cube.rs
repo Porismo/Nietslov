@@ -263,10 +263,7 @@ impl Graph {
         }
         Ok(c.coherent(left)?.then_some((c.owner, pairs)))
     }
-    fn difference_pair(
-        &self,
-        id: usize,
-    ) -> Option<(usize, usize)> {
+    fn difference_pair(&self, id: usize) -> Option<(usize, usize)> {
         let Node::Power(delta, 2) = self.nodes[id] else {
             return None;
         };

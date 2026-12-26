@@ -43,7 +43,11 @@ impl Wide {
         let Some(c) = self.0.values().next() else {
             return Self::default();
         };
-        let c = if equation || *c > Q::zero() { c.recip() } else { -c.recip() };
+        let c = if equation || *c > Q::zero() {
+            c.recip()
+        } else {
+            -c.recip()
+        };
         Self(self.0.iter().map(|(m, v)| (m.clone(), v * &c)).collect())
     }
 }
@@ -112,7 +116,9 @@ impl Statement<Wide> {
         let words = self.names.len().div_ceil(64);
         let odd = |m: &Term| {
             let mut v = vec![0u64; words];
-            m.iter().filter(|x| x.1 % 2 == 1).for_each(|x| v[x.0 / 64] |= 1 << (x.0 % 64));
+            m.iter()
+                .filter(|x| x.1 % 2 == 1)
+                .for_each(|x| v[x.0 / 64] |= 1 << (x.0 % 64));
             v
         };
         let mut rows: BTreeSet<Vec<u64>> = BTreeSet::new();
@@ -122,7 +128,10 @@ impl Statement<Wide> {
         // An equation may change sign as a whole.
         for p in self.equal.iter().chain(&self.apart) {
             if let Some(first) = p.0.keys().next().map(odd) {
-                rows.extend(p.0.keys().map(|m| odd(m).iter().zip(&first).map(|(a, b)| a ^ b).collect()));
+                rows.extend(
+                    p.0.keys()
+                        .map(|m| odd(m).iter().zip(&first).map(|(a, b)| a ^ b).collect()),
+                );
             }
         }
         let mut pivots: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
@@ -133,15 +142,24 @@ impl Statement<Wide> {
                     r.iter_mut().zip(q).for_each(|(x, y)| *x ^= y);
                 }
             }
-            let Some(w) = r.iter().position(|x| *x != 0) else { continue };
+            let Some(w) = r.iter().position(|x| *x != 0) else {
+                continue;
+            };
             let b = 64 * w + r[w].trailing_zeros() as usize;
-            for q in pivots.values_mut().filter(|q| q[b / 64] >> (b % 64) & 1 == 1) {
+            for q in pivots
+                .values_mut()
+                .filter(|q| q[b / 64] >> (b % 64) & 1 == 1)
+            {
                 q.iter_mut().zip(&r).for_each(|(x, y)| *x ^= y);
             }
             pivots.insert(b, r);
         }
         // A pivot follows the free unknowns in its row.
-        let free = |i: &usize| pivots.get(i).is_none_or(|q| q.iter().map(|w| w.count_ones()).sum::<u32>() > 1);
+        let free = |i: &usize| {
+            pivots
+                .get(i)
+                .is_none_or(|q| q.iter().map(|w| w.count_ones()).sum::<u32>() > 1)
+        };
         Ok((0..self.names.len()).map(|i| free(&i)).collect())
     }
 
@@ -204,7 +222,8 @@ impl Statement<Wide> {
         let mut points: Vec<Vec<usize>> = vec![];
         for p in self.equal.iter().chain(&self.least) {
             let square = |m: &Term| matches!(own(m)[..], [(_, 2)]).then(|| own(m)[0].0);
-            let list: Option<Vec<usize>> = p.0.keys().filter(|m| !m.is_empty()).map(square).collect();
+            let list: Option<Vec<usize>> =
+                p.0.keys().filter(|m| !m.is_empty()).map(square).collect();
             let list = list.filter(|l| l.len() > 1);
             points.extend(list.filter(|l| !points.iter().any(|p| p.iter().any(|i| l.contains(i)))));
         }
@@ -262,7 +281,10 @@ impl Statement<Wide> {
                 at.push((c, i, k));
             }
             at.sort_unstable();
-            parts.entry((other, degree.into_iter().collect())).or_default().push((at, c.clone()));
+            parts
+                .entry((other, degree.into_iter().collect()))
+                .or_default()
+                .push((at, c.clone()));
         }
         for ((other, degree), part) in parts {
             spend(left, part.len())?;
@@ -274,7 +296,11 @@ impl Statement<Wide> {
                 let mut m = Wide([(other.clone(), Q::one())].into());
                 for (i, j, k) in pairs.into_iter().filter(|x| x.2 > 0) {
                     let own = Wide([(vec![(base + pair(i, j), k)], Q::one())].into());
-                    m = Wide(m.0.iter().map(|(a, c)| (join(a, own.0.keys().next().unwrap()), c.clone())).collect());
+                    m = Wide(
+                        m.0.iter()
+                            .map(|(a, c)| (join(a, own.0.keys().next().unwrap()), c.clone()))
+                            .collect(),
+                    );
                 }
                 out.combine(&m, &c);
             };
@@ -288,7 +314,9 @@ impl Statement<Wide> {
                     let read = |e: u32, f: u32| {
                         let mut want = vec![(0, i, a), (0, j, e), (1, j, f)];
                         want.retain(|x| x.2 > 0);
-                        part.iter().find(|x| x.0 == want).map_or_else(Q::zero, |x| x.1.clone())
+                        part.iter()
+                            .find(|x| x.0 == want)
+                            .map_or_else(Q::zero, |x| x.1.clone())
                     };
                     let mut above: Vec<(u32, Q)> = vec![];
                     for f in (0..=b / 2).rev() {
@@ -311,7 +339,9 @@ impl Statement<Wide> {
                     // Every product takes a coordinate of its own, in order.
                     for (at, c) in &part {
                         let mut pairs: Vec<(usize, usize, u32)> = vec![];
-                        let mut one = at.iter().flat_map(|x| std::iter::repeat_n((x.0, x.1), x.2 as usize));
+                        let mut one = at
+                            .iter()
+                            .flat_map(|x| std::iter::repeat_n((x.0, x.1), x.2 as usize));
                         let mut by = Q::one();
                         let fits = (0..total as usize / 2).all(|k| {
                             let (Some((a, i)), Some((b, j))) = (one.next(), one.next()) else {
@@ -350,11 +380,21 @@ impl Statement<Wide> {
                     let (a, b) = (&points.0[x - base - pair(0, j)], &points.0[j]);
                     let mut sum = Wide::default();
                     a.iter().zip(b).for_each(|(a, b)| {
-                        sum.add(if a == b { vec![(*a, 2)] } else { vec![(*a.min(b), 1), (*a.max(b), 1)] }, Q::one());
+                        sum.add(
+                            if a == b {
+                                vec![(*a, 2)]
+                            } else {
+                                vec![(*a.min(b), 1), (*a.max(b), 1)]
+                            },
+                            Q::one(),
+                        );
                     });
                     products.insert(x, sum);
                 }
-                let one = products.get(&x).cloned().unwrap_or_else(|| Wide::unknown(x));
+                let one = products
+                    .get(&x)
+                    .cloned()
+                    .unwrap_or_else(|| Wide::unknown(x));
                 for _ in 0..k {
                     q = q.product(&one, left)?;
                 }
@@ -372,15 +412,24 @@ mod tests {
 
     fn rows(text: &str) -> Vec<String> {
         let p = input::algebra(text).unwrap();
-        let Some(input::Space::Factored(g)) = &p.space else { panic!() };
+        let Some(input::Space::Factored(g)) = &p.space else {
+            panic!()
+        };
         let left = &mut 1_000_000;
         let s: Statement<Wide> = g.statement(&p, left).unwrap().unwrap();
         let points = s.points(left).unwrap().unwrap();
         let base = s.names.len();
-        let name = |i: usize| if i < base { s.names[i].clone() } else { format!("g{}", i - base) };
+        let name = |i: usize| {
+            if i < base {
+                s.names[i].clone()
+            } else {
+                format!("g{}", i - base)
+            }
+        };
         let write = |p: &Wide| {
             let term = |(m, c): (&Term, &Q)| {
-                m.iter().fold(c.to_string(), |s, (i, k)| format!("{s} {}^{k}", name(*i)))
+                m.iter()
+                    .fold(c.to_string(), |s, (i, k)| format!("{s} {}^{k}", name(*i)))
             };
             p.0.iter().map(term).collect::<Vec<_>>().join(" + ")
         };
@@ -408,6 +457,9 @@ mod tests {
         let last = "1 g0^1 g2^1 g5^1 + -1 g0^1 g4^2 + 1 g1^2 + 2 g1^1 g3^1 g4^1 + -1 g1^2 g5^1 + -1 g2^1 g3^2";
         let sorted = |s: &str| s.split(" + ").map(str::to_string).collect::<BTreeSet<_>>();
         let squares = ["1 g3^2".to_string(), "1 g4^2".to_string()];
-        assert_eq!(sorted(all.last().unwrap()), sorted(last).into_iter().chain(squares).collect());
+        assert_eq!(
+            sorted(all.last().unwrap()),
+            sorted(last).into_iter().chain(squares).collect()
+        );
     }
 }

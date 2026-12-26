@@ -41,7 +41,12 @@ impl Interval {
         Self(&self.0 + &o.0, &self.1 + &o.1)
     }
     fn times(&self, o: &Self, bits: u64) -> Self {
-        let ends = [&self.0 * &o.0, &self.0 * &o.1, &self.1 * &o.0, &self.1 * &o.1];
+        let ends = [
+            &self.0 * &o.0,
+            &self.0 * &o.1,
+            &self.1 * &o.0,
+            &self.1 * &o.1,
+        ];
         let (low, high) = (ends.iter().min().unwrap(), ends.iter().max().unwrap());
         // Shifting rounds down.
         Self(low >> bits, (high >> bits) + 1)
@@ -207,7 +212,10 @@ impl Field {
         }
         // Solve a * x = 1 for the coordinates of x.
         let basis = self.basis();
-        let mut rows: Vec<(Poly, Poly)> = basis.iter().map(|b| (self.times(a, b), b.clone())).collect();
+        let mut rows: Vec<(Poly, Poly)> = basis
+            .iter()
+            .map(|b| (self.times(a, b), b.clone()))
+            .collect();
         for k in 0..rows.len() {
             let m = *rows[k].0 .0.keys().next()?;
             let by = rows[k].0.get(m).recip();
@@ -343,12 +351,17 @@ impl Field {
     pub fn roots_of(&self, p: &Poly) -> Vec<String> {
         let mut need = vec![false; self.roots.len()];
         let mark = |p: &Poly, need: &mut Vec<bool>| {
-            p.0.keys().flat_map(|m| m.powers()).for_each(|(i, _)| need[i] = true);
+            p.0.keys()
+                .flat_map(|m| m.powers())
+                .for_each(|(i, _)| need[i] = true);
         };
         mark(p, &mut need);
         for i in (0..need.len()).rev() {
             if need[i] {
-                self.roots[i].polynomial.iter().for_each(|p| mark(p, &mut need));
+                self.roots[i]
+                    .polynomial
+                    .iter()
+                    .for_each(|p| mark(p, &mut need));
             }
         }
         let name = |i: usize| format!("0 + 1*{}", self.roots[i].text);
@@ -365,12 +378,16 @@ impl Field {
         &self.roots[i].polynomial
     }
 
-    /// Short rational numbers close below and above a root.
-    pub fn bounds(&self, i: usize) -> (Q, Q) {
-        const BITS: u64 = 20;
+    /// Rational numbers with this many binary digits, close below and above
+    /// a root.
+    pub fn bounds(&self, i: usize, bits: u64) -> (Q, Q) {
+        let bits = bits.min(FINE);
         let Interval(low, high) = &self.roots[i].near;
-        let short = |n: Int| Q::new(n, Int::one() << BITS);
-        (short(low >> (FINE - BITS)), short((high >> (FINE - BITS)) + 1))
+        let short = |n: Int| Q::new(n, Int::one() << bits);
+        (
+            short(low >> (FINE - bits)),
+            short((high >> (FINE - bits)) + 1),
+        )
     }
 
     pub fn len(&self) -> usize {
@@ -520,7 +537,10 @@ mod tests {
         assert_eq!(f.sign(&low), Some(Ordering::Greater));
         low.add(Monomial::ONE, q(-1, 100000));
         assert_eq!(f.sign(&low), Some(Ordering::Less));
-        assert_eq!(f.sqrt(&Poly::constant(q(12, 25))).map(|p| f.write(&p)), Some("0 + 2/5*sqrt(3)".into()));
+        assert_eq!(
+            f.sqrt(&Poly::constant(q(12, 25))).map(|p| f.write(&p)),
+            Some("0 + 2/5*sqrt(3)".into())
+        );
         assert!(f.sqrt(&Poly::constant(q(-1, 2))).is_none());
     }
     #[test]
@@ -542,6 +562,9 @@ mod tests {
         ] {
             assert!(Field::default().read(bad).is_err(), "{bad}");
         }
-        assert_eq!(Field::default().read("0 + 1*sqrt(4)").map(|p| rational(&p)), Ok(Some(q(2, 1))));
+        assert_eq!(
+            Field::default().read("0 + 1*sqrt(4)").map(|p| rational(&p)),
+            Ok(Some(q(2, 1)))
+        );
     }
 }

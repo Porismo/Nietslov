@@ -30,27 +30,44 @@ pub enum Direction {
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
     OrderedDifferences,
-    SumWindow { width: usize },
+    SumWindow {
+        width: usize,
+    },
     Parity,
     NonnegativePowers,
     Border,
     Hadamard,
-    MaximumFace { row: usize },
+    MaximumFace {
+        row: usize,
+    },
     PermutationOrbits,
     /// The difference is a sum of squares, times the given rows.
-    Squares { proof: Box<Squares> },
+    Squares {
+        proof: Box<Squares>,
+    },
 }
 
 impl Bound {
     /// The value bounds the objective from below, or from above if the task
     /// asks for a maximum.
-    pub(in crate::goal) fn squares(problem: &str, task: Goal, value: String, proof: Squares) -> Self {
+    pub(in crate::goal) fn squares(
+        problem: &str,
+        task: Goal,
+        value: String,
+        proof: Squares,
+    ) -> Self {
         Self {
             schema: SCHEMA.into(),
             problem: problem.into(),
-            direction: if task == Goal::Maximum { Direction::Upper } else { Direction::Lower },
+            direction: if task == Goal::Maximum {
+                Direction::Upper
+            } else {
+                Direction::Lower
+            },
             value,
-            steps: vec![Step::Squares { proof: Box::new(proof) }],
+            steps: vec![Step::Squares {
+                proof: Box::new(proof),
+            }],
         }
     }
 

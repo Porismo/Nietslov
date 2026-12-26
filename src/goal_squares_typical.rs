@@ -53,7 +53,11 @@ pub(super) struct Known {
 }
 
 /// Rows of the lower half as a symmetric matrix.
-pub(super) fn symmetric(lower: &[Vec<String>], n: usize, names: &[String]) -> Result<Vec<Vec<Poly>>> {
+pub(super) fn symmetric(
+    lower: &[Vec<String>],
+    n: usize,
+    names: &[String],
+) -> Result<Vec<Vec<Poly>>> {
     if lower.len() != n || lower.iter().enumerate().any(|(i, r)| r.len() != i + 1) {
         return Err(BAD.into());
     }
@@ -79,17 +83,18 @@ impl Crowd {
         let mut dice = Dice::new(1);
         let samples = Finder::plain(&self.s).samples(&mut dice, left)?;
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
-        self.show(&plain);
-        let start = std::time::Instant::now();
-        let Some(mut seeker) = Seeker::new(self) else { return Ok(None) };
+        let Some(mut seeker) = Seeker::new(self) else {
+            return Ok(None);
+        };
         let mut own = *left / 2;
         let all = own;
         let placed = seeker.best(&mut own);
         *left -= all - own;
-        let Some(placed) = placed? else { return Ok(None) };
+        let Some(placed) = placed? else {
+            return Ok(None);
+        };
         let value = self.average_of(&placed.field, &placed.points, left)?;
         let goal = placed.field.float(&value);
-        trace!("  placed {goal} {:?} {:?}", placed.points.iter().map(|x| (x.0.iter().map(|x| placed.field.write(x)).collect::<Vec<_>>(), x.1)).collect::<Vec<_>>(), start.elapsed());
         if alike {
             for (x, _) in &placed.points {
                 if placed.field.value(&self.s.objective, x, left)? != value {
@@ -100,43 +105,40 @@ impl Crowd {
         let lowest = self.s.objective.degree().max(2);
         for degree in lowest..=TOP {
             for level in 1..=2 {
-                let start = std::time::Instant::now();
-                let Some(r) = self.relax(degree, level, left)? else { continue };
-                trace!("typical degree {degree} level {level}: blocks {:?} rows {} built {:?}", r.sizes(), r.rows(), start.elapsed());
+                let Some(r) = self.relax(degree, level, left)? else {
+                    continue;
+                };
                 let mut size = plain.clone();
-                let Some(mut n) = r.numeric(&size, left)? else { continue };
-                trace!("  first bound {} other {} miss {:.1e} slack {:.1e} gap {:.1e} converged {}", n.bound, n.other, n.outcome.miss, n.outcome.slack, n.outcome.gap, n.converged);
+                let Some(mut n) = r.numeric(&size, left)? else {
+                    continue;
+                };
                 let better = n.typical(&size);
-                if better.iter().zip(&size).any(|(a, b)| !(0.4..2.5).contains(&(a / b))) {
+                if better
+                    .iter()
+                    .zip(&size)
+                    .any(|(a, b)| !(0.4..2.5).contains(&(a / b)))
+                {
                     if let Some(m) = r.numeric(&better, left)? {
                         if m.converged || !n.converged {
                             (n, size) = (m, better);
                         }
                     }
                 }
-                trace!("  bound {} other {} miss {:.1e} slack {:.1e} gap {:.1e} size {size:.2?} converged {} {:?}", n.bound, n.other, n.outcome.miss, n.outcome.slack, n.outcome.gap, n.converged, start.elapsed());
                 if !n.converged || n.bound < goal - 1e-5 * goal.abs().max(1.0) {
                     continue;
                 }
                 let proof = self.prove(&r, &n, &size, degree, &placed, &value, left)?;
-                trace!("  certificate {} {:?}", proof.is_some(), start.elapsed());
                 let Some(proof) = proof else { continue };
                 if self.proves(placed.field.clone(), &value, &proof, left)? {
-                    return Ok(Some(Known { value, placed, proof }));
+                    return Ok(Some(Known {
+                        value,
+                        placed,
+                        proof,
+                    }));
                 }
-                trace!("  not proved");
             }
         }
         Ok(None)
-    }
-
-    fn show(&self, size: &[f64]) {
-        trace!("kinds {:?} dimension {} means {}", self.kinds.iter().map(|k| k.size).collect::<Vec<_>>(), self.dimension, self.means.len());
-        let s = &self.s;
-        trace!("  names {:?} size {size:.2?}", s.names);
-        for p in &s.equal { trace!("  0 = {}", p.write(&s.names)); }
-        for p in &s.least { trace!("  0 <= {}", p.write(&s.names)); }
-        trace!("  least {}", s.objective.write(&s.names));
     }
 
     /// An exact certificate. The points show where its squares vanish.
@@ -154,7 +156,10 @@ impl Crowd {
         let mut stage = Stage::new(self.s.clone(), Field::default());
         if let Some(q) = rational(value) {
             let c = self.within(&Rationals, &q, r, n, size, placed, left)?;
-            return c.map(|c| self.write(&stage, &Poly::constant(q), c, degree, left)).transpose().map(Option::flatten);
+            return c
+                .map(|c| self.write(&stage, &Poly::constant(q), c, degree, left))
+                .transpose()
+                .map(Option::flatten);
         }
         let mut high = degree;
         for number in placed.field.roots_of(value) {
@@ -162,11 +167,17 @@ impl Crowd {
             high += stage.s.equal.last().map_or(0, Poly::degree) - 1;
         }
         let named: Vec<usize> = stage.named.values().copied().collect();
-        let Some(k) = Extension::new(stage.field.clone(), named) else { return Ok(None) };
+        let Some(k) = Extension::new(stage.field.clone(), named) else {
+            return Ok(None);
+        };
         let own = k.split(&placed.field, value).filter(|v| v.len() == 1);
-        let Some(q) = own.and_then(|mut v| v.remove(&Monomial::ONE)) else { return Ok(None) };
+        let Some(q) = own.and_then(|mut v| v.remove(&Monomial::ONE)) else {
+            return Ok(None);
+        };
         let c = self.within(&k, &q, r, n, size, placed, left)?;
-        c.map(|c| self.write(&stage, &k.level(&q), c, high, left)).transpose().map(Option::flatten)
+        c.map(|c| self.write(&stage, &k.level(&q), c, high, left))
+            .transpose()
+            .map(Option::flatten)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -205,17 +216,34 @@ impl Crowd {
         r.exact(scalars, value, n, size, false, left)
     }
 
-    fn write(&self, stage: &Stage, value: &Poly, blocks: Certificate, degree: u32, left: &mut usize) -> Result<Option<Squares>> {
+    fn write(
+        &self,
+        stage: &Stage,
+        value: &Poly,
+        blocks: Certificate,
+        degree: u32,
+        left: &mut usize,
+    ) -> Result<Option<Squares>> {
         let s = &stage.s;
         let mut rest = s.objective.minus(value);
         let mut squares = vec![];
         let mut averages = Averages::default();
-        for Piece { rows, table, basis, gram } in blocks {
+        for Piece {
+            rows,
+            table,
+            basis,
+            gram,
+        } in blocks
+        {
             let lower = gram.iter().enumerate();
-            let lower = lower.map(|(i, r)| r[..=i].iter().map(|p| p.write(&s.names)).collect()).collect();
+            let lower = lower
+                .map(|(i, r)| r[..=i].iter().map(|p| p.write(&s.names)).collect())
+                .collect();
             if let Some((zone, row)) = table {
                 rest = rest.minus(&self.table(zone, row, &basis, &gram, left)?);
-                let line = |b: &BTreeMap<usize, Poly>| b.iter().map(|(a, p)| (*a, p.write(&s.names))).collect();
+                let line = |b: &BTreeMap<usize, Poly>| {
+                    b.iter().map(|(a, p)| (*a, p.write(&s.names))).collect()
+                };
                 averages.tables.push(AverageTable {
                     zone,
                     row,
@@ -224,7 +252,10 @@ impl Crowd {
                 });
                 continue;
             }
-            let basis: Vec<Poly> = basis.into_iter().map(|mut b| b.remove(&0).unwrap_or_default()).collect();
+            let basis: Vec<Poly> = basis
+                .into_iter()
+                .map(|mut b| b.remove(&0).unwrap_or_default())
+                .collect();
             let mut sum = weave(&basis, &gram, left)?;
             for r in &rows {
                 sum = sum.product(&s.least[*r], left)?;
@@ -236,18 +267,27 @@ impl Crowd {
                 gram: lower,
             });
         }
-        let Some((ideal, means)) = self.rules(s, degree, left)? else { return Ok(None) };
-        let Some(multipliers) = ideal.multipliers(&rest, left)? else { return Ok(None) };
+        let Some((ideal, means)) = self.rules(s, degree, left)? else {
+            return Ok(None);
+        };
+        let Some(multipliers) = ideal.multipliers(&rest, left)? else {
+            return Ok(None);
+        };
         let mut equations = vec![];
         let mut rows: BTreeMap<(usize, usize), Poly> = BTreeMap::new();
         for (i, p) in multipliers {
             if i < s.equal.len() {
                 equations.push((i, p.write(&s.names)));
             } else if let Some((k, a, q)) = means.get(i - s.equal.len()) {
-                rows.entry((*k, *a)).or_default().combine(&p.times(&Poly::term(*q, Q::one())), &Q::one());
+                rows.entry((*k, *a))
+                    .or_default()
+                    .combine(&p.times(&Poly::term(*q, Q::one())), &Q::one());
             }
         }
-        averages.rows = rows.into_iter().map(|((k, a), p)| (k, a, p.write(&s.names))).collect();
+        averages.rows = rows
+            .into_iter()
+            .map(|((k, a), p)| (k, a, p.write(&s.names)))
+            .collect();
         Ok(Some(Squares {
             steps: stage.steps.clone(),
             squares,
@@ -276,7 +316,8 @@ impl Crowd {
                             None => self.entry(zone, (*a, m), (*b, w)),
                             Some(k) => {
                                 let row = self.means.get(k).filter(|m| !m.equal).ok_or(BAD)?;
-                                let own = (a == b).then(|| self.mean(row, *a, &m.times(w))).flatten();
+                                let own =
+                                    (a == b).then(|| self.mean(row, *a, &m.times(w))).flatten();
                                 own.ok_or(BAD)?
                             }
                         };
@@ -284,7 +325,11 @@ impl Crowd {
                         entry.combine(&part, &Q::one());
                     }
                 }
-                let by = if i == j { Q::one() } else { Q::from_integer(2.into()) };
+                let by = if i == j {
+                    Q::one()
+                } else {
+                    Q::from_integer(2.into())
+                };
                 sum.combine(&entry.product(&gram[i][j], left)?, &by);
             }
         }
@@ -293,8 +338,16 @@ impl Crowd {
 
     /// Repeat the steps and expand the identity for the average over all
     /// choices of typical elements.
-    pub fn proves(&self, field: Field, value: &Poly, proof: &Squares, left: &mut usize) -> Result<bool> {
-        let Some(averages) = &proof.averages else { return Ok(false) };
+    pub fn proves(
+        &self,
+        field: Field,
+        value: &Poly,
+        proof: &Squares,
+        left: &mut usize,
+    ) -> Result<bool> {
+        let Some(averages) = &proof.averages else {
+            return Ok(false);
+        };
         let mut stage = Stage::new(self.s.clone(), field);
         for step in &proof.steps {
             if !matches!(step, Step::Root { .. }) {
@@ -302,13 +355,17 @@ impl Crowd {
             }
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.level(value) else { return Ok(false) };
+        let Some(level) = stage.level(value) else {
+            return Ok(false);
+        };
         let s = &stage.s;
         let roots: Vec<usize> = stage.named.values().copied().collect();
         let small = |p: &Poly| p.degree() <= DEGREE;
         let mut rest = s.objective.minus(&level);
         for block in &proof.squares {
-            let Some(sum) = stage.block(block, left)? else { return Ok(false) };
+            let Some(sum) = stage.block(block, left)? else {
+                return Ok(false);
+            };
             rest = rest.minus(&sum);
         }
         for t in &averages.tables {
@@ -317,9 +374,15 @@ impl Crowd {
                 let mut line = BTreeMap::new();
                 for (a, p) in b {
                     let p = Poly::read(p, &s.names)?;
-                    let own = if *a < self.kinds.len() { self.alone(*a) } else { return Ok(false) };
+                    let own = if *a < self.kinds.len() {
+                        self.alone(*a)
+                    } else {
+                        return Ok(false);
+                    };
                     let known = |x: usize| own.contains(&x) || roots.contains(&x);
-                    if !p.0.keys().flat_map(|m| m.powers()).all(|x| known(x.0)) || p.degree() * 2 + t.zone * 2 > DEGREE {
+                    if !p.0.keys().flat_map(|m| m.powers()).all(|x| known(x.0))
+                        || p.degree() * 2 + t.zone * 2 > DEGREE
+                    {
                         return Ok(false);
                     }
                     if line.insert(*a, p).is_some() {
@@ -329,7 +392,9 @@ impl Crowd {
                 basis.push(line);
             }
             let kinds = basis.iter().flat_map(|b| b.keys());
-            if t.row.is_some() && (t.zone > 0 || kinds.collect::<std::collections::BTreeSet<_>>().len() > 1) {
+            if t.row.is_some()
+                && (t.zone > 0 || kinds.collect::<std::collections::BTreeSet<_>>().len() > 1)
+            {
                 return Ok(false);
             }
             let gram = symmetric(&t.gram, basis.len(), &s.names)?;
@@ -342,8 +407,17 @@ impl Crowd {
         for (k, a, w) in &averages.rows {
             let w = Poly::read(w, &s.names)?;
             let row = self.means.get(*k).filter(|m| m.equal).ok_or(BAD)?;
-            let own = if *a < self.kinds.len() { self.alone(*a) } else { return Ok(false) };
-            if !w.0.keys().flat_map(|m| m.powers()).all(|x| own.contains(&x.0) || roots.contains(&x.0)) {
+            let own = if *a < self.kinds.len() {
+                self.alone(*a)
+            } else {
+                return Ok(false);
+            };
+            if !w
+                .0
+                .keys()
+                .flat_map(|m| m.powers())
+                .all(|x| own.contains(&x.0) || roots.contains(&x.0))
+            {
                 return Ok(false);
             }
             rest = rest.minus(&self.mean(row, *a, &w).ok_or(BAD)?);
@@ -359,9 +433,14 @@ impl Crowd {
     }
 
     /// Declared unknowns by name, and the table of dot products.
-    pub fn example(&self, placed: &Placed) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
+    pub fn example(
+        &self,
+        placed: &Placed,
+    ) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
         let field = &placed.field;
-        let Some(w) = &self.whole else { return self.table_of(placed) };
+        let Some(w) = &self.whole else {
+            return self.table_of(placed);
+        };
         let mut values: BTreeMap<usize, &Poly> = BTreeMap::new();
         for g in &self.globals {
             let id = w.s.names.iter().position(|n| *n == self.s.names[*g]);
@@ -382,7 +461,10 @@ impl Crowd {
             }
         }
         let count = w.s.names.iter().filter(|n| !n.starts_with('~')).count();
-        let example = values.range(..count).map(|(i, x)| (w.s.names[*i].clone(), field.write(x))).collect();
+        let example = values
+            .range(..count)
+            .map(|(i, x)| (w.s.names[*i].clone(), field.write(x)))
+            .collect();
         let hidden = values.range(count..).map(|(_, x)| field.write(x)).collect();
         let mut tables = vec![];
         if let Some(p) = &w.points {
@@ -397,8 +479,12 @@ impl Crowd {
                 field.write(&placed.points[placed.pairs[b * (b - 1) / 2 + a]].0[dot])
             };
             tables.push(PointTable {
-                coordinates: (0..self.dimension).map(|k| p.0.iter().map(|p| w.s.names[p[k]].clone()).collect()).collect(),
-                products: (0..n).map(|i| (0..n).map(|j| entry(i, j)).collect()).collect(),
+                coordinates: (0..self.dimension)
+                    .map(|k| p.0.iter().map(|p| w.s.names[p[k]].clone()).collect())
+                    .collect(),
+                products: (0..n)
+                    .map(|i| (0..n).map(|j| entry(i, j)).collect())
+                    .collect(),
             });
         }
         (example, hidden, tables)
@@ -406,7 +492,10 @@ impl Crowd {
 
     /// The same if the question names only the points: the shared numbers,
     /// then the numbers of every new pair of the table.
-    fn table_of(&self, placed: &Placed) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
+    fn table_of(
+        &self,
+        placed: &Placed,
+    ) -> (BTreeMap<String, String>, Vec<String>, Vec<PointTable>) {
         let field = &placed.field;
         let n = self.kinds[0].size;
         let (dot, open) = &self.dots[&(0, 0)];
@@ -422,10 +511,20 @@ impl Crowd {
                 }
             }
         }
-        let dots: Vec<String> = (0..placed.points.len()).map(|k| at(k, dot.unwrap_or(0))).collect();
+        let dots: Vec<String> = (0..placed.points.len())
+            .map(|k| at(k, dot.unwrap_or(0)))
+            .collect();
         let length = field.write(&length);
-        let entry = |i: usize, j: usize| if i == j { length.clone() } else { dots[place(i, j)].clone() };
-        let products = (0..n).map(|i| (0..n).map(|j| entry(i, j)).collect()).collect();
+        let entry = |i: usize, j: usize| {
+            if i == j {
+                length.clone()
+            } else {
+                dots[place(i, j)].clone()
+            }
+        };
+        let products = (0..n)
+            .map(|i| (0..n).map(|j| entry(i, j)).collect())
+            .collect();
         let table = PointTable {
             coordinates: vec![],
             products,
@@ -434,7 +533,13 @@ impl Crowd {
     }
 
     /// The table of dot products as exact numbers, if there are such points.
-    fn read_table(&self, field: &mut Field, t: &PointTable, n: usize, left: &mut usize) -> Result<Option<Vec<Vec<Poly>>>> {
+    fn read_table(
+        &self,
+        field: &mut Field,
+        t: &PointTable,
+        n: usize,
+        left: &mut usize,
+    ) -> Result<Option<Vec<Vec<Poly>>>> {
         if t.products.len() != n || t.products.iter().any(|r| r.len() != n) {
             return Ok(None);
         }
@@ -468,13 +573,17 @@ impl Crowd {
     ) -> Result<Option<(Poly, bool)>> {
         let [t] = tables else { return Ok(None) };
         let n = self.kinds[0].size;
-        let (Some(dot), open) = &self.dots[&(0, 0)] else { return Ok(None) };
+        let (Some(dot), open) = &self.dots[&(0, 0)] else {
+            return Ok(None);
+        };
         let mut rest = vec![];
         for v in hidden {
             rest.push(field.read(v)?);
         }
         let mut rest = rest.into_iter();
-        let Some(table) = self.read_table(field, t, n, left)? else { return Ok(None) };
+        let Some(table) = self.read_table(field, t, n, left)? else {
+            return Ok(None);
+        };
         if !t.coordinates.is_empty() {
             return Ok(None);
         }
@@ -531,15 +640,24 @@ impl Crowd {
         left: &mut usize,
     ) -> Result<Option<(Poly, bool)>> {
         let Some(w) = &self.whole else {
-            return if example.is_empty() { self.table_attains(field, hidden, tables, left) } else { Ok(None) };
+            return if example.is_empty() {
+                self.table_attains(field, hidden, tables, left)
+            } else {
+                Ok(None)
+            };
         };
         let base = w.s.names.len();
         let mut at: HashMap<usize, Poly> = HashMap::new();
-        let place: HashMap<&String, usize> = w.s.names.iter().enumerate().map(|(i, n)| (n, i)).collect();
+        let place: HashMap<&String, usize> =
+            w.s.names.iter().enumerate().map(|(i, n)| (n, i)).collect();
         for (n, v) in example {
             at.insert(*place.get(n).ok_or(BAD)?, field.read(v)?);
         }
-        let own = w.s.names.iter().enumerate().filter(|n| n.1.starts_with('~'));
+        let own =
+            w.s.names
+                .iter()
+                .enumerate()
+                .filter(|n| n.1.starts_with('~'));
         let own: Vec<usize> = own.map(|x| x.0).collect();
         if own.len() != hidden.len() {
             return Ok(None);
@@ -547,7 +665,10 @@ impl Crowd {
         for (i, v) in own.into_iter().zip(hidden) {
             at.insert(i, field.read(v)?);
         }
-        let inside = w.points.as_ref().map_or(0, |p| p.0.iter().map(Vec::len).sum());
+        let inside = w
+            .points
+            .as_ref()
+            .map_or(0, |p| p.0.iter().map(Vec::len).sum());
         if at.len() + inside != base || tables.len() != usize::from(w.points.is_some()) {
             return Ok(None);
         }
@@ -556,7 +677,11 @@ impl Crowd {
             let names = |k: usize| p.0.iter().map(move |p| &w.s.names[p[k]]);
             let same = t.coordinates.len() == self.dimension
                 && (t.coordinates.iter().enumerate()).all(|(k, c)| c.iter().eq(names(k)));
-            let table = if same { self.read_table(field, t, n, left)? } else { None };
+            let table = if same {
+                self.read_table(field, t, n, left)?
+            } else {
+                None
+            };
             let Some(table) = table else { return Ok(None) };
             for (j, row) in table.into_iter().enumerate() {
                 for (i, v) in row.into_iter().enumerate().take(j + 1) {

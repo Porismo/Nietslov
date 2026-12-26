@@ -48,7 +48,12 @@ pub(super) struct Ideal {
 
 impl Ideal {
     /// `free` rows get polynomial multipliers, all others only constants.
-    pub fn new(rows: &[Poly], free: impl Fn(usize) -> bool, degree: u32, left: &mut usize) -> Result<Self> {
+    pub fn new(
+        rows: &[Poly],
+        free: impl Fn(usize) -> bool,
+        degree: u32,
+        left: &mut usize,
+    ) -> Result<Self> {
         let mut s = Self {
             rules: vec![],
             active: vec![],
@@ -128,7 +133,11 @@ impl Ideal {
         self.linear = known;
         let mut p = p?;
         let mut by = BTreeMap::from([(i, Q::one())]);
-        let hits: Vec<Monomial> = p.0.keys().filter(|m| self.linear.contains_key(m)).copied().collect();
+        let hits: Vec<Monomial> =
+            p.0.keys()
+                .filter(|m| self.linear.contains_key(m))
+                .copied()
+                .collect();
         for m in hits {
             let (q, own) = &self.linear[&m];
             let c = -p.get(m);

@@ -336,6 +336,17 @@ impl Guard {
             Test::Integer => q.is_integer(),
         }
     }
+    /// The expression that is not negative, positive if true, or else not
+    /// zero. A whole number is no such row.
+    pub(in crate::goal) fn row(&self) -> Option<(&Expr, Option<bool>)> {
+        let strict = match self.test {
+            Test::Positive => Some(true),
+            Test::Nonnegative => Some(false),
+            Test::Nonzero => None,
+            Test::Integer => return None,
+        };
+        Some((&self.expr, strict))
+    }
     pub(in crate::goal) fn claim(&self) -> String {
         let e = self.expr.lean_over("Rat");
         match self.test {

@@ -96,7 +96,10 @@ fn preserve_domains_and_observation() {
     }
     // The invariants still fix the trace of a matrix whose corner is zero.
     let corner = solve(&trace.replace("; find", "; a=0; find"));
-    assert_eq!(json!(corner.answer)["value"], json!(solve(trace).answer)["value"]);
+    assert_eq!(
+        json!(corner.answer)["value"],
+        json!(solve(trace).answer)["value"]
+    );
     assert_eq!(json!(corner.answer)["example"]["a"], "0");
     assert_eq!(
         json!(solve("Solve t^2=abs(-3)+abs(-1) over the reals").answer)["roots"],

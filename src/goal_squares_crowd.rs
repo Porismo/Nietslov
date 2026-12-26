@@ -92,10 +92,17 @@ impl Statement<Wide> {
         };
         let terms = |p: &Wide| p.0.keys().cloned().collect::<Vec<_>>();
         for p in self.all() {
-            terms(p).iter().for_each(|m| tie(&mut up, &mut m.iter().map(|x| x.0)));
+            terms(p)
+                .iter()
+                .for_each(|m| tie(&mut up, &mut m.iter().map(|x| x.0)));
         }
         loop {
-            let count = |up: &[usize], u: BTreeSet<usize>| u.into_iter().map(|i| root(up, i)).collect::<BTreeSet<_>>().len();
+            let count = |up: &[usize], u: BTreeSet<usize>| {
+                u.into_iter()
+                    .map(|i| root(up, i))
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            };
             let live: BTreeSet<usize> = self.all().flat_map(|p| p.uses()).collect();
             let all = count(&up, live);
             // A sum over a few parts makes them one part.
@@ -145,7 +152,9 @@ impl Crowd {
             };
             rows.objective = p;
             for j in 0..count {
-                (0..=j).for_each(|i| drop(home.insert(base + pair(i, j), if i == j { vec![i] } else { vec![i, j] })));
+                (0..=j).for_each(|i| {
+                    drop(home.insert(base + pair(i, j), if i == j { vec![i] } else { vec![i, j] }))
+                });
             }
             rows.settle(&mut home, count);
         } else {
@@ -203,7 +212,10 @@ impl Statement<Wide> {
     /// rows share. In a long sum every term counts as a row.
     fn settle(&self, home: &mut HashMap<usize, Home>, count: usize) {
         let elements = |home: &HashMap<usize, Home>, m: &mut dyn Iterator<Item = usize>| {
-            m.filter_map(|i| home.get(&i)).flatten().copied().collect::<BTreeSet<usize>>()
+            m.filter_map(|i| home.get(&i))
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<usize>>()
         };
         for _ in 0..2 {
             let mut found: HashMap<usize, BTreeSet<usize>> = HashMap::new();
@@ -219,11 +231,18 @@ impl Statement<Wide> {
                     note(own, &mut p.uses().into_iter());
                 } else {
                     for m in p.0.keys() {
-                        note(elements(home, &mut m.iter().map(|x| x.0)), &mut m.iter().map(|x| x.0));
+                        note(
+                            elements(home, &mut m.iter().map(|x| x.0)),
+                            &mut m.iter().map(|x| x.0),
+                        );
                     }
                 }
             }
-            home.extend(found.into_iter().map(|(i, e)| (i, e.into_iter().collect::<Home>())));
+            home.extend(
+                found
+                    .into_iter()
+                    .map(|(i, e)| (i, e.into_iter().collect::<Home>())),
+            );
         }
         debug_assert!(count > 0);
         for i in self.all().flat_map(|p| p.uses()).collect::<BTreeSet<_>>() {
@@ -249,7 +268,11 @@ impl Statement<Wide> {
                 _ => 4,
             }
         };
-        let elements = |m: &Term| m.iter().flat_map(|x| home[&x.0].iter().copied()).collect::<BTreeSet<_>>();
+        let elements = |m: &Term| {
+            m.iter()
+                .flat_map(|x| home[&x.0].iter().copied())
+                .collect::<BTreeSet<_>>()
+        };
         for (k, p) in self.all().enumerate() {
             let own: BTreeSet<usize> = p.0.keys().flat_map(elements).collect();
             if own.len() < 3 && tag(k) < 4 {
@@ -260,8 +283,19 @@ impl Statement<Wide> {
         }
         let mut colours = vec![0u64; count];
         // Unknowns without an element keep their own colour.
-        let mut tints: HashMap<usize, u64> =
-            home.iter().map(|(i, h)| (*i, if h.is_empty() { 3 + *i as u64 } else { h.len() as u64 })).collect();
+        let mut tints: HashMap<usize, u64> = home
+            .iter()
+            .map(|(i, h)| {
+                (
+                    *i,
+                    if h.is_empty() {
+                        3 + *i as u64
+                    } else {
+                        h.len() as u64
+                    },
+                )
+            })
+            .collect();
         let mut seen = 0;
         loop {
             let mut next: Vec<Vec<u64>> = vec![vec![]; count];
@@ -271,7 +305,8 @@ impl Statement<Wide> {
                 let look = |see: &dyn Fn(usize, usize) -> u64| {
                     let mut all: Vec<(Vec<(u64, u32)>, String)> = vec![];
                     for (m, c) in terms {
-                        let mut m: Vec<_> = m.iter().map(|&(i, k)| (see(i, k as usize), k)).collect();
+                        let mut m: Vec<_> =
+                            m.iter().map(|&(i, k)| (see(i, k as usize), k)).collect();
                         m.sort_unstable();
                         all.push((m, c.to_string()));
                     }
@@ -279,15 +314,22 @@ impl Statement<Wide> {
                     hash(&(tag, all))
                 };
                 let plain = |i: usize, me: Option<usize>| {
-                    let mut near: Vec<(bool, u64)> = home[&i].iter().map(|e| (Some(*e) == me, colours[*e])).collect();
+                    let mut near: Vec<(bool, u64)> = home[&i]
+                        .iter()
+                        .map(|e| (Some(*e) == me, colours[*e]))
+                        .collect();
                     near.sort_unstable();
                     hash(&(tints[&i], near))
                 };
                 for e in own {
                     next[*e].push(look(&|i, _| plain(i, Some(*e))));
                 }
-                let known: BTreeSet<usize> = terms.iter().flat_map(|t| t.0.iter().map(|x| x.0)).collect();
-                for x in known.into_iter().filter(|x| *x < self.names.len() && !home[x].is_empty()) {
+                let known: BTreeSet<usize> =
+                    terms.iter().flat_map(|t| t.0.iter().map(|x| x.0)).collect();
+                for x in known
+                    .into_iter()
+                    .filter(|x| *x < self.names.len() && !home[x].is_empty())
+                {
                     let mark = |i: usize, _| if i == x { 1 } else { plain(i, None) };
                     shades.entry(x).or_default().push(look(&mark));
                 }
@@ -301,7 +343,8 @@ impl Statement<Wide> {
                 let t = tints.get_mut(&x).unwrap();
                 *t = hash(&(*t, list));
             }
-            let kinds = colours.iter().collect::<HashSet<_>>().len() + tints.values().collect::<HashSet<_>>().len();
+            let kinds = colours.iter().collect::<HashSet<_>>().len()
+                + tints.values().collect::<HashSet<_>>().len();
             if kinds == seen {
                 return Ok((colours, tints));
             }
@@ -339,14 +382,22 @@ impl Whole {
     ) -> Result<Option<Crowd>> {
         let kinds = members.len();
         // The first two elements of each kind, and the unknowns of a pair.
-        let second = |a: usize, b: usize| if a == b { members[a].get(1) } else { members[b].first() };
+        let second = |a: usize, b: usize| {
+            if a == b {
+                members[a].get(1)
+            } else {
+                members[b].first()
+            }
+        };
         let mut ids: Vec<usize> = globals.clone();
         for m in members {
             for &i in m.iter().take(2) {
                 ids.extend(self.known(i, None));
             }
         }
-        let pairs: Vec<(usize, usize)> = (0..kinds).flat_map(|b| (0..=b).map(move |a| (a, b))).collect();
+        let pairs: Vec<(usize, usize)> = (0..kinds)
+            .flat_map(|b| (0..=b).map(move |a| (a, b)))
+            .collect();
         for &(a, b) in &pairs {
             if let Some(&j) = second(a, b) {
                 let all = self.known(members[a][0], Some(j));
@@ -357,7 +408,9 @@ impl Whole {
             return Ok(None);
         }
         let elements = |p: &mut dyn Iterator<Item = &Term>| -> BTreeSet<usize> {
-            p.flatten().flat_map(|x| home[&x.0].iter().copied()).collect()
+            p.flatten()
+                .flat_map(|x| home[&x.0].iter().copied())
+                .collect()
         };
         // The same polynomial for other elements of the same kinds.
         let moved = |p: &Wide, from: &[usize], to: &[usize]| -> Option<Wide> {
@@ -365,40 +418,67 @@ impl Whole {
             Some(p.renamed(|i| map.get(&i).copied().unwrap_or(i)))
         };
         let known: HashSet<(u8, Wide)> = (rows.equal.iter().map(|p| (0, p.primitive(true))))
-            .chain(rows.least.iter().zip(&rows.strict).map(|(p, s)| (1 + u8::from(*s), p.primitive(false))))
+            .chain(
+                rows.least
+                    .iter()
+                    .zip(&rows.strict)
+                    .map(|(p, s)| (1 + u8::from(*s), p.primitive(false))),
+            )
             .collect();
         // Whether a statement about the first elements holds for all.
-        let spread = |own: &BTreeSet<usize>, test: &mut dyn FnMut(&[usize], &[usize]) -> bool| -> bool {
+        let spread = |own: &BTreeSet<usize>,
+                      test: &mut dyn FnMut(&[usize], &[usize]) -> bool|
+         -> bool {
             let own: Vec<usize> = own.iter().copied().collect();
             match own[..] {
                 [] => true,
                 [i] => {
                     let (a, from) = (self.place[i].0, self.known(i, None));
-                    members[a].iter().all(|j| test(&from, &self.known(*j, None)))
+                    members[a]
+                        .iter()
+                        .all(|j| test(&from, &self.known(*j, None)))
                 }
                 [i, j] => {
                     let (a, b, from) = (self.place[i].0, self.place[j].0, self.known(i, Some(j)));
-                    let all = |k: &usize| members[b].iter().filter(|l| *l != k).all(|l| test(&from, &self.known(*k, Some(*l))));
+                    let all = |k: &usize| {
+                        members[b]
+                            .iter()
+                            .filter(|l| *l != k)
+                            .all(|l| test(&from, &self.known(*k, Some(*l))))
+                    };
                     members[a].iter().all(all)
                 }
                 _ => false,
             }
         };
-        let first: BTreeSet<usize> = members.iter().flat_map(|m| m.iter().take(2)).copied().collect();
+        let first: BTreeSet<usize> = members
+            .iter()
+            .flat_map(|m| m.iter().take(2))
+            .copied()
+            .collect();
         let place: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
         let narrow = |p: &Wide| -> Option<Poly> {
             let mut out = Poly::default();
             for (m, c) in &p.0 {
                 let k: u32 = m.iter().map(|x| x.1).sum();
-                let m = m.iter().map(|(i, k)| Some(Monomial::power(*place.get(i)?, *k)));
+                let m = m
+                    .iter()
+                    .map(|(i, k)| Some(Monomial::power(*place.get(i)?, *k)));
                 let m = (k <= super::DEGREE).then(|| m.collect::<Option<Vec<_>>>())??;
-                out.add(m.into_iter().fold(Monomial::ONE, Monomial::times), c.clone());
+                out.add(
+                    m.into_iter().fold(Monomial::ONE, Monomial::times),
+                    c.clone(),
+                );
             }
             Some(out)
         };
         let mut s = Statement::default();
-        let list = (rows.equal.iter().map(|p| (0, p)))
-            .chain(rows.least.iter().zip(&rows.strict).map(|(p, s)| (1 + u8::from(*s), p)));
+        let list = (rows.equal.iter().map(|p| (0, p))).chain(
+            rows.least
+                .iter()
+                .zip(&rows.strict)
+                .map(|(p, s)| (1 + u8::from(*s), p)),
+        );
         let mut wide = vec![];
         for (tag, p) in list {
             let own = elements(&mut p.0.keys());
@@ -409,9 +489,19 @@ impl Whole {
             if !own.iter().all(|i| first.contains(i)) {
                 continue;
             }
-            spend(left, members.iter().map(Vec::len).sum::<usize>().pow(own.len() as u32) * p.0.len())?;
+            spend(
+                left,
+                members
+                    .iter()
+                    .map(Vec::len)
+                    .sum::<usize>()
+                    .pow(own.len() as u32)
+                    * p.0.len(),
+            )?;
             let mut test = |from: &[usize], to: &[usize]| {
-                from.len() == to.len() && moved(p, from, to).is_some_and(|q| known.contains(&(tag, q.primitive(tag == 0))))
+                from.len() == to.len()
+                    && moved(p, from, to)
+                        .is_some_and(|q| known.contains(&(tag, q.primitive(tag == 0))))
             };
             if !spread(&own, &mut test) {
                 continue;
@@ -432,7 +522,10 @@ impl Whole {
             if parts.keys().any(|k| k.len() > 2) {
                 return Ok(None);
             }
-            spend(left, 4 * self.place.len() * self.place.len() + 4 * p.0.len())?;
+            spend(
+                left,
+                4 * self.place.len() * self.place.len() + 4 * p.0.len(),
+            )?;
             let empty = Wide::default();
             let part = |mut k: Vec<usize>| {
                 k.sort_unstable();
@@ -444,22 +537,34 @@ impl Whole {
                 single: vec![],
                 double: BTreeMap::new(),
             };
-            let Some(c) = narrow(part(vec![])) else { return Ok(None) };
+            let Some(c) = narrow(part(vec![])) else {
+                return Ok(None);
+            };
             out.constant = c;
             for m in members {
                 let (own, from) = (part(vec![m[0]]), self.known(m[0], None));
-                let same = |i: &usize| moved(own, &from, &self.known(*i, None)).as_ref() == Some(part(vec![*i]));
-                let Some(p) = narrow(own).filter(|_| m.iter().all(same)) else { return Ok(None) };
+                let same = |i: &usize| {
+                    moved(own, &from, &self.known(*i, None)).as_ref() == Some(part(vec![*i]))
+                };
+                let Some(p) = narrow(own).filter(|_| m.iter().all(same)) else {
+                    return Ok(None);
+                };
                 out.single.push(p);
             }
             for &(a, b) in &pairs {
                 let Some(&j) = second(a, b) else { continue };
-                let (own, from) = (part(vec![members[a][0], j]), self.known(members[a][0], Some(j)));
+                let (own, from) = (
+                    part(vec![members[a][0], j]),
+                    self.known(members[a][0], Some(j)),
+                );
                 let same = |(i, j): (usize, usize)| {
                     moved(own, &from, &self.known(i, Some(j))).as_ref() == Some(part(vec![i, j]))
                 };
-                let mut all = members[a].iter().flat_map(|i| members[b].iter().map(move |j| (*i, *j)));
-                let Some(p) = narrow(own).filter(|_| all.all(|(i, j)| i == j || same((i, j)))) else {
+                let mut all = members[a]
+                    .iter()
+                    .flat_map(|i| members[b].iter().map(move |j| (*i, *j)));
+                let Some(p) = narrow(own).filter(|_| all.all(|(i, j)| i == j || same((i, j))))
+                else {
                     return Ok(None);
                 };
                 if !p.is_zero() {
@@ -478,7 +583,11 @@ impl Whole {
             return Ok(None);
         };
         // Names for typical lengths and dot products.
-        let title = |i: usize| self.points.as_ref().map_or(String::new(), |p| self.s.names[p.0[i][0]].clone());
+        let title = |i: usize| {
+            self.points
+                .as_ref()
+                .map_or(String::new(), |p| self.s.names[p.0[i][0]].clone())
+        };
         for i in &ids {
             s.names.push(match home[i][..] {
                 _ if *i < self.base() => self.s.names[*i].clone(),
@@ -490,7 +599,11 @@ impl Whole {
         let at = |i: usize| place[&i];
         let kinds: Vec<Kind> = (members.iter())
             .map(|m| {
-                let own = |k: usize| m.get(k).map_or(vec![], |i| self.numbers[*i].iter().map(|x| at(*x)).collect());
+                let own = |k: usize| {
+                    m.get(k).map_or(vec![], |i| {
+                        self.numbers[*i].iter().map(|x| at(*x)).collect()
+                    })
+                };
                 let norm = |k: usize| {
                     let i = m.get(k).filter(|_| self.points.is_some())?;
                     Some(Poly::unknown(at(self.base() + pair(*i, *i))))
@@ -523,7 +636,13 @@ impl Whole {
         out.s.objective = out.total(&objective);
         // Rows with unknowns that no typical pair holds together say nothing.
         let cliques = out.cliques();
-        let inside = |p: &Poly| cliques.iter().any(|c| p.0.keys().flat_map(|m| m.powers()).all(|x| c.contains(&x.0)));
+        let inside = |p: &Poly| {
+            cliques.iter().any(|c| {
+                p.0.keys()
+                    .flat_map(|m| m.powers())
+                    .all(|x| c.contains(&x.0))
+            })
+        };
         out.s.equal.retain(inside);
         let keep: Vec<bool> = out.s.least.iter().map(inside).collect();
         let (mut a, mut b) = (keep.iter(), keep.iter());
@@ -540,7 +659,9 @@ impl Whole {
         at: &HashMap<usize, Poly>,
         left: &mut usize,
     ) -> Result<Option<Poly>> {
-        let Some(rows) = &self.rows else { return Ok(None) };
+        let Some(rows) = &self.rows else {
+            return Ok(None);
+        };
         let mut value = |p: &Wide| -> Result<Option<Poly>> {
             let mut sum = Poly::default();
             for (m, c) in &p.0 {
@@ -569,7 +690,10 @@ impl Whole {
             }
         }
         for p in &rows.apart {
-            if value(p)?.and_then(|v| field.sign(&v)).is_none_or(|s| s == Equal) {
+            if value(p)?
+                .and_then(|v| field.sign(&v))
+                .is_none_or(|s| s == Equal)
+            {
                 return Ok(None);
             }
         }
@@ -603,13 +727,22 @@ fn square(p: &Poly, [r, s, t]: [usize; 3]) -> bool {
     let at = |i: usize| p.get(Monomial::power(i, 1));
     let zero = Q::zero();
     let known = [r, s, t].iter().filter(|i| !at(**i).is_zero()).count();
-    known == p.0.len() && at(r) >= zero && at(s) >= zero && Q::from_integer(4.into()) * at(r) * at(s) >= at(t) * at(t)
+    known == p.0.len()
+        && at(r) >= zero
+        && at(s) >= zero
+        && Q::from_integer(4.into()) * at(r) * at(s) >= at(t) * at(t)
 }
 
 impl Crowd {
     /// Points of one kind from a model of one pair. Its unknowns are both
     /// squared lengths, the dot product, shared numbers and numbers of pairs.
-    pub fn one_kind(size: usize, dimension: usize, s: Statement, shared: usize, left: &mut usize) -> Result<Self> {
+    pub fn one_kind(
+        size: usize,
+        dimension: usize,
+        s: Statement,
+        shared: usize,
+        left: &mut usize,
+    ) -> Result<Self> {
         let kind = Kind {
             size,
             own: [vec![], vec![]],
@@ -654,7 +787,14 @@ impl Crowd {
         }
         for (&(a, b), p) in &m.double {
             let count = Self::number(self.pairs(a, b));
-            sum.combine(p, &(if a == b { count / Self::number(2) } else { count }));
+            sum.combine(
+                p,
+                &(if a == b {
+                    count / Self::number(2)
+                } else {
+                    count
+                }),
+            );
         }
         sum
     }
@@ -673,13 +813,18 @@ impl Crowd {
         }
         for k in 0..self.kinds.len() {
             for half in 0..2 {
-                let Some(i) = self.kinds[k].norm[half].as_ref().and_then(|p| p.0.keys().next().copied()) else {
+                let Some(i) = self.kinds[k].norm[half]
+                    .as_ref()
+                    .and_then(|p| p.0.keys().next().copied())
+                else {
                     continue;
                 };
                 let i = i.powers().next().unwrap().0;
                 let fixed = |p: &Poly| {
                     let c = p.get(Monomial::power(i, 1));
-                    let only = p.0.keys().all(|m| *m == Monomial::ONE || *m == Monomial::power(i, 1));
+                    let only =
+                        p.0.keys()
+                            .all(|m| *m == Monomial::ONE || *m == Monomial::power(i, 1));
                     (only && !c.is_zero()).then(|| Poly::constant(-p.get(Monomial::ONE) / c))
                 };
                 let Some(by) = self.s.equal.iter().find_map(fixed) else {
@@ -694,7 +839,10 @@ impl Crowd {
                     *p = p.substitute(i, &by, left)?;
                 }
                 for m in &mut self.means {
-                    let parts = [&mut m.constant].into_iter().chain(&mut m.single).chain(m.double.values_mut());
+                    let parts = [&mut m.constant]
+                        .into_iter()
+                        .chain(&mut m.single)
+                        .chain(m.double.values_mut());
                     for p in parts {
                         *p = p.substitute(i, &by, left)?;
                     }
@@ -708,7 +856,13 @@ impl Crowd {
             let c = p.get(Monomial::ONE);
             p.degree() == 0 && (c > Q::zero() || c.is_zero() && !strict)
         };
-        let keep: Vec<bool> = self.s.least.iter().zip(&self.s.strict).map(|x| !met(x)).collect();
+        let keep: Vec<bool> = self
+            .s
+            .least
+            .iter()
+            .zip(&self.s.strict)
+            .map(|x| !met(x))
+            .collect();
         let mut at = keep.iter();
         self.s.least.retain(|_| *at.next().unwrap());
         let mut at = keep.iter();
@@ -742,14 +896,27 @@ impl Crowd {
         let mut rest = p.scaled(&-one.recip());
         rest.add(Monomial::ONE, Q::one());
         let mut all = rest.0.keys().map(|m| m.powers().collect::<Vec<_>>());
-        let shared: Vec<usize> = all.next()?.into_iter().filter(|x| x.1 == 1).map(|x| x.0).collect();
-        let x = shared.into_iter().find(|x| rest.0.keys().all(|m| m.get(*x) == 1))?;
+        let shared: Vec<usize> = all
+            .next()?
+            .into_iter()
+            .filter(|x| x.1 == 1)
+            .map(|x| x.0)
+            .collect();
+        let x = shared
+            .into_iter()
+            .find(|x| rest.0.keys().all(|m| m.get(*x) == 1))?;
         for (&(a, b), (t, _)) in &self.dots {
-            let (Some(r), Some(s), Some(t)) = (self.length(&self.kinds[a], 0), self.length(&self.kinds[b], usize::from(a == b)), *t) else {
+            let (Some(r), Some(s), Some(t)) = (
+                self.length(&self.kinds[a], 0),
+                self.length(&self.kinds[b], usize::from(a == b)),
+                *t,
+            ) else {
                 continue;
             };
             let mut inside = Poly::default();
-            rest.0.iter().for_each(|(m, c)| inside.add(m.over(Monomial::power(x, 1)), c.clone()));
+            rest.0
+                .iter()
+                .for_each(|(m, c)| inside.add(m.over(Monomial::power(x, 1)), c.clone()));
             if square(&inside, [r, s, t]) {
                 return Some(x);
             }
@@ -790,7 +957,9 @@ impl Crowd {
     }
 
     pub fn cliques(&self) -> Vec<Vec<usize>> {
-        if self.dots.values().all(|d| d.0.is_none() && d.1.is_empty()) && self.means.iter().all(|m| m.double.is_empty()) {
+        if self.dots.values().all(|d| d.0.is_none() && d.1.is_empty())
+            && self.means.iter().all(|m| m.double.is_empty())
+        {
             // Nothing depends on two elements.
             return (0..self.kinds.len()).map(|a| self.alone(a)).collect();
         }
@@ -802,11 +971,14 @@ impl Crowd {
         let k = &self.kinds[a];
         let to = |i: usize| {
             let own = k.own[0].iter().position(|x| *x == i).map(|at| k.own[1][at]);
-            own.or_else(|| (self.length(k, 0) == Some(i)).then(|| self.length(k, 1))?).unwrap_or(i)
+            own.or_else(|| (self.length(k, 0) == Some(i)).then(|| self.length(k, 1))?)
+                .unwrap_or(i)
         };
         let mut out = Poly::default();
         for (m, c) in &p.0 {
-            let m = m.powers().fold(Monomial::ONE, |n, (i, k)| n.times(Monomial::power(to(i), k)));
+            let m = m.powers().fold(Monomial::ONE, |n, (i, k)| {
+                n.times(Monomial::power(to(i), k))
+            });
             out.add(m, c.clone());
         }
         out
@@ -824,7 +996,11 @@ impl Crowd {
 
     fn folded(&self, m: Monomial) -> Monomial {
         let swap = |k: &Kind| -> Vec<(usize, usize)> {
-            let mut all: Vec<(usize, usize)> = k.own[0].iter().copied().zip(k.own[1].iter().copied()).collect();
+            let mut all: Vec<(usize, usize)> = k.own[0]
+                .iter()
+                .copied()
+                .zip(k.own[1].iter().copied())
+                .collect();
             all.extend(self.length(k, 0).zip(self.length(k, 1)));
             all
         };
@@ -835,7 +1011,10 @@ impl Crowd {
             if list.is_empty() || !m.powers().all(|x| own(x.0)) {
                 return m;
             }
-            let to = |i: usize| list.iter().find_map(|&(x, y)| [(x, y), (y, x)].into_iter().find(|p| p.0 == i));
+            let to = |i: usize| {
+                list.iter()
+                    .find_map(|&(x, y)| [(x, y), (y, x)].into_iter().find(|p| p.0 == i))
+            };
             let other = m.powers().fold(Monomial::ONE, |n, (i, k)| {
                 n.times(Monomial::power(to(i).map_or(i, |p| p.1), k))
             });
@@ -874,8 +1053,18 @@ impl Crowd {
         if count > 0 && !m.is_zero() && !w.is_zero() {
             let w = if a == b { self.other(a, w) } else { w.clone() };
             let (r, s) = self.lengths(a, b);
-            let t = self.dots.get(&(a, b)).or_else(|| self.dots.get(&(b, a))).and_then(|d| d.0);
-            let z = zonal(zone, self.dimension, &r, &s, &t.map_or_else(Poly::default, Poly::unknown));
+            let t = self
+                .dots
+                .get(&(a, b))
+                .or_else(|| self.dots.get(&(b, a)))
+                .and_then(|d| d.0);
+            let z = zonal(
+                zone,
+                self.dimension,
+                &r,
+                &s,
+                &t.map_or_else(Poly::default, Poly::unknown),
+            );
             sum.combine(&m.times(&w).times(&z), &Self::number(count));
         }
         sum
@@ -885,7 +1074,10 @@ impl Crowd {
     /// or times shared numbers if some of its terms have two elements.
     pub fn mean(&self, m: &Mean, a: usize, by: &Poly) -> Option<Poly> {
         if !m.double.is_empty() {
-            let shared = by.0.keys().flat_map(|m| m.powers()).all(|x| self.globals.contains(&x.0) || x.0 >= self.s.names.len());
+            let shared =
+                by.0.keys()
+                    .flat_map(|m| m.powers())
+                    .all(|x| self.globals.contains(&x.0) || x.0 >= self.s.names.len());
             return shared.then(|| self.total(m).times(by));
         }
         let mut sum = m.constant.clone();
@@ -903,7 +1095,10 @@ impl Crowd {
     }
 
     fn reach(&self, m: &Mean) -> u32 {
-        let parts = [&m.constant].into_iter().chain(&m.single).chain(m.double.values());
+        let parts = [&m.constant]
+            .into_iter()
+            .chain(&m.single)
+            .chain(m.double.values());
         parts.map(Poly::degree).max().unwrap_or(0)
     }
 
@@ -916,14 +1111,25 @@ impl Crowd {
     /// names a mean, a kind and a monomial. The last ones change the places
     /// of two alike elements.
     #[allow(clippy::type_complexity)]
-    pub fn rules(&self, s: &Statement, degree: u32, left: &mut usize) -> Result<Option<(Ideal, Vec<(usize, usize, Monomial)>)>> {
+    pub fn rules(
+        &self,
+        s: &Statement,
+        degree: u32,
+        left: &mut usize,
+    ) -> Result<Option<(Ideal, Vec<(usize, usize, Monomial)>)>> {
         let mut ideal = Ideal::new(&s.equal, |_| true, degree, left)?;
         let mut averages = vec![];
         let mut rows = vec![];
         for (k, m) in self.means.iter().enumerate().filter(|m| m.1.equal) {
-            let Some(room) = degree.checked_sub(self.reach(m)) else { continue };
+            let Some(room) = degree.checked_sub(self.reach(m)) else {
+                continue;
+            };
             for a in 0..self.kinds.len() {
-                let mut own = if m.double.is_empty() { self.alone(a) } else { self.globals.clone() };
+                let mut own = if m.double.is_empty() {
+                    self.alone(a)
+                } else {
+                    self.globals.clone()
+                };
                 if a > 0 && !m.double.is_empty() {
                     break;
                 }
@@ -932,13 +1138,18 @@ impl Crowd {
                     return Ok(None);
                 };
                 for q in all {
-                    rows.push(self.mean(m, a, &Poly::term(q, Q::one())).unwrap_or_default());
+                    rows.push(
+                        self.mean(m, a, &Poly::term(q, Q::one()))
+                            .unwrap_or_default(),
+                    );
                     averages.push((k, a, q));
                 }
             }
         }
         for a in 0..self.kinds.len() {
-            if !self.dots.contains_key(&(a, a)) || self.kinds[a].own[0].is_empty() && self.length(&self.kinds[a], 0).is_none() {
+            if !self.dots.contains_key(&(a, a))
+                || self.kinds[a].own[0].is_empty() && self.length(&self.kinds[a], 0).is_none()
+            {
                 continue;
             }
             let clique: Vec<usize> = self.clique(a, a).into_iter().chain(self.named(s)).collect();
@@ -963,21 +1174,46 @@ impl Crowd {
         let Some(tables) = self.tables(&self.s, &ideal, degree, left)? else {
             return Ok(None);
         };
-        Relaxation::new(&self.s, &self.cliques(), tables, &mut ideal, degree, level, 0, left)
+        Relaxation::new(
+            &self.s,
+            &self.cliques(),
+            tables,
+            &mut ideal,
+            degree,
+            level,
+            0,
+            left,
+        )
     }
 
-    fn tables(&self, s: &Statement, ideal: &Ideal, degree: u32, left: &mut usize) -> Result<Option<Vec<Block>>> {
+    fn tables(
+        &self,
+        s: &Statement,
+        ideal: &Ideal,
+        degree: u32,
+        left: &mut usize,
+    ) -> Result<Option<Vec<Block>>> {
         let live = s.live();
         let signs = super::search::sign_changes(s, &live);
         let odd = |m: Monomial, g: &u32| (m.signs() & g).count_ones() & 1 == 1;
         let mut out = vec![];
-        let mut add = |zone: u32, mean: Option<usize>, labels: Vec<(usize, Monomial)>, left: &mut usize| -> Result<()> {
+        let mut add = |zone: u32,
+                       mean: Option<usize>,
+                       labels: Vec<(usize, Monomial)>,
+                       left: &mut usize|
+         -> Result<()> {
             let mut parts: BTreeMap<Vec<bool>, Vec<(usize, Monomial)>> = BTreeMap::new();
             for l in labels {
-                parts.entry(signs.iter().map(|g| odd(l.1, g)).collect()).or_default().push(l);
+                parts
+                    .entry(signs.iter().map(|g| odd(l.1, g)).collect())
+                    .or_default()
+                    .push(l);
             }
             for labels in parts.into_values() {
-                let polys: Vec<_> = labels.iter().map(|(a, m)| (*a, Poly::term(*m, Q::one()))).collect();
+                let polys: Vec<_> = labels
+                    .iter()
+                    .map(|(a, m)| (*a, Poly::term(*m, Q::one())))
+                    .collect();
                 let mut products = vec![];
                 for (j, (b, w)) in polys.iter().enumerate() {
                     for (a, m) in &polys[..=j] {
@@ -997,7 +1233,16 @@ impl Crowd {
                         zone,
                         mean,
                         kinds: labels.iter().map(|l| l.0).collect(),
-                        heavy: labels.iter().map(|l| if mean.is_some() { 1.0 } else { self.kinds[l.0].size as f64 }).collect(),
+                        heavy: labels
+                            .iter()
+                            .map(|l| {
+                                if mean.is_some() {
+                                    1.0
+                                } else {
+                                    self.kinds[l.0].size as f64
+                                }
+                            })
+                            .collect(),
                     }),
                 });
             }
@@ -1006,7 +1251,10 @@ impl Crowd {
         let free = |zone: u32| {
             // Points whose sign does not matter have no odd averages.
             let dots = self.dots.values().filter_map(|d| d.0);
-            zone % 2 == 1 && dots.into_iter().any(|t| signs.iter().any(|g| odd(Monomial::power(t, 1), g)))
+            zone % 2 == 1
+                && dots
+                    .into_iter()
+                    .any(|t| signs.iter().any(|g| odd(Monomial::power(t, 1), g)))
         };
         let top = if self.dimension > 1 { degree } else { 0 };
         for zone in (0..=top).filter(|z| !free(*z)) {
@@ -1016,16 +1264,26 @@ impl Crowd {
                     return Ok(None);
                 };
                 let shared = |m: Monomial| m.powers().all(|x| self.globals.contains(&x.0));
-                labels.extend(all.into_iter().filter(|m| zone > 0 || a == 0 || !shared(*m)).map(|m| (a, m)));
+                labels.extend(
+                    all.into_iter()
+                        .filter(|m| zone > 0 || a == 0 || !shared(*m))
+                        .map(|m| (a, m)),
+                );
             }
             if zone > 0 || labels.iter().any(|l| l.1 != Monomial::ONE) {
                 add(zone, None, labels, left)?;
             }
         }
         for (k, m) in self.means.iter().enumerate().filter(|m| !m.1.equal) {
-            let Some(room) = degree.checked_sub(self.reach(m)) else { continue };
+            let Some(room) = degree.checked_sub(self.reach(m)) else {
+                continue;
+            };
             for a in 0..self.kinds.len() {
-                let own = if m.double.is_empty() { self.alone(a) } else { self.globals.clone() };
+                let own = if m.double.is_empty() {
+                    self.alone(a)
+                } else {
+                    self.globals.clone()
+                };
                 if a > 0 && !m.double.is_empty() {
                     break;
                 }
