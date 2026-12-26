@@ -1,6 +1,6 @@
 {
   "title": "The smallest largest squared cosine between 276 lines in 23 dimensions",
-  "source": "Lemmens and Seidel, Equiangular lines (1973): 276 lines in 23 dimensions meet at angles whose cosines are all 1/5 up to sign. For n lines in d dimensions the relative bound keeps the mean squared cosine at least (n - d)/(d(n - 1)), here 1/25. 28 lines in 7 dimensions and 16 lines in 6 dimensions with the cosine 1/3 meet the same bound.",
+  "source": "Lemmens and Seidel, Equiangular lines (1973): 276 lines in 23 dimensions meet at angles whose cosines are all 1/5 up to sign. For n lines in d dimensions the relative bound keeps the mean squared cosine at least (n - d)/(d(n - 1)), here 1/25. 28 lines in 7 dimensions and 16 lines in 6 dimensions with the cosine 1/3 meet the same bound. The 12 corners of an icosahedron, the points of 6 such lines in 3 dimensions, are farthest apart with the cosine 1/sqrt(5) (Fejes Toth 1943).",
   "budget": 2097152,
   "manifest": {
     "version": 1,
@@ -41,6 +41,20 @@
         "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
       },
       "expected": "1/9"
+    },
+    {
+      "change": "12 points in 3 dimensions in place of 6 lines",
+      "manifest": {
+        "version": 1,
+        "given": {"L": "1..12"},
+        "unknowns": {"v": {"type": "vectors", "count": 12, "dimension": 3}},
+        "constraints": [
+          {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+          {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))<1"}
+        ],
+        "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j)))"}
+      },
+      "expected": "0 + 1/5*sqrt(5)"
     }
   ]
 }
