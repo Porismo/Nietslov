@@ -298,6 +298,8 @@ mod finite_moments;
 mod finite_observations;
 #[path = "finite_orders.rs"]
 mod finite_orders;
+#[path = "finite_questions.rs"]
+mod finite_questions;
 #[path = "given_rules.rs"]
 mod given_rules;
 #[path = "goal_discovery.rs"]
@@ -486,6 +488,7 @@ pub use finite_goals::study as finite_goals;
 pub use finite_moments::study as finite_moments;
 pub use finite_observations::study as finite_observations;
 pub use finite_orders::study as finite_orders;
+pub use finite_questions::study as finite_questions;
 pub use given_rules::study as given_rules;
 pub use goal_discovery::study as goal_discovery;
 pub use gram_projections::study as gram_projections;

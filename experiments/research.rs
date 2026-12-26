@@ -657,6 +657,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(|| experiments::declarations::compare(include_str!("../experiments/declarations/finite-samples.jsonl"))),
     },
     Experiment {
+        name: "finite-questions",
+        title: "Can one method answer finite questions of every kind?",
+        requires: &[],
+        native: Some(experiments::finite_questions),
+    },
+    Experiment {
         name: "finite-frontiers",
         title: "Which partial assignments leave the same finite question?",
         requires: &[],
