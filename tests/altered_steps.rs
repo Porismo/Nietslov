@@ -136,6 +136,99 @@ fn a_square_stands_only_for_a_growing_row() {
 }
 
 #[test]
+fn a_power_stands_only_for_a_growing_row() {
+    let power = |i: usize, k: u32| json!({"power":{"row":i,"power":k}});
+    let holds = |q: &str, value: &str, x: Value, steps: Value, basis: &str| {
+        let squares = json!([unit(json!([0]), basis)]);
+        certificate(q, value, x, json!({"steps":steps,"squares":squares})).verify()
+    };
+    let (q, zero) = ("Model real x; x>=0; x<=5; minimum 3*x+1", json!({"x":"0"}));
+    let cube = |steps: Value| holds(q, "1", zero.clone(), steps, "1*x");
+    assert!(cube(json!([power(0, 3)])));
+    for k in [0, 1, 2, 4, 61, 1 << 31, u32::MAX] {
+        assert!(!cube(json!([power(0, k)])), "{k}");
+    }
+    assert!(!cube(json!([power(0, 3), power(0, 3)])));
+    assert!(!cube(json!([{"square":{"row":0}}, power(0, 3)])));
+    assert!(!cube(json!([power(2, 3)])));
+    // The row falls where the objective grows. The least value is -5.
+    let q = "Model real x; x>=0; x<=5; minimum -x";
+    assert!(!holds(q, "0", zero, json!([power(0, 3)]), "1*x"));
+    // A row with another unknown is no measure of the objective.
+    let q = "Model real x,y; x+y>=0; y>=-1; y<=1; minimum x";
+    let zero = json!({"x":"0","y":"0"});
+    assert!(!holds(q, "0", zero, json!([power(0, 3)]), "1*x + 1*y"));
+}
+
+#[test]
+fn a_first_bound_has_to_add_up() {
+    let part = |row: usize, c: &str| json!({"rows":[row],"basis":["1"],"gram":[[c]]});
+    // The row that the step adds is the whole proof.
+    let holds = |q: &str, value: &str, x: &str, sum: Value| {
+        let steps = json!([{"floor":{"value":value,"squares":sum}}]);
+        let proof = json!({"steps":steps,"squares":[part(2, "1")]});
+        certificate(q, value, json!({"x":x}), proof).verify()
+    };
+    let q = "Model real x; x>=0; x<=5; minimum 3*x+1";
+    assert!(holds(q, "1", "0", json!([part(0, "3")])));
+    for sum in [json!([]), json!([part(0, "2")]), json!([part(2, "1")])] {
+        assert!(!holds(q, "1", "0", sum));
+    }
+    assert!(!holds(q, "4", "1", json!([part(0, "3")])));
+    // The least value is -5. No sum may take a row away.
+    let q = "Model real x; x>=0; x<=5; minimum -x";
+    assert!(holds(q, "-5", "5", json!([part(1, "1")])));
+    for sum in [json!([]), json!([part(0, "-1")]), json!([part(1, "1")])] {
+        assert!(!holds(q, "0", "0", sum));
+    }
+}
+
+#[test]
+fn a_sign_follows_only_from_another_sign() {
+    // The last row is the sign of y, or of -y where that is negative.
+    let holds = |q: &str, equation: bool, value: &str, x: i32, y: i32, rows: Value| {
+        let row = if equation || q.contains("y; x<=1") {
+            0
+        } else {
+            2
+        };
+        let one = |r: &Value| unit(r.clone(), "1");
+        let squares: Vec<Value> = rows.as_array().unwrap().iter().map(one).collect();
+        let mut proof = json!({"squares":squares,
+            "steps":[{"sign":{"equation":equation,"row":row,"unknown":"y"}}]});
+        if equation {
+            proof["equations"] = json!([[0, "1"]]);
+        }
+        let point = json!({"x":x.to_string(),"y":y.to_string()});
+        certificate(q, value, point, proof).verify()
+    };
+    // y-1 is (x*y-1) + y*(1-x), and so on.
+    let all = json!([[2], [1, 3]]);
+    let q = "Model real x,y; x>0; x<=1; x*y>=1; minimum y";
+    assert!(holds(q, false, "1", 1, 1, all.clone()));
+    let q = "Model real x,y; x<0; x>=-1; x*y>=1; maximum y";
+    assert!(holds(q, false, "-1", -1, -1, all.clone()));
+    let q = "Model real x,y; x>1; x<=2; (x-1)*y>=1; minimum y";
+    assert!(holds(q, false, "1", 2, 1, all));
+    let q = "Model real x,y; x>0; x<=1; x*y=1; minimum y";
+    assert!(holds(q, true, "1", 1, 1, json!([[1, 2]])));
+    // A product that is not zero has no factor that is.
+    let q = "Model real x,y; x>=0; x<=1; x*y>=1; minimum y";
+    assert!(holds(q, false, "1", 1, 1, json!([[2], [1, 3]])));
+    // Here y goes down without end.
+    let q = "Model real x,y; x>0; x<=1; x*y=-1; minimum y";
+    assert!(!holds(q, true, "-1", 1, -1, json!([[1, 2]])));
+    let q = "Model real x,y; x<=1; x*y>=0; minimum y";
+    assert!(!holds(q, false, "0", 1, 0, json!([[2]])));
+    for row in ["x*y>=-1", "x*y^2>=0", "x*y^2+x*y>=0", "x*y+y>=x-1"] {
+        let q = format!("Model real x,y; x>0; x<=1; {row}; minimum y");
+        assert!(!holds(&q, false, "0", 1, 0, json!([[3]])), "{row}");
+    }
+    let q = "Model real x,y; x>=0; x<=1; x*y>=0; minimum y";
+    assert!(!holds(q, false, "0", 1, 0, json!([[3]])));
+}
+
+#[test]
 fn only_a_sum_of_nothing_vanishes() {
     // Both would give x = 0 on the circle, where the least x is -1.
     let q = "Model real x,y; x^2+y^2=1; minimum x";
@@ -317,6 +410,64 @@ fn hidden_equations_and_squared_rows_are_found_and_replayed() {
         };
         *value = "7/3".into();
         assert!(!bad.verify(), "{problem}");
+    }
+}
+
+#[test]
+fn rows_of_a_higher_degree_bound_what_grows_without_end() {
+    // Equal parts are best, so a power of the best value is a product.
+    let solved = |q: String, value: u32| {
+        let d = discover(&q, DEFAULT_BUDGET);
+        let c = d.certificate.unwrap_or_else(|| panic!("{q}"));
+        let Answer::Bound { value: found, .. } = &c.answer else {
+            panic!("{q}: {:?}", c.answer)
+        };
+        assert_eq!(*found, value.to_string(), "{q}");
+        assert!(c.verify(), "{q}");
+        assert_eq!(discover(&q, d.work).certificate.unwrap().answer, c.answer);
+        let mut bad = c.clone();
+        let Answer::Bound { value: found, .. } = &mut bad.answer else {
+            unreachable!()
+        };
+        *found = (value + 1).to_string();
+        assert!(!bad.verify(), "{q}");
+    };
+    for k in 1..=3 {
+        let (k2, k3) = (k * k, k * k * k);
+        for (a, b, root) in [(1, 1, 1), (1, 4, 2), (9, 4, 6)] {
+            let q = format!("Model positive x,y; x*y>={k2}; minimum {a}*x+{b}*y");
+            solved(q, 2 * root * k);
+        }
+        let q = format!("Model real x,y; x>0; x*y>={k2}; minimum x+y");
+        solved(q, 2 * k);
+        let q = format!("Model positive x,y; x*y>=x+y+{}; minimum x+y", k2 - 1);
+        solved(q, 2 * k + 2);
+        let q = format!("Model positive r,h; r^2*h>={k3}; minimum 2*r^2+4*r*h");
+        solved(q, 6 * k2);
+    }
+    for (q, value) in [
+        ("x,y; minimum x+y+8/(x*y)", 6),
+        ("x,y; minimum x*y+8/x+8/y", 12),
+        ("x,y,z; x*y+y*z+z*x>=12; minimum x+y+z", 6),
+        ("x,y,z; x*y*z>=8; minimum x+y+z", 6),
+    ] {
+        solved(format!("Model positive {q}"), value);
+    }
+    // A sum or a difference may be a factor. The rows show its sign.
+    for (q, value) in [
+        ("Model positive a,b; a>b; minimum a+1/(b*(a-b))", 3),
+        ("Model real x,y; x>0; (x+y)*x>=9; minimum 2*x+y", 6),
+        ("Model real x,y; x*y^2>=4; minimum x+y^2", 4),
+    ] {
+        solved(q.into(), value);
+    }
+    // Nothing reaches the greatest lower bound here.
+    for q in [
+        "Model positive x,y; x*y>=1; minimum 1/x+1/y",
+        "Model positive x,y; x*y>=1; minimum x",
+        "Model positive x,y; x*y<=1; minimum x+y",
+    ] {
+        assert!(discover(q, DEFAULT_BUDGET).certificate.is_none(), "{q}");
     }
 }
 

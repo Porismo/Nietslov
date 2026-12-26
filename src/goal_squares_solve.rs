@@ -122,6 +122,11 @@ impl Statement {
         if let Some(f) = climb.run(&stage, vec![live], samples, more, left)? {
             return Ok(Some(f));
         }
+        match climb.rise(&stage, left) {
+            Ok(None) => {}
+            Err(e) => climb.short |= e == SPENT,
+            found => return found,
+        }
         climb.finish(left)
     }
 }
@@ -137,7 +142,7 @@ pub(super) struct Climb<'a> {
     point: Option<(Field, Vec<Poly>)>,
     /// Permutations that keep the question, once they are needed.
     group: Option<Vec<Permutation>>,
-    dice: Dice,
+    pub(super) dice: Dice,
     /// The programs that were solved without success.
     done: BTreeSet<u64>,
     /// The last bound in each view, with points that meet its rows.
@@ -145,7 +150,7 @@ pub(super) struct Climb<'a> {
     /// Views whose best bound is only reached where a strict row is zero.
     edge: Vec<Rc<View>>,
     /// The best bound that is proved without a point.
-    below: Option<(Q, Squares)>,
+    pub(super) below: Option<(Q, Squares)>,
     /// Whether a program needed more work than it had.
     short: bool,
     /// A bound that is good enough.
@@ -177,7 +182,7 @@ impl<'a> Climb<'a> {
     }
 
     /// Try the stage in several coordinates, and then the others as they are.
-    fn run(
+    pub(super) fn run(
         &mut self,
         stage: &Stage,
         groups: Vec<Vec<usize>>,
@@ -492,7 +497,7 @@ impl<'a> Climb<'a> {
 
     /// Prove a simple bound that is as good as the numerical one, or almost.
     #[allow(clippy::too_many_arguments)]
-    fn below(
+    pub(super) fn below(
         &mut self,
         v: &View,
         reach: Reach,
@@ -507,8 +512,10 @@ impl<'a> Climb<'a> {
             let (low, high) = (n.bound - far * unit, n.bound - near * unit);
             // A bound on the square of a row has to be a square.
             let pair = if let Some((c, d)) = &v.stage.squared {
-                let root = |x: f64| x.max(0.0).sqrt();
-                simplest(root(low), root(high)).map(|w| (&w * &w, (w - d) / c))
+                let k = v.stage.power;
+                let root = |x: f64| x.max(0.0).powf(1.0 / f64::from(k));
+                let near = simplest(root(low), root(high));
+                near.map(|w| (num_traits::Pow::pow(&w, k), (w - d) / c))
             } else {
                 simplest(low, high).map(|q| (q.clone(), q))
             };

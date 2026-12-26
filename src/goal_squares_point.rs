@@ -383,6 +383,11 @@ impl Finder {
         self.s.names.len()
     }
 
+    /// The objective.
+    pub fn value(&self, x: &[f64]) -> f64 {
+        self.rows.last().map_or(0.0, |r| r.at(x)[0])
+    }
+
     /// Walk to a point that meets all rows.
     pub fn meet(&self, start: Vec<f64>, left: &mut usize) -> Result<Option<Vec<f64>>> {
         let own = &self.rows[..self.rows.len() - 1];

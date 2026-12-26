@@ -52,6 +52,26 @@ pub enum Step {
     /// This row is a positive multiple of the objective plus a constant. It
     /// is not negative, so its square is least where the objective is.
     Square { row: usize },
+    /// The same for a higher power.
+    Power { row: usize, power: u32 },
+    /// This row, or this equation, is a power of the unknown times a factor,
+    /// less something that is not negative. The signs of the unknowns show
+    /// that and the sign of one of the two. The other one has it as well,
+    /// which is a new row.
+    Sign {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        equation: bool,
+        row: usize,
+        unknown: String,
+    },
+    /// Squares, times rows, and multiples of equations add up to the
+    /// objective less this value. The difference is a new row.
+    Floor {
+        value: String,
+        squares: Vec<SquareBlock>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        equations: Vec<(usize, String)>,
+    },
     /// Rows and objective are constant in this direction, so one unknown that
     /// it moves is zero from now on.
     Slide {
@@ -143,8 +163,9 @@ pub(super) struct Stage {
     pub solved: Vec<(usize, Poly)>,
     pub steps: Vec<Step>,
     /// The objective is the square of this multiple of the original one plus
-    /// this constant.
+    /// this constant, or another power of it.
     pub squared: Option<(Q, Q)>,
+    pub power: u32,
 }
 
 impl Stage {
@@ -156,6 +177,7 @@ impl Stage {
             solved: vec![],
             steps: vec![],
             squared: None,
+            power: 2,
         }
     }
 
@@ -349,11 +371,43 @@ impl Stage {
                     self.s.strict.push(false);
                 }
             }
-            Step::Square { row } => {
-                let p = self.s.least.get(*row).ok_or(BAD)?;
-                let by = rising(p, &self.s.objective).filter(|_| self.squared.is_none());
-                self.squared = Some(by.ok_or(BAD)?);
-                self.s.objective = p.product(p, left)?;
+            Step::Square { row } => self.raise(*row, 2, left)?,
+            Step::Power { row, power } if *power > 2 => self.raise(*row, *power, left)?,
+            Step::Power { .. } => return Err(BAD.into()),
+            Step::Sign {
+                equation,
+                row,
+                unknown,
+            } => {
+                let i = self.unknown(unknown)?;
+                let known = self.s.signs();
+                let found = self.s.forced(&known, (*equation, *row), i, left)?;
+                let (p, strict) = found.ok_or(BAD)?;
+                self.s.least.push(p);
+                self.s.strict.push(strict);
+            }
+            Step::Floor {
+                value,
+                squares,
+                equations,
+            } => {
+                let mut row = self.s.objective.clone();
+                row.add(Monomial::ONE, -number(value)?);
+                let mut rest = row.clone();
+                for block in squares {
+                    let sum = self.block(block, left)?.ok_or(BAD)?;
+                    rest.combine(&sum, &-Q::one());
+                }
+                for (i, by) in equations {
+                    let by = Poly::read(by, &self.s.names)?;
+                    let p = self.s.equal.get(*i).ok_or(BAD)?;
+                    rest.combine(&by.product(p, left)?, &-Q::one());
+                }
+                if !rest.is_zero() {
+                    return Err(BAD.into());
+                }
+                self.s.least.push(row);
+                self.s.strict.push(false);
             }
             Step::Shift { from } => {
                 for (n, c) in from {
@@ -363,6 +417,20 @@ impl Stage {
             }
         }
         self.steps.push(step);
+        Ok(())
+    }
+
+    /// Put a power of a row in place of the objective.
+    fn raise(&mut self, row: usize, power: u32, left: &mut usize) -> Result<()> {
+        let p = self.s.least.get(row).ok_or(BAD)?;
+        let by = rising(p, &self.s.objective).filter(|_| self.squared.is_none());
+        self.squared = Some(by.ok_or(BAD)?);
+        self.power = power;
+        let mut all = p.clone();
+        for _ in 1..power {
+            all = all.product(p, left)?;
+        }
+        self.s.objective = all;
         Ok(())
     }
 
@@ -612,14 +680,15 @@ impl Stage {
     }
 
     /// A value of the original objective as a value of this one. A row that
-    /// is not negative is at least any number whose square is no larger.
-    pub fn value(&self, value: &Poly) -> Poly {
+    /// is not negative is at least any number whose square, or other power,
+    /// is no larger.
+    pub fn value(&self, value: &Poly, left: &mut usize) -> Result<Poly> {
         let Some((c, d)) = &self.squared else {
-            return value.clone();
+            return Ok(value.clone());
         };
         let mut w = value.scaled(c);
         w.add(Monomial::ONE, d.clone());
-        self.field.times(&w, &w)
+        (1..self.power).try_fold(w.clone(), |v, _| self.field.product(&v, &w, left))
     }
 
     /// A number in terms of the unknowns that stand for its roots.

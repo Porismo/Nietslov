@@ -48,6 +48,8 @@ pub(super) mod points;
 mod polynomial;
 #[path = "goal_squares_rank.rs"]
 mod rank;
+#[path = "goal_squares_rise.rs"]
+mod rise;
 #[path = "goal_squares_round.rs"]
 mod round;
 #[path = "goal_squares_rows.rs"]
@@ -1106,7 +1108,7 @@ impl Statement {
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.level(&stage.value(value)) else {
+        let Some(level) = stage.level(&stage.value(value, left)?) else {
             return Ok(false);
         };
         let s = &stage.s;
