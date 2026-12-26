@@ -240,6 +240,24 @@ theorem vanish [IsCharP K 0] (c : Context K) (zero : List Tree) (d : Tree) (B n 
     · grind
     · exact e
 
+/-- A number whose square is not positive is zero. -/
+theorem flat {c : Context K} {t : Tree} (h : 0 ≤ (Tree.sub (.num 0) (.mul t t)).val c) : t.val c = 0 := by
+  have h1 : 0 ≤ (Tree.num 0).val c - t.val c * t.val c := h
+  have h2 : (Tree.num 0).val c = (0 : K) := (number c 0).trans Semiring.natCast_zero
+  have h3 := OrderedRing.sq_nonneg (a := t.val c)
+  have h4 : t.val c * t.val c = 0 := by grind
+  rcases Field.of_mul_eq_zero h4 with e | e <;> exact e
+
+/-- A number that is not negative is at least any number whose square is no larger. -/
+theorem above {c : Context K} {a b : Tree} (ha : 0 ≤ a.val c)
+    (h : 0 ≤ (Tree.sub (.mul a a) (.mul b b)).val c) : 0 ≤ (Tree.sub a b).val c := by
+  have h1 : 0 ≤ a.val c * a.val c - b.val c * b.val c := h
+  show 0 ≤ a.val c - b.val c
+  by_cases h2 : 0 ≤ a.val c - b.val c
+  · exact h2
+  · have h3 := OrderedRing.mul_pos (a := b.val c - a.val c) (b := b.val c + a.val c) (by grind) (by grind)
+    grind
+
 theorem shift (x a : K) : ∃ w : K, x = w + a := ⟨x - a, by grind⟩
 theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind
 theorem wide {a b : K} (h : a < b) : 0 ≤ b - a := by grind

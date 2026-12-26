@@ -36,7 +36,12 @@ fn same_section_in_different_coordinates() {
         assert!(c.verify());
         assert!(c.lean_source().is_err());
         assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
-        assert!(discover(s, d.work - 1).certificate.is_none());
+        // Less work gives nothing or another proof of the same value.
+        let less = discover(s, d.work - 1);
+        assert!(less.work < d.work);
+        assert!(less.certificate.is_none_or(
+            |a| a.verify() && matches!(a.answer, Answer::Bound { value, .. } if value == "9/2")
+        ));
         let Answer::NormalizedExtremum {
             value, companion, ..
         } = &mut c.answer

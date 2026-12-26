@@ -71,6 +71,16 @@ fn spend(left: &mut usize, n: usize) -> Result<()> {
     Ok(())
 }
 
+/// Give a try one part of the work that is left. A little work is not divided,
+/// so the work that a short search reports finds the same answer again.
+fn lend<T>(left: &mut usize, part: usize, run: impl FnOnce(&mut usize) -> T) -> T {
+    let all = (*left / part).max(2048 * GRAIN).min(*left);
+    let mut own = all;
+    let out = run(&mut own);
+    *left -= all - own;
+    out
+}
+
 /// Run with a meter that counts single operations.
 pub(in crate::goal) fn metered<T>(left: &mut usize, run: impl FnOnce(&mut usize) -> T) -> T {
     let all = left.saturating_mul(GRAIN);
@@ -168,21 +178,13 @@ pub(in crate::goal) fn discover(
             return typical_answer(text, left);
         }
         // Given rows may add up to the answer.
-        let share = *left / 2;
-        let mut own = share;
-        let sum = added(text, &mut own);
-        *left -= share - own;
-        if let Ok(Some((p, f))) = sum {
+        if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
             if f.point.is_some() {
                 return Ok(certificate(text, &p, f, None));
             }
             offer(text, &p, f, partial);
         }
-        let mut own = *left / 2;
-        let all = own;
-        let crowd = typical_answer(text, &mut own);
-        *left -= all - own;
-        if let Ok(Some(c)) = crowd {
+        if let Ok(Some(c)) = lend(left, 2, |left| typical_answer(text, left)) {
             return Ok(Some(c));
         }
         let Some((p, s)) = read(text, left)? else {
@@ -619,7 +621,7 @@ impl Statement {
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.value(value).and_then(|v| stage.level(&v)) else {
+        let Some(level) = stage.level(&stage.value(value)) else {
             return Ok(false);
         };
         let s = &stage.s;

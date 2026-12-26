@@ -47,7 +47,9 @@ fn exact_answers_and_tampered_witnesses() {
         assert_eq!(execute(req).unwrap()["certificate"], json!(c));
         let mut bad = json!(c);
         match *key {
-            "tangent" | "discriminant" => bad["answer"]["identity"] = Value::Null,
+            "tangent" | "discriminant" => {
+                bad["answer"]["proof"]["squares"]["squares"] = json!([]);
+            }
             "quotient" => bad["projection"] = Value::Null,
             "quotient_power" => bad["projection"]["quadratic"]["square"] = json!("11"),
             "nested" => bad["answer"]["offsets"][1] = json!("4"),

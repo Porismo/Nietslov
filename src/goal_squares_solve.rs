@@ -2,6 +2,7 @@
 use super::{
     guide::Guide,
     ideal::Ideal,
+    lend,
     number::{rational, Field},
     point::{Dice, Finder, Region},
     polynomial::{float, simplest, Monomial, Poly},
@@ -213,10 +214,9 @@ impl<'a> Climb<'a> {
                 };
                 // A program that needs more than half of the work leaves the
                 // rest to a longer look at the bounds before it.
-                let share = *left / 2;
-                let mut own = share;
-                let found = self.attempt(v, reach, Effort::Even, samples, &mut own);
-                *left -= share - own;
+                let found = lend(left, 2, |left| {
+                    self.attempt(v, reach, Effort::Even, samples, left)
+                });
                 match found {
                     Ok((Some(f), _)) => return Ok(Some(f)),
                     Ok((None, true)) => {

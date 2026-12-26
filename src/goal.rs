@@ -112,11 +112,6 @@ pub enum ProjectionBound {
 #[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
     Linear,
-    Contacts,
-    Tangent,
-    Discriminant,
-    SumOfSquares,
-    SimplexSquares,
     Mediants,
     Support {
         fourth_powers: bool,
@@ -129,8 +124,6 @@ pub enum BoundIdentity {
     },
     Sublevel,
     Determinant,
-    OrderedGaps,
-    PrincipalMinors,
     Critical,
     Constant,
 }

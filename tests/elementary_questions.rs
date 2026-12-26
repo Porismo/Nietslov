@@ -236,10 +236,11 @@ fn a_rational_coordinate_skips_irrational_points() {
 #[test]
 fn earlier_proofs_come_first() {
     for (problem, identity) in [
-        ("Model real x; x>=1; minimum x^2", "tangent"),
+        // A linear combination of the rows needs no name.
+        ("Model real x,y; x-y=1; x+y=3; minimum x^2", Value::Null),
         (
             "Model real x,y; x^2+y^2=41; x*y=20; x>0; minimum x^3+y^3",
-            "constant",
+            json!("constant"),
         ),
     ] {
         assert_eq!(ask(problem)["answer"]["identity"], identity, "{problem}");
@@ -292,19 +293,12 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     let identities = [
         None,
         Some(Linear),
-        Some(Contacts),
-        Some(Tangent),
-        Some(Discriminant),
-        Some(SumOfSquares),
-        Some(SimplexSquares),
         Some(Mediants),
         Some(Support {
             fourth_powers: false,
         }),
         Some(Sublevel),
         Some(Determinant),
-        Some(OrderedGaps),
-        Some(PrincipalMinors),
         Some(Critical),
         Some(Constant),
     ];

@@ -777,7 +777,7 @@ cannot be realized. A separate exact elimination checked the determinants
 of all 16 witnesses. All 1,870 historical replies were unchanged. See
 [the method and limits](../docs/reference.md#certifying-determinant-extrema).
 
-## Can a tangent on a face prove a global quadratic bound?
+## Can tight constraints prove a global quadratic bound?
 
 ```sh
 nietslov run convex-faces --output faces
@@ -785,13 +785,14 @@ nietslov run convex-faces --output faces
 
 With Lean 4.37.1 the [experiment](convex_faces.rs) checks minima and
 maxima on closed half-spaces, including cross terms, simultaneous
-contacts and an affine equality. The earlier solver proved one of
-six by simplex squares. That proof remains in use. The other five
-now have tangent certificates. Each witness must attain the reference
-value, replay within the discovery budget, pass Lean and fail with an
-extra negative multiplier. See [the proof and limits](../docs/reference.md#quadratic-bounds-on-affine-faces).
+contacts and an affine equality. A former release had a rule for this one
+shape. Now all six come from the general search for
+[sums of squares](../docs/reference.md#bounds-by-sums-of-squares). Each witness
+must attain the reference value, replay within the discovery budget, pass Lean
+and fail with a negative multiplier.
+See [the proof](../docs/reference.md#quadratic-bounds-on-affine-faces).
 
-## Can Lean check dense rational tangent bounds?
+## Can Lean check dense rational bounds?
 
 Run `nietslov run tangent-arithmetic --output tangent-proofs` with
 Lean 4.37.1. The [experiment](tangent_arithmetic.rs) varies the
@@ -800,10 +801,9 @@ The last residual is fixed at one. Triangular back substitution can
 make all earlier residuals vanish, so the signed final weight gives
 an independent control.
 
-Both releases found the same six native certificates. Lean previously
-verified five and reached its recursion limit on the largest. With
-[shared denominators and separate sign proofs](../docs/reference.md#verifying-rational-tangent-bounds-in-lean)
-it verifies all six under the same limits.
+Lean once reached its recursion limit on the largest of the six. It verifies
+all six now that the kernel compares
+[polynomials with whole coefficients](../docs/reference.md#verifying-dense-rational-bounds-in-lean).
 
 ## Can a bound on a subspace prove a quadratic extremum?
 
@@ -827,10 +827,11 @@ unequal offsets, a rescaled metric and a reversed objective. Diameter
 bounds control the intervals and opposing sites. Positive barycentric
 weights give independent bounds for the triangle and tetrahedron.
 
-The previous release answered none of the eight queries. The five
-rational optima now pass native replay and Lean verification. A missing
-lower branch restriction, strict tangency and an irrational optimum
-leave the three remaining queries open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
+The solver bounds the square of the radius by an ordinary sum of squares,
+without a rule for this shape. The five rational optima pass native replay and Lean verification. The disk around (0, 0) and
+(1, 1) has the irrational radius √2/2, which native replay verifies. A missing
+lower branch restriction and a strict tangency leave the two remaining queries
+open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
 
 ## Can a few constraints certify sharp moment bounds?
 
@@ -1369,13 +1370,13 @@ certificate natively and in Lean. Replay a proof with
 `nietslov verify --verifier lean - < optima/certificate0.json`.
 The timing covers discovery alone.
 
-The previous build at `fd5f06d` answered two. The new build answers nine,
-including a simplex bound, a quadratic minimum, a weighted product,
-a polynomial chain, a conic, a product matrix and an ordered draw.
-The eight unresolved controls include an open endpoint, an indefinite
-objective, inconsistent equations and a pole outside a filter. One
-is a genuine miss. The five-strategy cyclic game has value 3 by uniform
-mixing and averaging its constraints, but projection exceeds its limit.
+The first build with these methods answered nine, among them a simplex bound,
+a quadratic minimum, a weighted product, a polynomial chain, a conic, a
+product matrix and an ordered draw. It missed the cyclic game with five
+strategies. Its value is 3 by uniform mixing and averaging the constraints,
+which the solver now proves. The seven unresolved controls include an open
+endpoint, an indefinite objective, inconsistent equations and a pole outside
+a filter.
 An unresolved case makes no assertion about feasibility.
 
 ## Which reductions preserve the observation and its domain?
@@ -2817,25 +2818,12 @@ These generated cases measure this inference rule only.
 Run `nietslov run simplex-bounds --output simplex` with Lean 4.37.1.
 The [study](simplex_bounds.rs) varies the objective, the orientation
 and weights of the constraint, and the number of coordinates. It checks
-seven attained bounds natively and in Lean. Four controls exercise a
-better interior point, an excluded optimum, a missing nonnegativity
-assumption and an integral domain. The edge candidate is insufficient
-in each control. Replay with
+nine attained bounds natively and in Lean. In two of them the best edge is
+not the answer. On the unit simplex xy + yz + zx reaches 1/4 on an edge, but
+the center gives 1/3. With x ≤ 1/3 the best value of 4xy + 2xz falls from 1 to
+8/9. Without the sign of z the values grow without a bound, and over whole
+numbers the real bound is not attained. Both of these stay open. Replay with
 `nietslov verify --verifier lean - < simplex/certificate0.json`.
-
-Write y for the rescaled nonnegative coordinates and S for their sum,
-which is one. Homogenize the objective using S and negate it for a
-maximum. Subtract the candidate times S² to get the quadratic gap H.
-For each i take dᵢ = Hᵢᵢ and bᵢⱼ = min(1, Hᵢⱼ/dᵢ). Strict improvement
-over all vertices gives dᵢ > 0. Expand
-
-    S (yᵀ H y) − Σᵢ dᵢ yᵢ (bᵢ · y)².
-
-Every cubic coefficient must be nonnegative. Native replay reconstructs
-this identity from the original question. Lean proves the polynomial
-identity, signs and attainment independently. For example, on the unit
-simplex xy + yz + zx reaches 1/4 on an edge, but the center gives 1/3.
-The negative coefficient of xyz prevents accepting that edge bound.
 
 ## Can equal-sum partitions count draws without replacement?
 

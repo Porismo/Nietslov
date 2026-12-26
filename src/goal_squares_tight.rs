@@ -2,6 +2,7 @@
 //! x = 1 where x^2 + y^2 = 1 and x >= 1. Numerical points show them. A bound
 //! on the sum of their squares proves them.
 use super::{
+    lend,
     number::Field,
     polynomial::{float, simplest, Monomial, Poly},
     solve::{Climb, Effort},
@@ -102,20 +103,16 @@ impl Stage {
         let stage = Stage::new(question.clone(), Field::default());
         let view = View::shifted(stage, vec![live], vec![], size, left)?;
         let mut climb = Climb::new(&question);
-        let share = *left / 4;
-        let mut own = share;
-        let mut found = None;
-        for reach in view.reaches().into_iter().take(6) {
-            match climb.attempt(&view, reach, Effort::Even, samples, &mut own) {
-                Ok((Some(f), _)) if f.value.is_zero() => {
-                    found = Some(f.proof);
-                    break;
+        let found = lend(left, 4, |left| {
+            for reach in view.reaches().into_iter().take(6) {
+                match climb.attempt(&view, reach, Effort::Even, samples, left) {
+                    Ok((Some(f), _)) if f.value.is_zero() => return Some(f.proof),
+                    Ok(_) => {}
+                    Err(_) => break,
                 }
-                Ok(_) => {}
-                Err(_) => break,
             }
-        }
-        *left -= share - own;
+            None
+        });
         let Some(proof) = found.filter(|p| p.steps.is_empty() && p.power == 0) else {
             return Ok(false);
         };

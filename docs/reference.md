@@ -2089,62 +2089,17 @@ identity and evaluates every premise and the objective at the witness.
 Lean proves the inequality over an ordered field and checks an exact
 rational assignment including any integer or disequality conditions.
 
-Nonlinear proofs specify an `identity`. Tangent bounds on active
-faces also carry nonnegative guard multipliers in `weights`.
-`tangent` supports an affine objective on a definite ellipsoid,
-including cross terms and affine sections. The engine solves for the
-contact point and factors the quadratic form into positive squares.
-The same factorization proves a minimum of a positive definite quadratic
-or a maximum of a negative definite quadratic subject to affine equalities.
-The stationary point must also satisfy the original guards. Closed
-affine inequalities can [select a boundary](#quadratic-bounds-on-affine-faces).
-`discriminant` bounds an affine function of the product of three
-coordinates when their sum and sum of pairwise products are fixed.
-It uses the squared product of pairwise differences. Both
-require an exact rational endpoint construction and an admissible
-witness. For example, `Model real x,y; 4*x^2+9*y^2=36; minimum 4*x`
-returns −12 at (−3,0).
+An `extremum` can name an `identity` in place of the weights, such as
+`critical` for [one free coordinate](#one-free-coordinate) or `constant` for
+an objective that the rows fix. Each one is described with its method. All
+other polynomial questions go to
+[sums of squares](#bounds-by-sums-of-squares). Their answers have kind
+`bound` instead of `extremum`.
 
-For a homogeneous quartic objective T with one quadratic equality
-B = r, r nonzero, the solver can propose a direction v with zero or one
-in each position. It checks the sign of B(v) against r. A minimum
-requires an exact proof that B(v)² T − T(v) B² is nonnegative everywhere.
-A maximum reverses the sign. This works over real coordinates, including
-individual nonnegativity conditions. The attainable point uses a shared
-scale sqrt(r/B(v)), or scales one linear block by r/B(v). Irrational
-coordinates in `example` use `sqrt(rational)`.
-
-- `ordered_gaps` replaces even powers with powers of squares. For
-  translation-invariant forms it can instead translate the least
-  coordinate to zero. It checks coefficients in all required orders
-  of the resulting coordinates, using one order when symmetry is proved.
-  Multiplying by the sum of the gaps can resolve a mixed sign. That sum
-  is positive away from the zero gap vector, where homogeneity applies.
-- `principal_minors` discovers a block making B linear and T quadratic
-  in that block. It proves all principal minors of the symmetric gap
-  matrix nonnegative using the same coordinate checks.
-
-Native replay reconstructs the direction from the attaining assignment
-and checks its exact scale, value and polynomial sign. Neither identity
-has a Lean exporter. Failure of a sufficient sign test leaves the bound open.
-
-```sh
-nietslov construct '{"problem":"Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4"}'
-```
-
-All other polynomial questions go to [sums of squares](#bounds-by-sums-of-squares).
-Their answers have kind `bound` instead of `extremum`.
-
-`finite_image` substitutes a chain of polynomial definitions into a
-closing equation. It can remove factors forbidden by disequalities.
-If the observation satisfies a quadratic relation with two rational
-values, the optimum still needs a witness. This reduction uses a cubic
-factor shared with the selected level and coprime to every excluded
-condition. Repeated `root(...)` expressions in an example designate
-the same arbitrary real root of that cubic. The Lean theorem quantifies
-over ordered fields where every monic cubic has a root. As with the
-square-root property for radical witnesses, this real-field property
-is explicit in the theorem parameters.
+The rows may leave an unknown only a few values. In `Model real s,t;
+t=s^3+2*s; (t-4)*(t+1)*t=0; t!=0; minimum 2*t+3` t is −1 or 4. The minimum is
+1 at t = −1. There s is the real root of s³ + 2s + 1, which the example
+gives as an exact number `root([1, 2, 0, 1], lower, upper)`.
 
 For extrema on integer coordinates (including naturals) the reader rounds a
 one-variable affine inequality inward to its equivalent closed integer bound.
@@ -3556,17 +3511,13 @@ it creates an evidence directory. Use matching builds from one revision.
 
 `construct` uses the ordinary model grammar for all bounds. Inspect
 `sum_of_squares_example` and `polar_example` through `nietslov describe
-construct`. The extremum gives an exact value and an attaining assignment.
+construct`. The answer gives an exact value and an attaining assignment.
 Native replay reconstructs the reduction. Lean checks the original bound and
 existence. A finite search for a point never proves a global bound on its own.
 
-* `sum_of_squares` certifies homogeneous quartics on diagonal ellipsoids
-  when a rational trial point and an exact low-rank square decomposition agree.
-* `tangent` also handles linear observations on two equal-length orthogonal
-  vectors with a nonsingular rational polar factor.
-* For affine problems with many inequalities an active basis can supply the
-  same weighted identity as direct elimination. Strict inequalities and every
-  other domain restriction still hold at the returned point.
+For affine problems with many inequalities an active basis can supply the
+same weighted identity as direct elimination. Strict inequalities and every
+other domain restriction still hold at the returned point.
 
 ### Determining a value from matching bounds
 
@@ -3582,7 +3533,7 @@ satisfies the full model. The answer has kind `determined` and value 5.
 
 After an unresolved projection, a polynomial observation with a non-strict
 inequality can use the remaining search budget to prove both bounds.
-Weighted identities, tangent, discriminant and sum-of-squares proofs can
+Weighted identities and [sums of squares](#bounds-by-sums-of-squares) can
 participate. The two values must agree exactly and be attained. A missing
 bound, unequal values or an infeasible witness leaves the request open.
 The `bounds` composition plan has empty `steps`. Native replay reconstructs
@@ -3887,52 +3838,28 @@ gᵢ(x) ≥ 0, minimize a positive definite quadratic or maximize a negative
 definite one. The example minimizes u² + v² subject to u + 2v ≥ 8 and
 u ≤ 1. Its value is 53/4 at (1, 7/2).
 
-The search starts with the equality constraints. If the stationary
-point violates any inequality, it adds the most negative gᵢ as an
-equality and solves the restricted problem. A `tangent` certificate
-lists the selected inequalities in `weights` as pairs of zero-based
-guard indices and nonnegative rational multipliers. The indices
-include domain guards in declaration order. Replay solves only
-the submitted section, checks all original constraints at the
-witness and recomputes every multiplier.
+The answer is a [sum of squares](#bounds-by-sums-of-squares) of the lowest
+degree. Let f be the objective for a minimum or its negative for a maximum.
+At the best point z some inequalities gᵢ are tight, and
 
-Let f be the objective for a minimum or its negative for a maximum.
-Write f(x) = xᵀHx + bᵀx + c. For the proposed witness z, stationarity
-gives 2Hz + b as a linear combination of the equality normals and
-the selected guard normals. At any feasible x the equality terms
-cancel. Each selected gᵢ vanishes at z, so
+    f(x) − f(z) = Σ squares + Σᵢ wᵢ gᵢ(x) + multiples of the equations
 
-    f(x) − f(z) = (x−z)ᵀH(x−z) + Σᵢ wᵢ gᵢ(x).
+with wᵢ ≥ 0. Every square is zero at z. A block with one row holds the weight
+of that row, here 7/2 and 3/2. A strict inequality that would have to be tight
+leaves the question open.
 
-Exact elimination proves H positive definite. Nonnegative wᵢ make
-this a global bound, and the witness attains it. Lean checks the
-polynomial identity, signs and attainment.
-
-The search follows one sequence of faces. Rescaling inequalities
-can change that sequence. It does not backtrack. A singular system,
-a wrong multiplier sign or insufficient work yields no proof by this
-route. The solver charges for each restricted system and guard scan.
-A structural check skips objectives with too few independent quadratic
-directions for definiteness.
-
-### Verifying rational tangent bounds in Lean
+### Verifying dense rational bounds in Lean
 
 ```sh
 nietslov describe construct | jq '.tangent_arithmetic_example' | nietslov agent
 nietslov run tangent-arithmetic --output tangent-proofs
 ```
 
-For a tangent bound, `Certificate::lean_source` first proves the
-polynomial identity without using the constraints. For rational
-multipliers it takes a common denominator D. Lean checks
-`1/d = (D/d) * (1/D)` for each divisor d, then normalizes the
-polynomial with one shared inverse. Each equality constraint cancels
-its own multiplier term. This preserves identical subexpressions
-inside the squares. The final inequality follows from the sign of
-each weight and nonnegativity of squares.
-
-The theorem still requires the bound for every admissible assignment
-and attainment at the submitted point. The proof limits are unchanged.
+Dense squares have long rational coefficients. The export clears every
+denominator first. Lean's kernel then multiplies polynomials with whole
+coefficients and compares them term by term, so the size of a proof grows
+with the number of terms. The theorem requires the bound for every admissible
+assignment and attainment at the submitted point.
 
 ### Certifying quadratic extrema on linear subspaces
 
@@ -3975,9 +3902,9 @@ These certificates support native replay. Lean export is unavailable.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
-For affine equalities and a definite quadratic objective, the existing
-tangent proof can apply directly, including its Lean export. Budget
-exhaustion or a missing rational endpoint leaves the question open.
+For affine equalities and a definite quadratic objective, one sum of squares
+is enough, including its Lean export. Budget exhaustion leaves the question
+open.
 
 ### Proving bounds from touching quadratic constraints
 
@@ -3991,47 +3918,17 @@ and the center is the origin. All three constraints are tight. With
 weights 3/8, 5/16 and 5/16 their sum gives
 `t² − 25 ≥ x² + y²`. The requirement `t ≥ 0` removes the negative branch.
 
-For a dense model, `goal::discover` can seek the least coordinate r
-through an increasing affine minimum or a decreasing affine maximum.
-It recognizes positive multiples of
-`(r − aᵢ)² − ‖x − cᵢ‖² ≥ 0` from their coefficients. Here the squared
-norm has positive diagonal weights. State the radius restrictions
+So the constraints bound the square of the radius, not the radius. If a row
+says that the objective, or a growing affine expression in it, is not
+negative, the solver can bound the square of that expression. The step
+`square` names the row. With `u = c·objective + d ≥ 0` and c positive, a proof
+of `u² ≥ w²` with `w ≥ 0` gives `u ≥ w`. State the radius restrictions
 explicitly. Squaring a distance comparison alone can admit another branch.
 
-Within a common metric the engine tries affinely independent subsets
-with at most one more contact than spatial dimensions. Write a trial
-center as `c₀ + Σ uᵢ(cᵢ − c₀)` and let `t = r − a₀`. Subtracting the
-first contact equation from the others gives
-
-```text
-G u = b + t h
-Gᵢⱼ = ⟨cᵢ − c₀, cⱼ − c₀⟩
-hᵢ = aᵢ − a₀
-2 bᵢ = Gᵢᵢ − hᵢ²
-```
-
-Factor G once for both right sides. Substitute the resulting affine
-coordinates into `uᵀG u = t²`. Rational roots with positive barycentric
-weights give candidates. Search charges the subset, linear algebra and
-feasibility checks to the work budget. An irrational contact or exhausted
-search can leave the question open.
-
-An extremum with `identity: "contacts"` carries the original assignment
-and positive multipliers indexed by the model's normalized guard order,
-including domain declarations. Native replay skips the subset search.
-It checks all constraints at the point (R, X) and verifies that the
-selected inequalities vanish there. Their weighted polynomial sum must be
-
-```text
-(r − R)(r + R + b) − Σ dⱼ(xⱼ − Xⱼ)²,    dⱼ ≥ 0.
-```
-
-The guard sum is nonnegative on every feasible point. A proven lower
-bound H on r therefore suffices if `H = R` or `H + R + b > 0`. In the
-latter case the second factor is positive, forcing `r ≥ R`. The Lean
-export proves the bound over an ordered field and checks an exact rational
-assignment against the original model. The packaged experiment uses the
-pinned Lean toolchain. Discovery and native replay run without Lean.
+The rest is an ordinary [sum of squares](#bounds-by-sums-of-squares): the
+touching constraints with their weights and the squares of the distances to
+the center. An irrational radius is proved in the same way. Only its Lean
+export is missing.
 
 ### Proving affine bounds by duality
 
@@ -4110,11 +4007,25 @@ proposes numbers, exact arithmetic decides.
 | `averages` | Present for [points as a whole](#points-as-a-whole). |
 
 Rows count from zero, equations and inequalities apart, conditions of the
-declaration first. A step can merge two `opposite` inequalities, `solve` an
-equation for one unknown, `express` the objective by the equations, add the
-`inverse` of a row or an irrational `root`, `turn` along motions that keep the
-question until some unknowns are zero, use a common factor to `scale` a sum to
-one, or `shift` the origin. Replay repeats each step on the original question.
+declaration first. New rows follow in the order of the steps. Replay repeats
+each step on the original question.
+
+| Step | Effect |
+|---|---|
+| `opposite` | Two inequalities p ≥ 0 and −p ≥ 0 become an equation. |
+| `solve` | An equation gives one unknown, which leaves the question. |
+| `express` | The equations rewrite the objective. |
+| `inverse`, `root` | A new unknown stands for one over a row that is never zero, or for an irrational root. |
+| `turn` | Motions that keep the question make some unknowns zero. |
+| `slide` | Nothing changes along a direction, so one unknown becomes zero. |
+| `sort` | Unknowns that can change places ascend. |
+| `scale` | A sum of powers becomes one by a common factor. |
+| `shift` | The origin moves. |
+| `square` | A row grows with the objective. Its square is bounded instead. |
+| `vanish` | A sum of squares, rows and equations is zero everywhere, so each of its squares is zero. That gives new equations. |
+
+The last step finds equations that the inequalities hide. Of all points of the
+circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 
 **Search.** Three attempts share the work.
 
@@ -4144,14 +4055,15 @@ equations fix the expression. Otherwise the least and the largest value can be
 proved separately, and `projection.identity` holds both proofs.
 
 **Lean.** `lean_source` exports identities with a rational value whose steps
-are `opposite`, `solve`, `express` or `shift`. The theorem states the original
-question over any ordered field, with the real roots that the example needs as
-a premise. The export contains the [checker](../lean/Squares.lean), which
-proves once that such an identity gives a bound. The rest is the identity
-itself as data, and Lean's kernel computes that both sides agree. A change of
-coordinates, a common multiplier, averages and irrational numbers in the value
-or the squares give `no Lean export` with the reason. So does an example whose
-rows do not follow from the bounds of its roots.
+are `opposite`, `solve`, `express`, `shift`, `slide`, `square` or `vanish`.
+The theorem states the original question over any ordered field, with the real
+roots that the example needs as a premise. The export contains the
+[checker](../lean/Squares.lean), which proves once that such an identity gives
+a bound. The rest is the identity itself as data, and Lean's kernel computes
+that both sides agree. A change of coordinates, sorted unknowns, a common
+multiplier, averages and irrational numbers in the value or the squares give
+`no Lean export` with the reason. So does an example whose rows do not follow
+from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without
@@ -4244,17 +4156,13 @@ nietslov run simplex-bounds --output simplex
 nietslov verify --verifier lean - < simplex/certificate0.json
 ```
 
-The public `construct` operation and Rust `goal::discover` return an
-`extremum` with identity `simplex_squares` when a stationary point on
-an edge beats all vertices, satisfies every original restriction and
-admits a global proof. The example gives 73/16 at (5/8, 3/8, 0).
-
-One affine equation must normalize all the nonnegative coordinates
-to a weighted sum of one with strictly positive weights. The objective
-may contain quadratic, linear and constant terms. A weighted sum of
-squares and a polynomial with nonnegative coefficients prove the gap
-on the entire simplex. If that decomposition fails, other strategies
-can still run within the remaining budget.
+The greatest value is 73/16 at (5/8, 3/8, 0), on an edge of the triangle. One
+unknown leaves the question with the equation. A square, zero at the best
+point, and products of the remaining inequalities with nonnegative factors
+[prove the bound](#bounds-by-sums-of-squares) on the whole triangle.
+A better point inside or a further row changes the identity but not the
+method. The same request answers `maximum x*y+y*z+z*x`, which is 1/3 at the
+center.
 
 ### Discovering what is fixed before naming a target
 

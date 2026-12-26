@@ -11,10 +11,7 @@ use super::{
 use crate::{goal::projection::number, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
-use std::{
-    cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -58,7 +55,7 @@ pub enum Step {
     /// is not negative, so its square is least where the objective is.
     Square { row: usize },
     /// Rows and objective are constant in this direction, so one unknown that
-    /// it moves may be zero.
+    /// it moves is zero from now on.
     Slide {
         unknown: String,
         direction: BTreeMap<String, String>,
@@ -334,7 +331,10 @@ impl Stage {
                 if !moves || self.s.rows().any(|p| !along(p, &by).is_zero()) {
                     return Err(BAD.into());
                 }
-                self.s.equal.push(Poly::unknown(i));
+                for p in self.s.rows_mut() {
+                    *p = p.substitute(i, &Poly::default(), left)?;
+                }
+                self.solved.push((i, Poly::default()));
             }
             Step::Sort { unknowns } => {
                 let all = unknowns
@@ -610,16 +610,15 @@ impl Stage {
             .map(|x| x.1)
     }
 
-    /// A value of the original objective as a value of this one. None if it
-    /// is below the row that was squared.
-    pub fn value(&self, value: &Poly) -> Option<Poly> {
+    /// A value of the original objective as a value of this one. A row that
+    /// is not negative is at least any number whose square is no larger.
+    pub fn value(&self, value: &Poly) -> Poly {
         let Some((c, d)) = &self.squared else {
-            return Some(value.clone());
+            return value.clone();
         };
         let mut w = value.scaled(c);
         w.add(Monomial::ONE, d.clone());
-        let sign = self.field.sign(&w)?;
-        (sign != Ordering::Less).then(|| self.field.reduce(w.times(&w)))
+        self.field.reduce(w.times(&w))
     }
 
     /// A number in terms of the unknowns that stand for its roots.

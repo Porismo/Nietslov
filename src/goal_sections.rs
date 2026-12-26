@@ -2,8 +2,7 @@
 //! Eigenvalues suggest candidates only. Replay checks the signed gap on
 //! the whole subspace and attainment in the original coordinates.
 use super::{
-    affine, charge, curved::positive_squares, linear, projection, Answer, Goal, Int, Problem,
-    Result, Terms, INVALID, Q,
+    affine, charge, linear, projection, Answer, Goal, Int, Problem, Result, Terms, INVALID, Q,
 };
 use crate::goal::input::Expr;
 use num_traits::{One, Signed, Zero};
@@ -22,6 +21,31 @@ fn combine(x: &[Q], rows: &Matrix) -> Vec<Q> {
     (0..rows[0].len())
         .map(|j| rows.iter().zip(x).map(|(r, a)| a * &r[j]).sum())
         .collect()
+}
+
+/// The rank of a positive semidefinite matrix, by exact LDLᵀ decomposition.
+fn rank(mut a: Matrix) -> Option<usize> {
+    let n = a.len();
+    let mut count = 0;
+    for i in 0..n {
+        let d = a[i][i].clone();
+        // A zero pivot must have a zero row.
+        if d.is_zero() && a[i][i..].iter().all(Zero::is_zero) {
+            continue;
+        }
+        if !d.is_positive() {
+            return None;
+        }
+        for j in i + 1..n {
+            let by = &a[i][j] / &d;
+            for k in j..n {
+                let x = &by * &a[i][k];
+                a[j][k] -= x;
+            }
+        }
+        count += 1;
+    }
+    Some(count)
 }
 
 fn operator(b: &Matrix, a: &Matrix, left: &mut usize) -> Result<Option<Matrix>> {
@@ -123,7 +147,7 @@ impl Section {
         // Cauchy in the B metric gives (xᵀAx)² ≤ xᵀAB⁻¹Ax on xᵀBx = 1.
         let image = if squared {
             charge(left, r.pow(3))?;
-            if !positive_squares(norm.clone(), r).is_some_and(|s| s.len() == r) {
+            if rank(norm.clone()) != Some(r) {
                 return Ok(None);
             }
             let Some(t) = operator(&norm, &objective, left)? else {
@@ -164,7 +188,7 @@ impl Section {
                     .collect()
             })
             .collect();
-        Ok(positive_squares(gap.clone(), n).map(|_| gap))
+        Ok(rank(gap.clone()).map(|_| gap))
     }
 
     // Faddeev–LeVerrier on A B⁻¹. Factor B once for all right hand sides.

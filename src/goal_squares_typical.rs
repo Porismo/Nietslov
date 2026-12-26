@@ -193,7 +193,13 @@ impl Crowd {
     ) -> Result<Option<Certificate>> {
         let mut faces = r.faces();
         for (x, _) in &placed.points {
-            r.touch(scalars, &mut faces, (&placed.field, x), &BTreeMap::new(), left)?;
+            r.touch(
+                scalars,
+                &mut faces,
+                (&placed.field, x),
+                &BTreeMap::new(),
+                left,
+            )?;
         }
         let count: usize = placed.points.iter().map(|x| x.1).sum();
         let mut known: HashMap<Monomial, Poly> = HashMap::new();

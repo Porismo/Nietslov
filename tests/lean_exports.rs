@@ -86,8 +86,12 @@ fn a_bound_on_averages_says_it_has_no_export() {
 #[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
     let examples = api::specification("construct").unwrap();
+    let c = solved(&json!({"operation":"construct",
+        "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
+    assert_eq!(refusal(&c), "an irrational best value has no Lean export");
+    // The proof of this one is a plain identity.
     let c = solved(&examples["principal_minors_example"]);
-    assert_eq!(refusal(&c), "ordered polynomial bound has no Lean export");
+    assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));
     // Native replay never stands in for the pinned Lean.
     let mut c =
         solved(&json!({"operation":"construct","problem":"Determine (r+s)^2 given r+s=13"}));

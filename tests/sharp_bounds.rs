@@ -40,7 +40,7 @@ fn directions_and_signs_are_not_interchangeable() {
         let q =
             format!("Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; a*c+b*d=0; maximum {h}*a+b+c+7*d");
         let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
-        let Answer::Extremum { value, .. } = &c.answer else {
+        let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &c.answer else {
             panic!()
         };
         assert_eq!(*value, (h + 7).to_string());
