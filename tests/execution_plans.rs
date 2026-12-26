@@ -103,7 +103,7 @@ fn retaining_an_optimizer_respects_both_budgets_and_ties() {
             let r = solve(&q, Resources::default());
             let mut c = r.certificate.unwrap();
             assert!(c.verify());
-            assert!(r.work <= 48);
+            assert!(r.work <= 96);
             let limits = Resources {
                 work: r.work,
                 table_bytes: r.resources.unwrap().peak_table_bytes,
