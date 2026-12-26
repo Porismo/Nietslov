@@ -1,0 +1,13 @@
+{
+  "title": "Least mean number of jobs when ten queues share a capacity",
+  "source": "Kleinrock: every queue gets its load and a share of the rest in proportion to the root of its load. The loads are 1, 4, 9 up to 100 and the rest is 55.",
+  "problem": "Model positive m1,m2,m3,m4,m5,m6,m7,m8,m9,m10,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10; m1+m2+m3+m4+m5+m6+m7+m8+m9+m10=440; (m1-1)*t1=1; (m2-4)*t2=4; (m3-9)*t3=9; (m4-16)*t4=16; (m5-25)*t5=25; (m6-36)*t6=36; (m7-49)*t7=49; (m8-64)*t8=64; (m9-81)*t9=81; (m10-100)*t10=100; minimum t1+t2+t3+t4+t5+t6+t7+t8+t9+t10",
+  "expected": "55",
+  "changed": [
+    {
+      "change": "eight queues and a rest of 18",
+      "problem": "Model positive m1,m2,m3,m4,m5,m6,m7,m8,t1,t2,t3,t4,t5,t6,t7,t8; m1+m2+m3+m4+m5+m6+m7+m8=222; (m1-1)*t1=1; (m2-4)*t2=4; (m3-9)*t3=9; (m4-16)*t4=16; (m5-25)*t5=25; (m6-36)*t6=36; (m7-49)*t7=49; (m8-64)*t8=64; minimum t1+t2+t3+t4+t5+t6+t7+t8",
+      "expected": "72"
+    }
+  ]
+}

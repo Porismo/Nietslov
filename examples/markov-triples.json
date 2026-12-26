@@ -1,12 +1,22 @@
 {
-  "title": "Triples up to 96 with a^2+b^2+c^2=3abc",
-  "source": "Counted one by one.",
-  "problem": "Space a,b,c in 1..96; where a^2+b^2+c^2=3*a*b*c; count",
-  "expected": "34",
+  "title": "Solutions of x^2+y^2+z^2=3xyz up to a hundred thousand",
+  "source": "Markov: every solution comes from (1,1,1) when one number after the other is replaced by the other root. There are 31 without regard to order.",
+  "problem": "Space x,y,z in 1..100000; where x^2+y^2+z^2=3*x*y*z; count",
+  "expected": "178",
   "changed": [
     {
-      "change": "triples up to 200",
-      "problem": "Space a,b,c in 1..200; where a^2+b^2+c^2=3*a*b*c; count",
+      "change": "up to a million",
+      "problem": "Space x,y,z in 1..1000000; where x^2+y^2+z^2=3*x*y*z; count",
+      "expected": "232"
+    },
+    {
+      "change": "up to 96, a short list",
+      "problem": "Space x,y,z in 1..96; where x^2+y^2+z^2=3*x*y*z; count",
+      "expected": "34"
+    },
+    {
+      "change": "up to 200",
+      "problem": "Space x,y,z in 1..200; where x^2+y^2+z^2=3*x*y*z; count",
       "expected": "46"
     }
   ]

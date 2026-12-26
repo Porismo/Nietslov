@@ -1,0 +1,13 @@
+{
+  "title": "Largest square of the product of four numbers with sum four",
+  "source": "The product is at most one, by the means.",
+  "problem": "Model positive a,b,c,d; a+b+c+d=4; maximum (a*b*c*d)^2",
+  "expected": "1",
+  "changed": [
+    {
+      "change": "three numbers with sum six",
+      "problem": "Model positive a,b,c; a+b+c=6; maximum (a*b*c)^2",
+      "expected": "64"
+    }
+  ]
+}
