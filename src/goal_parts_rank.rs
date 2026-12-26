@@ -5,6 +5,7 @@ use super::{
     super::{bits, map::Map, Con, Mask, Rc, Weight},
     fact, parts, wide, Fact, Left, Line, Walk, ALL, MOST, NONE,
 };
+use crate::goal::rules::{may, Rule};
 
 /// There are few lists here, so they can be longer.
 const RANKED: usize = 1 << 20;
@@ -245,7 +246,7 @@ impl<W: Weight> Walk<W> {
                 _ => {}
             }
         }
-        if groups != 1 || dom.iter().any(|&m| wide(m) > size) {
+        if groups != 1 || dom.iter().any(|&m| wide(m) > size) || !may(Rule::Ranks) {
             return None;
         }
         let mut l = Line::ranked(n, size);

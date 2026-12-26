@@ -4,7 +4,10 @@
 //! lists stand for all of it.
 use super::{choices::EMPTY, minors, Domain, Goal, Graph, Id, Measure, Node, Problem, EXHAUSTED};
 use crate::{
-    goal::{Answer, ResourceUsage},
+    goal::{
+        rules::{may, Rule},
+        Answer, ResourceUsage,
+    },
     Int, Rational as Q, Result,
 };
 use num_integer::Integer;
@@ -513,7 +516,8 @@ impl Walk<'_> {
     fn cases(&mut self, axis: usize, from: i128, to: i128) -> Result<Option<Cases>> {
         let look = self.look(axis, from, to)?;
         let long = look.divisor.filter(|_| look.period > self.list);
-        let Some(i) = long.and_then(|id| self.graph.reads(id)) else {
+        let by = long.and_then(|id| self.graph.reads(id));
+        let Some(i) = by.filter(|_| may(Rule::Cases)) else {
             return Ok(None);
         };
         let mut cases = BTreeMap::new();
@@ -560,7 +564,7 @@ impl Walk<'_> {
                     continue;
                 };
                 let (many, more) = look.width().div_rem(&look.period);
-                if many > i128::from(degree) + 1 {
+                if many > i128::from(degree) + 1 && may(Rule::Repeat) {
                     period = look.period;
                     blocks = [(0, more, many + 1), (more, period, many)]
                         .into_iter()
@@ -625,7 +629,7 @@ impl Walk<'_> {
                 .target
                 .slope
                 .as_ref()
-                .filter(|_| look.settled && !block);
+                .filter(|_| look.settled && !block && may(Rule::Repeat));
             let ends = slope.and_then(|s| {
                 let (up, down) = (!s.0.is_negative(), !s.1.is_positive());
                 let block = look.period.min(look.width());

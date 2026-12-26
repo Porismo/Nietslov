@@ -379,13 +379,6 @@ impl Form {
         }
     }
 
-    pub(super) fn renamed(&self, out: u32, by: u32, through: &impl Fn(&List) -> List) -> Form {
-        let steps = self.steps.iter().map(|s| match s {
-            Step::Read(v, xs) if *v == out => Step::Read(by, through(xs)),
-            _ => s.clone(),
-        });
-        Form::new(self.op, self.rhs, steps.collect())
-    }
     pub(super) fn reads(&self, mut see: impl FnMut(u32, &List)) {
         for s in &self.steps {
             if let Step::Read(v, xs) = s {

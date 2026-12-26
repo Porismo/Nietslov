@@ -1348,35 +1348,40 @@ lists of up to 4,096 signed 64-bit integers. An expression can nest
 ### How finite questions are answered
 
 One search answers all of these questions and their forms in a manifest. It
-knows no family of problems. It has these steps.
+knows no family of problems. It has these steps. A name in parentheses is that
+of a [rule](#the-rules-of-the-search) that a budget can leave out.
 
 1. **Read.** An unknown is a position in its list. A comparison becomes a sum
    with one weight for each position, a table for two unknowns, or a formula.
    Values that all have to differ are labels in one group. Unknowns with the
    same conditions can become one.
 2. **Remove.** Take away positions that no allowed choice can use and
-   conditions that always hold. A condition that others imply is set aside. It
+   conditions that always hold. Labels that fit no complete assignment go as
+   well (`matching`). A condition that others imply is set aside (`spare`). It
    still shortens lists and has no part in the choice of the next step.
-   Unknowns whose part is settled leave a factor.
+   Unknowns whose part is settled leave a factor. An unknown that only one
+   condition speaks of is summed out (`gather`).
 3. **Split.** Parts that share no condition are independent. Counts multiply,
    totals combine, best values add.
-4. **Remember.** Write each part down in an order that depends on its shape
-   alone. The complete description is the key of its answer. So a part comes
-   up again under other names, in another order or with its values shifted, and
-   still costs nothing. Parts with equal keys have equal answers because the key
-   is the part.
+4. **Remember** (`memory`). Write each part down in an order that depends on its
+   shape alone. The complete description is the key of its answer. So a part
+   comes up again under other names, in another order or with its values shifted,
+   and still costs nothing. Parts with equal keys have equal answers because the
+   key is the part. What only the whole question implied about a part belongs to
+   its description too.
 5. **Branch.** Otherwise settle some unknowns in every possible way and go on
-   with what each choice leaves. No order suits every question, so several rules
-   take turns with growing shares of the work. What one of them finds out about
-   a part stays true for the others.
-   - Two rules settle one condition after the other. One always takes the
-     tightest condition. The other goes through the question from end to end.
-   - *Along a line.* All choices settle the unknowns in the same order. Of each
-     choice only what it leaves of the conditions is kept. Choices that leave
-     the same go on as one. If all unknowns take different labels and only the
-     order of the labels counts, the remaining labels get new numbers after
-     every choice, and more choices leave the same.
-   - *By blocks.* This is for questions that only ask for different labels. The
+   with what each choice leaves. Of unknowns that can trade places only one is
+   tried (`twins`). No order suits every question, so several ways take turns
+   with growing shares of the work. What one of them finds out about a part
+   stays true for the others.
+   - *The tightest condition first.* It is always there.
+   - *Along a line* (`line`). All choices settle the unknowns in the same order.
+     Of each choice only what it leaves of the conditions is kept. Choices that
+     leave the same go on as one. If all unknowns take different labels and only
+     the order of the labels counts, the remaining labels get new numbers after
+     every choice, and more choices leave the same (`ranks`).
+   - *By blocks* (`blocks`). This is for questions that only ask for different
+     labels. The
      unknowns are cut into blocks. A table says for each block in how many ways
      the labels can use its places, and the blocks are joined one after the
      other. Exchanging labels, and trades of unknowns that keep all conditions,
@@ -1384,7 +1389,7 @@ knows no family of problems. It has these steps.
      take counts as one more unknown. Cases that leave a label more uses than
      there is room for are dropped. A rough estimate picks the cut. It changes the
      time and never the answer.
-   - *By shares.* This is for best values. Some questions stay the same when
+   - *By shares* (`share`). This is for best values. Some questions stay the same when
      their unknowns trade places. Take a few of them. Averaged over all such
      trades, a choice spends on them exactly the share that their number has in
      the whole. So some best choice spends at most that share there, and these
@@ -1392,17 +1397,21 @@ knows no family of problems. It has these steps.
 
 Some general facts shorten this.
 
-- Equations are combined until each has few terms. If all labels of a group
-  are used up, their sum is known, which is one more equation.
+- Equations are combined until each has few terms (`short-rows`). If all labels
+  of a group are used up, their sum is known, which is one more equation. An
+  equation of the question gives way only to shorter ones that say the same. A
+  new one has to be much shorter than those it comes from.
 - For an equation with fewer choices than possible sums, list the sums of
-  either half and keep only values that some meeting pair needs.
-- For a best value every condition gets a price for each unit it is broken by.
-  Every unknown then takes its cheapest value on its own. No allowed choice
-  costs less than that sum. The prices are whole numbers, so the bound is exact.
+  either half and keep only values that some meeting pair needs (`halves`).
+- For a best value every condition gets a price for each unit it is broken by
+  (`prices`). Every unknown then takes its cheapest value on its own. No allowed
+  choice costs less than that sum. The prices are whole numbers, so the bound is
+  exact. The search looks just above this bound first, then further and further
+  (`raise`).
 - The size of a determinant is the product of the distances of each row from
-  the span of the rows before it. This bounds what the free rows can add, and
-  some free row has at least the average share. Exchanging or negating rows and
-  columns changes no size, so one of each kind is enough.
+  the span of the rows before it (`volume`). This bounds what the free rows can
+  add, and some free row has at least the average share. Exchanging or negating
+  rows and columns changes no size, so one of each kind is enough.
 
 Every number on the way stays below 2⁵². If a question needs larger ones,
 the search visits all choices and calculates with exact fractions. `work`
@@ -1435,7 +1444,7 @@ nietslov construct '{"problem":"Space x,y in 1..5000; where x<y & mod(x+y,3)=0; 
 The answers are 171,428, then 133,333,333,332,666,666,666,668 and 4,165,834.
 A range can have more than 4,096 values. It is not listed. The engine cuts it
 until each piece is short, or until nothing in the question sees more of the
-unknown than a remainder. To find out, it follows every expression through the
+unknown than a remainder (`repeat`). To find out, it follows every expression through the
 piece. It computes between which values the expression stays, and how fast it
 changes when the unknown moves by a multiple of the common period. Then a piece
 repeats itself if such steps change no condition. That is so for remainders, for
@@ -1453,7 +1462,7 @@ One period stands for the whole piece.
   better value than the one it already has.
 
 If an unknown divides the long one, its values together can have a common
-period too long to list. Then that unknown is taken value by value.
+period too long to list. Then that unknown is taken value by value (`cases`).
 
 A comparison of two long unknowns, such as `x<y`, changes along a line. The
 short pieces beside it are listed, so the work grows with the length of the
