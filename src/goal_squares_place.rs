@@ -465,8 +465,8 @@ pub(super) struct Seeker<'a> {
     /// Values of the shared numbers.
     globals: Vec<f64>,
     soft: Vec<Pull>,
-    /// How many of them come from the objective alone. The others add rows
-    /// of a pair that push where they break.
+    /// How many of them the search uses first. The others add the rows of a
+    /// pair, which push where they break.
     plain: usize,
     /// Whether the search has turned to them.
     pushing: bool,
