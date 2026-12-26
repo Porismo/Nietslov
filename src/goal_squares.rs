@@ -19,6 +19,8 @@ mod exchange;
 mod frame;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
+#[path = "goal_squares_known.rs"]
+mod known;
 #[path = "goal_squares_number.rs"]
 mod number;
 #[path = "goal_squares_numeric.rs"]
@@ -154,7 +156,8 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 /// the expression has one value.
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
-        for method in [exchanged_answer, fitted_answer, typical_answer] {
+        let typical = |text: &str, left: &mut usize| typical_answer(text, None, left);
+        for method in [exchanged_answer, fitted_answer, typical] {
             let mut own = *left / 2;
             let all = own;
             let found = method(text, &mut own);
@@ -263,7 +266,20 @@ fn bound(
     Certificate::direct(text, Answer::Bound { value, example, points, proof })
 }
 
-fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+/// Prove that a known example of a question about alike points is best.
+pub(in crate::goal) fn meets(
+    text: &str,
+    known: &BTreeMap<String, String>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
+    metered(left, |left| typical_answer(text, Some(known), left))
+}
+
+fn typical_answer(
+    text: &str,
+    known: Option<&BTreeMap<String, String>>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
     let Some(q) = many(text, left)? else {
         return Ok(None);
     };
@@ -271,7 +287,14 @@ fn typical_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
         return Ok(None);
     }
     let c = &q.crowd;
-    let Some(k) = c.best(q.product.is_some(), left)? else { return Ok(None) };
+    let placed = match known {
+        Some(x) => {
+            let Some(p) = c.known(x, left)? else { return Ok(None) };
+            Some(p)
+        }
+        None => None,
+    };
+    let Some(k) = c.best(q.product.is_some(), placed, left)? else { return Ok(None) };
     let Some(value) = q.value(&k.value) else { return Ok(None) };
     let (example, hidden, points) = c.example(&k.placed);
     let proof = Box::new(Squares { hidden, ..k.proof });

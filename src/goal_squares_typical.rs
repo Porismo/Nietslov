@@ -75,7 +75,7 @@ impl Crowd {
 
     /// Find the best points first. Then raise the degree until the bound
     /// meets them. A product asks for terms that are all alike.
-    pub fn best(&self, alike: bool, left: &mut usize) -> Result<Option<Known>> {
+    pub fn best(&self, alike: bool, known: Option<Placed>, left: &mut usize) -> Result<Option<Known>> {
         let mut dice = Dice::new(1);
         let samples = Finder::new(&self.s).samples(&mut dice);
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
@@ -99,12 +99,18 @@ impl Crowd {
             }
             return Ok(None);
         }
-        let Some(mut seeker) = Seeker::new(self) else { return Ok(None) };
-        let mut own = *left / 2;
-        let all = own;
-        let placed = seeker.best(&mut own);
-        *left -= all - own;
-        let Some(placed) = placed? else { return Ok(None) };
+        let placed = match known {
+            Some(p) => Some(p),
+            None => {
+                let Some(mut seeker) = Seeker::new(self) else { return Ok(None) };
+                let mut own = *left / 2;
+                let all = own;
+                let placed = seeker.best(&mut own);
+                *left -= all - own;
+                placed?
+            }
+        };
+        let Some(placed) = placed else { return Ok(None) };
         let value = self.average_of(&placed.field, &placed.points, left)?;
         let goal = placed.field.float(&value);
         trace!("  placed {goal} {:?} {:?}", placed.points.iter().map(|x| (x.0.iter().map(|x| placed.field.write(x)).collect::<Vec<_>>(), x.1)).collect::<Vec<_>>(), start.elapsed());

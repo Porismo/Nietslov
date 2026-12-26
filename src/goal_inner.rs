@@ -159,16 +159,23 @@ type Found = (BTreeMap<String, String>, Vec<Vec<String>>, Vec<Certificate>);
 
 /// Answer an inner question by a bound with a proof. A best point may be known.
 fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize) -> Result<Option<Certificate>> {
-    if known.is_some() {
-        let p = algebra(text.trim())?;
-        if let Some(space::Plan::Factored(g)) = &p.space {
-            let mut own = *left / 2;
-            let all = own;
-            let found = g.multipliers(&p, known, &mut own);
-            *left -= all - own;
-            if let Ok(Some(answer)) = found {
-                return Ok(Some(Certificate::direct(text, answer)));
-            }
+    // Each way may use half of what is left.
+    let half = |left: &mut usize, run: &dyn Fn(&mut usize) -> Result<Option<Certificate>>| {
+        let mut own = *left / 2;
+        let all = own;
+        let found = run(&mut own);
+        *left -= all - own;
+        found.ok().flatten()
+    };
+    if let Some(x) = known {
+        let split = |left: &mut usize| {
+            let p = algebra(text.trim())?;
+            let Some(space::Plan::Factored(g)) = &p.space else { return Ok(None) };
+            let found = g.multipliers(&p, known, left)?;
+            Ok(found.map(|answer| Certificate::direct(text, answer)))
+        };
+        if let Some(c) = half(left, &split).or_else(|| half(left, &|left| squares::meets(text, x, left))) {
+            return Ok(Some(c));
         }
     }
     let share = *left / 2;
@@ -177,11 +184,7 @@ fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize)
     if let Some(c) = found.certificate.filter(|c| matches!(c.answer, Answer::Bound { .. })) {
         return Ok(Some(c));
     }
-    let mut own = *left / 2;
-    let all = own;
-    let found = squares::discover(text, &mut own);
-    *left -= all - own;
-    Ok(found.ok().flatten())
+    Ok(half(left, &|left| squares::discover(text, left)))
 }
 
 impl Graph {
