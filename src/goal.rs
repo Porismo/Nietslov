@@ -1867,10 +1867,10 @@ impl Certificate {
             }
             return Ok(p);
         }
-        if let Some(input::Space::Factored(g)) = &p.space {
+        if let Some(space @ input::Space::Factored(g)) = &p.space {
             if export {
                 // Give the reason for a refusal before a long replay.
-                g.table_proof(&p, &self.answer)?;
+                space.proof(&self.problem, &p, &self.answer, 0)?;
             }
             if matches!(
                 self.answer,
