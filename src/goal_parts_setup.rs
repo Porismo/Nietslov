@@ -353,27 +353,27 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
         near.entry(b).or_default().push(a);
     }
     let mut done: HashSet<(u32, u32)> = HashSet::new();
-    let pairs: Vec<(u32, u32)> = apart.keys().copied().collect();
-    for (a, b) in pairs {
+    let mut rest = apart.clone();
+    for &(a, b) in apart.keys() {
         if done.contains(&(a, b)) {
             continue;
         }
         // Positions of the first unknown are the labels. New ones follow.
         let mut fresh = sizes[a as usize];
-        let own: Vec<usize> = (0..fresh).collect();
-        let Some(ys) = labels(&apart, a, &own, b, sizes, &mut fresh) else {
+        let mut group = vec![(a, (0..fresh).collect())];
+        let Some(ys) = labels(&apart, &group, b, sizes, &mut fresh) else {
             continue;
         };
-        let mut group = vec![(a, own), (b, ys)];
+        group.push((b, ys));
         for &c in near[&a].iter().filter(|&&c| c != b) {
             if !group.iter().all(|g| apart.contains_key(&order(g.0, c))) {
                 continue;
             }
+            // Best if all of the group agree on what it excludes.
             let start = fresh;
-            let found = group.iter().find_map(|(v, xs)| {
-                fresh = start;
-                labels(&apart, *v, xs, c, sizes, &mut fresh)
-            });
+            let found = labels(&apart, &group, c, sizes, &mut fresh);
+            let one = |g| labels(&apart, std::slice::from_ref(g), c, sizes, &mut fresh);
+            let found = found.or_else(|| group.iter().find_map(one));
             let fits = found.filter(|zs| group.iter().all(|(v, xs)| differ(&apart, *v, xs, c, zs)));
             match fits {
                 Some(zs) => group.push((c, zs)),
@@ -388,7 +388,7 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
                 let key = order(*v, *u);
                 done.insert(key);
                 // What the labels say need not be said again.
-                let no = apart.get_mut(&key).unwrap();
+                let no = rest.get_mut(&key).unwrap();
                 let (xs, ys) = if key.0 == *v { (xs, ys) } else { (ys, xs) };
                 for (i, no) in no.iter_mut().enumerate() {
                     for j in (0..ys.len()).filter(|&j| xs[i] == ys[j]) {
@@ -405,7 +405,7 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
             labels: fresh,
         })));
     }
-    for ((a, b), no) in apart {
+    for ((a, b), no) in rest {
         if no.iter().any(|m| *m != 0) {
             let all = Mask::MAX >> (128 - sizes[b as usize]);
             let ok = no.iter().map(|m| all & !m).collect();
@@ -418,46 +418,44 @@ fn order(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
-/// Label the positions of `b` so that equal labels are exactly what the
-/// pair excludes. None if it excludes more than that.
+/// Label the positions of `b` so that equal labels are exactly what its
+/// pairs with the others exclude. None if one excludes more than that.
 fn labels(
     apart: &Apart,
-    a: u32,
-    xs: &[usize],
+    group: &[(u32, Vec<usize>)],
     b: u32,
     sizes: &[usize],
     fresh: &mut usize,
 ) -> Option<Vec<usize>> {
-    let no = apart.get(&order(a, b))?;
     let mut ys = vec![usize::MAX; sizes[b as usize]];
-    let (mut used, start) = (false, *fresh);
-    for (i, &x) in xs.iter().enumerate() {
-        for (j, y) in ys.iter_mut().enumerate() {
-            let (p, q) = if a < b { (i, j) } else { (j, i) };
-            if no[p] >> q & 1 == 1 {
+    let no = |a: u32, i: usize, j: usize| {
+        let (p, q) = if a < b { (i, j) } else { (j, i) };
+        apart[&order(a, b)][p] >> q & 1 == 1
+    };
+    for (a, xs) in group {
+        for (i, &x) in xs.iter().enumerate() {
+            for (_, y) in (ys.iter_mut().enumerate()).filter(|(j, _)| no(*a, i, *j)) {
                 if *y != usize::MAX && *y != x {
                     return None;
                 }
                 *y = x;
-                used = true;
             }
         }
     }
+    let mut next = *fresh;
     for y in ys.iter_mut().filter(|y| **y == usize::MAX) {
-        *y = *fresh;
-        *fresh += 1;
+        *y = next;
+        next += 1;
     }
-    let exact = (0..xs.len()).all(|i| {
-        (0..ys.len()).all(|j| {
-            let (p, q) = if a < b { (i, j) } else { (j, i) };
-            (xs[i] == ys[j]) == (no[p] >> q & 1 == 1)
-        })
+    let mut each = group.iter().flat_map(|(a, xs)| {
+        let (all, count) = (xs.iter().enumerate(), ys.len());
+        all.flat_map(move |(i, x)| (0..count).map(move |j| (*a, i, *x, j)))
     });
-    if used && exact && *fresh <= 1 << 16 {
-        return Some(ys);
+    if next > 1 << 16 || !each.all(|(a, i, x, j)| (x == ys[j]) == no(a, i, j)) {
+        return None;
     }
-    *fresh = start;
-    None
+    *fresh = next;
+    Some(ys)
 }
 
 /// Does the pair exclude all equal labels?

@@ -17,13 +17,15 @@ fn find(root: &mut [u32], mut i: u32) -> u32 {
 }
 
 impl Net {
-    /// Unknowns that a trade which keeps the whole drawing carries to each
-    /// other have the same root.
-    fn orbits(
+    /// Which of these unknowns can a trade carry to each other that keeps the
+    /// whole drawing? They get the same root. Also gives the trades.
+    pub(super) fn orbits(
         &self,
         count: usize,
+        who: &[u32],
         mark: impl Fn(u32) -> u32,
         tries: &mut usize,
+        found: &mut Vec<Vec<u32>>,
         mut pay: impl FnMut() -> Result<()>,
     ) -> Result<Vec<u32>> {
         let mut root: Vec<u32> = (0..count as u32).collect();
@@ -39,12 +41,13 @@ impl Net {
         }
         type Named = (Box<[u8]>, Vec<u32>);
         let mut leads: Vec<(u32, Option<Named>)> = vec![];
-        for (v, &e) in pick.iter().enumerate() {
+        for &v in who {
+            let e = pick[v as usize];
             let same = |l: u32| color[l as usize] == color[e as usize];
             let mut known = false;
             for (l, _) in leads.iter().filter(|l| same(l.0)) {
                 let u = self.event[*l as usize].0;
-                known |= find(&mut root, u) == find(&mut root, v as u32);
+                known |= find(&mut root, u) == find(&mut root, v);
             }
             if known {
                 continue;
@@ -73,11 +76,14 @@ impl Net {
                 let to = |i: usize| order[seat[i] as usize];
                 if *old == key && (0..marks.len()).all(|i| marks[i] == marks[to(i)]) {
                     // The same drawing twice, so this trade keeps it.
+                    let mut goes = vec![0; count];
                     for (i, &(a, _)) in self.event.iter().enumerate() {
                         let b = self.event[to(i)].0;
+                        goes[a as usize] = b;
                         let (a, b) = (find(&mut root, a), find(&mut root, b));
                         root[a as usize] = b;
                     }
+                    found.push(goes);
                     met = true;
                     break;
                 }
@@ -161,12 +167,13 @@ impl<W: Weight> Solver<'_, W> {
                 continue;
             }
             let net = self.net(&p);
+            let who: Vec<u32> = (0..n as u32).collect();
             let top = last;
             while last > 0 {
                 // Trades that keep the larger sets may move the next one.
                 let mark = |v: u32| step[v as usize].max(last);
                 let pay = || self.spend(1 + net.size() / 1024);
-                let root = net.orbits(n, mark, &mut tries, pay)?;
+                let root = net.orbits(n, &who, mark, &mut tries, &mut vec![], pay)?;
                 let mut size = vec![0; n];
                 root.iter().for_each(|&r| size[r as usize] += 1);
                 // Few trades say little about the average.
@@ -309,7 +316,7 @@ mod tests {
                 }
                 n as usize
             } else {
-                let points = 5 + (turn as usize / 2) % 2;
+                let points = 5 + (turn / 2) % 2;
                 let mut index = vec![vec![0; points]; points];
                 let mut count = 0;
                 for a in 0..points {

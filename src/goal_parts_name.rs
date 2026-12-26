@@ -300,6 +300,23 @@ pub(super) fn put(out: &mut Vec<u8>, mut x: u64) {
     out.push(x as u8);
 }
 
+impl Net {
+    /// Unknowns that take labels of their own, and groups of them that take
+    /// different ones.
+    pub(super) fn different(own: &[Mask], groups: &[Vec<u32>]) -> Self {
+        let mut net = Self::default();
+        for (&m, v) in own.iter().zip(0..) {
+            net.point(&[EVENT, m as u64, (m >> 64) as u64]);
+            net.event.push((v, 0));
+        }
+        for g in groups {
+            let p = net.point(&[FEW]);
+            g.iter().for_each(|&v| net.line(p, v, IN));
+        }
+        net
+    }
+}
+
 impl<W: Weight> Solver<'_, W> {
     pub(super) fn net(&self, st: &State<W>) -> Net {
         let mut net = Net::default();

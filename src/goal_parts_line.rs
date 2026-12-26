@@ -4,8 +4,8 @@
 //! Good where few conditions are open at a time, or where it matters which
 //! values are taken but not by whom.
 use super::{
-    bits, first, Con, Field, Fun, Group, Links, List, Mask, Op, Out, Pair, Rc, Result, Row, Solver,
-    State, Step, Table, Weight, GONE, TURN,
+    bits, blocks::Blocks, first, Con, Field, Fun, Group, Links, List, Mask, Op, Out, Pair, Rc,
+    Result, Row, Solver, State, Step, Table, Weight, GONE, TURN,
 };
 use std::collections::HashMap;
 
@@ -17,7 +17,7 @@ const RANKED: usize = 1 << 20;
 /// Making them takes at most so many small steps.
 const MOST: usize = 1 << 24;
 /// So many small steps are one unit of work.
-const TOIL: usize = 1 << 12;
+pub(super) const TOIL: usize = 1 << 12;
 /// What is left of a condition: nothing, no way to meet it, or not known yet.
 const ALL: u32 = GONE;
 const NONE: u32 = GONE - 1;
@@ -32,7 +32,7 @@ fn parts(f: Fact) -> (u32, u32) {
     ((f >> 32) as u32, f as u32)
 }
 /// So many positions the list of values has.
-fn wide(m: Mask) -> usize {
+pub(super) fn wide(m: Mask) -> usize {
     128 - m.leading_zeros() as usize
 }
 
@@ -1263,11 +1263,16 @@ pub(super) struct Lines<W> {
     parts: Vec<State<W>>,
     /// The last part along each order that may suit it.
     walks: Vec<Walk<W>>,
+    /// The same by blocks, if it has any. May a longer search find some?
+    blocks: Option<Blocks>,
+    look: bool,
+    /// Has the last part been looked at?
+    ready: bool,
 }
 
 pub(super) enum Track<W> {
     New,
-    Open(Lines<W>),
+    Open(Box<Lines<W>>),
     /// Some condition is of a kind that is not kept along the way, or there
     /// are too many different choices to remember.
     Shut,
@@ -1355,22 +1360,32 @@ impl<W: Weight> Solver<'_, W> {
             }
             let mut total = W::unit();
             let parts = self.split(st, &mut total);
-            *track = Track::Open(Lines {
+            *track = Track::Open(Box::new(Lines {
                 total,
                 parts,
                 walks: vec![],
-            });
+                blocks: None,
+                look: true,
+                ready: false,
+            }));
         }
         let Track::Open(q) = track else {
             return Ok(None);
         };
+        // What is the most likely to settle a long search gets more time.
         let from = self.steps;
-        let mut end = from + slice;
+        let long = from + 8 * slice;
         while let Some(p) = q.parts.last() {
-            if q.walks.is_empty() {
-                for (i, &v) in p.vars.iter().enumerate() {
-                    self.place[v as usize] = i as u32;
-                }
+            for (i, &v) in p.vars.iter().enumerate() {
+                self.place[v as usize] = i as u32;
+            }
+            if q.look {
+                let mut toil = 0;
+                let cap = slice.saturating_mul(TOIL);
+                (q.blocks, q.look) = Blocks::new(p, &self.place, cap, &mut toil);
+                self.pay(&mut toil)?;
+            }
+            if !std::mem::replace(&mut q.ready, true) {
                 for order in self.line_orders(p) {
                     match self.walk(p, &order) {
                         None => {
@@ -1382,29 +1397,39 @@ impl<W: Weight> Solver<'_, W> {
                     }
                 }
             }
-            // Where only the order counts, this is the most likely to settle
-            // a long search.
-            if q.walks.iter().any(|w| w.line.ranks.is_some()) {
-                end = from + 8 * slice;
-            }
+            let ranked = q.walks.iter().any(|w| w.line.ranks.is_some());
+            let end = if ranked { long } else { from + slice };
             let last = q.parts.len() == 1;
             let room = cap.zip(q.total.cost()).filter(|_| last);
             let room = room.map(|(c, t)| c - t);
             let mut found = None;
             let mut k = 0;
             while k < q.walks.len() && found.is_none() {
-                let share = end.saturating_sub(self.steps) / (q.walks.len() - k);
-                self.stop = self.steps + share;
+                let ways = q.walks.len() - k;
+                self.stop = self.steps + end.saturating_sub(self.steps) / ways;
                 match self.go(&mut q.walks[k], room) {
-                    Ok(Some(w)) => found = Some(w),
                     Ok(None) => {
                         self.held -= q.walks.remove(k).held;
                         continue;
                     }
+                    Ok(w) => found = w,
                     Err(e) if e == TURN => {}
                     Err(e) => return Err(e),
                 }
                 k += 1;
+            }
+            if let (Some(b), None) = (&mut q.blocks, &found) {
+                // They know roughly how much is left to do.
+                self.stop = match self.steps + b.need {
+                    end if b.need <= 64 * slice => end.max(long),
+                    _ => long,
+                };
+                match self.join(b) {
+                    Ok(None) => self.held -= q.blocks.take().map_or(0, |b| b.held),
+                    Ok(w) => found = w,
+                    Err(e) if e == TURN => {}
+                    Err(e) => return Err(e),
+                }
             }
             self.stop = usize::MAX;
             match found {
@@ -1413,9 +1438,10 @@ impl<W: Weight> Solver<'_, W> {
                     q.total = q.total.times(&w);
                     q.parts.pop();
                     q.walks.clear();
+                    (q.blocks, q.look, q.ready) = (None, true, false);
                     self.held = 0;
                 }
-                None if q.walks.is_empty() => {
+                None if q.walks.is_empty() && q.blocks.is_none() && !q.look => {
                     *track = Track::Shut;
                     return Ok(None);
                 }
@@ -1533,14 +1559,10 @@ impl<W: Weight> Solver<'_, W> {
                 }
                 w.i += 1;
                 let bytes = l.bytes + w.sizes.0 + w.sizes.1;
-                self.held = self.held - w.held + bytes;
-                w.held = bytes;
-                let toil = std::mem::take(&mut l.toil);
-                l.toil = toil % TOIL;
-                if !self.room() {
+                if !self.holds(&mut w.held, bytes) {
                     return Ok(None);
                 }
-                self.spend(toil / TOIL)?;
+                self.pay(&mut l.toil)?;
             }
             w.now = std::mem::take(&mut w.next);
             w.index = HashMap::new();
@@ -1554,7 +1576,7 @@ impl<W: Weight> Solver<'_, W> {
 
     /// Walks can take half of the memory. What the other rules remember has
     /// to go for them.
-    fn room(&mut self) -> bool {
+    pub(super) fn room(&mut self) -> bool {
         let limit = self.usage.limits.table_bytes;
         if self.held > limit / 2 {
             return false;

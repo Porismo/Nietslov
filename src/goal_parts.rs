@@ -11,6 +11,8 @@ use num_integer::Integer;
 use num_traits::{One, Zero};
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
+#[path = "goal_parts_blocks.rs"]
+mod blocks;
 #[path = "goal_parts_bound.rs"]
 mod bound;
 #[path = "goal_parts_det.rs"]
@@ -25,6 +27,8 @@ mod links;
 mod name;
 #[path = "goal_parts_order.rs"]
 mod order;
+#[path = "goal_parts_plan.rs"]
+mod plan;
 #[path = "goal_parts_setup.rs"]
 mod setup;
 #[path = "goal_parts_share.rs"]
