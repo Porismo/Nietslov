@@ -125,28 +125,25 @@ pub fn study() -> Result<Value> {
                     .resources
                     .ok_or("missing storage report")?
                     .peak_table_bytes;
-                let limits = Resources {
-                    table_bytes: peak,
-                    work: d.work,
-                    workers: None,
+                let short = Resources::with_work(d.work - 1);
+                if discover_with_resources(&problem, short)
+                    .certificate
+                    .is_some()
+                    || c.verify_with_resources(short).is_ok()
+                {
+                    return Err("incomplete order certified".into());
+                }
+                // Remembered parts only save work. With less room for them the
+                // answer is the same or missing.
+                let small = Resources {
+                    table_bytes: peak - 1,
+                    ..Resources::with_work(2_000_000)
                 };
-                for short in [
-                    Resources {
-                        table_bytes: peak - 1,
-                        ..limits
-                    },
-                    Resources {
-                        work: d.work - 1,
-                        ..limits
-                    },
-                ] {
-                    if discover_with_resources(&problem, short)
-                        .certificate
-                        .is_some()
-                        || c.verify_with_resources(short).is_ok()
-                    {
-                        return Err("incomplete order certified".into());
-                    }
+                let less = discover_with_resources(&problem, small);
+                if (less.certificate.as_ref()).is_some_and(|d| d.answer != c.answer)
+                    || c.verify_with_resources(small) == Ok(false)
+                {
+                    return Err("less room changed the answer".into());
                 }
                 cases.push(json!({"problem":problem,"expected":expected,"certificate":c,"work":d.work,"peak_table_bytes":peak}));
             }

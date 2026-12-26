@@ -80,11 +80,12 @@ fn independent(n: usize) -> (usize, usize) {
 }
 
 pub fn study() -> Result<Value> {
+    let limits = Resources::with_work(100_000);
     let mut cases = vec![];
     for n in 3..=7 {
         let (partial, total) = independent(n);
         for (exact, expected) in [(false, partial), (true, total)] {
-            super::check_count(&mut cases, model(n, exact), expected, Resources::default())?;
+            super::check_count(&mut cases, model(n, exact), expected, limits)?;
         }
     }
     Ok(json!({"answered":cases.len(),"cases":cases}))
