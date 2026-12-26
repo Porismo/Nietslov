@@ -450,7 +450,9 @@ struct Found {
 }
 
 impl<'a> Seeker<'a> {
-    pub fn new(crowd: &'a Crowd) -> Option<Self> {
+    /// A search for the lowest average. For a product of terms that should
+    /// be alike the logarithm of each term pulls instead.
+    pub fn new(crowd: &'a Crowd, alike: bool) -> Option<Self> {
         let (dot, radius) = crowd.sphere()?;
         let globals = vec![0.0; crowd.globals.len()];
         let mut out = Self {
@@ -467,7 +469,13 @@ impl<'a> Seeker<'a> {
         let count = out.count();
         if !out.shared() {
             // The objective pulls.
-            let energy = |v: f64| Some(s.objective.at(&out.whole(v)?) / count);
+            let energy = |v: f64| {
+                let e = s.objective.at(&out.whole(v)?);
+                if !alike {
+                    return Some(e / count);
+                }
+                (e < 0.0).then(|| -(-e).ln() / count)
+            };
             out.soft.extend(Pull::new(radius, energy));
             return (!out.soft.is_empty()).then_some(out);
         }

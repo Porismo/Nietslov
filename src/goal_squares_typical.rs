@@ -83,7 +83,7 @@ impl Crowd {
         let mut dice = Dice::new(1);
         let samples = Finder::plain(&self.s).samples(&mut dice, left)?;
         let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
-        let Some(mut seeker) = Seeker::new(self) else {
+        let Some(mut seeker) = Seeker::new(self, alike) else {
             return Ok(None);
         };
         let mut own = *left / 2;
