@@ -70,22 +70,26 @@ impl Relaxation {
     }
 
     /// Where the objective meets the bound, every square vanishes unless one
-    /// of its rows does. Returns whether this point says anything new.
+    /// of its rows does. It also vanishes if that is a single row that the
+    /// objective does not lean on: `tight` gives the rows that are zero here
+    /// and whether they are such. Returns whether this point says anything new.
     pub fn touch<S: Scalars>(
         &self,
         scalars: &S,
         faces: &mut [Face<S::N>],
-        field: &Field,
-        x: &[Poly],
+        (field, x): (&Field, &[Poly]),
+        tight: &BTreeMap<usize, bool>,
         left: &mut usize,
     ) -> Result<bool> {
         let mut values: HashMap<Monomial, BTreeMap<Monomial, S::N>> = HashMap::new();
         let mut new = false;
         for (b, face) in self.blocks.iter().zip(faces) {
-            if b.table.is_some()
-                || face.rows.len() == b.basis.len()
-                || field.value(&b.factor, x, left)?.is_zero()
-            {
+            if b.table.is_some() || face.rows.len() == b.basis.len() {
+                continue;
+            }
+            let mut own = b.rows.iter().filter_map(|r| tight.get(r));
+            let lone = own.next() == Some(&true) && own.next().is_none();
+            if !lone && field.value(&b.factor, x, left)?.is_zero() {
                 continue;
             }
             let mut parts: BTreeMap<Monomial, Vec<S::N>> = BTreeMap::new();

@@ -30,7 +30,14 @@ impl Statement {
     pub fn determine(&self, left: &mut usize) -> Result<Option<Found>> {
         let mut stage = Stage::new(self.clone(), Field::default());
         if !stage.express(left)? {
-            return Ok(None);
+            let samples = Finder::plain(self).samples(&mut Dice::new(1), left)?;
+            if !stage.tighten(&samples, left)? {
+                return Ok(None);
+            }
+            stage.settle(false, left)?;
+            if !stage.express(left)? {
+                return Ok(None);
+            }
         }
         let mut climb = Climb::new(self);
         climb.constant(&stage, left)
@@ -71,20 +78,35 @@ impl Statement {
         climb.point = point;
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
+        let mut samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        if stage.tighten(&samples, left)? {
+            stage.settle(true, left)?;
+            samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        }
         let groups = cliques(&stage.s);
         let largest = groups.iter().map(Vec::len).max().unwrap_or(0);
         if groups.len() > 1 && largest <= 4 {
-            if let Some(f) = climb.run(&stage, groups, left)? {
+            if let Some(f) = climb.run(&stage, groups, samples, vec![], left)? {
                 return Ok(Some(f));
             }
         }
-        // Solved rows hide motions, so look for motions first.
+        // Later steps may hide what makes unknowns alike, and solved rows hide
+        // motions.
+        let mut more: Vec<Stage> = vec![];
+        more.extend(stage.sorted(&stage.s.symmetries(left)?, left)?);
+        stage.slide(left)?;
         stage.turn(left)?;
         stage.settle(false, left)?;
         stage.scale(left)?;
         stage.settle(false, left)?;
+        if let Some(row) = stage.floor() {
+            let mut next = stage.clone();
+            next.apply(Step::Square { row }, left)?;
+            more.push(next);
+        }
         let live = stage.s.live();
-        if let Some(f) = climb.run(&stage, vec![live], left)? {
+        let samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
+        if let Some(f) = climb.run(&stage, vec![live], samples, more, left)? {
             return Ok(Some(f));
         }
         climb.finish(left)
@@ -96,7 +118,7 @@ type Samples = Rc<Vec<Vec<f64>>>;
 /// The numbers of a point: its unknowns in the view and in the question.
 type Optimum = (Field, Vec<Poly>, Vec<Poly>);
 
-struct Climb<'a> {
+pub(super) struct Climb<'a> {
     question: &'a Statement,
     /// A point that may be optimal.
     point: Option<(Field, Vec<Poly>)>,
@@ -113,14 +135,14 @@ struct Climb<'a> {
 
 /// How long to look for a point that meets a bound.
 #[derive(Clone, Copy, PartialEq)]
-enum Effort {
+pub(super) enum Effort {
     /// As long as it took to find the bound.
     Even,
     All,
 }
 
 impl<'a> Climb<'a> {
-    fn new(question: &'a Statement) -> Self {
+    pub fn new(question: &'a Statement) -> Self {
         Self {
             question,
             point: None,
@@ -132,17 +154,19 @@ impl<'a> Climb<'a> {
         }
     }
 
+    /// Try the stage in several coordinates, and then the others as they are.
     fn run(
         &mut self,
         stage: &Stage,
         groups: Vec<Vec<usize>>,
+        samples: Vec<Vec<f64>>,
+        more: Vec<Stage>,
         left: &mut usize,
     ) -> Result<Option<Found>> {
         let s = &stage.s;
         if s.objective.degree() == 0 {
             return self.constant(stage, left);
         }
-        let samples = Finder::plain(s).samples(&mut self.dice, left)?;
         let (centre, plain, inner) = layout(&samples, s.names.len(), &s.symmetries(left)?);
         let mut views = vec![];
         if groups.len() == 1 {
@@ -164,23 +188,34 @@ impl<'a> Climb<'a> {
             }
             views.push(next);
         }
-        let views: Vec<(Rc<View>, Vec<Reach>)> = views
-            .into_iter()
-            .map(|v| (v.reaches(), Rc::new(v)))
-            .map(|(r, v)| (v, r))
-            .collect();
         let samples = Rc::new(samples);
+        let mut all: Vec<_> = views.into_iter().map(|v| (v, samples.clone())).collect();
+        for stage in more {
+            let samples = Finder::plain(&stage.s).samples(&mut self.dice, left)?;
+            let (_, size, _) = layout(&samples, stage.s.names.len(), &[]);
+            let live = vec![stage.s.live()];
+            all.push((
+                View::shifted(stage, live, vec![], size, left)?,
+                Rc::new(samples),
+            ));
+        }
+        let views: Vec<(Rc<View>, Vec<Reach>, Samples)> = all
+            .into_iter()
+            .map(|(v, samples)| (v.reaches(), Rc::new(v), samples))
+            .map(|(r, v, samples)| (v, r, samples))
+            .collect();
         let steps = views.iter().map(|v| v.1.len()).max().unwrap_or(0);
+        let mut done = vec![false; views.len()];
         for step in 0..steps {
-            for (v, reaches) in &views {
-                let Some(&reach) = reaches.get(step) else {
+            for ((v, reaches, samples), done) in views.iter().zip(&mut done) {
+                let Some(&reach) = reaches.get(step).filter(|_| !*done) else {
                     continue;
                 };
                 // A program that needs more than half of the work leaves the
                 // rest to a longer look at the bounds before it.
                 let share = *left / 2;
                 let mut own = share;
-                let found = self.attempt(v, reach, Effort::Even, &samples, &mut own);
+                let found = self.attempt(v, reach, Effort::Even, samples, &mut own);
                 *left -= share - own;
                 match found {
                     Ok((Some(f), _)) => return Ok(Some(f)),
@@ -189,7 +224,8 @@ impl<'a> Climb<'a> {
                         self.last.push((v.clone(), reach, samples.clone()));
                     }
                     Ok((None, false)) => {}
-                    Err(_) => return Ok(None),
+                    // The next ones are larger still.
+                    Err(_) => *done = true,
                 }
             }
         }
@@ -242,7 +278,7 @@ impl<'a> Climb<'a> {
     }
 
     /// The answer, if this program proves it, and whether it gave a bound.
-    fn attempt(
+    pub fn attempt(
         &mut self,
         v: &View,
         reach: Reach,
@@ -373,6 +409,7 @@ impl<'a> Climb<'a> {
         let Some(proof) = proof else {
             return Ok((None, true));
         };
+        let value = field.value(&self.question.objective, &point, left)?;
         let ok = self.question.proves(field.clone(), &value, &proof, left)?;
         let point = Some(point);
         Ok((
@@ -400,10 +437,18 @@ impl<'a> Climb<'a> {
     ) -> Result<()> {
         let unit = n.bound.abs().max(1.0);
         for (far, near) in [(1e-6, -1e-6), (1e-5, 1e-6), (1e-3, 1e-4), (3e-2, 1e-2)] {
-            let Some(q) = simplest(n.bound - far * unit, n.bound - near * unit) else {
+            let (low, high) = (n.bound - far * unit, n.bound - near * unit);
+            // A bound on the square of a row has to be a square.
+            let pair = if let Some((c, d)) = &v.stage.squared {
+                let root = |x: f64| x.max(0.0).sqrt();
+                simplest(root(low), root(high)).map(|w| (&w * &w, (w - d) / c))
+            } else {
+                simplest(low, high).map(|q| (q.clone(), q))
+            };
+            let Some((q, asked)) = pair else {
                 return Ok(());
             };
-            if self.below.as_ref().is_some_and(|b| b.0 >= q) {
+            if self.below.as_ref().is_some_and(|b| b.0 >= asked) {
                 return Ok(());
             }
             let mut c = r.within(&Rationals, &q, &r.faces(), n, size, left)?;
@@ -413,11 +458,12 @@ impl<'a> Climb<'a> {
             let Some(c) = c else { continue };
             let value = Poly::constant(q.clone());
             if let Some(proof) = v.write(&value, c, reach.power, ideal, left)? {
+                let value = Poly::constant(asked.clone());
                 if self
                     .question
                     .proves(Field::default(), &value, &proof, left)?
                 {
-                    self.below = Some((q, proof));
+                    self.below = Some((asked, proof));
                     return Ok(());
                 }
             }
@@ -464,15 +510,20 @@ impl<'a> Climb<'a> {
                     open.push(hunt.whole(&field, &x, left)?);
                 }
                 while let Some(full) = open.pop() {
-                    // The equations that were solved must hold there too.
-                    if hunt.whole(&field, &full, left)? != full {
+                    // Equations that were solved and rows that a step added
+                    // must hold there too.
+                    if hunt.whole(&field, &full, left)? != full
+                        || !v.stage.s.attained(&field, &full, left)?
+                    {
                         continue;
                     }
                     let x = v.inward(&field, &full, left)?;
                     hunt.note(&field, &full);
-                    if v.meets(&field, &x, left)?
-                        && r.touch(scalars, &mut faces, &field, &x, left)?
-                    {
+                    if !v.meets(&field, &x, left)? {
+                        continue;
+                    }
+                    let tight = v.tight(&field, &x, left)?;
+                    if r.touch(scalars, &mut faces, (&field, &x), &tight, left)? {
                         idle = 0;
                         for g in &group {
                             let mut next = full.clone();

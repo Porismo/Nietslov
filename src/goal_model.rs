@@ -195,12 +195,12 @@ enum Test {
 }
 
 impl Problem {
-    /// The question as polynomials over the reals, if it is one.
+    /// The question as polynomials, if its unknowns are real numbers.
     pub(in crate::goal) fn statement(&self) -> Option<Statement> {
         // Every field is named here, so that no condition is left out. The
         // target of a quotient is only its numerator.
         let Problem {
-            real_coordinates: true,
+            real_coordinates: _,
             rational: 0,
             space: None,
             periodic: None,

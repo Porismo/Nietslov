@@ -401,6 +401,10 @@ impl Relaxation {
             program.right.push(right * by / top);
             keys.push((m, top / by));
         }
+        // No program is solved in fewer rounds.
+        if 8 * program.effort() > *left {
+            return Err("budget exhausted".into());
+        }
         let o = program.solve(Aim::Least, 1e-9, 120, left)?;
         let mut moments = BTreeMap::from([(pivot, 1.0)]);
         for ((m, w), y) in keys.into_iter().zip(&o.y) {

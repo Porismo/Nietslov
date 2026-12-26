@@ -173,9 +173,11 @@ impl View {
     fn steps(&self) -> Vec<Step> {
         let mut steps = self.stage.steps.clone();
         if let Map::Shift(centre) = &self.map {
-            let names = self.stage.s.names.iter().cloned();
-            let all = names.zip(centre).filter(|x| !x.1.is_zero());
-            let from: BTreeMap<_, _> = all.map(|(n, c)| (n, c.to_string())).collect();
+            let s = &self.stage.s;
+            let all = s.live().into_iter().filter(|i| !centre[*i].is_zero());
+            let from: BTreeMap<_, _> = all
+                .map(|i| (s.names[i].clone(), centre[i].to_string()))
+                .collect();
             if !from.is_empty() {
                 steps.push(Step::Shift { from });
             }
@@ -266,6 +268,64 @@ impl View {
             }
         }
         Ok(true)
+    }
+
+    /// The rows that are zero at a best point. With each of them comes whether
+    /// the slope of the objective is a combination of the slopes of tight rows
+    /// and equations only without it.
+    pub fn tight(
+        &self,
+        field: &Field,
+        x: &[Poly],
+        left: &mut usize,
+    ) -> Result<BTreeMap<usize, bool>> {
+        let s = &self.s;
+        let mut rows = vec![];
+        for (i, p) in s.least.iter().enumerate() {
+            if field.value(p, x, left)?.is_zero() {
+                rows.push(i);
+            }
+        }
+        let mut out: BTreeMap<usize, bool> = rows.iter().map(|i| (*i, false)).collect();
+        // One line for each unknown.
+        let mut lines = vec![];
+        for i in s.live() {
+            let all = rows.iter().map(|r| &s.least[*r]).chain(&s.equal);
+            let slope = |p: &Poly| field.value(&p.derivative(i), x, left);
+            let line: Result<Vec<Poly>> = all.chain([&s.objective]).map(slope).collect();
+            lines.push(line?);
+        }
+        let mut at = 0;
+        for c in 0..rows.len() + s.equal.len() {
+            let Some(k) = (at..lines.len()).find(|&k| !lines[k][c].is_zero()) else {
+                continue;
+            };
+            lines.swap(at, k);
+            let Some(by) = field.inverse(&lines[at][c]) else {
+                return Ok(out);
+            };
+            let own: Vec<Poly> = lines[at].iter().map(|v| field.times(v, &by)).collect();
+            for line in &mut lines {
+                let by = line[c].clone();
+                if !by.is_zero() {
+                    super::spend(left, 16 * own.len())?;
+                    let parts = line.iter_mut().zip(&own);
+                    parts.for_each(|(v, o)| *v = v.minus(&field.times(&by, o)));
+                }
+            }
+            lines[at] = own;
+            at += 1;
+        }
+        // A row whose multiplier can only be zero has a line of its own.
+        for line in &lines[..at] {
+            let mut own = (0..line.len()).filter(|c| !line[*c].is_zero());
+            if let (Some(c), None) = (own.next(), own.next()) {
+                if let Some(r) = rows.get(c) {
+                    out.insert(*r, true);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The unknowns that stand for roots, in the order of the roots.

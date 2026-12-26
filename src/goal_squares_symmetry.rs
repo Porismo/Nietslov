@@ -158,6 +158,18 @@ impl Rows {
 }
 
 impl Statement {
+    /// Whether any two of these unknowns can change places.
+    pub(super) fn exchanges(&self, all: &[usize]) -> bool {
+        let rows = Rows::new(self);
+        let distinct = all.iter().collect::<HashSet<_>>().len() == all.len();
+        distinct
+            && all.windows(2).all(|pair| {
+                let mut g: Permutation = (0..self.names.len()).collect();
+                g.swap(pair[0], pair[1]);
+                rows.keeps(&g)
+            })
+    }
+
     /// Permutations that generate all symmetries, or a large part of them.
     pub(super) fn symmetries(&self, left: &mut usize) -> Result<Vec<Permutation>> {
         let rows = Rows::new(self);

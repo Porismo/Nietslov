@@ -45,6 +45,8 @@ mod solve;
 mod steps;
 #[path = "goal_squares_symmetry.rs"]
 mod symmetry;
+#[path = "goal_squares_tight.rs"]
+mod tight;
 #[path = "goal_squares_typical.rs"]
 mod typical;
 #[path = "goal_squares_view.rs"]
@@ -129,7 +131,9 @@ pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Prob
         }
     }
     let p = input::parse(text)?;
-    Ok(p.statement().map(|s| (p, s)))
+    // Every unknown of a model is a real number.
+    let real = p.real_coordinates || text.trim_start().starts_with("Model ");
+    Ok(p.statement().filter(|_| real).map(|s| (p, s)))
 }
 
 /// Whether a question has such a reading, before any search.
@@ -615,7 +619,7 @@ impl Statement {
         for step in &proof.steps {
             stage.apply(step.clone(), left)?;
         }
-        let Some(level) = stage.level(value) else {
+        let Some(level) = stage.value(value).and_then(|v| stage.level(&v)) else {
             return Ok(false);
         };
         let s = &stage.s;
@@ -638,9 +642,19 @@ impl Statement {
     }
 }
 
+/// The product of rows, the basis and the matrix of a block.
+type Parts = (Poly, Vec<Poly>, Vec<Vec<Poly>>);
+
 impl Stage {
     /// Expand squares times rows. None if their matrix is not positive.
     fn block(&self, block: &SquareBlock, left: &mut usize) -> Result<Option<Poly>> {
+        let Some((factor, basis, gram)) = self.parts(block, left)? else {
+            return Ok(None);
+        };
+        weave(&basis, &gram, left)?.product(&factor, left).map(Some)
+    }
+
+    fn parts(&self, block: &SquareBlock, left: &mut usize) -> Result<Option<Parts>> {
         let s = &self.s;
         let n = block.basis.len();
         let mut factor = Poly::constant(Q::one());
@@ -652,10 +666,7 @@ impl Stage {
             .collect::<Result<Vec<_>>>()?;
         let gram = typical::symmetric(&block.gram, n, &s.names)?;
         spend(left, n * n * n)?;
-        if !self.positive(&gram) {
-            return Ok(None);
-        }
-        weave(&basis, &gram, left)?.product(&factor, left).map(Some)
+        Ok(self.positive(&gram).then_some((factor, basis, gram)))
     }
 }
 
