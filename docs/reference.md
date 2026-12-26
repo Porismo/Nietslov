@@ -3768,7 +3768,9 @@ polynomials. Their average over all pairs of points in this dimension is
 nonnegative by the addition theorem for spherical harmonics. `averages.tables`
 lists them by degree `zone`. This theorem is assumed. The rest is replayed.
 The identity may also use the row that the goal is no worse than the claimed
-value, because elsewhere the bound holds anyway.
+value, because elsewhere the bound holds anyway. If the value needs roots, the
+identity names them as numbers that all pairs share, held by their equations,
+and proves that the goal less the value is at least zero.
 
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
