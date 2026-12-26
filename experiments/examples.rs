@@ -255,9 +255,8 @@ pub fn study() -> Result<Value> {
         }
     }
     if !wrong.is_empty() {
-        let n = wrong.len();
-        let list = wrong.join("\n");
-        return Err(format!("{n} of {} questions fail:\n{list}", list.len()));
+        let (n, of) = (wrong.len(), list.len());
+        return Err(format!("{n} of {of} questions fail:\n{}", wrong.join("\n")));
     }
     Ok(json!({"examples": files.len(), "questions": list.len(), "open": open, "work": report}))
 }
