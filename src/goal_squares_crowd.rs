@@ -962,7 +962,40 @@ impl Crowd {
                 self.s.strict.push(false);
             }
         }
+        self.parted();
         Ok(())
+    }
+
+    /// Radon's theorem: d + 2 points in d dimensions fall into two groups with
+    /// a common point z, a mean of each. No point is in both, so the mean of
+    /// the dot products between the groups is the squared length of z. If no
+    /// dot product of two points is above c, then c is not negative.
+    fn parted(&mut self) {
+        for (k, kind) in self.kinds.iter().enumerate() {
+            let Some((Some(dot), _)) = self.dots.get(&(k, k)) else {
+                continue;
+            };
+            if kind.size < self.dimension + 2 {
+                continue;
+            }
+            let dot = Monomial::power(*dot, 1);
+            let mut found = vec![];
+            for (p, strict) in self.s.least.iter().zip(&self.s.strict) {
+                let by = p.get(dot);
+                let mut rest = p.clone();
+                rest.add(dot, -by.clone());
+                let shared = |m: &Monomial| m.powers().all(|x| self.globals.contains(&x.0));
+                if by.is_negative() && rest.degree() > 0 && rest.0.keys().all(shared) {
+                    found.push((rest, *strict));
+                }
+            }
+            for (p, strict) in found {
+                if !self.s.least.contains(&p) {
+                    self.s.least.push(p);
+                    self.s.strict.push(strict);
+                }
+            }
+        }
     }
 
     /// The unknown x if the row says that x times the squared length of a

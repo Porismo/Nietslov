@@ -3705,6 +3705,11 @@ value, because elsewhere the bound holds anyway. If the value needs roots, the
 identity names them as numbers that all pairs share, held by their equations,
 and proves that the goal less the value is at least zero.
 
+More than d + 1 points in d dimensions fall into two groups with a common
+mean (Radon's theorem). So if no dot product of two points is above c, then c
+is not negative. For example, five points on a sphere cannot all be more than
+90 degrees apart.
+
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
 dimension allows, checks all rows and evaluates the goal. Many bounds are known
