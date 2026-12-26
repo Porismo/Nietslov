@@ -3717,7 +3717,7 @@ between 1 and 2.
 
 **Without a point.** A value that is only approached, or whose point was not
 found, is no answer. The proved bound then stands in
-[`partial`](#composing-exact-searches-and-one-sided-deductions).
+[`partial`](#bounds-from-a-stopped-search).
 
 **Finding a value.** `find` accepts the same proof without squares when the
 equations fix the expression. Otherwise the least and the largest value can be
