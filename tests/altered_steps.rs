@@ -246,6 +246,30 @@ fn long_numbers_are_paid_for() {
 }
 
 #[test]
+fn a_larger_budget_finds_what_a_smaller_one_finds() {
+    // Later degrees would use up any share before the right one had its turn.
+    let sum = |k: u32| {
+        let v = ["a", "b", "c", "d", "e", "f", "g"];
+        let pairs = v
+            .iter()
+            .enumerate()
+            .flat_map(|(i, x)| v[..i].iter().map(move |y| format!("({x}-{y})^{k}")));
+        pairs.collect::<Vec<_>>().join("+")
+    };
+    let q = format!(
+        "Model real a,b,c,d,e,f,g; {}=24; minimum {}",
+        sum(2),
+        sum(4)
+    );
+    let small = discover(&q, DEFAULT_BUDGET);
+    let large = discover(&q, 1 << 40);
+    let c = large.certificate.unwrap();
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "48"));
+    assert_eq!(c.answer, small.certificate.unwrap().answer);
+    assert_eq!(large.work, small.work);
+}
+
+#[test]
 fn hidden_equations_and_squared_rows_are_found_and_replayed() {
     for (problem, expected) in [
         ("Model real x,y; x^2+y^2=1; x>=1; find y", "0"),
