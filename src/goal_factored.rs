@@ -36,6 +36,8 @@ mod orders;
 mod posets;
 #[path = "goal_rectangles.rs"]
 mod rectangles;
+#[path = "goal_rows_lean.rs"]
+mod rows_lean;
 #[path = "goal_signs.rs"]
 mod signs;
 #[path = "goal_sublevel.rs"]

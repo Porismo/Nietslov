@@ -197,14 +197,36 @@ enum Test {
 impl Problem {
     /// The question as polynomials over the reals, if it is one.
     pub(in crate::goal) fn statement(&self) -> Option<Statement> {
-        let known = matches!(self.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
-        if !known
-            || !self.real_coordinates
-            || self.space.is_some()
-            || self.finite.is_some()
-            || self.rational != 0
-            || self.vars.len() > squares::WIDTH
-        {
+        // Every field is named here, so that no condition is left out. The
+        // target of a quotient is only its numerator.
+        let Problem {
+            real_coordinates: true,
+            rational: 0,
+            space: None,
+            periodic: None,
+            sum: None,
+            matrix: None,
+            calculus: None,
+            finite: None,
+            positive_rows: None,
+            quotient: None,
+            objective: None,
+            clauses: _,
+            unit: _,
+            interpretation: _,
+            checks: _,
+            original: _,
+            guards,
+            task,
+            target: Some((_, terms, den)),
+            vars,
+            rows,
+        } = self
+        else {
+            return None;
+        };
+        let known = matches!(task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || vars.len() > squares::WIDTH {
             return None;
         }
         let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
@@ -222,15 +244,14 @@ impl Problem {
             Some(p)
         };
         let mut s = Statement {
-            names: self.vars.clone(),
+            names: vars.clone(),
             ..Statement::default()
         };
-        let (_, terms, den) = self.target.as_ref()?;
-        s.objective = poly(terms, den)?.scaled(&squares::sign(self.task));
-        for (terms, den) in &self.rows {
+        s.objective = poly(terms, den)?.scaled(&squares::sign(*task));
+        for (terms, den) in rows {
             s.equal.push(poly(terms, den)?);
         }
-        for g in &self.guards {
+        for g in guards {
             let p = poly(&g.terms, &g.den)?;
             match g.test {
                 Test::Integer => return None,

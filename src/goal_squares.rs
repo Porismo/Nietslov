@@ -15,6 +15,8 @@ macro_rules! trace {
 mod crowd;
 #[path = "goal_squares_ideal.rs"]
 mod ideal;
+#[path = "goal_squares_lean.rs"]
+pub(super) mod lean;
 #[path = "goal_squares_number.rs"]
 mod number;
 #[path = "goal_squares_numeric.rs"]
@@ -24,7 +26,7 @@ mod place;
 #[path = "goal_squares_point.rs"]
 mod point;
 #[path = "goal_squares_points.rs"]
-mod points;
+pub(super) mod points;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
 #[path = "goal_squares_round.rs"]
@@ -141,6 +143,9 @@ pub(in crate::goal) fn sign(task: Goal) -> Q {
 /// the expression has one value.
 pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
+        if points::goal(text).is_some() {
+            return typical_answer(text, left);
+        }
         let mut own = *left / 2;
         let all = own;
         let crowd = typical_answer(text, &mut own);

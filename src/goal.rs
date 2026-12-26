@@ -815,6 +815,19 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         return result;
     }
     let budget = usage.limits.work;
+    if let Some(goal) = squares::points::goal(problem) {
+        let mut left = budget;
+        let found = squares::discover(problem, &mut left);
+        let missing = || "no certified attainable bound".to_string();
+        let certificate = found.and_then(|c| c.ok_or_else(missing));
+        return Discovery {
+            goal: Some(goal),
+            work: budget - left,
+            reason: certificate.as_ref().err().cloned(),
+            certificate: certificate.ok(),
+            ..Discovery::default()
+        };
+    }
     if budget == 0 || !squares::reads(problem) {
         return other_methods(problem, usage);
     }
@@ -1419,6 +1432,13 @@ fn affine_identity(p: &Problem, value: &str, example: &BTreeMap<String, String>)
     Some(format!("have idn : {} - ({value}:K) = {sum} := by grind (ringSteps := 500000)\n    {split}\n    apply Lean.Grind.AddCommGroup.sub_eq_zero_iff.mp\n    rw [idn]\n    clear idn\n{steps}    clear {}\n    grind",expr.lean(),names.replace(", "," ")))
 }
 
+type Squared<'a> = (
+    &'a str,
+    &'a BTreeMap<String, String>,
+    &'a [PointTable],
+    &'a squares::Squares,
+);
+
 impl Certificate {
     fn composed(&self, proof: &Composition, emit: bool, work: usize) -> Result<String> {
         if self.schema != SCHEMA || self.depth != 0 {
@@ -1486,11 +1506,9 @@ impl Certificate {
         proof.check(&reading, &self.answer, emit, work)
     }
 
-    fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
-        if self.schema != SCHEMA || self.depth > DEPTH {
-            return Err("invalid goal witness".into());
-        }
-        let squares = match (&self.answer, &self.projection) {
+    /// The value, an example and the identity of a proof by squares.
+    fn squares(&self) -> Result<Option<Squared<'_>>> {
+        Ok(match (&self.answer, &self.projection) {
             (
                 Answer::Bound {
                     value,
@@ -1499,13 +1517,20 @@ impl Certificate {
                     proof: BoundProof::Squares(proof),
                 },
                 None,
-            ) => Some((value, example, &points[..], &**proof)),
+            ) => Some((value, example, points, proof)),
             (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
-                Some((value, example, &[][..], proof.sole().ok_or("invalid identity")?))
+                let proof = proof.sole().ok_or("invalid identity")?;
+                Some((value, example, &[], proof))
             }
             _ => None,
-        };
-        if let Some((value, example, points, proof)) = squares {
+        })
+    }
+
+    fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
+        if self.schema != SCHEMA || self.depth > DEPTH {
+            return Err("invalid goal witness".into());
+        }
+        if let Some((value, example, points, proof)) = self.squares()? {
             if self.depth != 0 || self.composition.is_some() {
                 return Err("invalid sum of squares".into());
             }
@@ -1732,6 +1757,9 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
+        if let Some((value, example, _, proof)) = self.squares()? {
+            return squares::lean::lean(&self.problem, value, example, proof, &mut { work });
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);
         }

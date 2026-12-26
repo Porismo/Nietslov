@@ -365,6 +365,14 @@ impl Field {
         &self.roots[i].polynomial
     }
 
+    /// Short rational numbers close below and above a root.
+    pub fn bounds(&self, i: usize) -> (Q, Q) {
+        const BITS: u64 = 20;
+        let Interval(low, high) = &self.roots[i].near;
+        let short = |n: Int| Q::new(n, Int::one() << BITS);
+        (short(low >> (FINE - BITS)), short((high >> (FINE - BITS)) + 1))
+    }
+
     pub fn len(&self) -> usize {
         self.roots.len()
     }

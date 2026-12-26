@@ -74,6 +74,7 @@ impl Pair<'_> {
                 ("norm2", [1]) | ("dot", [1, 1]) => "b",
                 ("dot", [_, _]) => "t",
                 ("distance2", [0, 1] | [1, 0]) => "(a+b-2*t)",
+                ("distance2", [_, _]) => "0",
                 _ => return Err(SYNTAX.into()),
             });
         }
@@ -117,9 +118,17 @@ impl Pair<'_> {
     }
 }
 
+const HEAD: &str = "Model points ";
+
+/// The task of a question about points. None if it is another question.
+pub(in crate::goal) fn goal(text: &str) -> Option<Goal> {
+    let (_, goal) = text.trim().strip_prefix(HEAD)?.rsplit_once(';').unwrap_or_default();
+    Some(if goal.trim_start().starts_with("maximum") { Goal::Maximum } else { Goal::Minimum })
+}
+
 /// Read a question about points. None if it is another question.
 pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
-    let Some(body) = text.trim().strip_prefix("Model points ") else {
+    let Some(body) = text.trim().strip_prefix(HEAD) else {
         return Ok(None);
     };
     if text.len() > 65536 {
