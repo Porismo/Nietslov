@@ -3716,6 +3716,8 @@ over all pairs. Besides squares and rows it may use matrices of zonal
 polynomials. Their average over all pairs of points in this dimension is
 nonnegative by the addition theorem for spherical harmonics. `averages.tables`
 lists them by degree `zone`. This theorem is assumed. The rest is replayed.
+The identity may also use the row that the goal is no worse than the claimed
+value, because elsewhere the bound holds anyway.
 
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
@@ -3723,6 +3725,16 @@ dimension allows, checks all rows and evaluates the goal. Many bounds are known
 to be sharp only for arrangements with much symmetry. The search for them can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
+
+**Chosen points.** A model that writes out all coordinates may mark each
+point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.
+The best value takes the best weights of as many points as can be chosen
+together, `averages.chosen.count`. The example chooses that many and puts the
+others on top of a chosen one. Unless a row over all points limits the count,
+or every point that helps is chosen, `averages.chosen.margin` is a positive v
+and the identity says that −v is a sum of squares and tables for one more
+point, all chosen, without the rows over all points. Points with room to spare
+are moved to directions with rational coordinates.
 
 ### Bounds from a stopped search
 

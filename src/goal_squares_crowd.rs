@@ -788,6 +788,40 @@ impl Crowd {
         Ok(out)
     }
 
+    /// The same crowd with one more row: the objective is at most `value`.
+    /// A lower bound there holds everywhere, as the objective is larger
+    /// elsewhere. A row of shared numbers holds for each pair, any other
+    /// one on average.
+    pub fn aimed(&self, value: &Q) -> Self {
+        let row = Poly::constant(value.clone()).minus(&self.s.objective);
+        let mut out = Self {
+            dimension: self.dimension,
+            kinds: self.kinds.clone(),
+            s: self.s.clone(),
+            globals: self.globals.clone(),
+            dots: self.dots.clone(),
+            means: self.means.clone(),
+            whole: None,
+        };
+        let own = |m: &Monomial| m.powers().all(|x| self.globals.contains(&x.0));
+        if self.pairs(0, 0) == 0 {
+            return out;
+        }
+        if row.0.keys().all(own) {
+            out.s.least.push(row);
+            out.s.strict.push(false);
+        } else {
+            let pairs = Self::number(self.pairs(0, 0)) / Self::number(2);
+            out.means.push(Mean {
+                constant: Poly::constant(value.clone()),
+                single: vec![Poly::default(); self.kinds.len()],
+                double: BTreeMap::from([((0, 0), self.s.objective.scaled(&-pairs.recip()))]),
+                ..Mean::default()
+            });
+        }
+        out
+    }
+
     /// Whether a polynomial in such a pair is a declared row or a squared
     /// length.
     pub fn nonnegative(s: &Statement, p: &Poly) -> bool {

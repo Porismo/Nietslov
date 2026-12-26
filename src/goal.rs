@@ -34,7 +34,7 @@ mod squares;
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
 pub use squares::{
-    AverageTable, Averages, CaseBound, CrowdSum, Move as SquareMove, SquareBlock, Squares,
+    AverageTable, Averages, CaseBound, Choose, CrowdSum, Move as SquareMove, SquareBlock, Squares,
     Step as SquareStep,
 };
 #[path = "goal_resources.rs"]

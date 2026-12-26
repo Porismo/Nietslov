@@ -35,6 +35,9 @@ pub struct Averages {
     /// More inequalities over all elements, each with a proof of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sums: Vec<CrowdSum>,
+    /// How many elements a bound on chosen elements lets count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<super::chosen::Choose>,
 }
 
 /// A positive semidefinite combination of zonal polynomials of all pairs, or
@@ -51,7 +54,7 @@ pub struct AverageTable {
 }
 
 /// The highest degree of a proof.
-const TOP: u32 = 24;
+pub(super) const TOP: u32 = 24;
 
 /// A program with its numerical solution, for these sizes of the unknowns.
 pub(super) struct Solved {
@@ -105,12 +108,12 @@ impl Crowd {
         let placed = match known {
             Some(p) => p,
             None => {
-                let Some(mut seeker) = Seeker::new(self) else {
+                let Some(mut seeker) = Seeker::new(self, alike) else {
                     return Ok(None);
                 };
                 let mut own = *left / 2;
                 let all = own;
-                let placed = seeker.best(&mut own);
+                let placed = seeker.best(&mut own, &mut |p, left| self.fits(p, left));
                 *left -= all - own;
                 let Some(placed) = placed? else {
                     return Ok(None);
@@ -129,11 +132,13 @@ impl Crowd {
         }
         let mut tied = Tied::new(self, &placed, &mut dice, left)?;
         let lowest = self.s.objective.degree().max(2);
+        let aim = rational(&value).map(|q| self.aimed(&q));
+        let aim = aim.as_ref().unwrap_or(self);
         for degree in lowest..=TOP {
             for level in 1..=2 {
                 let mut proof = None;
-                if let Some(p) = self.program((degree, level), &plain, goal, &[], left)? {
-                    proof = self.prove(&p, degree, &placed, &value, left)?;
+                if let Some(p) = aim.program((degree, level), &plain, goal, &[], left)? {
+                    proof = aim.prove(&p, degree, &placed, &value, left)?;
                 }
                 if let (None, Some(t)) = (&proof, &mut tied) {
                     proof = t.prove(self, (degree, level), &value, goal, left)?;
@@ -149,6 +154,21 @@ impl Crowd {
             }
         }
         Ok(None)
+    }
+
+    /// Whether placed points meet every row of the question, rows over all
+    /// elements too, with the value that the search found.
+    pub fn fits(&self, placed: &Placed, left: &mut usize) -> Result<bool> {
+        let value = placed
+            .field
+            .float(&self.average_of(&placed.field, &placed.points, left)?);
+        let (example, hidden, points) = self.example(placed);
+        let mut field = Field::default();
+        let found = self.attains(&mut field, &example, &hidden, &points, left)?;
+        Ok(found.is_some_and(|(v, _)| {
+            let v = field.float(&v);
+            (v - value).abs() <= 1e-9 * v.abs().max(1.0)
+        }))
     }
 
     /// Typical sizes of the unknowns of a pair.
@@ -189,7 +209,9 @@ impl Crowd {
                 }
             }
         }
-        let good = n.converged && n.bound >= goal - 1e-5 * goal.abs().max(1.0);
+        // Rough numbers below the goal can still round to a proof.
+        let short = n.bound < goal - 1e-3 * goal.abs().max(1.0);
+        let good = n.bound.is_finite() && !(n.converged && short);
         Ok(good.then_some(Solved { r, n, size }))
     }
 
@@ -271,7 +293,7 @@ impl Crowd {
         r.narrow(scalars, value, &faces, size, left)
     }
 
-    fn write(
+    pub fn write(
         &self,
         stage: &Stage,
         value: &Poly,
@@ -410,24 +432,30 @@ impl Crowd {
             return Ok(false);
         };
         if averages.weights.is_none() && averages.sums.is_empty() {
-            return self.expands(field, value, proof, averages, left);
+            return match rational(value) {
+                Some(q) => self.aimed(&q).replays(field, value, proof, left),
+                None => self.replays(field, value, proof, left),
+            };
         }
         let size = averages.weights.as_ref();
         let size = size
             .map(|t| super::super::projection::number(t))
             .transpose()?;
         let tied = self.tied(size.as_ref(), &averages.sums, left)?;
-        tied.expands(field, value, proof, averages, left)
+        tied.replays(field, value, proof, left)
     }
 
-    fn expands(
+    /// The same with the rows of this crowd alone.
+    pub fn replays(
         &self,
         field: Field,
         value: &Poly,
         proof: &Squares,
-        averages: &Averages,
         left: &mut usize,
     ) -> Result<bool> {
+        let Some(averages) = &proof.averages else {
+            return Ok(false);
+        };
         let mut stage = Stage::new(self.s.clone(), field);
         for step in &proof.steps {
             if !matches!(step, Step::Root { .. }) {

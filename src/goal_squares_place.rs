@@ -74,6 +74,29 @@ struct Points {
     radius: f64,
 }
 
+/// A point with rational coordinates on the unit sphere near the direction
+/// of p: the stereographic projection from the pole away from p, read to
+/// `bits` binary digits, and back.
+fn on_sphere(p: &[f64], bits: u32) -> Option<Vec<Q>> {
+    let size = dot(p, p).sqrt();
+    let (&last, rest) = p.split_last()?;
+    (size > 0.0).then_some(())?;
+    let side = if last > 0.0 { 1.0 } else { -1.0 };
+    let unit = Q::new(Int::one(), Int::one() << bits);
+    let mut s = vec![];
+    for x in rest {
+        let v = (x / size / (1.0 + side * last / size) * f64::from(bits).exp2()).round();
+        s.push(Q::from_integer(Int::from_f64(v)?) * &unit);
+    }
+    let norm: Q = s.iter().map(|x| x * x).sum();
+    let (one, two) = (Q::one(), Q::from_integer(2.into()));
+    let below = (&one + &norm).recip();
+    let mut out: Vec<Q> = s.iter().map(|x| x * &two * &below).collect();
+    let pole = (one - norm) * below;
+    out.push(if side > 0.0 { pole } else { -pole });
+    Some(out)
+}
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -435,14 +458,24 @@ pub(super) struct Seeker<'a> {
     soft: Vec<Pull>,
     dice: Dice,
     tries: usize,
-    /// Totals with all dot products.
-    found: Vec<(f64, Vec<f64>)>,
+    /// Totals with all dot products, the points and the pull that placed
+    /// them.
+    found: Vec<Found>,
 }
 
 const TRIES: usize = 48;
 
+struct Found {
+    total: f64,
+    dots: Vec<f64>,
+    x: Vec<f64>,
+    pull: usize,
+}
+
 impl<'a> Seeker<'a> {
-    pub fn new(crowd: &'a Crowd) -> Option<Self> {
+    /// A search for the lowest average. For a product of terms that should
+    /// be alike the logarithm of each term pulls instead.
+    pub fn new(crowd: &'a Crowd, alike: bool) -> Option<Self> {
         let (dot, radius) = crowd.sphere()?;
         let globals = vec![0.0; crowd.globals.len()];
         let mut out = Self {
@@ -459,7 +492,13 @@ impl<'a> Seeker<'a> {
         let count = out.count();
         if !out.shared() {
             // The objective pulls.
-            let energy = |v: f64| Some(s.objective.at(&out.whole(v)?) / count);
+            let energy = |v: f64| {
+                let e = s.objective.at(&out.whole(v)?);
+                if !alike {
+                    return Some(e / count);
+                }
+                (e < 0.0).then(|| -(-e).ln() / count)
+            };
             out.soft.extend(Pull::new(radius, energy));
             return (!out.soft.is_empty()).then_some(out);
         }
@@ -506,40 +545,147 @@ impl<'a> Seeker<'a> {
         Some(x)
     }
 
-    /// Exact points with the lowest value found.
-    pub fn best(&mut self, left: &mut usize) -> Result<Option<Placed>> {
-        // The same lowest value again and again will not change.
-        while self.tries < TRIES {
-            let same = self.found.iter().filter(|x| near(x.0, self.low())).count();
-            if self.tries >= 12 && same >= 6 {
-                break;
-            }
-            self.search(left)?;
-        }
+    /// Exact points with the lowest value found that `fits` accepts.
+    pub fn best(
+        &mut self,
+        left: &mut usize,
+        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+    ) -> Result<Option<Placed>> {
+        self.until(f64::NEG_INFINITY, left)?;
         let low = self.low();
-        let list: Vec<_> = self
-            .found
-            .iter()
-            .filter(|x| near(x.0, low))
+        let list: Vec<usize> = (0..self.found.len())
+            .filter(|k| near(self.found[*k].total, low))
             .take(6)
             .collect();
-        for (total, dots) in list {
-            let mut globals = vec![];
-            if self.shared() {
-                globals.push(self.stop(dots).unwrap_or(0.0));
+        for &k in &list {
+            if let Some(out) = self.exact(k, fits, left)? {
+                return Ok(Some(out));
             }
-            let out = self
-                .crowd
-                .exact_place(dots, &globals, *total, self.dot, left)?;
-            if out.is_some() {
-                return Ok(out);
+        }
+        // Equally good points may move freely. A small pull towards large
+        // dot products picks a simple one among them.
+        for k in list.into_iter().take(3) {
+            let (pull, x) = (self.found[k].pull, self.found[k].x.clone());
+            if self.simplest(pull, x, left)? {
+                let last = self.found.len() - 1;
+                if near(self.found[last].total, low) {
+                    if let Some(out) = self.exact(last, fits, left)? {
+                        return Ok(Some(out));
+                    }
+                }
             }
         }
         Ok(None)
     }
 
-    fn low(&self) -> f64 {
-        self.found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min)
+    fn exact(
+        &self,
+        k: usize,
+        fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
+        left: &mut usize,
+    ) -> Result<Option<Placed>> {
+        let Found { total, dots, .. } = &self.found[k];
+        let mut globals = vec![];
+        if self.shared() {
+            globals.push(self.stop(dots).unwrap_or(0.0));
+        }
+        let out = self
+            .crowd
+            .exact_place(dots, &globals, *total, self.dot, left)?;
+        match out {
+            Some(out) if fits(&out, left)? => Ok(Some(out)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Settle again with a pull towards a large sum of fourth powers of the
+    /// dot products that fades away. Whether the points count as found.
+    fn simplest(&mut self, pull: usize, x: Vec<f64>, left: &mut usize) -> Result<bool> {
+        let d = self.crowd.dimension;
+        let radius = self.radius;
+        let base = &self.soft[pull];
+        let (low, high) = base
+            .values
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v.0), b.max(v.0))
+            });
+        let spread = (high - low).max(1e-9);
+        let mut p = Points { x, d, radius };
+        for by in [1e-2, 1e-4, 1e-6, 0.0] {
+            let pull = Pull::new(radius, |t| {
+                Some(base.at(t).0 - by * spread * (t / radius).powi(4))
+            });
+            let Some(pull) = pull else { return Ok(false) };
+            p.settle(&pull, 3000, left)?;
+        }
+        self.measure(&p, pull)
+    }
+
+    /// Search until the lowest value is below `stop` or no longer changes.
+    /// Whether it is below.
+    pub fn until(&mut self, stop: f64, left: &mut usize) -> Result<bool> {
+        // The same lowest value again and again will not change.
+        while self.tries < TRIES && self.low() >= stop {
+            let same = self
+                .found
+                .iter()
+                .filter(|x| near(x.total, self.low()))
+                .count();
+            if self.tries >= 12 && same >= 6 {
+                break;
+            }
+            self.search(left)?;
+        }
+        Ok(self.low() < stop)
+    }
+
+    /// Points near the lowest found ones whose directions have rational
+    /// coordinates to `bits` binary digits. Where those points have room to
+    /// spare, so do these. Their exact value too.
+    pub fn rounded(&self, bits: u32, left: &mut usize) -> Result<Option<(Placed, Poly)>> {
+        let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
+        let best = self.found.iter().min_by(|a, b| a.total.total_cmp(&b.total));
+        let length = self.crowd.kinds[0].norm[0].as_ref().and_then(rational);
+        let (Some(best), Some(length)) = (best, length) else {
+            return Ok(None);
+        };
+        if n * n > 1 << 13 {
+            return Ok(None);
+        }
+        spend(left, n * n * d * (bits as usize + 4))?;
+        let unit: Option<Vec<Vec<Q>>> = best.x.chunks(d).map(|p| on_sphere(p, bits)).collect();
+        let Some(unit) = unit else { return Ok(None) };
+        let mut groups: BTreeMap<Q, (usize, usize)> = BTreeMap::new();
+        let mut order = vec![];
+        let mut dots = vec![];
+        for (j, b) in unit.iter().enumerate() {
+            for a in &unit[..j] {
+                let v = a.iter().zip(b).map(|(x, y)| x * y).sum::<Q>() * &length;
+                dots.push(float(&v));
+                let next = groups.len();
+                let g = groups.entry(v).or_insert((next, 0));
+                g.1 += 1;
+                order.push(g.0);
+            }
+        }
+        let mut values = vec![(Poly::default(), 0); groups.len()];
+        for (v, (k, count)) in groups {
+            values[k] = (Poly::constant(v), count);
+        }
+        let mut globals = vec![];
+        if self.shared() {
+            globals.push(self.stop(&dots).unwrap_or(0.0));
+        }
+        self.crowd
+            .assemble(Field::default(), values, order, &globals, self.dot, left)
+    }
+
+    pub fn low(&self) -> f64 {
+        self.found
+            .iter()
+            .map(|x| x.total)
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The best value of the only shared number for these dot products.
@@ -576,8 +722,16 @@ impl<'a> Seeker<'a> {
             d,
             radius: self.radius,
         };
-        p.settle(&self.soft[self.tries % self.soft.len()], 1500, left)?;
+        let pull = self.tries % self.soft.len();
+        p.settle(&self.soft[pull], 1500, left)?;
         self.tries += 1;
+        self.measure(&p, pull)?;
+        Ok(())
+    }
+
+    /// Keep points that meet every row of a pair, with their value.
+    fn measure(&mut self, p: &Points, pull: usize) -> Result<bool> {
+        let d = p.d;
         let mut dots: Vec<f64> = vec![];
         for (j, b) in p.x.chunks(d).enumerate() {
             dots.extend(p.x.chunks(d).take(j).map(|a| dot(a, b)));
@@ -586,22 +740,27 @@ impl<'a> Seeker<'a> {
         let mut total = 0.0;
         if self.shared() {
             let Some(g) = self.stop(&dots) else {
-                return Ok(());
+                return Ok(false);
             };
             self.globals = vec![g];
         }
         for v in &dots {
             let Some(x) = self.whole(*v) else {
-                return Ok(());
+                return Ok(false);
             };
             let slack = 1e-6 * self.radius.max(1.0);
             if self.crowd.s.least.iter().any(|p| p.at(&x) < -slack) {
-                return Ok(());
+                return Ok(false);
             }
             total += self.crowd.s.objective.at(&x) / count;
         }
-        self.found.push((total, dots));
-        Ok(())
+        self.found.push(Found {
+            total,
+            dots,
+            x: p.x.clone(),
+            pull,
+        });
+        Ok(true)
     }
 }
 
@@ -680,7 +839,6 @@ impl Crowd {
         t: usize,
         left: &mut usize,
     ) -> Result<Option<Placed>> {
-        let open = &self.dots[&(0, 0)].1;
         let mut order: Vec<usize> = (0..dots.len()).collect();
         order.sort_by(|a, b| dots[*a].total_cmp(&dots[*b]));
         let mut pairs = vec![0; dots.len()];
@@ -699,11 +857,35 @@ impl Crowd {
             return Ok(None);
         }
         let mut field = Field::default();
-        let mut points = vec![];
+        let mut values = vec![];
         for (sum, count) in groups {
             let Some(v) = read(&mut field, sum / count as f64) else {
                 return Ok(None);
             };
+            values.push((v, count));
+        }
+        let placed = self.assemble(field, values, pairs, globals, t, left)?;
+        let Some((placed, value)) = placed else {
+            return Ok(None);
+        };
+        let close = (placed.field.float(&value) - bound).abs() <= 1e-6 * bound.abs().max(1.0);
+        Ok(close.then_some(placed))
+    }
+
+    /// Exact points from the different dot products, with the number of
+    /// pairs for each, and which one each pair has. Their value too.
+    fn assemble(
+        &self,
+        mut field: Field,
+        values: Vec<(Poly, usize)>,
+        pairs: Vec<usize>,
+        globals: &[f64],
+        t: usize,
+        left: &mut usize,
+    ) -> Result<Option<(Placed, Poly)>> {
+        let open = &self.dots[&(0, 0)].1;
+        let mut points = vec![];
+        for (v, count) in values {
             let mut x = vec![Poly::default(); self.s.names.len()];
             x[t] = v;
             points.push((x, 2 * count));
@@ -717,9 +899,6 @@ impl Crowd {
             }
         }
         let value = self.average_of(&field, &points, left)?;
-        if (field.float(&value) - bound).abs() > 1e-6 * bound.abs().max(1.0) {
-            return Ok(None);
-        }
         let n = self.kinds[0].size;
         let length = self.kinds[0].norm[0].clone().unwrap_or_default();
         let entry = |i: usize, j: usize| {
@@ -732,11 +911,12 @@ impl Crowd {
         if !spans(&field, &entry, n, self.dimension, left)? {
             return Ok(None);
         }
-        Ok(Some(Placed {
+        let placed = Placed {
             field,
             points,
             pairs,
-        }))
+        };
+        Ok(Some((placed, value)))
     }
 
     /// The objective over all pairs.
@@ -858,5 +1038,34 @@ impl Crowd {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rational_directions_lie_on_the_sphere_near_the_point() {
+        for p in [
+            [3.0, -4.0, 12.0],
+            [0.3, 0.1, -0.9],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -2.0],
+            [1e-9, 2e-9, 1.0],
+        ] {
+            let size = dot(&p, &p).sqrt();
+            for bits in [4, 10, 20, 40] {
+                let u = on_sphere(&p, bits).unwrap();
+                assert_eq!(u.iter().map(|x| x * x).sum::<Q>(), Q::one(), "{p:?}");
+                let miss = (u.iter().zip(&p))
+                    .map(|(a, b)| (float(a) - b / size).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!(miss <= 4.0 / f64::from(bits).exp2(), "{p:?} {bits}: {miss}");
+            }
+        }
+        assert!(on_sphere(&[0.0, 0.0], 8).is_none());
+        assert!(on_sphere(&[f64::NAN, 1.0], 8).is_none());
     }
 }

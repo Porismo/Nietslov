@@ -36,7 +36,6 @@ fn model(n: usize, c: usize, most: Option<usize>) -> String {
 }
 
 #[test]
-#[ignore = "waits for the rule about chosen points"]
 fn a_contact_theorem_is_given_only_when_needed() {
     for (n, c, k, given) in [
         (12, 3, 12, false),
@@ -62,7 +61,6 @@ fn a_contact_theorem_is_given_only_when_needed() {
 }
 
 #[test]
-#[ignore = "waits for the rule about chosen points"]
 fn no_relaxed_distances_or_misplaced_selectors() {
     let p = model(14, 3, Some(12));
     let mut cert = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
@@ -70,11 +68,96 @@ fn no_relaxed_distances_or_misplaced_selectors() {
         p.replace("b0*3*b1<=", "b0*3*b2<="),
         p.replace("(x1-x0)^2", "(x1-y0)^2"),
         p.replace("b0*3*b1<=", "b0*2*b1<="),
-        model(14, 2, Some(12)),
+        model(14, 2, Some(13)),
         p.replace("b1=b1^2", "b1=b1^3"),
     ] {
         assert_ne!(p, q);
         cert.problem = q;
         assert_ne!(cert.verify_with_resources(Resources::default()), Ok(true));
+    }
+}
+
+#[test]
+fn a_margin_holds_only_as_recorded() {
+    // Seven points with cosines at most -1/3 in space: four count.
+    let p = model(7, 8, None);
+    let cert = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+    assert_eq!(cert.verify_with_resources(Resources::default()), Ok(true));
+    let text = serde_json::to_value(&cert).unwrap();
+    let averages = &text["answer"]["proof"]["squares"]["averages"];
+    assert_eq!(averages["chosen"]["count"], 4);
+    let margin = averages["chosen"]["margin"].as_str().unwrap().to_string();
+    let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut t = text.clone();
+        change(&mut t);
+        let c: nietslov::goal::Certificate = serde_json::from_value(t).unwrap();
+        assert_ne!(c.verify_with_resources(Resources::default()), Ok(true));
+    };
+    fn chosen(t: &mut serde_json::Value) -> &mut serde_json::Value {
+        &mut t["answer"]["proof"]["squares"]["averages"]["chosen"]
+    }
+    refused(&|t| chosen(t)["margin"] = format!("2*({margin})").into());
+    refused(&|t| chosen(t)["margin"] = "0".into());
+    refused(&|t| chosen(t)["count"] = 5.into());
+    refused(&|t| chosen(t)["count"] = 3.into());
+    refused(&|t| t["answer"]["value"] = "23".into());
+    refused(&|t| t["answer"]["example"]["b0"] = "1".into());
+    refused(&|t| t["answer"]["proof"]["squares"]["squares"] = serde_json::json!([]));
+    // The weight of a chosen point changes the value, of another one not.
+    for (weight, holds) in [("+7*b6", false), ("maximum 1*b0+", true)] {
+        let mut c = cert.clone();
+        c.problem = p.replace(weight, &weight.replace(['1', '7'], "2"));
+        assert_ne!(c.problem, p);
+        let valid = c.verify_with_resources(Resources::default()) == Ok(true);
+        assert_eq!(valid, holds, "{weight}");
+    }
+}
+
+/// The same question with the unknowns renamed in reverse and the rows in
+/// reverse order.
+fn shuffled(p: &str) -> String {
+    let (head, rest) = p.split_once("; ").unwrap();
+    let (rows, goal) = rest.rsplit_once("; ").unwrap();
+    let names: Vec<&str> = head.trim_start_matches("Model real ").split(',').collect();
+    let n = names.len();
+    let rename = |s: &str| {
+        let (mut out, mut word) = (String::new(), String::new());
+        for ch in s.chars().chain([' ']) {
+            if ch.is_ascii_alphanumeric() {
+                word.push(ch);
+                continue;
+            }
+            match names.iter().position(|x| *x == word) {
+                Some(k) => out += &format!("w{}", n - 1 - k),
+                None => out += &word,
+            }
+            word.clear();
+            out.push(ch);
+        }
+        out.pop();
+        out
+    };
+    let mut rows: Vec<String> = rows.split("; ").map(rename).collect();
+    rows.reverse();
+    let all: Vec<String> = (0..n).map(|k| format!("w{k}")).collect();
+    format!(
+        "Model real {}; {}; {}",
+        all.join(","),
+        rows.join("; "),
+        rename(goal)
+    )
+}
+
+#[test]
+fn renamed_and_shuffled_choices_keep_their_value() {
+    // Antipodes only: two of six count.
+    for (n, c, value) in [(7, 8, "22"), (6, 12, "11")] {
+        let p = shuffled(&model(n, c, None));
+        let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(c.verify_with_resources(Resources::default()), Ok(true));
+        let Answer::Bound { value: got, .. } = &c.answer else {
+            panic!()
+        };
+        assert_eq!(got, value, "{p}");
     }
 }
