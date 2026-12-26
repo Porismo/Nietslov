@@ -141,10 +141,17 @@ impl Points {
         let mut g = vec![0.0; m];
         let mut e = self.energy(pull, &mut g);
         let mut seen: Vec<(Vec<f64>, Vec<f64>, f64)> = vec![];
+        // Rounds in a row that lower the energy by no more than rounding
+        // and leave the squared gradient above half its last mark.
+        let (mut mark, mut idle) = (f64::INFINITY, 0);
         for _ in 0..rounds {
             let size = dot(&g, &g);
-            if size <= 1e-22 * (1.0 + e * e) {
+            if size <= 1e-22 * (1.0 + e * e) || idle >= 10 {
                 break;
+            }
+            let smaller = size < 0.5 * mark;
+            if smaller {
+                mark = size;
             }
             let mut q = g.clone();
             let mut used = vec![];
@@ -189,6 +196,8 @@ impl Points {
                     if seen.len() > 10 {
                         seen.remove(0);
                     }
+                    let fell = e - now > 4.0 * f64::EPSILON * e.abs().max(1.0);
+                    idle = if fell || smaller { 0 } else { idle + 1 };
                     e = now;
                     moved = true;
                     break;
