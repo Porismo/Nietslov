@@ -1,6 +1,6 @@
-//! Numbers with a hundred digits. Where a program has no room at all, its
-//! solution is only as good as the square root of the smallest step, and
-//! double precision ends too early to show what has to vanish.
+//! Numbers with many digits. Where a program has no room at all, its solution
+//! is only as good as the square root of the smallest step, and double
+//! precision ends too early to show what has to vanish.
 use super::{numeric::Real, scalar::Scalars};
 use crate::Int;
 use num_bigint::{BigUint, Sign};
@@ -8,41 +8,55 @@ use num_traits::ToPrimitive;
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-const SIZE: usize = 6;
-const BITS: usize = 64 * SIZE;
-const ZERO: Long = Long {
-    limbs: [0; SIZE],
-    exponent: i32::MIN / 4,
-    negative: false,
-};
-
-/// The limbs are a number from 1/2 to 1, lowest first, or all zero.
+/// The limbs are a number from 1/2 to 1, lowest first, or all zero. Each holds
+/// 19 digits.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Long {
-    limbs: [u64; SIZE],
+pub(super) struct Long<const N: usize> {
+    limbs: [u64; N],
     exponent: i32,
     negative: bool,
 }
 
-fn lower(x: &[u64; SIZE], by: usize) -> [u64; SIZE] {
+fn lower<const N: usize>(x: &[u64; N], by: usize) -> [u64; N] {
     let (skip, bits) = (by / 64, by % 64);
-    let mut out = [0; SIZE];
-    for i in skip..SIZE {
+    let mut out = [0; N];
+    for i in skip..N {
         out[i - skip] = x[i] >> bits;
-        if bits > 0 && i + 1 < SIZE {
+        if bits > 0 && i + 1 < N {
             out[i - skip] |= x[i + 1] << (64 - bits);
         }
     }
     out
 }
 
-impl Long {
+/// How often 50 binary digits have to double.
+fn doublings(n: usize) -> u32 {
+    (64 * n as u32).div_ceil(50).next_power_of_two().ilog2()
+}
+
+/// 2^-(64 * n - 12).
+const fn unit(n: usize) -> f64 {
+    let (mut out, mut k) = (1.0, 12);
+    while k < 64 * n {
+        out *= 0.5;
+        k += 1;
+    }
+    out
+}
+
+impl<const N: usize> Long<N> {
+    const ZERO: Self = Self {
+        limbs: [0; N],
+        exponent: i32::MIN / 4,
+        negative: false,
+    };
+
     fn normal(self) -> Self {
         let Some(top) = self.limbs.iter().rposition(|x| *x != 0) else {
-            return ZERO;
+            return Self::ZERO;
         };
-        let (skip, bits) = (SIZE - 1 - top, self.limbs[top].leading_zeros());
-        let mut limbs = [0; SIZE];
+        let (skip, bits) = (N - 1 - top, self.limbs[top].leading_zeros());
+        let mut limbs = [0; N];
         for i in 0..=top {
             limbs[i + skip] = self.limbs[i] << bits;
             if bits > 0 && i > 0 {
@@ -60,16 +74,16 @@ impl Long {
     /// n / 2^bits.
     fn read(n: &Int, bits: u64) -> Self {
         let size = n.bits();
-        let by = size as i64 - BITS as i64;
+        let by = size as i64 - 64 * N as i64;
         let part = if by > 0 {
             n.magnitude() >> by as u64
         } else {
             n.magnitude() << (-by) as u64
         };
-        let mut limbs = [0; SIZE];
+        let mut limbs = [0; N];
         (limbs.iter_mut().zip(part.to_u64_digits())).for_each(|(x, y)| *x = y);
         if size == 0 {
-            return ZERO;
+            return Self::ZERO;
         }
         Self {
             limbs,
@@ -81,10 +95,18 @@ impl Long {
     /// The nearest integer below self * 2^bits, without its sign.
     fn digits(self, bits: u64) -> Int {
         let bytes: Vec<u8> = self.limbs.iter().flat_map(|x| x.to_le_bytes()).collect();
-        let by = i64::from(self.exponent) + bits as i64 - BITS as i64;
+        let by = i64::from(self.exponent) + bits as i64 - 64 * N as i64;
         let n = BigUint::from_bytes_le(&bytes);
-        let n = if by >= 0 { n << by as u64 } else { n >> (-by) as u64 };
-        let sign = if self.negative { Sign::Minus } else { Sign::Plus };
+        let n = if by >= 0 {
+            n << by as u64
+        } else {
+            n >> (-by) as u64
+        };
+        let sign = if self.negative {
+            Sign::Minus
+        } else {
+            Sign::Plus
+        };
         Int::from_biguint(sign, n)
     }
 
@@ -95,7 +117,7 @@ impl Long {
             ..self
         };
         let mut x = Self::of(short.float().recip());
-        for _ in 0..3 {
+        for _ in 0..doublings(N) {
             x = x * (Self::of(2.0) - short * x);
         }
         Self {
@@ -106,20 +128,21 @@ impl Long {
     }
 }
 
-impl Real for Long {
-    const UNIT: f64 = 1e-112;
-    const PRICE: usize = 16;
-    const READ: i32 = 70;
+impl<const N: usize> Real for Long<N> {
+    const UNIT: f64 = unit(N);
+    const PRICE: usize = 4 * N + N * N;
+    const READ: i32 = 15 * N as i32;
+    const LOOKS: u32 = 6;
     fn of(v: f64) -> Self {
         if v == 0.0 {
-            return ZERO;
+            return Self::ZERO;
         }
         // A whole number of 53 digits times a power of two.
         let bits = v.to_bits();
         let (power, rest) = ((bits >> 52 & 0x7ff) as i32, bits & ((1 << 52) - 1));
         let whole = if power == 0 { rest } else { rest | 1 << 52 };
-        let mut limbs = [0; SIZE];
-        limbs[SIZE - 1] = whole;
+        let mut limbs = [0; N];
+        limbs[N - 1] = whole;
         Self {
             limbs,
             exponent: power.max(1) - 1075 + 64,
@@ -128,7 +151,7 @@ impl Real for Long {
         .normal()
     }
     fn float(self) -> f64 {
-        let top = self.limbs[SIZE - 1] as f64 * (-64f64).exp2();
+        let top = self.limbs[N - 1] as f64 * (-64f64).exp2();
         let v = top * f64::from(self.exponent.max(-2000)).exp2();
         if self.negative {
             -v
@@ -137,8 +160,8 @@ impl Real for Long {
         }
     }
     fn sqrt(self) -> Self {
-        if self == ZERO {
-            return ZERO;
+        if self == Self::ZERO {
+            return Self::ZERO;
         }
         let odd = self.exponent.rem_euclid(2);
         let short = Self {
@@ -146,7 +169,7 @@ impl Real for Long {
             ..self
         };
         let mut x = Self::of(short.float().sqrt().recip());
-        for _ in 0..3 {
+        for _ in 0..doublings(N) {
             x = x * (Self::of(3.0) - short * x * x) * Self::of(0.5);
         }
         let root = short * x;
@@ -156,10 +179,12 @@ impl Real for Long {
         }
     }
     fn dot(a: &[Self], b: &[Self]) -> Self {
-        a.iter().zip(b).fold(ZERO, |sum, (x, y)| sum + *x * *y)
+        a.iter()
+            .zip(b)
+            .fold(Self::ZERO, |sum, (x, y)| sum + *x * *y)
     }
     fn number<S: Scalars>(scalars: &S, a: &S::N) -> Self {
-        let bits = BITS as u64 + 64;
+        let bits = 64 * N as u64 + 64;
         match scalars.digits(a, bits) {
             Some(n) => Self::read(&n, bits),
             None => Self::of(scalars.float(a)),
@@ -173,35 +198,37 @@ impl Real for Long {
     }
 }
 
-impl PartialOrd for Long {
+impl<const N: usize> PartialOrd for Long<N> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let d = *self - *other;
-        Some(match d {
-            ZERO => Ordering::Equal,
-            d if d.negative => Ordering::Less,
-            _ => Ordering::Greater,
+        Some(if d == Self::ZERO {
+            Ordering::Equal
+        } else if d.negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
         })
     }
 }
 
-impl Neg for Long {
+impl<const N: usize> Neg for Long<N> {
     type Output = Self;
     fn neg(self) -> Self {
         Self {
-            negative: self != ZERO && !self.negative,
+            negative: self != Self::ZERO && !self.negative,
             ..self
         }
     }
 }
 
-impl Sub for Long {
+impl<const N: usize> Sub for Long<N> {
     type Output = Self;
     fn sub(self, other: Self) -> Self {
         self + -other
     }
 }
 
-impl Add for Long {
+impl<const N: usize> Add for Long<N> {
     type Output = Self;
     fn add(self, other: Self) -> Self {
         let (mut a, b) = if self.exponent < other.exponent {
@@ -210,7 +237,7 @@ impl Add for Long {
             (self, other)
         };
         let by = (a.exponent - b.exponent) as usize;
-        if by >= BITS {
+        if by >= 64 * N {
             return a;
         }
         let low = lower(&b.limbs, by);
@@ -223,7 +250,7 @@ impl Add for Long {
             }
             if over {
                 a.limbs = lower(&a.limbs, 1);
-                a.limbs[SIZE - 1] |= 1 << 63;
+                a.limbs[N - 1] |= 1 << 63;
                 a.exponent += 1;
             }
             return a;
@@ -244,30 +271,35 @@ impl Add for Long {
     }
 }
 
-impl Mul for Long {
+impl<const N: usize> Mul for Long<N> {
     type Output = Self;
     fn mul(self, other: Self) -> Self {
-        if self == ZERO || other == ZERO {
-            return ZERO;
+        if self == Self::ZERO || other == Self::ZERO {
+            return Self::ZERO;
         }
-        let mut wide = [0u64; 2 * SIZE];
+        // The lower and the upper half of the product.
+        let (mut low, mut high) = ([0u64; N], [0u64; N]);
         for (i, x) in self.limbs.iter().enumerate() {
             let mut carry = 0u64;
             for (j, y) in other.limbs.iter().enumerate() {
-                let t = u128::from(*x) * u128::from(*y)
-                    + u128::from(wide[i + j])
-                    + u128::from(carry);
-                (wide[i + j], carry) = (t as u64, (t >> 64) as u64);
+                let to = if i + j < N {
+                    &mut low[i + j]
+                } else {
+                    &mut high[i + j - N]
+                };
+                let t = u128::from(*x) * u128::from(*y) + u128::from(*to) + u128::from(carry);
+                (*to, carry) = (t as u64, (t >> 64) as u64);
             }
-            wide[i + SIZE] = carry;
+            high[i] = carry;
         }
         // The product of two such numbers is at least a quarter.
-        let bits = wide[2 * SIZE - 1].leading_zeros();
-        let mut limbs = [0; SIZE];
-        for (i, x) in limbs.iter_mut().enumerate() {
-            *x = wide[i + SIZE];
-            if bits == 1 {
-                *x = *x << 1 | wide[i + SIZE - 1] >> 63;
+        let bits = high[N - 1].leading_zeros();
+        let mut limbs = high;
+        if bits == 1 {
+            let mut below = low[N - 1];
+            for (x, v) in limbs.iter_mut().zip(high) {
+                *x = v << 1 | below >> 63;
+                below = v;
             }
         }
         Self {
@@ -278,7 +310,7 @@ impl Mul for Long {
     }
 }
 
-impl Div for Long {
+impl<const N: usize> Div for Long<N> {
     type Output = Self;
     fn div(self, other: Self) -> Self {
         self * other.recip()
@@ -288,26 +320,29 @@ impl Div for Long {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn a_hundred_digits() {
-        let of = Long::of;
-        let small = |x: Long| x.float().abs() < 1e-113;
+    fn agrees<const N: usize>(tolerance: f64) {
+        let of = Long::<N>::of;
+        let small = |x: Long<N>| x.float().abs() < tolerance;
         for v in [2.0, 3.0, 0.1, 7e-9, 12345.678, 1e40, 5e-40] {
             let (x, r) = (of(v), of(v).sqrt());
             assert_eq!(x.float(), v);
             assert!(small(r * r / x - of(1.0)) && small(of(1.0) / x * x - of(1.0)));
             assert!(small((x + of(1.0) - of(1.0) - x) / (x + of(1.0))));
             assert_eq!((-x).float(), -v);
-            assert!(-x < x && x < x + x && x - x == ZERO && x > ZERO);
+            assert!(-x < x && x < x + x && x - x == of(0.0) && x > of(0.0));
         }
-        // 1/3 + 1/7 = 10/21, also from digits.
         let q = |a: f64, b: f64| of(a) / of(b);
         assert!(small(q(1.0, 3.0) + q(1.0, 7.0) - q(10.0, 21.0)));
         assert!(small(q(1.0, 3.0) - q(1.0, 7.0) - q(4.0, 21.0)));
         assert!(small(q(1.0, 7.0) - q(1.0, 3.0) + q(4.0, 21.0)));
-        let n = q(-5.0, 7.0).digits(400);
-        assert!(small(Long::read(&n, 400) + q(5.0, 7.0)));
-        assert_eq!(Long::read(&Int::from(-6), 1).float(), -3.0);
+        let n = q(-5.0, 7.0).digits(64 * N as u64);
+        assert!(small(Long::read(&n, 64 * N as u64) + q(5.0, 7.0)));
+        assert_eq!(Long::<N>::read(&Int::from(-6), 1).float(), -3.0);
         assert_eq!(of(-3.0).digits(1), Int::from(-6));
+    }
+    #[test]
+    fn all_digits_are_right() {
+        agrees::<4>(1e-74);
+        agrees::<8>(1e-150);
     }
 }

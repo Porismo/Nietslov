@@ -1,7 +1,7 @@
 //! Exact coordinates behind computed ones. Dot products do not change when
 //! all points turn together, so they are read first, and the points are then
 //! put into the frame that the longest of them span.
-use super::{number::Field, place, polynomial::Poly, spend, long};
+use super::{long, number::Field, place, polynomial::Poly, spend};
 use crate::Result;
 
 /// A number that is zero, a short fraction or a root of a short equation.
@@ -57,12 +57,18 @@ pub(in crate::goal) fn settle(
                 *x = field.reduce(x.minus(&field.times(&column[i], c)));
             }
         }
-        column.into_iter().zip(&list).for_each(|(c, p)| out[p[k]] = Some(c));
+        column
+            .into_iter()
+            .zip(&list)
+            .for_each(|(c, p)| out[p[k]] = Some(c));
     }
     if table.iter().flatten().any(|p| !p.is_zero()) {
         return Ok(None);
     }
-    let all = out.into_iter().zip(x).map(|(p, x)| p.or_else(|| recognise(&mut field, *x)));
+    let all = out
+        .into_iter()
+        .zip(x)
+        .map(|(p, x)| p.or_else(|| recognise(&mut field, *x)));
     let all: Option<Vec<Poly>> = all.collect();
     Ok(all.map(|all| (field, all)))
 }

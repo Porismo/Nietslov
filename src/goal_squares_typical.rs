@@ -10,19 +10,14 @@ use super::{
     search::{Numeric, Relaxation},
     spend,
     steps::{Stage, Step},
-    view::layout,
     tied::{CrowdSum, Tied},
+    view::layout,
     weave, SquareBlock, Squares, BAD, DEGREE, WIDTH,
 };
 use crate::{goal::PointTable, Rational as Q, Result};
 use num_traits::One;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-
-macro_rules! trace {
-    ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
-}
-pub(super) use trace;
 
 /// Statements about many alike elements as a whole.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -134,7 +129,6 @@ impl Crowd {
         }
         let mut tied = Tied::new(self, &placed, &mut dice, left)?;
         let lowest = self.s.objective.degree().max(2);
-        let lowest = std::env::var("SQUARES_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(lowest); // TEMPORARY
         for degree in lowest..=TOP {
             for level in 1..=2 {
                 let mut proof = None;
@@ -195,12 +189,6 @@ impl Crowd {
                 }
             }
         }
-        trace!(
-            "degree {degree} level {level} tuples {} converged {} bound {} goal {goal} left {left}",
-            tuples.len(),
-            n.converged,
-            n.bound
-        );
         let good = n.converged && n.bound >= goal - 1e-5 * goal.abs().max(1.0);
         Ok(good.then_some(Solved { r, n, size }))
     }
@@ -425,7 +413,9 @@ impl Crowd {
             return self.expands(field, value, proof, averages, left);
         }
         let size = averages.weights.as_ref();
-        let size = size.map(|t| super::super::projection::number(t)).transpose()?;
+        let size = size
+            .map(|t| super::super::projection::number(t))
+            .transpose()?;
         let tied = self.tied(size.as_ref(), &averages.sums, left)?;
         tied.expands(field, value, proof, averages, left)
     }

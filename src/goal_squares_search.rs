@@ -404,27 +404,13 @@ impl Relaxation {
         if 8 * program.effort() > *left {
             return Err("budget exhausted".into());
         }
-        if let Ok(path) = std::env::var("SQUARES_DUMP") {
-            // TEMPORARY
-            let line = |right: f64, row: &Vec<(usize, Vec<Entry>)>| {
-                let cells: Vec<_> = row.iter().flat_map(|(k, l)| l.iter().map(move |(i, j, v)| (*k, *i, *j, *v))).collect();
-                format!("{right:e} {cells:?}\n")
-            };
-            let mut text = format!("{:?}\n", program.sizes) + &line(start, &program.cost);
-            program.rows.iter().zip(&program.right).for_each(|(r, b)| text += &line(*b, r));
-            let count = std::fs::read_dir(&path).map_or(0, Iterator::count);
-            std::fs::write(format!("{path}/p{count}.txt"), text).ok();
-        }
         let o = program.solve(Aim::Least, 1e-9, 120, left)?;
         let mut moments = BTreeMap::from([(pivot, 1.0)]);
         for ((m, w), y) in keys.into_iter().zip(&o.y) {
             moments.insert(m, -y / w);
         }
         Ok(Some(Numeric {
-            bound: {
-                super::typical::trace!("gap {:e} miss {:e} slack {:e}", o.gap, o.miss, o.slack);
-                start - o.primal
-            },
+            bound: start - o.primal,
             converged: o.miss < 1e-4 && o.slack < 1e-4 && o.gap < 1e-3,
             moments,
             outcome: o,

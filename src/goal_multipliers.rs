@@ -391,10 +391,11 @@ impl Graph {
         } else {
             value
         };
-        let met = met || !points.is_empty() && {
-            let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
-            s.attains(&mut point, &value, left)?
-        };
+        let met = met
+            || !points.is_empty() && {
+                let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
+                s.attains(&mut point, &value, left)?
+            };
         let ok = met
             && match proof {
                 BoundProof::Split { weights } => {
@@ -421,7 +422,10 @@ impl Graph {
                         .collect::<Result<Vec<_>>>()?;
                     s.balanced(&x, left)?
                 }
-                BoundProof::Squares(_) | BoundProof::Rank { .. } | BoundProof::Levels { .. } | BoundProof::Inner { .. } => false,
+                BoundProof::Squares(_)
+                | BoundProof::Rank { .. }
+                | BoundProof::Levels { .. }
+                | BoundProof::Inner { .. } => false,
             };
         ok.then_some(()).ok_or_else(|| BAD.into())
     }

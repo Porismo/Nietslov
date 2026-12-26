@@ -24,9 +24,6 @@ use std::{cmp::Ordering, collections::BTreeMap};
 #[path = "goal_inner_climb.rs"]
 mod climb;
 
-macro_rules! trace {
-    ($($t:tt)*) => { if std::env::var_os("SQUARES_TRACE").is_some() { eprintln!($($t)*) } };
-}
 const BAD: &str = "invalid inner bound";
 /// The longest printed expression.
 const TEXT: usize = 1 << 18;
@@ -88,7 +85,8 @@ fn outward(field: &Field, steps: &[Step], mut ends: Ends, left: &mut usize) -> R
             Step::Power(k) => {
                 let sign = |e: &Option<Poly>| field.sign(e.as_ref()?);
                 let (low, high) = (sign(&ends[0]), sign(&ends[1]));
-                let [low_end, high_end] = ends.map(|e| e.map(|e| power(field, &e, *k, left)).transpose());
+                let [low_end, high_end] =
+                    ends.map(|e| e.map(|e| power(field, &e, *k, left)).transpose());
                 let mut ends = [low_end?, high_end?];
                 if k % 2 == 1 || low.is_some_and(Ordering::is_ge) {
                     ends
@@ -98,7 +96,10 @@ fn outward(field: &Field, steps: &[Step], mut ends: Ends, left: &mut usize) -> R
                 } else {
                     // Zero may lie in between.
                     let top = match &ends {
-                        [Some(a), Some(b)] => field.sign(&a.minus(b)).map(|s| if s.is_ge() { a } else { b }).cloned(),
+                        [Some(a), Some(b)] => field
+                            .sign(&a.minus(b))
+                            .map(|s| if s.is_ge() { a } else { b })
+                            .cloned(),
                         _ => None,
                     };
                     [Some(Poly::default()), top]
@@ -126,7 +127,9 @@ fn positive_determinant(rows: &Rows) -> Option<Q> {
         }
     }
     let same = |i: usize, j: usize| rows[i][j] == rows[j][i];
-    (0..n).all(|i| rows[i].len() == n && (0..i).all(|j| same(i, j))).then_some(out)
+    (0..n)
+        .all(|i| rows[i].len() == n && (0..i).all(|j| same(i, j)))
+        .then_some(out)
 }
 
 /// The declarations and rows of a question, without what it asks for.
@@ -140,7 +143,8 @@ pub(in crate::goal) fn reads(text: &str) -> bool {
         && algebra(text.trim()).is_ok_and(|p| match &p.space {
             Some(space::Plan::Factored(g)) if matches!(p.task, Goal::Minimum | Goal::Maximum) => {
                 let (inner, steps) = g.wrapped();
-                matches!(g.nodes[inner], Node::Det(_)) || steps.iter().any(|s| matches!(s, Step::Power(_)))
+                matches!(g.nodes[inner], Node::Det(_))
+                    || steps.iter().any(|s| matches!(s, Step::Power(_)))
             }
             _ => false,
         })
@@ -152,7 +156,9 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
 
 fn find(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let p = algebra(text.trim())?;
-    let Some(space::Plan::Factored(g)) = &p.space else { return Ok(None) };
+    let Some(space::Plan::Factored(g)) = &p.space else {
+        return Ok(None);
+    };
     let (inner, steps) = g.wrapped();
     let end = usize::from(p.task == Goal::Maximum);
     let need = needed(&steps, end);
@@ -161,13 +167,22 @@ fn find(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     } else {
         g.range(&p, text, inner, need, left)?
     };
-    let Some(((example, points), weights, bounds)) = found else { return Ok(None) };
+    let Some(((example, points), weights, bounds)) = found else {
+        return Ok(None);
+    };
     let mut field = Field::default();
-    let Some(best) = g.outer(&mut field, &p, text, &weights, &bounds, left)? else { return Ok(None) };
+    let Some(best) = g.outer(&mut field, &p, text, &weights, &bounds, left)? else {
+        return Ok(None);
+    };
     let value = field.write(&best);
     let holds = g.carried(&p, &example, &points, &bounds, &value, left)?;
     let proof = BoundProof::Inner { weights, bounds };
-    let answer = Answer::Bound { value, example, points, proof };
+    let answer = Answer::Bound {
+        value,
+        example,
+        points,
+        proof,
+    };
     Ok(holds.then(|| Certificate::direct(text, answer)))
 }
 
@@ -176,7 +191,11 @@ type Point = (BTreeMap<String, String>, Vec<PointTable>);
 type Found = (Point, Vec<Vec<String>>, Vec<Certificate>);
 
 /// Answer an inner question by a bound with a proof. A best point may be known.
-fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize) -> Result<Option<Certificate>> {
+fn solve(
+    text: &str,
+    known: Option<&BTreeMap<String, String>>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
     // Each way may use half of what is left.
     let half = |left: &mut usize, run: &dyn Fn(&mut usize) -> Result<Option<Certificate>>| {
         squares::coarse(left, |left| {
@@ -190,18 +209,24 @@ fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize)
     if let Some(x) = known {
         let split = |left: &mut usize| {
             let p = algebra(text.trim())?;
-            let Some(space::Plan::Factored(g)) = &p.space else { return Ok(None) };
+            let Some(space::Plan::Factored(g)) = &p.space else {
+                return Ok(None);
+            };
             let found = g.multipliers(&p, known, left)?;
             Ok(found.map(|answer| Certificate::direct(text, answer)))
         };
-        if let Some(c) = half(left, &split).or_else(|| half(left, &|left| squares::meets(text, x, left))) {
+        if let Some(c) =
+            half(left, &split).or_else(|| half(left, &|left| squares::meets(text, x, left)))
+        {
             return Ok(Some(c));
         }
     }
     let general = |left: &mut usize| {
         let found = goal::discover_with_resources(text, Resources::with_work(*left));
         *left -= found.work.min(*left);
-        Ok(found.certificate.filter(|c| matches!(c.answer, Answer::Bound { .. })))
+        Ok(found
+            .certificate
+            .filter(|c| matches!(c.answer, Answer::Bound { .. })))
     };
     Ok(half(left, &general))
 }
@@ -317,7 +342,13 @@ impl Graph {
                 let n = ids.len().isqrt();
                 out.push_str("det([");
                 for (i, id) in ids.iter().enumerate() {
-                    out.push_str(if i % n > 0 { "," } else if i > 0 { "],[" } else { "[" });
+                    out.push_str(if i % n > 0 {
+                        ","
+                    } else if i > 0 {
+                        "],["
+                    } else {
+                        "["
+                    });
                     self.print(*id, names, 1, out)?;
                 }
                 out.push_str("]])");
@@ -335,11 +366,22 @@ impl Graph {
         Some(out)
     }
 
-    fn range(&self, p: &Problem, text: &str, inner: Id, need: [bool; 2], left: &mut usize) -> Result<Option<Found>> {
+    fn range(
+        &self,
+        p: &Problem,
+        text: &str,
+        inner: Id,
+        need: [bool; 2],
+        left: &mut usize,
+    ) -> Result<Option<Found>> {
         let mut bounds = vec![];
         for end in (0..2).filter(|&end| need[end]) {
-            let Some(own) = self.range_text(p, text, inner, end) else { return Ok(None) };
-            let Some(c) = solve(&own, None, left)? else { return Ok(None) };
+            let Some(own) = self.range_text(p, text, inner, end) else {
+                return Ok(None);
+            };
+            let Some(c) = solve(&own, None, left)? else {
+                return Ok(None);
+            };
             bounds.push(c);
         }
         // The objective is best where one of the inner questions is.
@@ -347,10 +389,20 @@ impl Graph {
         let mut best: Option<(Poly, Point)> = None;
         let mut field = Field::default();
         for c in &bounds {
-            let Answer::Bound { value, example, points, .. } = &c.answer else { return Ok(None) };
+            let Answer::Bound {
+                value,
+                example,
+                points,
+                ..
+            } = &c.answer
+            else {
+                return Ok(None);
+            };
             let value = field.read(value)?;
             let v = along(&field, &steps, value, left)?;
-            let better = |b: &Poly| field.sign(&v.minus(b)) == Some([Ordering::Less, Ordering::Greater][end]);
+            let better = |b: &Poly| {
+                field.sign(&v.minus(b)) == Some([Ordering::Less, Ordering::Greater][end])
+            };
             if best.as_ref().is_none_or(|b| better(&b.0)) {
                 best = Some((v, (example.clone(), points.clone())));
             }
@@ -360,7 +412,14 @@ impl Graph {
 
     /// The question about a weighted sum of the entries of E. Without
     /// `positive`, E is the table times itself turned over.
-    fn weighted_text(&self, p: &Problem, text: &str, ids: &[Id], positive: bool, weights: &Rows) -> Option<String> {
+    fn weighted_text(
+        &self,
+        p: &Problem,
+        text: &str,
+        ids: &[Id],
+        positive: bool,
+        weights: &Rows,
+    ) -> Option<String> {
         let (facts, m) = (facts(text)?, weights.len());
         let mut name = String::from("part");
         while facts.contains(&name) {
@@ -390,11 +449,16 @@ impl Graph {
                 let own = if positive {
                     entries[i * m + j].clone()
                 } else {
-                    let product = |k: usize| format!("{}*{}", entries[i * m + k], entries[j * m + k]);
+                    let product =
+                        |k: usize| format!("{}*{}", entries[i * m + k], entries[j * m + k]);
                     (0..m).map(product).collect::<Vec<_>>().join("+")
                 };
                 out += &format!("; let {name}{i}_{j}={own}");
-                let by = if i == j { weights[i][j].clone() } else { &weights[i][j] + &weights[j][i] };
+                let by = if i == j {
+                    weights[i][j].clone()
+                } else {
+                    &weights[i][j] + &weights[j][i]
+                };
                 sum.push(format!("({by})*{name}{i}_{j}"));
             }
             if out.len() > TEXT {
@@ -404,52 +468,103 @@ impl Graph {
         Some(format!("{out}; maximum {}", sum.join("+")))
     }
 
-    fn determinant(&self, p: &Problem, text: &str, ids: &[Id], left: &mut usize) -> Result<Option<Found>> {
+    fn determinant(
+        &self,
+        p: &Problem,
+        text: &str,
+        ids: &[Id],
+        left: &mut usize,
+    ) -> Result<Option<Found>> {
         let m = ids.len().isqrt();
         let positive = self.positive_table(ids, left)?;
         let mut tried: Vec<Rows> = vec![];
         for start in 0..8 {
             let climbed = self.climb(ids, start, left);
-            trace!("inner: climb {start} positive {positive} {:?} left {left}", climbed.as_ref().map(|c| c.as_ref().map(|c| &c.1)));
             let Some((x, near)) = climbed? else { continue };
             // The best weights are the inverse of the best table.
-            let product = |i: usize, j: usize| (0..m).map(|k| near[i * m + k] * near[j * m + k]).sum::<f64>();
-            let entry = |i: usize, j: usize| if positive { near[i * m + j] } else { product(i, j) };
+            let product = |i: usize, j: usize| {
+                (0..m)
+                    .map(|k| near[i * m + k] * near[j * m + k])
+                    .sum::<f64>()
+            };
+            let entry = |i: usize, j: usize| {
+                if positive {
+                    near[i * m + j]
+                } else {
+                    product(i, j)
+                }
+            };
             let mut field = Field::default();
-            let table: Option<Vec<Vec<Poly>>> =
-                (0..m).map(|i| (0..m).map(|j| squares::recognise(&mut field, entry(i.min(j), i.max(j)))).collect()).collect();
-            trace!("inner: table read {}", table.is_some());
+            let table: Option<Vec<Vec<Poly>>> = (0..m)
+                .map(|i| {
+                    (0..m)
+                        .map(|j| squares::recognise(&mut field, entry(i.min(j), i.max(j))))
+                        .collect()
+                })
+                .collect();
             let Some(table) = table else { continue };
-            let Some(inverse) = squares::inverse(&field, &table, left)? else { continue };
-            let Some(weights) = inverse.iter().map(|r| r.iter().map(rational).collect()).collect::<Option<Rows>>() else {
+            let Some(inverse) = squares::inverse(&field, &table, left)? else {
                 continue;
             };
-            let by = weights.iter().flatten().fold(Int::one(), |l, q| l.lcm(q.denom()));
-            let common = weights.iter().flatten().fold(Int::zero(), |g, q| g.gcd(&(q.numer() * (&by / q.denom()))));
+            let Some(weights) = inverse
+                .iter()
+                .map(|r| r.iter().map(rational).collect())
+                .collect::<Option<Rows>>()
+            else {
+                continue;
+            };
+            let by = weights
+                .iter()
+                .flatten()
+                .fold(Int::one(), |l, q| l.lcm(q.denom()));
+            let common = weights
+                .iter()
+                .flatten()
+                .fold(Int::zero(), |g, q| g.gcd(&(q.numer() * (&by / q.denom()))));
             let by = Q::new(by, common.max(Int::one()));
-            let weights: Rows = weights.iter().map(|r| r.iter().map(|q| q * &by).collect()).collect();
+            let weights: Rows = weights
+                .iter()
+                .map(|r| r.iter().map(|q| q * &by).collect())
+                .collect();
             if tried.contains(&weights) || positive_determinant(&weights).is_none() {
                 continue;
             }
             tried.push(weights.clone());
-            trace!("inner: weights {weights:?}");
             // Every entry takes part here, so that all points show themselves.
-            let all: Rows = (0..m).map(|i| (0..m).map(|j| Q::from_integer((1 + i.min(j) * m + i.max(j)).into())).collect()).collect();
-            let Some(probe) = self.weighted_text(p, text, ids, positive, &all) else { return Ok(None) };
+            let all: Rows = (0..m)
+                .map(|i| {
+                    (0..m)
+                        .map(|j| Q::from_integer((1 + i.min(j) * m + i.max(j)).into()))
+                        .collect()
+                })
+                .collect();
+            let Some(probe) = self.weighted_text(p, text, ids, positive, &all) else {
+                return Ok(None);
+            };
             let settled = squares::settle(&probe, &x, left);
-            trace!("inner: settled {:?} left {left}", settled.as_ref().map(|s| s.as_ref().map(|s| s.1.iter().map(|x| s.0.write(x)).collect::<Vec<_>>())));
-            let Some((field, exact)) = settled? else { continue };
+            let Some((field, exact)) = settled? else {
+                continue;
+            };
             let holds = self.settled(&field, &exact, left);
-            trace!("inner: holds {holds:?} left {left}");
             if holds?.is_none() {
                 continue;
             }
-            let Some(own) = self.weighted_text(p, text, ids, positive, &weights) else { return Ok(None) };
-            trace!("inner: ask {own}");
-            let example = p.vars.iter().zip(&exact).map(|(n, x)| (n.clone(), field.write(x))).collect();
-            let Some(c) = solve(&own, Some(&example), left)? else { continue };
-            trace!("inner: found, left {left}");
-            let weights = weights.iter().map(|r| r.iter().map(Q::to_string).collect()).collect();
+            let Some(own) = self.weighted_text(p, text, ids, positive, &weights) else {
+                return Ok(None);
+            };
+            let example = p
+                .vars
+                .iter()
+                .zip(&exact)
+                .map(|(n, x)| (n.clone(), field.write(x)))
+                .collect();
+            let Some(c) = solve(&own, Some(&example), left)? else {
+                continue;
+            };
+            let weights = weights
+                .iter()
+                .map(|r| r.iter().map(Q::to_string).collect())
+                .collect();
             return Ok(Some(((example, vec![]), weights, vec![c])));
         }
         Ok(None)
@@ -468,8 +583,14 @@ impl Graph {
         let (inner, steps) = self.wrapped();
         let mut values = vec![];
         for c in bounds {
-            let Answer::Bound { value, .. } = &c.answer else { return Ok(None) };
-            if c.schema != SCHEMA || c.depth != 0 || c.projection.is_some() || c.composition.is_some() {
+            let Answer::Bound { value, .. } = &c.answer else {
+                return Ok(None);
+            };
+            if c.schema != SCHEMA
+                || c.depth != 0
+                || c.projection.is_some()
+                || c.composition.is_some()
+            {
                 return Ok(None);
             }
             squares::coarse(left, |left| goal::check_bound(&c.problem, &c.answer, left))?;
@@ -479,7 +600,8 @@ impl Graph {
         let mut ends: Ends = [None, None];
         if weights.is_empty() {
             for (c, value) in bounds.iter().zip(values) {
-                let place = (0..2).find(|&e| self.range_text(p, text, inner, e).as_ref() == Some(&c.problem));
+                let place = (0..2)
+                    .find(|&e| self.range_text(p, text, inner, e).as_ref() == Some(&c.problem));
                 ends[place.ok_or(BAD)?] = Some(value);
             }
             return Ok(outward(field, &steps, ends, left)?[end].take());
@@ -488,11 +610,20 @@ impl Graph {
             return Ok(None);
         };
         let number = |t: &String| goal::projection::number(t);
-        let weights = weights.iter().map(|r| r.iter().map(number).collect::<Result<Vec<_>>>()).collect::<Result<Rows>>()?;
+        let weights = weights
+            .iter()
+            .map(|r| r.iter().map(number).collect::<Result<Vec<_>>>())
+            .collect::<Result<Rows>>()?;
         let m = weights.len();
         let positive = self.positive_table(ids, left)?;
-        let Some(det) = positive_determinant(&weights).filter(|_| m * m == ids.len()) else { return Ok(None) };
-        if self.weighted_text(p, text, ids, positive, &weights).as_ref() != Some(&c.problem) {
+        let Some(det) = positive_determinant(&weights).filter(|_| m * m == ids.len()) else {
+            return Ok(None);
+        };
+        if self
+            .weighted_text(p, text, ids, positive, &weights)
+            .as_ref()
+            != Some(&c.problem)
+        {
             return Ok(None);
         }
         let mean = sum.scaled(&Q::new(Int::one(), m.into()));
@@ -501,25 +632,51 @@ impl Graph {
         let ends = match &steps[..] {
             _ if positive => outward(field, &steps, [Some(Poly::default()), Some(top)], left)?,
             [Step::Power(k), rest @ ..] if k % 2 == 0 => {
-                let own = outward(field, &[Step::Power(k / 2)], [Some(Poly::default()), Some(top)], left)?;
+                let own = outward(
+                    field,
+                    &[Step::Power(k / 2)],
+                    [Some(Poly::default()), Some(top)],
+                    left,
+                )?;
                 outward(field, rest, own, left)?
             }
             _ => {
-                let Some(root) = field.sqrt(&top) else { return Ok(None) };
-                outward(field, &steps, [Some(root.scaled(&-Q::one())), Some(root)], left)?
+                let Some(root) = field.sqrt(&top) else {
+                    return Ok(None);
+                };
+                outward(
+                    field,
+                    &steps,
+                    [Some(root.scaled(&-Q::one())), Some(root)],
+                    left,
+                )?
             }
         };
         let [low, high] = ends;
         Ok(if end == 0 { low } else { high })
     }
 
-    pub(in crate::goal) fn check_inner(&self, p: &Problem, text: &str, answer: &Answer, left: &mut usize) -> Result<()> {
-        let Answer::Bound { value, example, points, proof: BoundProof::Inner { weights, bounds } } = answer else {
+    pub(in crate::goal) fn check_inner(
+        &self,
+        p: &Problem,
+        text: &str,
+        answer: &Answer,
+        left: &mut usize,
+    ) -> Result<()> {
+        let Answer::Bound {
+            value,
+            example,
+            points,
+            proof: BoundProof::Inner { weights, bounds },
+        } = answer
+        else {
             return Err(BAD.into());
         };
         squares::metered(left, |left| {
             let mut field = Field::default();
-            let best = self.outer(&mut field, p, text, weights, bounds, left)?.ok_or(BAD)?;
+            let best = self
+                .outer(&mut field, p, text, weights, bounds, left)?
+                .ok_or(BAD)?;
             let best = best.minus(&field.read(value)?);
             let same = field.reduce(best).is_zero();
             let valid = same && self.carried(p, example, points, bounds, value, left)?;
@@ -560,7 +717,15 @@ impl Graph {
         let mut field = Field::default();
         let asked = field.read(value)?;
         for c in bounds {
-            let Answer::Bound { value, example: x, points: t, .. } = &c.answer else { continue };
+            let Answer::Bound {
+                value,
+                example: x,
+                points: t,
+                ..
+            } = &c.answer
+            else {
+                continue;
+            };
             if x == example && t == points {
                 let own = field.read(value)?;
                 let own = along(&field, &steps, own, left)?;
@@ -578,14 +743,23 @@ impl Graph {
         left: &mut usize,
     ) -> Result<bool> {
         let mut field = Field::default();
-        let x = p.vars.iter().map(|n| field.read(example.get(n).ok_or(BAD)?)).collect::<Result<Vec<_>>>()?;
+        let x = p
+            .vars
+            .iter()
+            .map(|n| field.read(example.get(n).ok_or(BAD)?))
+            .collect::<Result<Vec<_>>>()?;
         let value = field.read(value)?;
         let found = self.settled(&field, &x, left)?;
-        Ok(example.len() == x.len() && found.is_some_and(|v| field.reduce(v.minus(&value)).is_zero()))
+        Ok(example.len() == x.len()
+            && found.is_some_and(|v| field.reduce(v.minus(&value)).is_zero()))
     }
 
     /// Expand expressions of degree two at most. A term lists its unknowns.
-    fn quadratic(&self, ids: &[Id], left: &mut usize) -> Result<Option<Vec<BTreeMap<Vec<usize>, Q>>>> {
+    fn quadratic(
+        &self,
+        ids: &[Id],
+        left: &mut usize,
+    ) -> Result<Option<Vec<BTreeMap<Vec<usize>, Q>>>> {
         type Form = BTreeMap<Vec<usize>, Q>;
         let mut need = vec![false; self.nodes.len()];
         ids.iter().for_each(|&i| need[i] = true);
@@ -609,12 +783,20 @@ impl Graph {
             let get = |i: &Id| done[*i].as_ref();
             let next = match node {
                 Node::Var(v) => Some([(vec![*v], Q::one())].into()),
-                Node::Num(n) => Some(if *n == 0 { Form::new() } else { [(vec![], Q::from_integer((*n).into()))].into() }),
+                Node::Num(n) => Some(if *n == 0 {
+                    Form::new()
+                } else {
+                    [(vec![], Q::from_integer((*n).into()))].into()
+                }),
                 Node::Binary(op @ ('+' | '-'), a, b) => get(a).zip(get(b)).map(|(a, b)| {
                     let mut out = a.clone();
                     for (m, c) in b {
                         let to = out.entry(m.clone()).or_insert_with(Q::zero);
-                        if *op == '+' { *to += c } else { *to -= c }
+                        if *op == '+' {
+                            *to += c
+                        } else {
+                            *to -= c
+                        }
                     }
                     out.retain(|_, c| !c.is_zero());
                     out
@@ -655,7 +837,9 @@ impl Graph {
     /// forms of rows i and j. The numbers have to make a positive table.
     fn positive_table(&self, ids: &[Id], left: &mut usize) -> Result<bool> {
         let m = ids.len().isqrt();
-        let Some(forms) = self.quadratic(ids, left)? else { return Ok(false) };
+        let Some(forms) = self.quadratic(ids, left)? else {
+            return Ok(false);
+        };
         if (0..m).any(|i| (0..i).any(|j| forms[i * m + j] != forms[j * m + i]))
             || forms.iter().flat_map(BTreeMap::keys).any(|t| t.len() != 2)
         {
@@ -672,19 +856,27 @@ impl Graph {
             let (a, b) = (root(&group, t[0]), root(&group, t[1]));
             group[a.max(b)] = a.min(b);
         }
-        let mut names: Vec<usize> = forms.iter().flat_map(BTreeMap::keys).map(|t| root(&group, t[0])).collect();
+        let mut names: Vec<usize> = forms
+            .iter()
+            .flat_map(BTreeMap::keys)
+            .map(|t| root(&group, t[0]))
+            .collect();
         names.sort_unstable();
         names.dedup();
         for g in names {
             spend(left, 4 * forms.iter().map(BTreeMap::len).sum::<usize>())?;
             let own = |i: usize, j: usize| {
-                let part = forms[i * m + j].iter().filter(|(t, _)| root(&group, t[0]) == g);
-                part.map(|(t, c)| (t.clone(), c.clone())).collect::<BTreeMap<_, _>>()
+                let part = forms[i * m + j]
+                    .iter()
+                    .filter(|(t, _)| root(&group, t[0]) == g);
+                part.map(|(t, c)| (t.clone(), c.clone()))
+                    .collect::<BTreeMap<_, _>>()
             };
             let product = |a: &BTreeMap<usize, Q>, b: &BTreeMap<usize, Q>, c: &Q| {
                 let mut out: BTreeMap<Vec<usize>, Q> = BTreeMap::new();
                 for ((i, x), (j, y)) in a.iter().flat_map(|a| b.iter().map(move |b| (a, b))) {
-                    *out.entry(vec![*i.min(j), *i.max(j)]).or_insert_with(Q::zero) += x * y * c;
+                    *out.entry(vec![*i.min(j), *i.max(j)])
+                        .or_insert_with(Q::zero) += x * y * c;
                 }
                 out.retain(|_, c| !c.is_zero());
                 out
@@ -702,7 +894,10 @@ impl Graph {
                 };
                 let (a, half) = (t[0], (c * Q::from_integer(2.into())).recip());
                 let mut line: BTreeMap<usize, Q> = [(a, Q::one())].into();
-                for (t, c) in square.iter().filter(|(t, _)| t[0] != t[1] && t.contains(&a)) {
+                for (t, c) in square
+                    .iter()
+                    .filter(|(t, _)| t[0] != t[1] && t.contains(&a))
+                {
                     line.insert(t[0] + t[1] - a, c * &half);
                 }
                 if product(&line, &line, c) != square {
@@ -713,9 +908,13 @@ impl Graph {
             }
             for (i, j) in (0..m).flat_map(|i| (0..i).map(move |j| (i, j))) {
                 let entry = own(i, j);
-                let Some((t, c)) = entry.iter().next() else { continue };
+                let Some((t, c)) = entry.iter().next() else {
+                    continue;
+                };
                 let all = product(&lines[i], &lines[j], &Q::one());
-                let Some(by) = all.get(t).map(|a| c / a) else { return Ok(false) };
+                let Some(by) = all.get(t).map(|a| c / a) else {
+                    return Ok(false);
+                };
                 if product(&lines[i], &lines[j], &by) != entry {
                     return Ok(false);
                 }
@@ -736,7 +935,9 @@ impl Graph {
         }
         let mut need = vec![false; self.nodes.len()];
         need[self.target] = true;
-        self.rows.iter().for_each(|&(a, _, b)| (need[a], need[b]) = (true, true));
+        self.rows
+            .iter()
+            .for_each(|&(a, _, b)| (need[a], need[b]) = (true, true));
         self.reach(&mut need);
         let one = Poly::constant(Q::one());
         let mut out = vec![Poly::default(); self.nodes.len()];
@@ -752,7 +953,9 @@ impl Graph {
                 }
                 Node::Binary('-', a, b) => Some(out[*a].minus(&out[*b])),
                 Node::Binary('*', a, b) => Some(field.product(&out[*a], &out[*b], left)?),
-                Node::Binary('/', a, b) => field.inverse(&out[*b]).map(|b| field.times(&out[*a], &b)),
+                Node::Binary('/', a, b) => {
+                    field.inverse(&out[*b]).map(|b| field.times(&out[*a], &b))
+                }
                 Node::Binary(op @ ('>' | '<'), a, b) => {
                     let sign = field.sign(&out[*a].minus(&out[*b]));
                     sign.map(|s| out[if s.is_ge() == (*op == '>') { *a } else { *b }].clone())
@@ -772,22 +975,26 @@ impl Graph {
             out[i] = next;
         }
         let holds = self.rows.iter().all(|&(a, op, b)| {
-            field.sign(&out[a].minus(&out[b])).is_some_and(|s| match op {
-                "=" => s.is_eq(),
-                "!=" => s.is_ne(),
-                ">" => s.is_gt(),
-                ">=" => s.is_ge(),
-                "<" => s.is_lt(),
-                "<=" => s.is_le(),
-                _ => false,
-            })
+            field
+                .sign(&out[a].minus(&out[b]))
+                .is_some_and(|s| match op {
+                    "=" => s.is_eq(),
+                    "!=" => s.is_ne(),
+                    ">" => s.is_gt(),
+                    ">=" => s.is_ge(),
+                    "<" => s.is_lt(),
+                    "<=" => s.is_le(),
+                    _ => false,
+                })
         }) && self.domains.iter().zip(x).all(|(d, x)| match d {
             Domain::Real => true,
             Domain::Nonnegative => field.sign(x).is_some_and(Ordering::is_ge),
             Domain::Positive => field.sign(x).is_some_and(Ordering::is_gt),
             Domain::Integer => rational(x).is_some_and(|q| q.is_integer()),
             Domain::Natural => rational(x).is_some_and(|q| q.is_integer() && !q.is_negative()),
-            Domain::Finite(v) => rational(x).is_some_and(|q| v.iter().any(|v| q == Q::from_integer((*v).into()))),
+            Domain::Finite(v) => {
+                rational(x).is_some_and(|q| v.iter().any(|v| q == Q::from_integer((*v).into())))
+            }
         });
         Ok(holds.then(|| std::mem::take(&mut out[self.target])))
     }

@@ -22,12 +22,12 @@ mod ideal;
 mod known;
 #[path = "goal_squares_lean.rs"]
 pub(super) mod lean;
-#[path = "goal_squares_number.rs"]
-mod number;
 #[path = "goal_squares_levels.rs"]
 mod levels;
 #[path = "goal_squares_long.rs"]
 mod long;
+#[path = "goal_squares_number.rs"]
+mod number;
 #[path = "goal_squares_numeric.rs"]
 mod numeric;
 #[path = "goal_squares_place.rs"]
@@ -54,10 +54,10 @@ mod steps;
 mod symmetry;
 #[path = "goal_squares_table.rs"]
 mod table;
-#[path = "goal_squares_tight.rs"]
-mod tight;
 #[path = "goal_squares_tied.rs"]
 mod tied;
+#[path = "goal_squares_tight.rs"]
+mod tight;
 #[path = "goal_squares_typical.rs"]
 mod typical;
 #[path = "goal_squares_view.rs"]
@@ -66,10 +66,10 @@ mod view;
 mod wide;
 pub(in crate::goal) use frame::{recognise, settle};
 pub(in crate::goal) use ideal::Ideal;
-pub(in crate::goal) use number::{rational, Field};
-use polynomial::{bounded, Terms};
-pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, DEGREE, WIDTH};
 pub use levels::CaseBound;
+pub(in crate::goal) use number::{rational, Field};
+use polynomial::bounded;
+pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, Terms, DEGREE, WIDTH};
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use table::inverse;
@@ -153,6 +153,29 @@ impl<P: Ring> Statement<P> {
         row.combine(&P::constant(Q::one()), &-Q::one());
         self.equal.push(row);
         Ok(x)
+    }
+}
+
+impl<P: Terms> Statement<P> {
+    /// Leave out what holds everywhere: that a sum of even powers is not
+    /// negative, or that nothing is zero. A row that says nothing must not hide
+    /// that unknowns are alike.
+    pub fn trimmed(mut self) -> Self {
+        let holds = |p: &P, strict: bool| {
+            let mut apart = !strict;
+            let even = p.terms().all(|(mut m, c)| {
+                let first = m.next();
+                apart |= first.is_none();
+                c.is_positive() && first.into_iter().chain(m).all(|x| x.1 % 2 == 0)
+            });
+            even && apart
+        };
+        let rows = std::mem::take(&mut self.least).into_iter();
+        let strict = std::mem::take(&mut self.strict);
+        (self.least, self.strict) = rows.zip(strict).filter(|(p, s)| !holds(p, *s)).unzip();
+        self.equal.retain(|p| p.terms().next().is_some());
+        self.apart.retain(|p| !holds(p, true));
+        self
     }
 }
 

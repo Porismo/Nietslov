@@ -42,7 +42,8 @@ mod squares;
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
 pub use squares::{
-    AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep,
+    AverageTable, Averages, CaseBound, CrowdSum, Move as SquareMove, SquareBlock, Squares,
+    Step as SquareStep,
 };
 #[path = "goal_resources.rs"]
 mod resources;
@@ -994,7 +995,10 @@ fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
     let Some(input::Space::Factored(g)) = &p.space else {
         return None;
     };
-    Some(Certificate::direct(problem, g.multipliers(&p, None, left).ok()??))
+    Some(Certificate::direct(
+        problem,
+        g.multipliers(&p, None, left).ok()??,
+    ))
 }
 
 fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {

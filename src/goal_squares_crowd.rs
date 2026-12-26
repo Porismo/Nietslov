@@ -1146,7 +1146,11 @@ impl Crowd {
                 q.0.keys().for_each(|k| drop(p.0.insert(*k, Q::one())));
             }
             let other = (0..self.kinds.len()).fold(p.clone(), |p, a| self.other(a, &p));
-            let to = if m.equal { &mut all.equal } else { &mut all.least };
+            let to = if m.equal {
+                &mut all.equal
+            } else {
+                &mut all.least
+            };
             to.extend([p, other]);
         }
         super::search::sign_changes(&all, &s.live())

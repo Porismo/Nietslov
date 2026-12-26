@@ -7,14 +7,31 @@ use std::collections::BTreeMap;
 impl Crowd {
     /// Read the points of an example. None if they have different lengths or
     /// if the question needs numbers that the example does not name.
-    pub fn known(&self, example: &BTreeMap<String, String>, left: &mut usize) -> Result<Option<Placed>> {
-        let (Some(w), [kind]) = (&self.whole, &self.kinds[..]) else { return Ok(None) };
-        let fixed = kind.norm.iter().all(|p| p.as_ref().is_some_and(|p| p.degree() == 0));
-        let Some(p) = w.points.as_ref().filter(|_| fixed && kind.own[0].is_empty()) else { return Ok(None) };
+    pub fn known(
+        &self,
+        example: &BTreeMap<String, String>,
+        left: &mut usize,
+    ) -> Result<Option<Placed>> {
+        let (Some(w), [kind]) = (&self.whole, &self.kinds[..]) else {
+            return Ok(None);
+        };
+        let fixed = kind
+            .norm
+            .iter()
+            .all(|p| p.as_ref().is_some_and(|p| p.degree() == 0));
+        let Some(p) = w
+            .points
+            .as_ref()
+            .filter(|_| fixed && kind.own[0].is_empty())
+        else {
+            return Ok(None);
+        };
         let mut field = Field::default();
         let mut x = vec![];
         for n in &w.s.names {
-            let Some(v) = example.get(n) else { return Ok(None) };
+            let Some(v) = example.get(n) else {
+                return Ok(None);
+            };
             x.push(field.read(v)?);
         }
         let n = kind.size;
@@ -24,7 +41,9 @@ impl Crowd {
         w.place.iter().enumerate().for_each(|(i, p)| at[p.1] = i);
         let mut start = vec![Poly::default(); self.s.names.len()];
         for g in &self.globals {
-            let Some(i) = w.s.names.iter().position(|n| *n == self.s.names[*g]) else { return Ok(None) };
+            let Some(i) = w.s.names.iter().position(|n| *n == self.s.names[*g]) else {
+                return Ok(None);
+            };
             start[*g] = x[i].clone();
         }
         let (dot, open) = &self.dots[&(0, 0)];
@@ -52,6 +71,10 @@ impl Crowd {
                 pairs.push(place);
             }
         }
-        Ok(Some(Placed { field, points, pairs }))
+        Ok(Some(Placed {
+            field,
+            points,
+            pairs,
+        }))
     }
 }

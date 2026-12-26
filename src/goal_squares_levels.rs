@@ -150,7 +150,11 @@ type Rows = HashSet<(u8, Wide)>;
 impl Levels {
     pub fn read(s: Statement<Wide>, left: &mut usize) -> Result<Option<Self>> {
         let size = s.names.len();
-        let mut out = Self { s, groups: vec![], written: vec![] };
+        let mut out = Self {
+            s,
+            groups: vec![],
+            written: vec![],
+        };
         let mut open = vec![true; size];
         // Two unknowns that share an equation of degree one count as one.
         while let Some((at, (c, terms))) = (out.s.equal.iter().enumerate())
@@ -209,13 +213,23 @@ impl Levels {
                 Some(k) => out.groups[k].unknowns.push(i),
                 None => {
                     let [low, high] = ends[i].clone();
-                    out.groups.push(Group { unknowns: vec![i], low, high, inner: 0 });
+                    out.groups.push(Group {
+                        unknowns: vec![i],
+                        low,
+                        high,
+                        inner: 0,
+                    });
                 }
             }
         }
         // The ranges are kept with the groups.
-        let mut least = std::mem::take(&mut out.s.least).into_iter().zip(std::mem::take(&mut out.s.strict));
-        for (p, strict) in least.by_ref().filter(|(p, _)| line(p).is_none_or(|l| l.1.len() != 1)) {
+        let mut least = std::mem::take(&mut out.s.least)
+            .into_iter()
+            .zip(std::mem::take(&mut out.s.strict));
+        for (p, strict) in least
+            .by_ref()
+            .filter(|(p, _)| line(p).is_none_or(|l| l.1.len() != 1))
+        {
             out.s.least.push(p);
             out.s.strict.push(strict);
         }
@@ -223,7 +237,10 @@ impl Levels {
         for g in &out.groups {
             inner.push(out.inner(g, left)?);
         }
-        out.groups.iter_mut().zip(inner).for_each(|(g, k)| g.inner = k);
+        out.groups
+            .iter_mut()
+            .zip(inner)
+            .for_each(|(g, k)| g.inner = k);
         let fewer = out.groups.iter().any(|g| g.unknowns.len() > g.inner);
         Ok(fewer.then_some(out))
     }
@@ -259,7 +276,12 @@ impl Levels {
 
     /// Make the weights and ranges of unknowns with a fixed weighted sum
     /// equal. False if they cannot be.
-    fn even(&mut self, terms: &[(usize, Q)], ends: &[[Option<Q>; 2]], left: &mut usize) -> Result<bool> {
+    fn even(
+        &mut self,
+        terms: &[(usize, Q)],
+        ends: &[[Option<Q>; 2]],
+        left: &mut usize,
+    ) -> Result<bool> {
         let range = |(i, c): &(usize, Q)| {
             let mut own = ends[*i].clone().map(|e| e.map(|e| e * c));
             if c.is_negative() {
@@ -285,7 +307,10 @@ impl Levels {
         let equal = s.equal.iter().map(|p| (0, p.primitive(true)));
         let least = s.least.iter().zip(&s.strict);
         let least = least.map(|(p, s)| (1 + u8::from(*s), p.primitive(false)));
-        equal.chain(least).chain(s.apart.iter().map(|p| (3, p.primitive(true)))).collect()
+        equal
+            .chain(least)
+            .chain(s.apart.iter().map(|p| (3, p.primitive(true))))
+            .collect()
     }
 
     /// Equal for unknowns that can change places.
@@ -309,7 +334,15 @@ impl Levels {
 
     /// Whether the question stays the same if two unknowns change places.
     fn alike(&self, rows: &Rows, a: usize, b: usize, left: &mut usize) -> Result<bool> {
-        let to = |i: usize| if i == a { b } else if i == b { a } else { i };
+        let to = |i: usize| {
+            if i == a {
+                b
+            } else if i == b {
+                a
+            } else {
+                i
+            }
+        };
         let power = |m: &Term, i: usize| m.iter().find(|x| x.0 == i).map_or(0, |x| x.1);
         let p = &self.s.objective;
         spend(left, p.0.len())?;
@@ -361,7 +394,9 @@ impl Levels {
     /// Every case, with equal unknowns made one.
     fn cases(&self, left: &mut usize) -> Result<Option<Vec<Case>>> {
         let choices: Vec<_> = self.groups.iter().map(Group::choices).collect();
-        let count = choices.iter().try_fold(1usize, |n, c| n.checked_mul(c.len()));
+        let count = choices
+            .iter()
+            .try_fold(1usize, |n, c| n.checked_mul(c.len()));
         let Some(count) = count.filter(|n| *n <= POINTS) else {
             return Ok(None);
         };
@@ -373,16 +408,23 @@ impl Levels {
                 let (low, high, parts) = &c[rest % c.len()];
                 rest /= c.len();
                 let end = |e: &Option<Q>| Place::Fixed(e.clone().unwrap_or_default());
-                let ends = std::iter::repeat_n(end(&g.low), *low).chain(std::iter::repeat_n(end(&g.high), *high));
+                let ends = std::iter::repeat_n(end(&g.low), *low)
+                    .chain(std::iter::repeat_n(end(&g.high), *high));
                 let inside = parts.iter().enumerate();
-                let inside = inside.flat_map(|(j, m)| std::iter::repeat_n(Place::Open(names + j), *m));
-                g.unknowns.iter().zip(ends.chain(inside)).for_each(|(i, p)| at[*i] = p);
+                let inside =
+                    inside.flat_map(|(j, m)| std::iter::repeat_n(Place::Open(names + j), *m));
+                g.unknowns
+                    .iter()
+                    .zip(ends.chain(inside))
+                    .for_each(|(i, p)| at[*i] = p);
                 names += parts.len();
             }
             if names > WIDTH {
                 return Ok(None);
             }
-            let Some(case) = self.case(at, names, left)? else { continue };
+            let Some(case) = self.case(at, names, left)? else {
+                continue;
+            };
             open += usize::from(case.s.is_ok());
             if open > OPEN {
                 return Ok(None);
@@ -402,7 +444,9 @@ impl Levels {
                 for (i, k) in m {
                     match &at[*i] {
                         Place::Fixed(q) => c *= Pow::pow(q, *k),
-                        Place::Open(j) if to.degree() + k <= DEGREE => to = to.times(Monomial::power(*j, *k)),
+                        Place::Open(j) if to.degree() + k <= DEGREE => {
+                            to = to.times(Monomial::power(*j, *k))
+                        }
                         Place::Open(_) => return Err("degree limit".into()),
                     }
                 }
@@ -444,12 +488,17 @@ impl Levels {
                 let none = terms.next().is_none();
                 none.then(|| (m.powers().next().unwrap().0, -p.get(Monomial::ONE) / c))
             };
-            let Some((j, value)) = s.equal.iter().find_map(single) else { break };
+            let Some((j, value)) = s.equal.iter().find_map(single) else {
+                break;
+            };
             let by = Poly::constant(value.clone());
             for p in s.rows_mut() {
                 *p = p.substitute(j, &by, left)?;
             }
-            for p in at.iter_mut().filter(|p| matches!(p, Place::Open(i) if *i == j)) {
+            for p in at
+                .iter_mut()
+                .filter(|p| matches!(p, Place::Open(i) if *i == j))
+            {
                 *p = Place::Fixed(value.clone());
             }
         }
@@ -458,16 +507,24 @@ impl Levels {
         let least = s.least.iter().zip(&s.strict);
         let fails = s.equal.iter().filter_map(fixed).any(|q| !q.is_zero())
             || s.apart.iter().filter_map(fixed).any(|q| q.is_zero())
-            || least.filter_map(|(p, strict)| Some((fixed(p)?, *strict))).any(|(q, strict)| q.is_negative() || strict && q.is_zero());
+            || least
+                .filter_map(|(p, strict)| Some((fixed(p)?, *strict)))
+                .any(|(q, strict)| q.is_negative() || strict && q.is_zero());
         if fails {
             return Ok(None);
         }
         s.equal.retain(|p| p.degree() > 0);
         s.apart.retain(|p| p.degree() > 0);
-        let list = std::mem::take(&mut s.least).into_iter().zip(std::mem::take(&mut s.strict));
+        let list = std::mem::take(&mut s.least)
+            .into_iter()
+            .zip(std::mem::take(&mut s.strict));
         (s.least, s.strict) = list.filter(|x| x.0.degree() > 0).unzip();
         let closed = at.iter().all(|p| matches!(p, Place::Fixed(_)));
-        let s = if closed { Err(s.objective.get(Monomial::ONE)) } else { Ok(s) };
+        let s = if closed {
+            Err(s.objective.get(Monomial::ONE))
+        } else {
+            Ok(s)
+        };
         Ok(Some(Case { at, s }))
     }
 
@@ -480,18 +537,31 @@ impl Levels {
         let mut bounds = vec![];
         let mut offer = |field: &Field, value: &Poly, at: &[Place], y: &[Poly]| {
             let near = field.float(value);
-            if best.as_ref().is_none_or(|b| near < b.0 - 1e-9 * b.0.abs().max(1.0)) {
+            if best
+                .as_ref()
+                .is_none_or(|b| near < b.0 - 1e-9 * b.0.abs().max(1.0))
+            {
                 let own = |p: &Place| match p {
                     Place::Fixed(q) => Poly::constant(q.clone()),
                     Place::Open(j) => y[*j].clone(),
                 };
-                best = Some((near, field.clone(), value.clone(), at.iter().map(own).collect()));
+                best = Some((
+                    near,
+                    field.clone(),
+                    value.clone(),
+                    at.iter().map(own).collect(),
+                ));
             }
         };
         let mut rest = cases.iter().filter(|c| c.s.is_ok()).count();
         for c in &cases {
             match &c.s {
-                Err(value) => offer(&Field::default(), &Poly::constant(value.clone()), &c.at, &[]),
+                Err(value) => offer(
+                    &Field::default(),
+                    &Poly::constant(value.clone()),
+                    &c.at,
+                    &[],
+                ),
                 Ok(s) => {
                     // Every open case may use its part of the work.
                     let all = *left / (rest + 1);
@@ -499,13 +569,22 @@ impl Levels {
                     let found = s.solve(&mut own);
                     *left -= all - own;
                     rest -= 1;
-                    let Ok(Some(Found { value, field, point, proof })) = found else {
+                    let Ok(Some(Found {
+                        value,
+                        field,
+                        point,
+                        proof,
+                    })) = found
+                    else {
                         return Ok(None);
                     };
                     if let Some(y) = point {
                         offer(&field, &value, &c.at, &y);
                     }
-                    bounds.push(CaseBound { value: field.write(&value), proof });
+                    bounds.push(CaseBound {
+                        value: field.write(&value),
+                        proof,
+                    });
                 }
             }
         }
@@ -517,7 +596,12 @@ impl Levels {
             p.combine(&point[*x], b);
             point[*y] = p;
         }
-        Ok(Some(Best { value, field, point, cases: bounds }))
+        Ok(Some(Best {
+            value,
+            field,
+            point,
+            cases: bounds,
+        }))
     }
 
     /// Proofs that no case is below a value.
@@ -577,7 +661,13 @@ impl Levels {
     }
 
     /// Whether every case has at least this value.
-    pub fn proves(&self, field: &Field, value: &Poly, bounds: &[CaseBound], left: &mut usize) -> Result<bool> {
+    pub fn proves(
+        &self,
+        field: &Field,
+        value: &Poly,
+        bounds: &[CaseBound],
+        left: &mut usize,
+    ) -> Result<bool> {
         let Some(cases) = self.cases(left)? else {
             return Ok(false);
         };
@@ -616,7 +706,11 @@ impl Group {
         // With fewer than k inside, others at an end can count as inside.
         for a in 0..=most(&self.low, n - k) {
             for b in 0..=most(&self.high, n - k - a) {
-                let parts = if k == 0 && a + b < n { vec![] } else { partitions(n - a - b, k) };
+                let parts = if k == 0 && a + b < n {
+                    vec![]
+                } else {
+                    partitions(n - a - b, k)
+                };
                 out.extend(parts.into_iter().map(|p| (a, b, p)));
             }
         }

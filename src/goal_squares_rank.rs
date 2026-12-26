@@ -28,7 +28,11 @@ pub(super) struct Fit {
 }
 
 fn product(a: usize, b: usize) -> Term {
-    if a < b { vec![(a, 1), (b, 1)] } else { vec![(b, 1), (a, 1)] }
+    if a < b {
+        vec![(a, 1), (b, 1)]
+    } else {
+        vec![(b, 1), (a, 1)]
+    }
 }
 
 impl Fit {
@@ -48,7 +52,9 @@ impl Fit {
                 near.entry(b).or_default().insert(a);
             }
         }
-        let Some(scale) = scale.filter(|c| c.is_positive()).cloned() else { return Ok(None) };
+        let Some(scale) = scale.filter(|c| c.is_positive()).cloned() else {
+            return Ok(None);
+        };
         let mut coordinates: Vec<[Vec<usize>; 2]> = vec![];
         let mut class: HashMap<usize, usize> = HashMap::new();
         for (a, others) in &near {
@@ -69,15 +75,23 @@ impl Fit {
         // are its other coordinates.
         let mut shared: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         for m in all.0.keys().filter(|m| m.len() == 4) {
-            let (own, other): (Vec<usize>, Vec<usize>) = m.iter().map(|x| x.0).partition(|i| class[i] == 0);
-            let ([a, b], [x, y]) = (&own[..], &other[..]) else { continue };
+            let (own, other): (Vec<usize>, Vec<usize>) =
+                m.iter().map(|x| x.0).partition(|i| class[i] == 0);
+            let ([a, b], [x, y]) = (&own[..], &other[..]) else {
+                continue;
+            };
             for (i, j) in [(*a, *b), (*b, *a)] {
                 let pair = shared.entry(i * s.names.len() + j).or_default();
                 pair.extend([*x, *y]);
             }
         }
         let point = |i: usize, partners: &[usize]| {
-            let mut sets = partners.iter().map(|j| shared.get(&(i * s.names.len() + j)).cloned().unwrap_or_default());
+            let mut sets = partners.iter().map(|j| {
+                shared
+                    .get(&(i * s.names.len() + j))
+                    .cloned()
+                    .unwrap_or_default()
+            });
             let first = sets.next().unwrap_or_default();
             let mut list: Vec<usize> = sets.fold(first, |a, b| &a & &b).into_iter().collect();
             list.push(i);
@@ -90,55 +104,106 @@ impl Fit {
         }
         let rows: Vec<Vec<usize>> = a.iter().map(|&i| point(i, &b)).collect();
         let columns: Vec<Vec<usize>> = b.iter().map(|&j| point(j, &a)).collect();
-        if rows.iter().chain(&columns).any(|p| p.len() != coordinates.len()) {
+        if rows
+            .iter()
+            .chain(&columns)
+            .any(|p| p.len() != coordinates.len())
+        {
             return Ok(None);
         }
         // Expand this reading again: it has to be the whole objective.
         let half = (&scale * Q::from_integer((-2).into())).recip();
-        let entry = |i: &usize, j: &usize| all.0.get(&product(*i, *j)).map_or_else(Q::zero, |c| c * &half);
-        let table: Vec<Vec<Q>> = a.iter().map(|i| b.iter().map(|j| entry(i, j)).collect()).collect();
+        let entry = |i: &usize, j: &usize| {
+            all.0
+                .get(&product(*i, *j))
+                .map_or_else(Q::zero, |c| c * &half)
+        };
+        let table: Vec<Vec<Q>> = a
+            .iter()
+            .map(|i| b.iter().map(|j| entry(i, j)).collect())
+            .collect();
         let mut sum = Wide::default();
         for (v, r) in rows.iter().zip(&table) {
             for (w, t) in columns.iter().zip(r) {
                 let mut miss = Wide::constant(-t);
-                v.iter().zip(w).for_each(|(i, j)| miss.add(product(*i, *j), Q::one()));
+                v.iter()
+                    .zip(w)
+                    .for_each(|(i, j)| miss.add(product(*i, *j), Q::one()));
                 sum.combine(&miss.product(&miss, left)?, &scale);
             }
         }
         let mut rest = all.clone();
         rest.combine(&sum, &-Q::one());
-        Ok(rest.rational().map(|rest| Self { scale, rest, table, rows, columns }))
+        Ok(rest.rational().map(|rest| Self {
+            scale,
+            rest,
+            table,
+            rows,
+            columns,
+        }))
     }
 
     /// The value at a point, if `cut` shows that none is better. The product
     /// has r directions, all at least as wide as the root of `cut`. What it
     /// misses lies at right angles to them and is nowhere wider than that.
-    pub fn best(&self, field: &Field, x: &[Poly], cut: &Poly, left: &mut usize) -> Result<Option<Poly>> {
-        let at = |list: &[Vec<usize>]| list.iter().map(|p| p.iter().map(|&i| x[i].clone()).collect()).collect::<Table>();
+    pub fn best(
+        &self,
+        field: &Field,
+        x: &[Poly],
+        cut: &Poly,
+        left: &mut usize,
+    ) -> Result<Option<Poly>> {
+        let at = |list: &[Vec<usize>]| {
+            list.iter()
+                .map(|p| p.iter().map(|&i| x[i].clone()).collect())
+                .collect::<Table>()
+        };
         let (v, w) = (at(&self.rows), at(&self.columns));
         let minus = Poly::constant(-Q::one());
-        let miss = plus(field, &self.exact(), &minus, &times(field, &v, &turned(&w), left)?);
+        let miss = plus(
+            field,
+            &self.exact(),
+            &minus,
+            &times(field, &v, &turned(&w), left)?,
+        );
         let mut value = Poly::constant(self.rest.clone());
-        miss.iter().flatten().for_each(|m| value.combine(&field.times(m, m), &self.scale));
+        miss.iter()
+            .flatten()
+            .for_each(|m| value.combine(&field.times(m, m), &self.scale));
         let value = field.reduce(value);
         if vanishes(&miss) {
             return Ok(Some(value));
         }
-        if !vanishes(&times(field, &turned(&miss), &v, left)?) || !vanishes(&times(field, &miss, &w, left)?) {
+        if !vanishes(&times(field, &turned(&miss), &v, left)?)
+            || !vanishes(&times(field, &miss, &w, left)?)
+        {
             return Ok(None);
         }
         let Some(turn) = inverse(field, &times(field, &turned(&v), &v, left)?, left)? else {
             return Ok(None);
         };
-        let wide = plus(field, &times(field, &turned(&w), &w, left)?, &field.times(&minus, cut), &turn);
+        let wide = plus(
+            field,
+            &times(field, &turned(&w), &w, left)?,
+            &field.times(&minus, cut),
+            &turn,
+        );
         let square = times(field, &miss, &turned(&miss), left)?;
         let zero = vec![vec![Poly::default(); miss.len()]; miss.len()];
-        let narrow = plus(field, &plus(field, &zero, cut, &unit(miss.len())), &minus, &square);
+        let narrow = plus(
+            field,
+            &plus(field, &zero, cut, &unit(miss.len())),
+            &minus,
+            &square,
+        );
         Ok((field.positive(&wide, left)? && field.positive(&narrow, left)?).then_some(value))
     }
 
     fn exact(&self) -> Table {
-        self.table.iter().map(|r| r.iter().cloned().map(Poly::constant).collect()).collect()
+        self.table
+            .iter()
+            .map(|r| r.iter().cloned().map(Poly::constant).collect())
+            .collect()
     }
 
     /// Propose a best point and the cut between the kept and the lost widths.
@@ -152,16 +217,24 @@ impl Fit {
         widths.reverse();
         let tie = 1e-9 * widths[0].0;
         let level = widths.get(r.min(n) - 1).map_or(0.0, |w| w.0);
-        let (above, rest) = widths.split_at(widths.iter().position(|w| w.0 <= level + tie).unwrap_or(n));
-        let level_set = &rest[..rest.iter().position(|w| w.0 < level - tie).unwrap_or(rest.len())];
+        let (above, rest) =
+            widths.split_at(widths.iter().position(|w| w.0 <= level + tie).unwrap_or(n));
+        let level_set = &rest[..rest
+            .iter()
+            .position(|w| w.0 < level - tie)
+            .unwrap_or(rest.len())];
         // Directions of equal width can be exchanged, so any of them will do.
         let mut kept = vec![];
         if !above.is_empty() {
-            let Some(own) = basis(field, above) else { return Ok(None) };
+            let Some(own) = basis(field, above) else {
+                return Ok(None);
+            };
             kept.extend(own);
         }
         if level > tie {
-            let Some(own) = basis(field, level_set) else { return Ok(None) };
+            let Some(own) = basis(field, level_set) else {
+                return Ok(None);
+            };
             kept.extend(own);
         }
         kept.truncate(r);
@@ -171,7 +244,12 @@ impl Fit {
             let Some(turn) = inverse(field, &times(field, &kept, &v, left)?, left)? else {
                 return Ok(None);
             };
-            let w = times(field, &times(field, &turned(&table), &v, left)?, &turn, left)?;
+            let w = times(
+                field,
+                &times(field, &turned(&table), &v, left)?,
+                &turn,
+                left,
+            )?;
             for (points, own) in [(&self.rows, &v), (&self.columns, &w)] {
                 for (p, o) in points.iter().zip(own) {
                     p.iter().zip(o).for_each(|(i, y)| x[*i] = y.clone());
@@ -197,7 +275,10 @@ fn basis(field: &mut Field, space: &[(f64, Vec<f64>)]) -> Option<Table> {
     for k in 0..rows.len() {
         // The place where the open directions reach furthest.
         let reach = |j: usize| rows[k..].iter().map(|r| r[j] * r[j]).sum::<f64>();
-        let most = (0..n).filter(|j| !taken.contains(j)).map(reach).fold(0.0, f64::max);
+        let most = (0..n)
+            .filter(|j| !taken.contains(j))
+            .map(reach)
+            .fold(0.0, f64::max);
         let j = (0..n).find(|&j| !taken.contains(&j) && reach(j) >= most * (1.0 - 1e-6))?;
         taken.push(j);
         let p = (k..rows.len()).max_by(|a, b| rows[*a][j].abs().total_cmp(&rows[*b][j].abs()))?;
@@ -210,5 +291,7 @@ fn basis(field: &mut Field, space: &[(f64, Vec<f64>)]) -> Option<Table> {
             row.iter_mut().zip(&pivot).for_each(|(x, y)| *x -= c * y);
         }
     }
-    rows.iter().map(|r| r.iter().map(|&v| number(field, v)).collect()).collect()
+    rows.iter()
+        .map(|r| r.iter().map(|&v| number(field, v)).collect())
+        .collect()
 }

@@ -448,7 +448,6 @@ impl Relaxation {
                 o = other;
             }
         }
-        super::typical::trace!("round depth {depth} sizes {:?} rows {} miss {:.2e} left {left}", program.sizes, program.rows.len(), o.miss);
         if o.miss > 1e-4 {
             return Ok(None);
         }
@@ -498,7 +497,7 @@ impl Relaxation {
     }
 
     /// The last way, for certificates that lack room in several steps: cut
-    /// what has to vanish and look again, with a hundred digits.
+    /// what has to vanish and look again, with more and more digits.
     pub fn narrow<S: Scalars>(
         &self,
         scalars: &S,
@@ -510,34 +509,43 @@ impl Relaxation {
         let mut bases: Vec<_> = (self.whole(scalars).iter().zip(faces))
             .map(|(b, f)| f.kernel(b.len()).apply(scalars, b))
             .collect();
+        let mut wide = false;
         for _ in 0..12 {
             let Some(f) = self.frame(scalars, value, bases, size, left)? else {
-                super::typical::trace!("narrow: contradiction");
                 return Ok(None);
             };
             if f.bases.iter().all(Vec::is_empty) {
                 return Ok(f.solved().then(Vec::new));
             }
-            let program: Program<Long> = f.program();
-            let sizes = program.sizes.clone();
-            let start = std::time::Instant::now();
-            let (o, room) = program.widest(1e-52, 160, left)?;
-            super::typical::trace!("narrow: sizes {sizes:?} rows {} room {room:.2e} miss {:.1e} slack {:.1e} gap {:.1e} {:?} left {left}", f.order.rows.len(), o.miss, o.slack, o.gap, start.elapsed());
-            if room > 1e-9 {
-                let float = |x: &Matrix<Long>| x.iter().map(|v| v.float()).collect();
-                let x: Vec<Matrix> = o.x.iter().map(float).collect();
-                return self.settle(&f, &f.plain(&x), left);
+            let mut next = if wide {
+                f.look::<Long<8>>(left)?
+            } else {
+                f.look::<Long<4>>(left)?
+            };
+            if matches!(next, Look::Unclear) && !wide {
+                wide = true;
+                next = f.look::<Long<8>>(left)?;
             }
-            let spans = o.vanishing(&sizes);
-            let (kernels, all) = kernels(scalars, &spans, &f.scale);
-            super::typical::trace!("narrow: vanish {:?} all {all}", spans.iter().map(Vec::len).collect::<Vec<_>>());
-            if room < -1e-9 || kernels.iter().all(|k| k.pivots.is_empty()) {
-                return Ok(None);
+            match next {
+                Look::Room(x) => return self.settle(&f, &f.plain(&x), left),
+                Look::Vanish(kernels) => bases = f.without(&kernels),
+                Look::Nothing | Look::Unclear => return Ok(None),
             }
-            bases = f.without(&kernels);
         }
         Ok(None)
     }
+}
+
+/// What a program shows.
+enum Look<N> {
+    /// A solution away from the boundary.
+    Room(Vec<Matrix>),
+    /// No solution.
+    Nothing,
+    /// All solutions vanish here.
+    Vanish(Vec<Kernel<N>>),
+    /// More digits may help.
+    Unclear,
 }
 
 impl<S: Scalars> Frame<'_, S> {
@@ -579,13 +587,31 @@ impl<S: Scalars> Frame<'_, S> {
         program
     }
 
+    fn look<T: Real>(&self, left: &mut usize) -> Result<Look<S::N>> {
+        let program: Program<T> = self.program();
+        let sizes = program.sizes.clone();
+        let (o, room) = program.apart(left)?;
+        if room > 1e-9 {
+            let float = |x: &Matrix<T>| x.iter().map(|v| v.float()).collect();
+            return Ok(Look::Room(o.x.iter().map(float).collect()));
+        }
+        if room < -1e-9 {
+            return Ok(Look::Nothing);
+        }
+        let (kernels, all) = kernels(self.system.scalars, &o.vanishing(&sizes), &self.scale);
+        let some = kernels.iter().any(|k| !k.pivots.is_empty());
+        Ok(if all && some {
+            Look::Vanish(kernels)
+        } else {
+            Look::Unclear
+        })
+    }
+
     /// A solution of the program in terms of the polynomials as they are.
     fn plain(&self, x: &[Matrix]) -> Vec<Matrix> {
         let one = |(x, s): (&Matrix, &Vec<f64>)| {
             let n = s.len();
-            (0..n * n)
-                .map(|at| x[at] / s[at / n] / s[at % n])
-                .collect()
+            (0..n * n).map(|at| x[at] / s[at / n] / s[at % n]).collect()
         };
         x.iter().zip(&self.scale).map(one).collect()
     }
@@ -788,11 +814,7 @@ fn kernels<S: Scalars, T: Real>(
 }
 
 // Bring the vectors to echelon form and read every entry as a short number.
-fn kernel<S: Scalars, T: Real>(
-    scalars: &S,
-    mut v: Vec<Vec<T>>,
-    n: usize,
-) -> Option<Kernel<S::N>> {
+fn kernel<S: Scalars, T: Real>(scalars: &S, mut v: Vec<Vec<T>>, n: usize) -> Option<Kernel<S::N>> {
     let size = |x: &T| x.float().abs();
     let mut pivots = vec![];
     for i in 0..n {

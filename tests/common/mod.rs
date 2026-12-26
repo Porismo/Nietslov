@@ -22,7 +22,11 @@ pub fn altered(v: &Value, change: &dyn Fn(&str) -> Option<String>) -> Vec<Value>
     };
     match v {
         Value::String(s) => change(s).map(Value::String).into_iter().collect(),
-        Value::Array(list) => (0u64..).map(Value::from).zip(list).flat_map(inside).collect(),
+        Value::Array(list) => (0u64..)
+            .map(Value::from)
+            .zip(list)
+            .flat_map(inside)
+            .collect(),
         Value::Object(map) => (map.iter())
             .map(|(k, x)| (Value::from(k.as_str()), x))
             .flat_map(inside)

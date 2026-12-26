@@ -21,6 +21,8 @@ pub(super) trait Real:
     const PRICE: usize;
     /// Twice the digits that a vector may show at best.
     const READ: i32;
+    /// How often to halve the range of the longest step.
+    const LOOKS: u32;
     fn of(v: f64) -> Self;
     fn float(self) -> f64;
     fn sqrt(self) -> Self;
@@ -54,16 +56,20 @@ pub(super) struct Outcome<T = f64> {
     pub gap: f64,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Aim {
     Least,
     /// Any point that keeps away from the boundary.
     Centre,
+    /// The least value, unless it is clearly on one side of one.
+    Below,
 }
 
 impl Real for f64 {
     const UNIT: f64 = 1e-15;
     const PRICE: usize = 1;
     const READ: i32 = 24;
+    const LOOKS: u32 = 14;
     fn of(v: f64) -> f64 {
         v
     }
@@ -217,7 +223,7 @@ fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
         return 1.0;
     }
     let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..14 {
+    for _ in 0..T::LOOKS {
         let middle = 0.5 * (low + high);
         if inside(middle) {
             low = middle;
@@ -226,7 +232,7 @@ fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
         }
     }
     if low == 0.0 {
-        let mut a = 1e-4;
+        let mut a = 0.5 * high;
         for _ in 0..20 {
             if inside(a) {
                 return a;
@@ -420,8 +426,8 @@ impl<T: Real> Program<T> {
         rounds: usize,
         left: &mut usize,
     ) -> Result<Outcome<T>> {
-        let centre = matches!(aim, Aim::Centre);
-        let (m, sizes, zero) = (self.rows.len(), &self.sizes, T::of(0.0));
+        let centre = aim == Aim::Centre;
+        let (m, sizes, zero, one) = (self.rows.len(), &self.sizes, T::of(0.0), T::of(1.0));
         let total = sizes.iter().sum::<usize>() as f64;
         let effort = self.effort();
         let (mut big, mut high) = (total.sqrt().max(10.0), total.sqrt().max(10.0));
@@ -433,8 +439,8 @@ impl<T: Real> Program<T> {
         }
         let identity = |a: f64| -> Vec<Matrix<T>> {
             let at = |i: usize, n: usize| if i % (n + 1) == 0 { T::of(a) } else { zero };
-            let one = |&n: &usize| (0..n * n).map(|i| at(i, n)).collect();
-            sizes.iter().map(one).collect()
+            let block = |&n: &usize| (0..n * n).map(|i| at(i, n)).collect();
+            sizes.iter().map(block).collect()
         };
         let (mut x, mut y, mut z) = (identity(big), vec![zero; m], identity(high));
         let cost = self.costs();
@@ -499,6 +505,11 @@ impl<T: Real> Program<T> {
                 }
             } else if score < tolerance {
                 break;
+            } else if aim == Aim::Below && miss.max(slack) < 1e-16 {
+                let (low, high) = ((one - primal).float(), (dual - one).float());
+                if high > 1e-9 || low > 1e-9 && (primal - dual).float() < 0.5 * low {
+                    break;
+                }
             }
             let factor = Factor::new(self.schur(&x, &inv), m);
             let around = |d: &[Matrix<T>], e: &[Matrix<T>]| -> Vec<Matrix<T>> {
@@ -539,11 +550,11 @@ impl<T: Real> Program<T> {
             } else {
                 let (ax, _, az) = direction(zero, None);
                 let (p, d) = (reach(&x, &ax, sizes), reach(&z, &az, sizes));
-                let (one, two) = (T::of(p), T::of(d));
+                let (by, own) = (T::of(p), T::of(d));
                 let mut after = zero;
                 for b in 0..sizes.len() {
                     for i in 0..x[b].len() {
-                        after = after + (x[b][i] + one * ax[b][i]) * (z[b][i] + two * az[b][i]);
+                        after = after + (x[b][i] + by * ax[b][i]) * (z[b][i] + own * az[b][i]);
                     }
                 }
                 let ratio = (after / mean).float().max(0.0) / total;
@@ -572,14 +583,9 @@ impl<T: Real> Program<T> {
             .ok_or_else(|| "no numerical result".into())
     }
 
-    /// The solution that keeps the farthest from the boundary, and how far, at
-    /// most one. Without such room, Z is large where every X has to vanish.
-    pub fn widest(
-        mut self,
-        tolerance: f64,
-        rounds: usize,
-        left: &mut usize,
-    ) -> Result<(Outcome<T>, f64)> {
+    /// A solution that keeps away from the boundary, and how far, at most by
+    /// one. Without such room, Z is large where every X has to vanish.
+    pub fn apart(mut self, left: &mut usize) -> Result<(Outcome<T>, f64)> {
         let (last, one) = (self.sizes.len(), T::of(1.0));
         for (row, right) in self.rows.iter_mut().zip(&mut self.right) {
             let on = row.iter().flat_map(|r| &r.1).filter(|e| e.0 == e.1);
@@ -589,7 +595,7 @@ impl<T: Real> Program<T> {
         }
         self.sizes.push(1);
         self.cost = vec![(last, vec![(0, 0, one)])];
-        let mut o = self.solve(Aim::Least, tolerance, rounds, left)?;
+        let mut o = self.solve(Aim::Below, 10.0 * T::UNIT.sqrt(), 400, left)?;
         let room = one - o.x.pop().map_or(one, |x| x[0]);
         o.z.pop();
         for (x, n) in o.x.iter_mut().zip(&self.sizes) {
@@ -675,7 +681,12 @@ impl Program<f64> {
             }
             // The shortest step that makes them vanish to first order.
             let step = if all <= m {
-                let square = |i: usize| table.iter().map(|b| f64::dot(&table[i], b)).collect::<Vec<_>>();
+                let square = |i: usize| {
+                    table
+                        .iter()
+                        .map(|b| f64::dot(&table[i], b))
+                        .collect::<Vec<_>>()
+                };
                 let w = Factor::new((0..all).flat_map(square).collect(), all).solve(&open);
                 let mut step = vec![0.0; m];
                 table

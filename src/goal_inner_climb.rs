@@ -14,8 +14,16 @@ fn axpy(out: &mut [f64], c: f64, x: &[f64]) {
 
 /// The logarithm of the size of a determinant, and the inverse table.
 fn invert(a: &[f64], n: usize) -> Option<(f64, Vec<f64>)> {
-    let entry = |i: usize, j: usize| if j < n { a[i * n + j] } else { f64::from(j - n == i) };
-    let mut rows: Vec<Vec<f64>> = (0..n).map(|i| (0..2 * n).map(|j| entry(i, j)).collect()).collect();
+    let entry = |i: usize, j: usize| {
+        if j < n {
+            a[i * n + j]
+        } else {
+            f64::from(j - n == i)
+        }
+    };
+    let mut rows: Vec<Vec<f64>> = (0..n)
+        .map(|i| (0..2 * n).map(|j| entry(i, j)).collect())
+        .collect();
     let mut size = 0.0;
     for k in 0..n {
         let p = (k..n).max_by(|i, j| rows[*i][k].abs().total_cmp(&rows[*j][k].abs()))?;
@@ -32,7 +40,10 @@ fn invert(a: &[f64], n: usize) -> Option<(f64, Vec<f64>)> {
             axpy(row, c, &pivot);
         }
     }
-    Some((size, rows.iter().flat_map(|r| r[n..].iter().copied()).collect()))
+    Some((
+        size,
+        rows.iter().flat_map(|r| r[n..].iter().copied()).collect(),
+    ))
 }
 
 /// Numbers spread like a bell curve, the same for the same start.
@@ -44,7 +55,9 @@ fn spread(n: usize, start: u64) -> Vec<f64> {
         z = (z ^ z >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ z >> 31) >> 11) as f64 / (1u64 << 53) as f64
     };
-    (0..n).map(|_| (-2.0 * (1.0 - unit()).ln()).sqrt() * (std::f64::consts::TAU * unit()).cos()).collect()
+    (0..n)
+        .map(|_| (-2.0 * (1.0 - unit()).ln()).sqrt() * (std::f64::consts::TAU * unit()).cos())
+        .collect()
 }
 
 /// Go down until the slope vanishes. The last steps shape the next one.
@@ -69,7 +82,9 @@ fn descend(
             axpy(&mut d, -a, y);
             by.push(a);
         }
-        let scale = steps.back().map_or(1.0 / size.max(1.0), |(_, y, r)| 1.0 / (r * dot(y, y)));
+        let scale = steps
+            .back()
+            .map_or(1.0 / size.max(1.0), |(_, y, r)| 1.0 / (r * dot(y, y)));
         d.iter_mut().for_each(|d| *d *= scale);
         for ((s, y, r), a) in steps.iter().zip(by.iter().rev()) {
             let b = r * dot(y, &d);
@@ -123,7 +138,9 @@ impl Graph {
         let m = ids.len().isqrt();
         let mut need = vec![false; self.nodes.len()];
         ids.iter().for_each(|&i| need[i] = true);
-        self.rows.iter().for_each(|&(a, _, b)| (need[a], need[b]) = (true, true));
+        self.rows
+            .iter()
+            .for_each(|&(a, _, b)| (need[a], need[b]) = (true, true));
         self.reach(&mut need);
         let (mut equal, mut least) = (vec![], vec![]);
         for &(a, op, b) in &self.rows {
@@ -153,7 +170,9 @@ impl Graph {
                 };
                 let mut sum = -size;
                 let mut seeds = vec![0.0; self.nodes.len()];
-                ids.iter().enumerate().for_each(|(k, &i)| seeds[i] -= inverse[k % m * m + k / m]);
+                ids.iter()
+                    .enumerate()
+                    .for_each(|(k, &i)| seeds[i] -= inverse[k % m * m + k / m]);
                 for (&(a, b), p) in equal.iter().zip(&pull) {
                     let h = out[a] - out[b];
                     sum += h * (p + force / 2.0 * h);
@@ -233,7 +252,13 @@ impl Graph {
     /// Slopes of a weighted sum of expressions in every unknown.
     fn slopes(&self, need: &[bool], out: &[f64], mut seeds: Vec<f64>) -> Vec<f64> {
         let mut slope = vec![0.0; self.domains.len()];
-        for (i, node) in self.nodes.iter().enumerate().rev().filter(|(i, _)| need[*i]) {
+        for (i, node) in self
+            .nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(i, _)| need[*i])
+        {
             let s = seeds[i];
             if s == 0.0 {
                 continue;
