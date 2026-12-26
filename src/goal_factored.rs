@@ -803,7 +803,7 @@ impl Graph {
                             p.combine(b, &if *op == '+' { one } else { -one });
                             Some(p)
                         }
-                        (Some(a), '*', Some(b)) => a.product(b, left).ok(),
+                        (Some(a), '*', Some(b)) => fit(a.product(b, left))?,
                         (Some(a), '/', Some(_)) => {
                             divisors.push(*b_id);
                             let mut open = vec![(*b_id, 1)];
@@ -813,10 +813,9 @@ impl Graph {
                                     Node::Binary('*', x, y) => open.extend([(*x, k), (*y, k)]),
                                     Node::Power(x, j) => open.push((*x, k * j)),
                                     _ => {
-                                        let by = get(i).and_then(|b| s.inverse(b, left).ok());
-                                        out = by.and_then(|by| {
-                                            (0..k).try_fold(p.clone(), |p, _| p.product(&by, left).ok())
-                                        });
+                                        let by = get(i).map(|b| s.inverse(b, left)).map_or(Ok(None), fit)?;
+                                        let all = by.map(|by| (0..k).try_fold(p.clone(), |p, _| p.product(&by, left)));
+                                        out = all.map_or(Ok(None), fit)?;
                                     }
                                 }
                             }
@@ -824,17 +823,22 @@ impl Graph {
                         }
                         _ => None,
                     },
-                    Node::Power(a, k) => get(*a).and_then(|a| {
+                    Node::Power(a, k) => {
                         let one = P::constant(Q::one());
-                        (0..*k).try_fold(one, |p, _| p.product(a, left).ok())
-                    }),
+                        let all = get(*a).map(|a| (0..*k).try_fold(one, |p, _| p.product(a, left)));
+                        all.map_or(Ok(None), fit)?
+                    }
                     Node::Det(ids) => {
                         let one = P::constant(Q::one());
-                        minors(ids, one, |sum: &mut P, i, minor, plus| {
-                            let part = get(i)?.product(minor, left).ok()?;
-                            sum.combine(&part, &if plus { Q::one() } else { -Q::one() });
+                        let mut last = Ok(None);
+                        let all = minors(ids, one, |sum: &mut P, i, minor, plus| {
+                            last = fit(get(i)?.product(minor, left));
+                            let part = last.as_ref().ok()?.as_ref()?;
+                            sum.combine(part, &if plus { Q::one() } else { -Q::one() });
                             Some(())
-                        })
+                        });
+                        last?;
+                        all
                     }
                 };
                 done.push(next);
@@ -881,6 +885,14 @@ impl Graph {
             }
         }
         Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+    }
+}
+
+// A value that is too large is left out. Without work nothing is known.
+fn fit<T>(value: Result<T>) -> Result<Option<T>> {
+    match value {
+        Err(e) if e == EXHAUSTED => Err(e),
+        value => Ok(value.ok()),
     }
 }
 
