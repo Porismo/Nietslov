@@ -1182,6 +1182,9 @@ Storage accounts for entry sizes, retained row data and integer magnitudes.
 Successive minimum search boxes reuse the allowance. Process RSS also
 includes allocator overhead, spare capacity, worker scratch space and other
 memory outside these indexes. Use an OS limit for a hard RSS boundary.
+[Sums of squares](#bounds-by-sums-of-squares) do not draw on `table_bytes`.
+Their own limits on monomials and rows bound the memory. The largest searches
+measured took 110 MB.
 
 A question about real polynomials is searched in rounds, the first with
 16,384 units and each later one with eight times as many. A larger budget
@@ -1198,9 +1201,10 @@ Rust callers use `goal::Resources`, `discover_with_resources` and
 The corresponding `verify_with_resources`, `lean_source_with_resources`
 and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
-in `verify` or `lean_source`. With no replay request the original defaults
-apply, 16,384 units for ordinary goals and up to 100 billion for finite
-spaces and factored graphs. Explicit limits override both defaults. An
+in `verify` or `lean_source`. With no replay request the defaults are
+16,384 units for ordinary goals, 4,194,304 for finite questions and 100
+billion for sums of reciprocals, whose units are much smaller. So even a
+false claim ends within minutes. Explicit limits override all of them. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
@@ -1245,18 +1249,18 @@ An unsuccessful search gives no proof of infeasibility.
 
 ```sh
 nietslov construct '{"problem":"Model natural t; t>=5; t<100; mod(t,8)=2; mod(t,6)=4; maximum t"}'
-echo '{"operation":"construct","problem":"Space k in 17..100016; where mod(k^2+2*k+1,12)=4 | mod(k,9)>7; count"}' | nietslov agent
+echo '{"operation":"construct","problem":"Model natural u; u>4; u<40; mod(u^2+1,5)=0; count"}' | nietslov agent
 nietslov construct '{"problem":"Evaluate mod((41^511+3)*5^1234,119)"}'
 ```
 
-The answers are 82, 44,445 and 81. Use `goal::discover` or `construct`.
+The answers are 82, 14 and 81. Use `goal::discover` or `construct`.
 The engine can treat one natural variable as a repeating sequence.
-Use `Model natural x` with optional separate lower or upper bounds on x,
-or `Space x in lo..hi` with inclusive natural endpoints. Conditions
-compare `mod(P(x),d)` to natural literals using `=`, `!=`, `<`, `<=`,
-`>` or `>=`. Use parentheses, `&` and `|` to combine tests. The requests
+Use `Model natural x` with optional separate lower or upper bounds on x.
+Conditions compare `mod(P(x),d)` to natural literals using `=`, `!=`, `<`,
+`<=`, `>` or `>=`. Use parentheses, `&` and `|` to combine tests. The requests
 `minimum x` and `maximum x` return a value. A `count` returns the number of
-matching integers. Only a minimum can omit an upper endpoint.
+matching integers. Only a minimum can omit an upper endpoint. A `Space` with a
+[long range](#long-ranges) takes many more conditions and goals.
 
 P uses natural constants, addition, multiplication and positive powers.
 An outer `mod` can also enclose a closed expression with large exponents.
@@ -1272,7 +1276,8 @@ position in the original interval. An extremum stops at the first
 accepted position from the relevant end. Missing witnesses or exhausted
 budgets leave the request unanswered. Native replay reconstructs the
 domain. Lean checks the witness and every better candidate, or proves
-the count over the full interval by induction on repeated blocks.
+the count over the full interval by induction on repeated blocks. The same
+proof covers a `Space` over one long range that asks for no more than this.
 
 ### Finite spaces
 
@@ -1337,9 +1342,8 @@ With up to eight names, lists of up to 64 values and no more than 1,024 bytes
 a space can contain declared objects, units and attributes. Every other space
 is read as one shared graph of expressions, in which each `let` is a node.
 It has up to 4,096 names, 65,536 comparisons, 65,536 nodes, 2 MiB of text and
-lists of up to 4,096 signed 32-bit integers. An expression can nest
-48 parentheses. A condition on one natural number that only uses remainders
-can be [periodic](#periodic-observations) and then needs no finite range.
+lists of up to 4,096 signed 64-bit integers. An expression can nest
+48 parentheses. A range `a..b` can be [longer than a list](#long-ranges).
 
 ### How finite questions are answered
 
@@ -1419,6 +1423,42 @@ nietslov run finite-questions --output finite
 The examples whose names speak of selections, covers, orders, words, draws,
 rectangles, sums and determinants are ordinary questions of this kind. So are
 the matching [studies](../experiments/README.md).
+
+#### Long ranges
+
+```sh
+nietslov construct '{"problem":"Space n in 1..1000000; where mod(n^2,7)=2 & n<=600000; count"}'
+nietslov construct '{"problem":"Space n in 1..1000000000000; where gcd(n,30)=1; sum n"}'
+nietslov construct '{"problem":"Space x,y in 1..5000; where x<y & mod(x+y,3)=0; count"}'
+```
+
+The answers are 171,428, then 133,333,333,332,666,666,666,668 and 4,165,834.
+A range can have more than 4,096 values. It is not listed. The engine cuts it
+until each piece is short, or until nothing in the question sees more of the
+unknown than a remainder. To find out, it follows every expression through the
+piece. It computes between which values the expression stays, and how fast it
+changes when the unknown moves by a multiple of the common period. Then a piece
+repeats itself if such steps change no condition. That is so for remainders, for
+`gcd` with a constant and for comparisons that hold or fail in the whole piece.
+A condition that always holds therefore costs nothing.
+
+One period stands for the whole piece.
+
+- A count takes it as often as it fits, and once more for the values left over.
+- A sum also needs how the target grows. If the target is a polynomial of
+  degree d along these steps, its sums over the first d + 1 periods determine
+  the sum over all of them.
+- For a best value the target has to rise or fall along the steps. Then the
+  first or the last period is enough. The engine skips pieces that cannot hold a
+  better value than the one it already has.
+
+If an unknown divides the long one, its values together can have a common
+period too long to list. Then that unknown is taken value by value.
+
+A comparison of two long unknowns, such as `x<y`, changes along a line. The
+short pieces beside it are listed, so the work grows with the length of the
+range. An unknown over a long range cannot be part of `alike`. The field `index`
+of the trial says how many values were listed.
 
 #### Positive integer ranges and the other root
 
@@ -3604,11 +3644,9 @@ nietslov run cubic-moments --output cubics
 
 This is the general method for `minimum` and `maximum` over real unknowns.
 The objective and the rows may use products, powers, `det`, divisors that no
-allowed point makes zero, and a largest value as the whole objective. Signs
-of the parts, a row about the same expression or a sum of linear rows must
-show that a divisor is not zero, as `a+b+c=1` does for `1-a` with positive
-unknowns. Unknowns with at most eight values, such as `b^2=b`, may take part.
-The certificate is one identity between polynomials. For a minimum it reads
+allowed point makes zero, and a largest value as the whole objective.
+Unknowns with at most eight values, such as `b^2=b`, may take part. The
+certificate is one identity between polynomials. For a minimum it reads
 
     objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
@@ -3626,6 +3664,7 @@ proposes numbers, exact arithmetic decides.
 | `steps` | Changes of the question before the identity, see below. |
 | `power` | The identity is multiplied by this power of one plus all squares. |
 | `hidden` | Values of the example for unknowns that stand for inverses of divisors or for a largest value. |
+| `divisors` | The least value of a divisor, or its largest if that is negative, with its own `proof`. Only for divisors that need it, see below. |
 | `averages` | Present for [points as a whole](#points-as-a-whole). |
 
 Rows count from zero, equations and inequalities apart, conditions of the
@@ -3663,6 +3702,12 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
    program are tried.
 3. Models with many alike unknowns are treated like
    [points as a whole](#points-as-a-whole).
+
+**Divisors.** Often the signs of the unknowns or the rows show directly that a
+divisor is never zero. With positive unknowns `a+b+c=1` does so for `1-a`, and
+`x*y>0` for `x`. Any other divisor needs a positive least value or a negative
+largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
+`x^2+y^2=1`, `2-x`.
 
 **Irrational values.** The value and the example are exact numbers. They read
 `1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³

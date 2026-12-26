@@ -197,7 +197,7 @@ impl Graph {
                 Domain::Nonnegative => rows.least.push((zero.clone(), x, false)),
                 Domain::Positive => rows.least.push((zero.clone(), x, true)),
                 Domain::Finite(values) => {
-                    let factor = |v: &i32| Tree::both('-', &x, &Tree::Number(Int::from(*v)));
+                    let factor = |v: &i64| Tree::both('-', &x, &Tree::Number(Int::from(*v)));
                     let all = values
                         .iter()
                         .map(factor)

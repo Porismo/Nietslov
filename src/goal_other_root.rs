@@ -144,7 +144,7 @@ impl Steps {
         let (mut sums, mut products) = (vec![], vec![]);
         for i in 0..n {
             // The square must stand alone, with a constant coefficient.
-            let square = |m: &[u32]| m[i] == 2 && m.iter().sum::<u32>() == 2;
+            let square = |m: &[u32]| m[i] == 2 && m.iter().map(|&k| u64::from(k)).sum::<u64>() == 2;
             let a = poly.iter().find(|(m, _)| square(m))?.1;
             if a == 0
                 || poly
@@ -158,16 +158,14 @@ impl Steps {
                 m[i] = 0;
                 m
             };
-            let sum = poly
-                .iter()
-                .filter(|(m, _)| m[i] == 1)
-                .map(|(m, c)| (c % a == 0).then(|| (lower(m), -c / a)));
+            let sum = poly.iter().filter(|(m, _)| m[i] == 1).map(|(m, c)| {
+                let s = c.checked_neg()?.checked_div(a)?;
+                (c.checked_rem(a)? == 0).then(|| (lower(m), s))
+            });
             sums.push(sum.collect::<Option<Poly>>()?);
             let product = poly.iter().filter(|(m, _)| m[i] == 0);
-            products.push((
-                product.map(|(m, c)| (m.clone(), c * a.signum())).collect(),
-                a.abs(),
-            ));
+            let product = product.map(|(m, c)| Some((m.clone(), c.checked_mul(a.signum())?)));
+            products.push((product.collect::<Option<Poly>>()?, a.checked_abs()?));
         }
         Some((row, poly, sums, products))
     }

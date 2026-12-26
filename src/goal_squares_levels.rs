@@ -462,6 +462,7 @@ impl Levels {
             strict: self.s.strict.clone(),
             apart: all(&self.s.apart)?,
             objective: write(&self.s.objective)?,
+            open: vec![],
         };
         let mut first = 0;
         for g in &self.groups {

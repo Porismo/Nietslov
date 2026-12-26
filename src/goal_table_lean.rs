@@ -23,18 +23,18 @@ const SIZE: usize = 1 << 14;
 // Steps for finding an order in which to choose the values.
 const PLAN: usize = 262_144;
 // Values up to this size name themselves in a set of used values.
-const NAMED: u32 = 1 << 10;
+const NAMED: u64 = 1 << 10;
 
 /// A list of the question and its number.
 struct List {
     id: usize,
-    of: Vec<i32>,
+    of: Vec<i64>,
 }
 
 impl List {
     // The comparison that holds from each value to the next.
     fn runs(&self) -> Option<&'static str> {
-        let all = |f: fn(&i32, &i32) -> bool| self.of.windows(2).all(|w| f(&w[0], &w[1]));
+        let all = |f: fn(&i64, &i64) -> bool| self.of.windows(2).all(|w| f(&w[0], &w[1]));
         match () {
             () if all(|a, b| a < b) => Some("<"),
             () if all(|a, b| a > b) => Some(">"),
@@ -383,8 +383,8 @@ struct Question<'a> {
 }
 
 // The number of a value in a set, as in `Nietslov.Table.code`.
-fn code(v: i32) -> u64 {
-    2 * u64::from(v.unsigned_abs()) - u64::from(v < 0)
+fn code(v: i64) -> u64 {
+    2 * v.unsigned_abs() - u64::from(v < 0)
 }
 
 // `Nietslov.Table.take`. Return the finished part, starting at `sum`.
@@ -428,7 +428,7 @@ impl Question<'_> {
                 return Some(None);
             };
             let t = t.map(&mut |t| matches!(t, Term::Var(_)).then_some(Term::Choice));
-            let at = |&v: &i32| c.checked_mul(t.value(v.into(), &[])?);
+            let at = |&v: &i64| c.checked_mul(t.value(v.into(), &[])?);
             let ends = self.domains[j].of.iter().map(at);
             let ends = ends.collect::<Option<Vec<_>>>()?;
             low = low.checked_add(*ends.iter().min()?)?;
@@ -1054,7 +1054,7 @@ impl Graph {
             return Err(MISSING.into());
         }
         let mut lists: Vec<Rc<List>> = vec![];
-        let mut list = |of: &[i32]| {
+        let mut list = |of: &[i64]| {
             if let Some(old) = lists.iter().find(|l| l.of == of) {
                 return old.clone();
             }
@@ -1076,7 +1076,7 @@ impl Graph {
             // Different places hold different values, or choose the places.
             let runs = from.runs().filter(|_| d.ordered || from.named());
             if runs.is_none() {
-                let places = list(&(0..from.of.len() as i32).collect::<Vec<_>>());
+                let places = list(&(0..from.of.len() as i64).collect::<Vec<_>>());
                 for &j in &d.axes {
                     domains[j] = places.clone();
                     values[j] = Some(from.clone());

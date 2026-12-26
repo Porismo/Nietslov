@@ -6,6 +6,7 @@ use super::{model, space, Graph, Id, Result, LIMIT, SYNTAX};
 use indexmap::IndexSet;
 use num_traits::Zero;
 
+#[derive(Clone)]
 pub(super) struct Paths {
     pub joined: bool,
     pub directed: bool,
@@ -66,7 +67,7 @@ impl Graph {
             let mut point = |s: &str| {
                 let s = s.trim();
                 let plain = s.bytes().all(|b| b.is_ascii_digit());
-                let n = s.parse::<i32>().ok().filter(|_| plain).ok_or(SYNTAX)?;
+                let n = s.parse::<i64>().ok().filter(|_| plain).ok_or(SYNTAX)?;
                 Ok::<_, String>(names.insert_full(n).0 as u32)
             };
             let (a, b) = (point(ends.0)?, point(ends.1)?);
@@ -153,7 +154,7 @@ impl Paths {
 
 impl super::Drawn {
     /// Can these values be taken from different places of the list?
-    pub(super) fn hold(&self, list: &[i32], x: &[i128]) -> bool {
+    pub(super) fn hold(&self, list: &[i64], x: &[i128]) -> bool {
         let mut list: Vec<i128> = list.iter().map(|&v| v.into()).collect();
         let mut from = 0;
         self.axes.iter().all(|&i| {

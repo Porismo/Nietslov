@@ -190,8 +190,14 @@ pub(in crate::goal) enum Plan {
     Factored(Box<super::factored::Graph>),
 }
 impl Plan {
+    /// The work of a replay without a limit of its own. A certificate can
+    /// claim anything, so the replay has to end, within minutes. A unit is a
+    /// single step for steps and about ten thousand of them otherwise.
     pub(in crate::goal) fn replay_budget(&self) -> usize {
-        100_000_000_000u64.min(usize::MAX as u64) as usize
+        match self {
+            Self::Steps(_) => 100_000_000_000u64.min(usize::MAX as u64) as usize,
+            Self::Axes(_) | Self::Factored(_) => 1 << 22,
+        }
     }
 
     pub(in crate::goal) fn solve(
@@ -229,6 +235,7 @@ impl Plan {
                 .proof(p, a, work.min(LISTED))
                 .or_else(|_| s.table_proof(p, a).ok_or(()))
                 .or_else(|()| s.proof(p, a, work)),
+            Self::Factored(g) if g.is_long() => super::periodic::proof(text.trim(), a),
             Self::Factored(g) => g.table_proof(p, a),
             Self::Steps(_) => table(),
         }
@@ -249,17 +256,18 @@ pub(in crate::goal) struct Space {
 }
 
 fn values(s: &str) -> Result<Vec<i32>> {
-    values_with_limit(s, 64)
+    let short = |x: i64| i32::try_from(x).map_err(|_| LIMIT.to_string());
+    values_with_limit(s, 64)?.into_iter().map(short).collect()
 }
 
-pub(super) fn values_with_limit(s: &str, limit: usize) -> Result<Vec<i32>> {
-    let int = |v: &str| v.trim().parse::<i32>().map_err(|_| BAD.to_string());
+pub(super) fn values_with_limit(s: &str, limit: usize) -> Result<Vec<i64>> {
+    let int = |v: &str| v.trim().parse::<i64>().map_err(|_| BAD.to_string());
     let xs = if let Some(inner) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         inner.split(',').map(int).collect::<Result<Vec<_>>>()?
     } else {
         let (a, b) = s.split_once("..").ok_or(BAD)?;
         let (a, b) = (int(a)?, int(b)?);
-        if i64::from(b) - i64::from(a) >= limit as i64 {
+        if i128::from(b) - i128::from(a) >= limit as i128 {
             return Err(LIMIT.into());
         }
         (a..=b).collect()
@@ -381,12 +389,6 @@ pub(super) fn read(body: &str) -> Result<Problem> {
     let (mut p, deferred) = match parsed {
         Ok(p) => (p, None),
         Err(reason) if bare => {
-            // A known period avoids even the finite-space distribution.
-            if body.contains("mod") {
-                if let Ok(p) = super::periodic::read(&format!("Space {body}")) {
-                    return Ok(p);
-                }
-            }
             let plan = expressions(&names, &tests, &query).map_err(|_| reason)?;
             (
                 Problem::observation(Goal::Measure, names.iter().map(|s| s.to_string()).collect()),

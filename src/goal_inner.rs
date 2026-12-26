@@ -1003,6 +1003,10 @@ impl Graph {
             Domain::Finite(v) => {
                 rational(x).is_some_and(|q| v.iter().any(|v| q == Q::from_integer((*v).into())))
             }
+            Domain::Long(a, b) => rational(x).is_some_and(|q| {
+                let whole = |n: &i64| Q::from_integer((*n).into());
+                q.is_integer() && whole(a) <= q && q <= whole(b)
+            }),
         });
         Ok(holds.then(|| std::mem::take(&mut out[self.target])))
     }

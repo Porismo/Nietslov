@@ -5,7 +5,7 @@ use crate::{
     goal::{
         rules::{may, Rule},
         squares::{self, Ring, Statement, Terms},
-        Answer, ResourceUsage, Trial,
+        Answer, IndexTrial, ResourceUsage, Trial,
     },
     Int, Rational as Q, Result,
 };
@@ -32,6 +32,8 @@ mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
 #[path = "goal_paths.rs"]
 mod paths;
+#[path = "goal_ranges.rs"]
+mod ranges;
 #[path = "goal_rows_lean.rs"]
 mod rows_lean;
 pub(in crate::goal) use rows_lean::Tree;
@@ -47,6 +49,9 @@ pub struct Factorization {
     pub constraints: usize,
     pub all_different: usize,
 }
+
+/// The highest power that is written down.
+const POWER: usize = 32;
 
 type Id = usize;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -67,7 +72,9 @@ enum Domain {
     Real,
     Nonnegative,
     Positive,
-    Finite(Vec<i32>),
+    Finite(Vec<i64>),
+    /// More whole numbers than a list holds, from the first to the last.
+    Long(i64, i64),
 }
 
 /// What a question over finite lists adds up, if it is not a best value.
@@ -82,6 +89,7 @@ enum Measure {
 }
 
 /// Unknowns that take different places of one list, in order or not.
+#[derive(Clone)]
 struct Drawn {
     axes: Vec<usize>,
     ordered: bool,
@@ -103,6 +111,20 @@ pub(in crate::goal) struct Graph {
     algebra: bool,
 }
 
+impl Domain {
+    /// `[1, 5, 2]` or `1..9`.
+    fn read(s: &str) -> Result<Self> {
+        let whole = |s: &str| s.trim().parse::<i64>().ok();
+        let ends = s.split_once("..").and_then(|(a, b)| whole(a).zip(whole(b)));
+        Ok(match ends {
+            Some((a, b)) if i128::from(b) - i128::from(a) >= ranges::LIST as i128 => {
+                Self::Long(a, b)
+            }
+            _ => Self::Finite(space::values_with_limit(s, ranges::LIST)?),
+        })
+    }
+}
+
 impl Graph {
     fn intern(&mut self, e: &Expr, axes: bool) -> Result<Id> {
         let n = match e {
@@ -121,6 +143,7 @@ impl Graph {
             Expr::Apply(op @ ('+' | '-' | '*'), a, b) => {
                 Node::Binary(*op, self.intern(a, axes)?, self.intern(b, axes)?)
             }
+            Expr::Power(_, k) if *k > POWER => return Err(LIMIT.into()),
             Expr::Power(x, k) => Node::Power(self.intern(x, axes)?, *k as u32),
             Expr::Scalar(op, xs) if op == "max" || axes && op == "min" => {
                 let op = if op == "max" { '>' } else { '<' };
@@ -140,7 +163,8 @@ impl Graph {
                 Node::Binary('>', a, b)
             }
             Expr::Scalar(op, xs) if axes && op == "mod" => {
-                Node::Binary('%', self.intern(&xs[0], true)?, self.intern(&xs[1], true)?)
+                let by = self.intern(&xs[1], true)?;
+                Node::Binary('%', self.reduced(&xs[0], by)?, by)
             }
             Expr::Scalar(op, xs) if op == "det" => Node::Det(
                 xs.iter()
@@ -166,8 +190,43 @@ impl Graph {
         Ok(self.nodes.insert_full(n).0)
     }
 
+    /// The expression, or one with the same remainder if it has a power that
+    /// is too high to write down.
+    fn reduced(&mut self, e: &Expr, by: Id) -> Result<Id> {
+        let natural = |q: &Q| q.is_integer() && *q >= Q::zero();
+        match e {
+            e if e.exponent() <= POWER => self.intern(e, true),
+            // Remainders of negative numbers are not defined here.
+            Expr::Apply(op @ ('+' | '*'), a, b) => {
+                let node = Node::Binary(*op, self.reduced(a, by)?, self.reduced(b, by)?);
+                Ok(self.nodes.insert_full(node).0)
+            }
+            Expr::Number(q) if natural(q) => self.intern(e, true),
+            Expr::Power(x, k) => {
+                let x = self.reduced(x, by)?;
+                let mut rest = |a: Id, b: Option<Id>| {
+                    let a = b.map_or(a, |b| self.nodes.insert_full(Node::Binary('*', a, b)).0);
+                    self.nodes.insert_full(Node::Binary('%', a, by)).0
+                };
+                let mut square = rest(x, None);
+                let mut all = None;
+                for i in 0..=k.ilog2() {
+                    if k >> i & 1 == 1 {
+                        all = Some(all.map_or(square, |all| rest(all, Some(square))));
+                    }
+                    square = rest(square, Some(square));
+                }
+                all.ok_or_else(|| SYNTAX.into())
+            }
+            _ => Err(LIMIT.into()),
+        }
+    }
+
     fn finite_axes(&self) -> bool {
-        matches!(self.domains.first(), Some(Domain::Finite(_)))
+        matches!(
+            self.domains.first(),
+            Some(Domain::Finite(_) | Domain::Long(..))
+        )
     }
 
     fn sum(&mut self, ids: impl IntoIterator<Item = Id>) -> Option<Id> {
@@ -414,7 +473,8 @@ impl Graph {
         let mut g = Self::default();
         for (i, xs) in domains.iter().enumerate() {
             g.nodes.insert(Node::Var(i));
-            g.domains.push(Domain::Finite(xs.to_vec()));
+            g.domains
+                .push(Domain::Finite(xs.iter().map(|&x| x.into()).collect()));
         }
         g.drawn.extend(
             (drawn.into_iter().filter(|(axes, _)| axes.len() > 1))
@@ -509,7 +569,21 @@ impl Graph {
             index: None,
         });
         if self.finite_axes() {
-            let answer = self.choices(p, left, usage)?;
+            let answer = if self.is_long() {
+                let (answer, states) = self.ranges(p, left, usage)?;
+                let count = match &answer {
+                    Answer::Count { count } => Some(count.clone()),
+                    _ => None,
+                };
+                trace.last_mut().unwrap().index = Some(IndexTrial {
+                    bounds: vec![],
+                    states,
+                    count,
+                });
+                answer
+            } else {
+                self.choices(p, left, usage)?
+            };
             self.check_example(p, &answer)?;
             return Ok(answer);
         }
@@ -599,18 +673,11 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
             .flatten();
         let first = names.len();
         let declaration = if let Some((_, (ids, range))) = drawn {
-            Some((
-                ids,
-                Domain::Finite(space::values_with_limit(range.trim(), 4096)?),
-            ))
+            Some((ids, Domain::read(range.trim())?))
         } else if finite {
-            if let Some((ids, range)) = part.split_once(" in ") {
-                Some((
-                    ids,
-                    Domain::Finite(space::values_with_limit(range.trim(), 4096)?),
-                ))
-            } else {
-                None
+            match part.split_once(" in ") {
+                Some((ids, range)) => Some((ids, Domain::read(range.trim())?)),
+                None => None,
             }
         } else {
             part.split_once(' ').and_then(|(d, ids)| {
@@ -638,8 +705,20 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
                 g.domains.push(domain.clone());
             }
             if let Some((ordered, _)) = drawn.filter(|_| names.len() > first + 1) {
-                let axes = (first..names.len()).collect();
-                g.drawn.push(Drawn { axes, ordered });
+                let axes: Vec<_> = (first..names.len()).collect();
+                if matches!(domain, Domain::Long(..)) {
+                    // The places of a range are its values.
+                    let at: Vec<Id> = (axes.iter())
+                        .map(|&i| g.nodes.get_index_of(&Node::Var(i)).unwrap())
+                        .collect();
+                    for (k, &b) in at.iter().enumerate() {
+                        let before = &at[if ordered { k.max(1) - 1 } else { 0 }..k];
+                        let op = if ordered { "<" } else { "!=" };
+                        g.rows.extend(before.iter().map(|&a| (a, op, b)));
+                    }
+                } else {
+                    g.drawn.push(Drawn { axes, ordered });
+                }
             }
             continue;
         }
@@ -778,7 +857,8 @@ fn exact(nodes: &IndexSet<Node>, x: &[i128]) -> Result<Vec<Q>> {
             Node::Binary('+', a, b) => &out[*a] + &out[*b],
             Node::Binary('-', a, b) => &out[*a] - &out[*b],
             Node::Binary('*', a, b) => &out[*a] * &out[*b],
-            Node::Binary('/', a, b) if !out[*b].is_zero() => &out[*a] / &out[*b],
+            Node::Binary('/', _, b) if out[*b].is_zero() => return Err("zero divisor".into()),
+            Node::Binary('/', a, b) => &out[*a] / &out[*b],
             Node::Binary('>', a, b) => out[*a].clone().max(out[*b].clone()),
             Node::Binary('<', a, b) => out[*a].clone().min(out[*b].clone()),
             Node::Binary('%', a, b) => {
@@ -818,14 +898,26 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
-    /// The question as polynomials over the reals, if it is one. An unknown
-    /// stands for the inverse of a divisor that is nowhere zero, and one for a
-    /// largest value that has to be small.
+    /// The question as polynomials over the reals, if it is one and no divisor
+    /// needs a proof that it is never zero.
     pub(in crate::goal) fn statement<P: Ring + Terms>(
         &self,
         p: &Problem,
         left: &mut usize,
     ) -> Result<Option<Statement<P>>> {
+        let s = self.draft(p, left)?;
+        Ok(s.filter(|s| s.open.is_empty()))
+    }
+
+    /// The question where such divisors are listed. An unknown stands for the
+    /// inverse of a divisor, and one for a largest value that has to be small.
+    pub(in crate::goal) fn draft<P: Ring + Terms>(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+    ) -> Result<Option<Statement<P>>> {
+        use crate::Rational as Q;
+        use num_traits::One;
         let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
         if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
             return Ok(None);
@@ -968,8 +1060,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        let whole = self.nowhere_zero(&divisors, &done, &s, left)?;
-        Ok(whole.then(|| s.trimmed()))
+        let open = self.uncertain(&divisors, &done, &s, left)?;
+        Ok(open.map(|open| Statement { open, ..s }.trimmed()))
     }
 }
 
@@ -1098,7 +1190,9 @@ impl Graph {
             .map(|(name, domain)| {
                 let v = example.get(name)?.parse::<i128>().ok()?;
                 match domain {
-                    Domain::Finite(values) => values.contains(&i32::try_from(v).ok()?).then_some(v),
+                    Domain::Finite(values) => values.contains(&i64::try_from(v).ok()?).then_some(v),
+                    Domain::Long(a, b) => ((*a).into()..=(*b).into()).contains(&v).then_some(v),
+                    Domain::Integer => Some(v),
                     _ => (v >= 0).then_some(v),
                 }
             })

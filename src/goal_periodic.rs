@@ -1,6 +1,10 @@
 //! Observe a natural polynomial in a finite quotient. Shifting the input
 //! by a common multiple preserves every test, including under disjunction.
-use super::{model, space::Predicate, Expr, Goal, Problem, ReadMode, Reader, LIMIT, SYNTAX};
+use super::{
+    model,
+    space::{self, Predicate},
+    Expr, Goal, Problem, ReadMode, Reader, LIMIT, SYNTAX,
+};
 use crate::{
     goal::{Answer, IndexTrial, Trial},
     Result,
@@ -178,8 +182,15 @@ pub(super) fn read(s: &str) -> Result<Problem> {
         };
         let mut tests = vec![];
         let mut filters = vec![];
+        let mut all = vec![];
         for clause in clauses {
             let c = clause.strip_prefix("where ").unwrap_or(clause);
+            match space::parts(c, '|')?.len() {
+                1 => all.extend(space::parts(c, '&')?),
+                _ => all.push(c),
+            }
+        }
+        for c in all.into_iter().map(str::trim) {
             // Only a standalone conjunct may narrow the interval.
             if let Some(bound) = c.strip_prefix(id).map(str::trim_start) {
                 if let Some(v) = bound.strip_prefix(">=") {
@@ -234,6 +245,14 @@ pub(super) fn read(s: &str) -> Result<Problem> {
     let mut p = Problem::observation(task, symbols.into_keys().collect());
     p.periodic = Some(Periodic { terms, window });
     Ok(p)
+}
+
+/// The proof for a question about one long range that only asks for remainders.
+pub(super) fn proof(text: &str, answer: &Answer) -> Result<String> {
+    let known = read(text).ok().and_then(|p| p.periodic);
+    known
+        .ok_or("this long range has no Lean export")?
+        .proof(answer)
 }
 
 impl Periodic {

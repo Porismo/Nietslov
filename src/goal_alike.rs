@@ -41,7 +41,7 @@ impl Alike {
         let mut lists = vec![];
         for d in domains {
             let Domain::Finite(xs) = d else {
-                return Err(SYNTAX.into());
+                return Err("alike needs lists of at most 4096 values".into());
             };
             base.push(base.last().unwrap() + xs.len() as u32);
             lists.push(xs);
@@ -77,7 +77,7 @@ impl Alike {
                         (Some(a), Some(b)) => {
                             let event = |(id, x): (&str, &str)| -> Result<u32> {
                                 let v = find(id)?;
-                                let x: i32 = x.trim().parse().map_err(|_| SYNTAX)?;
+                                let x: i64 = x.trim().parse().map_err(|_| SYNTAX)?;
                                 let mut places =
                                     (lists[v].iter()).zip(0u32..).filter(|y| *y.0 == x);
                                 match (places.next(), places.next()) {
