@@ -29,10 +29,8 @@ type Row = (Id, &'static str, Id);
 const FIRST: i128 = 7;
 /// The most values of one unknown that a finite question lists.
 const WIDEST: i128 = 1 << 16;
-/// A box is listed row by row at once if that takes at most so many choices
-/// and so much work.
-const QUICK: i128 = 1 << 16;
-const SHORT: usize = 1 << 12;
+/// A box is listed row by row at once if that takes at most so many choices.
+const QUICK: i128 = 1 << 14;
 const ROUNDS: usize = 64;
 /// So many products that have to be zero split one question at most.
 const SPLITS: usize = 8;
@@ -297,9 +295,13 @@ impl Graph {
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
         if may(Rule::Join) {
-            if let join::Planned::Ready(plan) = self.plan(nodes, rows, span) {
-                let all = SHORT.min(*left / 4);
-                let mut own = if plan.size() <= QUICK { all } else { 0 };
+            let plan = match self.plan(nodes, rows, span) {
+                join::Planned::Ready(plan) if plan.size() <= QUICK => Some(plan),
+                _ => None,
+            };
+            if let Some(plan) = plan {
+                // It usually takes a third of this, whatever is left.
+                let mut own = (2 + plan.size() as usize / 32).min(*left);
                 *left -= own;
                 let found = metered(&mut own, |own| self.join(p, nodes, &plan, own, usage));
                 *left += own;

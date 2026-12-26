@@ -92,8 +92,11 @@ impl Plan {
     /// So many choices are listed to make the records.
     pub(super) fn size(&self) -> i128 {
         let wide = |l: &(usize, i128, i128)| (l.2 - l.1 + 1).max(0);
-        let all = self.blocks.iter();
-        all.map(|b| b.list.iter().map(wide).product::<i128>()).sum()
+        let all = self.blocks.iter().map(|b| {
+            let wide = b.list.iter().map(wide);
+            wide.fold(1, i128::saturating_mul)
+        });
+        all.fold(0, i128::saturating_add)
     }
 }
 
