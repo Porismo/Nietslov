@@ -1,0 +1,14 @@
+{
+  "title": "Least perimeter of two different triangles with whole sides that share area and perimeter",
+  "source": "17-25-28 and 20-21-29; counted one by one.",
+  "budget": 262144,
+  "problem": "Model natural a,b,c,d,e,f,h,p; a>0; b>=a; c>=b; d>a; e>=d; f>=e; (a+b+c)*(a+b-c)*(a+c-b)*(b+c-a)=16*h^2; (d+e+f)*(d+e-f)*(d+f-e)*(e+f-d)=16*h^2; h>0; a+b+c=p; d+e+f=p; minimum p",
+  "expected": "70",
+  "changed": [
+    {
+      "change": "the first has a side of 17",
+      "problem": "Model natural a,b,c,d,e,f,h,p; a=17; b>=a; c>=b; d>a; e>=d; f>=e; (a+b+c)*(a+b-c)*(a+c-b)*(b+c-a)=16*h^2; (d+e+f)*(d+e-f)*(d+f-e)*(e+f-d)=16*h^2; h>0; a+b+c=p; d+e+f=p; minimum p",
+      "expected": "70"
+    }
+  ]
+}

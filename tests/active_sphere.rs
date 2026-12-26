@@ -170,3 +170,45 @@ fn renamed_and_shuffled_choices_keep_their_value() {
         assert_eq!(got, value, "{p}");
     }
 }
+
+#[test]
+fn a_fixed_unknown_keeps_the_value_only_if_the_example_meets_it() {
+    // The heaviest point is among the four that count, and the points may
+    // turn until one coordinate is zero.
+    for row in ["b6=1", "x2=0"] {
+        let p = model(7, 8, None).replacen("; ", &format!("; {row}; "), 1);
+        let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(c.verify_with_resources(Resources::default()), Ok(true));
+        let Answer::Bound { value, .. } = &c.answer else {
+            panic!()
+        };
+        assert_eq!(value, "22", "{row}");
+        // The lightest point is not among them, and no point is that long.
+        for other in ["b0=1", "x2=2"] {
+            let mut c = c.clone();
+            c.problem = p.replace(row, other);
+            assert_ne!(c.verify_with_resources(Resources::default()), Ok(true));
+            let d = discover(&c.problem, DEFAULT_BUDGET).certificate;
+            let same = d
+                .as_ref()
+                .map(|d| &d.answer)
+                .is_some_and(|a| matches!(a, Answer::Bound { value, .. } if value == "22"));
+            assert!(!same, "{other}");
+        }
+    }
+}
+
+#[test]
+fn a_row_that_always_holds_changes_nothing() {
+    let p = model(7, 8, None).replacen("; ", "; y3^2+1>0; ", 1);
+    let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+    assert_eq!(c.verify_with_resources(Resources::default()), Ok(true));
+    let Answer::Bound { value, .. } = &c.answer else {
+        panic!()
+    };
+    assert_eq!(value, "22");
+    // A row that no point meets is not left out.
+    let mut c = c.clone();
+    c.problem = p.replace("y3^2+1>0", "y3^2+1<0");
+    assert_ne!(c.verify_with_resources(Resources::default()), Ok(true));
+}

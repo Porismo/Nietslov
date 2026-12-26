@@ -265,12 +265,23 @@ pub(super) fn thin(rows: &mut Vec<Row>, cons: &[Con]) {
 
 /// The equations to go on with. A given one goes if shorter ones say it, or if
 /// they turn it into another given one. New ones have to be much shorter than
-/// those they come from. None: a number gets too large.
+/// those they come from. Where a given one falls into two of them, both count
+/// as given, so that equations alike stay alike. None: a number gets too large.
 fn keep(first: &[Equation], known: &[Equation], pool: &[Found]) -> Option<Vec<Equation>> {
     let new = pool.iter().filter(|f| 3 * f.e.terms.len() <= 2 * f.from);
-    let new = new.map(|f| &f.e).filter(|e| !first.contains(e));
+    let new: Vec<_> = (new.map(|f| &f.e))
+        .filter(|e| !e.terms.is_empty() && !first.contains(e))
+        .collect();
+    let half = |e: &Equation, g: &Equation| {
+        let t = e.terms.keys().find(|t| g.terms.contains_key(t));
+        let rest = t.and_then(|t| g.less(e, *t));
+        rest.is_some_and(|r| {
+            e.terms.len().max(r.terms.len()) < g.terms.len() && new.iter().any(|n| **n == r)
+        })
+    };
+    let given = |e: &Equation| first.iter().any(|g| half(e, g));
     let mut all: Vec<(&Equation, bool)> = first.iter().map(|e| (e, true)).collect();
-    all.extend(new.map(|e| (e, false)));
+    all.extend(new.iter().map(|e| (*e, given(e))));
     all.retain(|(e, _)| !e.terms.is_empty());
     all.sort_by_key(|(e, given)| (e.terms.len(), !given));
     let mut kept: Vec<Equation> = vec![];

@@ -1,0 +1,13 @@
+{
+  "title": "Ways to write 1 as a sum of different fractions 1/2 to 1/30",
+  "source": "Counted a second time by listing the sums of two halves of the fractions.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 30, "amount": 1, "N": "2..n"},
+    "unknowns": {"x": {"type": "function", "from": "N", "to": "0..1"}},
+    "constraints": ["sum(i in N: x(i)/i)=amount"],
+    "goal": {"count": "x"}
+  },
+  "expected": "199",
+  "changed": [{"change": "2 instead of 1", "set": {"amount": 2}, "expected": "25"}]
+}

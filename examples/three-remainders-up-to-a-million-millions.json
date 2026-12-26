@@ -1,0 +1,13 @@
+{
+  "title": "Numbers up to 10^12 with given remainders after division by 7, 11 and 13",
+  "source": "One of every 1001 numbers; the first 1001 were counted one by one.",
+  "problem": "Space n in 1..1000000000000; where mod(n,7)=3 & mod(n,11)=5 & mod(n,13)=6; count",
+  "expected": "999000999",
+  "changed": [
+    {
+      "change": "the square ends in the same three digits",
+      "problem": "Space n in 1..1000000000000; where mod(n^2,1000)=mod(n,1000); count",
+      "expected": "4000000000"
+    }
+  ]
+}

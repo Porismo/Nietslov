@@ -1769,13 +1769,15 @@ growing boxes. A product that has to be zero, such as
 the better answer of the parts is the answer. A finite question lists at most
 65,536 values of each unknown. Where an unknown has more, an equation that
 holds it alone, as c·y^k beside terms without it, gives it as an exact root
-once the rest are known, where only one root can hold. The search then lists only the other unknowns,
-equation by equation, the one with the fewest unknowns still open first, and
-at most 4,194,304 choices for each. It remembers what each equation allows,
-sorted by the unknowns it shares with the ones before, and checks every
-equation as soon as its unknowns are known. Where an equation has more
-choices, the bound on the value grows in finer steps, halfway from the last
-one listed. A minimum that stops early reports in `excluded_through` the
+once the rest are known, where only one root can hold. The search then lists
+only the other unknowns, equation by equation (`join`), the one with the
+fewest unknowns still open first, and at most 4,194,304 choices for each. It
+remembers what each equation allows, sorted by the unknowns it shares with the
+ones before, and checks every equation as soon as its unknowns are known.
+Where an equation has more choices, the bound on the value grows in finer
+steps, halfway from the last one listed. A box where all equations together
+have at most 16,384 choices is listed this way first, before it becomes a
+finite question. A minimum that stops early reports in `excluded_through` the
 bound up to which every value is ruled out.
 
 ```sh
@@ -1789,9 +1791,10 @@ A `sublevel` certificate
 contains an attaining assignment. Native verification checks the original
 equations and inequalities and repeats the search. An empty answer of such a
 search repeats the search of its box. There is no Lean export.
-Work charges every node and row in each round that narrows the ranges, each
-listed choice, each node worked out for an equation that is checked or
-solved, and the first dense attempt. The default budget is 16,384.
+Work charges every node and row in each round that narrows the ranges, the
+finite questions and the first dense attempt. The search equation by equation
+charges one unit for 1,024 steps: a listed choice, or a node worked out for an
+equation that is checked or solved. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
@@ -3662,7 +3665,8 @@ from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without
-common unknowns, and shows that no piece is negative. `powers` balances the
+common unknowns, and shows that no piece is negative. An equation first
+shortens the other rows where it saves the most terms. `powers` balances the
 logarithmic slopes of a sum of powers. Lean checks neither, so a short search
 for squares comes before them.
 
@@ -3717,6 +3721,18 @@ or every point that helps is chosen, `averages.chosen.margin` is a positive v
 and the identity says that −v is a sum of squares and tables for one more
 point, all chosen, without the rows over all points. Points with room to spare
 are moved to directions with rational coordinates.
+
+**Rows that set one point apart.** A row that every real number meets, such
+as `x^2+1>0`, is left out before the points are read. A row that fixes one
+unknown at a number, such as `b4=1` or `x0=0`, is first left out too: the
+bound still holds without it, and the example must meet it. A fixed mark must
+have its value; among equal weights the fixed marks are chosen first. The
+points may turn about the origin, so one coordinate of one point may take any
+value that the length of the point allows. If only some rows are strict, such
+as `t<d01` beside `t<=d02`, that reading takes them as not strict. The bound
+still holds, and the example must meet them as written; two alike points may
+trade places for it. If that reading fails, the question is read with all its
+rows. Replay tries the same two readings.
 
 ### Bounds from a stopped search
 

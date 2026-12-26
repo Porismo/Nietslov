@@ -1,0 +1,13 @@
+{
+  "title": "Least number that is a sum of two fourth powers in two ways",
+  "source": "Euler: 59^4+158^4=133^4+134^4.",
+  "problem": "Model natural a,b,c,d,n; a>0; b>=a; c>a; d>=c; n=a^4+b^4; n=c^4+d^4; minimum n",
+  "expected": "635318657",
+  "changed": [
+    {
+      "change": "only the larger number of the first pair",
+      "problem": "Model natural a,b,c,d,n; a>0; b>=a; c>a; d>=c; n=a^4+b^4; n=c^4+d^4; minimum b",
+      "expected": "158"
+    }
+  ]
+}

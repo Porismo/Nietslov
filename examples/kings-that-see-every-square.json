@@ -1,0 +1,21 @@
+{
+  "title": "Fewest kings that stand on or attack every square of a 15 by 15 board",
+  "source": "One king for every three rows and columns, rounded up.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 15, "N": "1..n"},
+    "unknowns": {"x": {"type": "function", "from": ["N", "N"], "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"r": "N", "c": "N"},
+        "require": "sum(a in N, b in N where (a-r)^2<=1 & (b-c)^2<=1: x(a,b))>=1"
+      }
+    ],
+    "goal": {"minimum": "sum(a in N, b in N: x(a,b))"}
+  },
+  "expected": "25",
+  "changed": [
+    {"change": "18 by 18", "set": {"n": 18}, "expected": "36"},
+    {"change": "10 by 10", "set": {"n": 10}, "expected": "16"}
+  ]
+}
