@@ -1,4 +1,5 @@
-//! Do complete squared-distance constraints expose a smaller Gram witness?
+//! How far apart can points on a sphere be? The controls are arrangements
+//! whose chord lengths are known.
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     Rational, Result,
@@ -43,8 +44,12 @@ pub fn study() -> Result<Value> {
         }
         for (n, value) in trials {
             let p = model(n, d, r);
+            // All pairs of a simplex have the least distance, so none can be
+            // farther apart and the strict version has no greatest value.
+            // Every other arrangement here has a pair that is.
+            let strict = value.clone().filter(|_| n > d + 1);
             let clipped = p.replacen("t<=", "t<", 1);
-            for (p, expected) in [(p, value), (clipped, None)] {
+            for (p, expected) in [(p, value), (clipped, strict)] {
                 let found = discover(&p, DEFAULT_BUDGET);
                 if let Some(c) = &found.certificate {
                     if c.problem != p

@@ -38,6 +38,7 @@ fn value(a: &Answer) -> Result<String> {
         Answer::Value { value }
         | Answer::Determined { value, .. }
         | Answer::Extremum { value, .. }
+        | Answer::Bound { value, .. }
         | Answer::Count { count: value } => Ok(value.clone()),
         Answer::Image { values, .. } => Ok(values.join(",")),
         Answer::RadicalPairs { center, pairs, .. } => Ok(format!(

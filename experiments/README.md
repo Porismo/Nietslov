@@ -736,23 +736,19 @@ The [study](ratio_sums.rs) varies the length from 3 to 26, reverses
 row order and uses nonuniform scales. It tests a single successor,
 two successors and all other vertices, counting identical cases once.
 Equal source values independently predict an attainable value. The
-positive controls require a global lower bound, a witness, native
-replay and a failed search one unit below completion. The eight
-out-of-range cycles must stay open. The tests include explicit rational
-counterexamples for lengths 14 and 25.
+positive controls require a global lower bound, a witness and native
+replay. A search with less work must never prove another value. The
+eight out-of-range cycles must stay open. The tests include explicit
+rational counterexamples for lengths 14 and 25.
 
-Seven alternating release batches after warmup used the same requests
-and default work against `482f80b`. Times include startup on a shared
-machine. The rejected cycles require extra work to check the graph.
-
-| Cases | Answered before → after | Total work before → after | Median elapsed before → after |
-| --- | ---: | ---: | ---: |
-| Attainable bounds | 0 → 63 | 74,413 → 52,341 | 34.5 → 28.4 ms |
-| Out of range | 0 → 0 | 0 → 6,688 | 17.9 → 15.9 ms |
-
-A separate set of 68 shuffled, rescaled and disconnected cases gained
-68 exact answers. All 26 negative controls stayed open. See
-[proof obligations and the trusted theorem](../docs/reference.md#eliminating-positive-ratios).
+With one successor the ratios multiply to one, and weighted means prove
+the bound. With all other vertices the sum splits into one part for each
+vertex. With two successors the sharp bound is a published theorem,
+[Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf),
+for odd lengths 3 to 23 and even lengths 4 to 12. The engine does not
+know it. From length four on the declaration states it as a further row
+and the engine recovers the scales and the point. Nothing is stated for
+the other lengths. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a sign matrix realize a candidate Gram determinant?
 
@@ -862,8 +858,8 @@ constructs independent examples for a minimum and a maximum. The
 engine receives the interval, lower moments and objective. It must
 prove the bound and provide an attaining distribution using no more
 than the declared slots. Each result must replay within its discovery
-budget and fail after removal of the leading node coefficient.
-See the [certificate and proof](../docs/reference.md#certifying-bounds-on-the-next-moment).
+budget and fail once a point of the distribution loses its weight.
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a projection certify a least-squares matrix fit?
 
@@ -877,9 +873,9 @@ inner dimension. Dropping the shortest columns gives an independent
 attainable loss. The solver receives only scalar products in a real
 model and must prove optimality. Each certificate must replay within
 the discovery budget and reject the feasible zero product at its true
-loss. See the [projection argument](../docs/reference.md#certifying-a-least-squares-matrix-fit).
+loss. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can symmetry reduce cubic extrema to multiplicities?
+## Do sums of squares reach the extremes of a cubic?
 
 ```sh
 nietslov run cubic-moments --output cubics
@@ -890,10 +886,12 @@ matrix and the support of a nonnegative vector. Each of the nine
 questions goes to the public engine as an ordinary real model.
 Independent examples give attainable values. The engine must prove
 matching bounds, replay within the discovery budget and reject each
-altered value. The [derivation](../docs/reference.md#certifying-symmetric-cubic-extrema)
-describes the two ways a cubic can reduce to multiplicities.
+altered value. The matrices have up to 28 free entries. A change of
+basis that keeps the question removes the entries off the diagonal
+before the search for squares begins. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can a convolution prove a sharp coefficient bound?
+## Can squares prove a sharp bound on one coefficient?
 
 ```sh
 nietslov run coefficient-bounds --output coefficients
@@ -902,12 +900,12 @@ nietslov run coefficient-bounds --output coefficients
 The [experiment](coefficient_bounds.rs) varies degree and coefficient
 position over twelve real systems. Expanding a product of complex
 linear factors independently gives an attainable value. The engine
-receives only the coefficient equations and objective, recovers
-the structure and must prove a matching upper bound. Each proof
-must replay within the discovery budget. Removing the multipliers
-must invalidate it. See the [derivation](../docs/reference.md#certifying-bounds-on-polynomial-coefficients).
+receives only the coefficient equations and objective and must prove
+a matching upper bound. Each proof must replay within the discovery
+budget. Without its squares it must be refused. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can one rank identity certify three different geometric bounds?
+## Can one method prove three different geometric bounds?
 
 ```sh
 nietslov run gram-projections --output projections
@@ -917,8 +915,8 @@ The [experiment](gram_projections.rs) varies the dimension, number
 of points and objective. Independent controls use repeated simplex
 vertices for a diameter bound, equal nonzero eigenvalues for a frame,
 and oriented edges of a simplex for signed correlations. Each result
-must pass native replay within the work used for discovery. See the
-[proof and representation](../docs/reference.md#certifying-bounds-by-gram-projections).
+must pass native replay within the work used for discovery. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a Gram matrix certify the largest attainable volume?
 
@@ -931,7 +929,7 @@ dimension from two through four. It uses mutually orthogonal points,
 a fixed squared length of their sum, and a simplex on the sphere.
 Direct evaluation of the three attaining matrices gives independent
 controls. Each answer must include a witness and pass native replay.
-See the [bounds and input requirements](../docs/reference.md#certifying-volume-bounds-on-a-sphere).
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a Gram matrix prove an inverse-power energy minimum on a sphere?
 
@@ -943,7 +941,7 @@ five. Two reciprocal-distance cases require a global inequality on the
 zero-sum unit sphere. Their controls use the lengths within orthogonal
 regular simplices and between them. The solver receives only the
 coordinate equations and the requested sum. All certificates must
-replay within their reported work. See the [proof and limits](../docs/reference.md#certifying-inverse-power-energy-on-a-sphere).
+replay within their reported work. See [points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can distances determine a configuration without choosing coordinates?
 
@@ -955,19 +953,14 @@ nietslov run spherical-distances --output distances
 In dimensions 2 through 6 it compares the results with centered simplices
 and signed coordinate vectors. A regular hexagon and an icosahedron
 supply two further chord-length controls. Every model has a second
-version with one strict comparison, outside the supported representation.
-Those controls check that the reduction declines incomplete evidence.
-They make no claim about the existence of another optimum.
+version with one strict comparison. In a simplex all pairs have the
+least distance. None can be farther apart, so the strict version has no
+greatest value and must stay open. Every other arrangement has a pair
+that is farther apart, and the value stays the same.
 
-On 24 requests the release built from `9235c0e` returned no answers.
-The new search certified all 12 supported maxima with native replay and
-abstained on the 12 strict variants. Total work fell from 33,057 to
-24,709 units. Median time was 12.4 ms before and 10.2 ms after across
-five alternating release JSONL runs after warmup. A separate set of
-88 variations of dimension, radius, term order and malformed comparisons
-went from zero to 52 verified answers. Work rose from 0 to 50,136 units
-and median time from 18.3 to 21.5 ms. All 1,870 historical replies were
-unchanged. See the [proof and representation](../docs/reference.md#certifying-optimal-separation-on-a-sphere).
+The engine proves the bound for one typical pair of points and then
+looks for an arrangement that reaches it. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can a target lead back to a useful question?
 
@@ -2761,17 +2754,11 @@ build abstained on all twelve. All eight optima now pass native and Lean
 verification. The four negative controls still receive no certificate.
 
 The three separation controls change the center, spread, normalization
-and direction. The last adds a constant to the objective. Bounded sums
-that exceed the expansion estimate combine like terms before applying
-the same 4,096-term limit.
-After removing translation, three orthogonal contrasts have squares with
-fixed sum S. Subtract their least member. The remaining two values x and
-y satisfy x+y ≤ S. Writing a = x+y, the difference between a⁶ and
-108(xy(x−y))² factors as (a²−6xy)²(a²+12xy). Equality requires the least
-member to vanish and xy = S²/6. Inverting the contrasts constructs the
-attaining coordinates. The other controls test polynomial square identities,
-linear objectives on orthogonal frames and dual weights for a dense system
-of inequalities. Every answer requires equality at an admissible point.
+and direction. The last adds a constant to the objective. The other
+controls test polynomial square identities, linear objectives on
+orthogonal frames and dual weights for a dense system of inequalities.
+Every answer requires equality at an admissible point. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can hidden relations determine an observation?
 

@@ -6,6 +6,12 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-26
+
+- One general method finds best values over real unknowns. It writes the difference from the value as a [sum of squares](docs/reference.md#bounds-by-sums-of-squares) plus multiples of the conditions. Floating point only proposes the numbers and exact arithmetic decides. Values and points may be irrational. `find` can use the same proof. A value that is approached and never reached comes back as a proved bound in `partial`.
+- `Model points v[12] in 3` asks about [all points of a family or all their pairs](docs/reference.md#points-as-a-whole) without coordinates. Large families of vectors in manifests compile to it.
+- **Breaking.** The general method replaces separate rules for single families of questions. Answers of the kinds `quadrature` and `gram_extremum` no longer occur, nor do the identities `balanced_product`, `capacity`, `centered_trace`, `cubic_support`, `finite_image`, `hankel`, `kissing_bound`, `rank_fit`, `ratio_sum`, `separation`, `spectral`, `spherical_selection` and `symmetric_vertex`. New answers have the kind `bound`. Certificates with the old names no longer replay. A published theorem that such a rule relied on is now given as a condition of the question.
+
 ### 2026-12-25
 
 - [CI](.github/workflows/check.yml) runs every published study that needs neither Python packages nor a C++ compiler, so a study whose expectations a change overtakes fails the check ([#169](https://github.com/Porismo/Nietslov/pull/169)).
