@@ -430,6 +430,11 @@ pub(super) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
     Ok(out)
 }
 
+/// Every real root in increasing order, without a value if it is irrational.
+pub(in crate::goal) fn real_roots(p: &[Int], left: &mut usize) -> Result<Vec<Option<Q>>> {
+    Ok(roots(p, left)?.iter().map(|x| x.exact().cloned()).collect())
+}
+
 // A quadratic number needs only its own quadratic. Two roots x and y are
 // conjugate if a*(x + y) and a*x*y are integers for the leading
 // coefficient a, so narrow intervals leave one candidate for each.

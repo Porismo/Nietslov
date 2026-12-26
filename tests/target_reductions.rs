@@ -10,7 +10,7 @@ use serde_json::json;
 const SCALED: &str = "Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3";
 const CHAIN: &str = "Model real x,y; x*y>=2; x*y<=2; x+y>=3; x+y<=3; find x^3+y^3";
 const SIGN: &str = "Model real x,y; x^2+y^2=25; x*y=-12; x>0; find x^3-y^3";
-const TANGENT: &str = "Model real x,y; x^2+y^2=25; x>=5; find x+y";
+const LINES: &str = "Model real x,y,z; 2*x+y=6; x>=1; y>=4; x*z+y=7; find z";
 
 fn proved(problem: &str, expected: &str) -> Certificate {
     assert!(discover_direct(problem, DEFAULT_BUDGET)
@@ -45,7 +45,7 @@ fn inferred_coordinates_and_original_witnesses() {
     assert_eq!(result["reduction_search"]["samples"], 2);
     assert!(result["reduction_search"]["refuted"].as_u64().unwrap() > 0);
     assert_eq!(proved(CHAIN, "9").composition.unwrap().reductions.len(), 2);
-    assert!(proved(TANGENT, "5").composition.unwrap().reductions[0]
+    assert!(proved(LINES, "3").composition.unwrap().reductions[0]
         .projection
         .is_none());
     proved(SIGN, "91");
@@ -154,7 +154,7 @@ fn lean_proves_the_original_request_with_every_local_step() {
         SCALED,
         CHAIN,
         SIGN,
-        TANGENT,
+        LINES,
         "Model real x,y; x^2+y^2=25; x*y=12; x>0; find x+y",
     ] {
         let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();

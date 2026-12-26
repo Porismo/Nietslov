@@ -63,15 +63,28 @@ fn exhaustion_never_certifies_an_exclusion() {
         ..Resources::default()
     };
     assert!(c.verify_with_resources(small).unwrap());
+    // The table does not fit. Another proof of the same value may remain.
     let stop = discover_with_resources(&q, small);
-    assert_eq!(stop.reason.as_deref(), Some("table budget exhausted"));
-    assert!(stop.partial.is_none() && stop.certificate.is_none());
+    assert!(stop.partial.is_none());
+    let other = stop.certificate.unwrap();
+    assert!(matches!(&other.answer, Answer::Bound { value, .. } if value == "41/2"));
+    assert!(other.verify_with_resources(small).unwrap());
     let usage = stop.resources.unwrap();
     assert_eq!(usage.required_table_bytes, Some(bytes));
     assert_eq!(usage.excluded_through, None);
-    let short = discover(&q, result.work - 1);
-    assert!(short.certificate.is_none() && short.partial.is_none());
-    assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
+    // A short run may find a shorter proof, but never another value.
+    for work in [0, 1, 20, 200] {
+        let short = discover(&q, work);
+        assert!(short.work <= work);
+        assert!(work > 0 || short.certificate.is_none() && short.partial.is_none());
+        if let Some(c) = short.certificate {
+            assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "41/2"));
+            assert!(c.verify());
+        }
+        if let Some(b) = short.partial {
+            assert!(b.verify(DEFAULT_BUDGET).unwrap());
+        }
+    }
     assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
     assert!(c
         .verify_with_resources(Resources {
@@ -117,12 +130,18 @@ fn relaxation_and_a_single_witness_are_insufficient() {
         "l>0; minimum l",
         "a<1; maximum a",
         "a=1; a=0; minimum b",
-        "a*b=0; maximum a",
         "a!=0; minimum a",
     ] {
         let r = discover(&format!("{p}{task}"), DEFAULT_BUDGET);
         assert!(r.certificate.is_none(), "{task} {:?}", r.certificate);
     }
+    // A product is not affine, so this needs a proof of another kind.
+    let c = discover(&format!("{p}a*b=0; maximum a"), DEFAULT_BUDGET);
+    let mut c = c.certificate.unwrap();
+    assert!(c.verify());
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "1"));
+    c.problem = c.problem.replace("k=1", "k=2");
+    assert!(!c.verify());
 }
 
 #[test]

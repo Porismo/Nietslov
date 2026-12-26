@@ -9,11 +9,14 @@ fn solved(problem: &str, expected: &str) {
     let mut c = d
         .certificate
         .unwrap_or_else(|| panic!("{problem}: {:?}", d.reason));
-    assert!(matches!(&c.answer, Answer::Extremum{value,..} if value==expected));
     assert!(c.verify());
-    if let Answer::Extremum { example, .. } = &mut c.answer {
-        *example.values_mut().next().unwrap() = "9999".into();
-    }
+    let (Answer::Extremum { value, example, .. } | Answer::Bound { value, example, .. }) =
+        &mut c.answer
+    else {
+        panic!("{problem}")
+    };
+    assert_eq!(value, expected);
+    *example.values_mut().next().unwrap() = "9999".into();
     assert!(!c.verify());
 }
 
@@ -80,7 +83,6 @@ fn reject_unsupported_directions_and_unattained_limits() {
     for problem in [
         "Model real a,b,c,d; a*c+b*d=3; minimum (a*c)^2+(b*d)^2+a^2*d^2",
         "Model real a,b,c,d; a*c+b*d=3; minimum 2*(a*c)^2+2*(b*d)^2+a^2*d^2-3*b^2*c^2",
-        "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4-10*(a*b^3-a^3*b)",
         "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; a>=3; minimum a^4+b^4+c^4+d^4+e^4",
     ] {
         assert!(
@@ -88,29 +90,37 @@ fn reject_unsupported_directions_and_unattained_limits() {
             "{problem}"
         );
     }
+    // Not a sum of pair terms. With c=d=e the rest is a form in two unknowns
+    // whose least value is irrational.
+    let form =
+        "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4-10*(a*b^3-a^3*b)";
+    let c = discover(form, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "147/4 + -49/4*sqrt(101)"));
 }
 
 #[test]
-fn native_verification_binds_value_identity_and_witness() {
+fn native_verification_binds_value_proof_and_witness() {
     let spec = api::specification("construct").unwrap();
-    for (name, identity) in [
-        ("principal_minors_example", "principal_minors"),
-        ("ordered_gaps_example", "ordered_gaps"),
-        ("shared_images_example", "sublevel"),
+    for (name, kind) in [
+        ("principal_minors_example", "bound"),
+        ("ordered_gaps_example", "bound"),
+        ("shared_images_example", "extremum"),
     ] {
         let d = execute(&spec[name]).unwrap();
-        assert_eq!(d["answer"]["identity"], identity);
+        assert_eq!(d["answer"]["kind"], kind);
         let mut req = json!({"operation":"verify","certificate":d["certificate"]});
         assert_eq!(execute(&req).unwrap()["valid"], true);
-        req["verifier"] = json!("lean");
-        assert!(execute(&req).unwrap_err().contains("no Lean export"));
-        req["verifier"] = json!("native");
-        for (field, v) in [
-            ("value", json!("0")),
-            ("example", json!({})),
-            ("weights", json!([[0, "1"]])),
-            ("identity", json!("tangent")),
-        ] {
+        let proof = if kind == "bound" {
+            ("proof", json!({"squares":{"squares":[]}}))
+        } else {
+            assert_eq!(d["answer"]["identity"], "sublevel");
+            req["verifier"] = json!("lean");
+            assert!(execute(&req).unwrap_err().contains("no Lean export"));
+            req["verifier"] = json!("native");
+            ("identity", json!("mediants"))
+        };
+        for (field, v) in [("value", json!("0")), ("example", json!({})), proof] {
             req["certificate"] = d["certificate"].clone();
             req["certificate"]["answer"][field] = v;
             assert_eq!(execute(&req).unwrap()["valid"], false, "{name} {field}");

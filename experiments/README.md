@@ -637,23 +637,19 @@ The [study](ratio_sums.rs) varies the length from 3 to 26, reverses
 row order and uses nonuniform scales. It tests a single successor,
 two successors and all other vertices, counting identical cases once.
 Equal source values independently predict an attainable value. The
-positive controls require a global lower bound, a witness, native
-replay and a failed search one unit below completion. The eight
-out-of-range cycles must stay open. The tests include explicit rational
-counterexamples for lengths 14 and 25.
+positive controls require a global lower bound, a witness and native
+replay. A search with less work must never prove another value. The
+eight out-of-range cycles must stay open. The tests include explicit
+rational counterexamples for lengths 14 and 25.
 
-Seven alternating release batches after warmup used the same requests
-and default work against `482f80b`. Times include startup on a shared
-machine. The rejected cycles require extra work to check the graph.
-
-| Cases | Answered before → after | Total work before → after | Median elapsed before → after |
-| --- | ---: | ---: | ---: |
-| Attainable bounds | 0 → 63 | 74,413 → 52,341 | 34.5 → 28.4 ms |
-| Out of range | 0 → 0 | 0 → 6,688 | 17.9 → 15.9 ms |
-
-A separate set of 68 shuffled, rescaled and disconnected cases gained
-68 exact answers. All 26 negative controls stayed open. See
-[proof obligations and the trusted theorem](../docs/reference.md#eliminating-positive-ratios).
+With one successor the ratios multiply to one, and weighted means prove
+the bound. With all other vertices the sum splits into one part for each
+vertex. With two successors the sharp bound is a published theorem,
+[Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf),
+for odd lengths 3 to 23 and even lengths 4 to 12. The engine does not
+know it. From length four on the declaration states it as a further row
+and the engine recovers the scales and the point. Nothing is stated for
+the other lengths. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a sign matrix realize a candidate Gram determinant?
 
@@ -682,7 +678,7 @@ cannot be realized. A separate exact elimination checked the determinants
 of all 16 witnesses. All 1,870 historical replies were unchanged. See
 [the method and limits](../docs/reference.md#certifying-determinant-extrema).
 
-## Can a tangent on a face prove a global quadratic bound?
+## Can tight constraints prove a global quadratic bound?
 
 ```sh
 nietslov run convex-faces --output faces
@@ -690,13 +686,14 @@ nietslov run convex-faces --output faces
 
 With Lean 4.37.1 the [experiment](convex_faces.rs) checks minima and
 maxima on closed half-spaces, including cross terms, simultaneous
-contacts and an affine equality. The earlier solver proved one of
-six by simplex squares. That proof remains in use. The other five
-now have tangent certificates. Each witness must attain the reference
-value, replay within the discovery budget, pass Lean and fail with an
-extra negative multiplier. See [the proof and limits](../docs/reference.md#quadratic-bounds-on-affine-faces).
+contacts and an affine equality. A former release had a rule for this one
+shape. Now all six come from the general search for
+[sums of squares](../docs/reference.md#bounds-by-sums-of-squares). Each witness
+must attain the reference value, replay within the discovery budget, pass Lean
+and fail with a negative multiplier.
+See [the proof](../docs/reference.md#quadratic-bounds-on-affine-faces).
 
-## Can Lean check dense rational tangent bounds?
+## Can Lean check dense rational bounds?
 
 Run `nietslov run tangent-arithmetic --output tangent-proofs` with
 Lean 4.37.1. The [experiment](tangent_arithmetic.rs) varies the
@@ -705,10 +702,9 @@ The last residual is fixed at one. Triangular back substitution can
 make all earlier residuals vanish, so the signed final weight gives
 an independent control.
 
-Both releases found the same six native certificates. Lean previously
-verified five and reached its recursion limit on the largest. With
-[shared denominators and separate sign proofs](../docs/reference.md#verifying-rational-tangent-bounds-in-lean)
-it verifies all six under the same limits.
+Lean once reached its recursion limit on the largest of the six. It verifies
+all six now that the kernel compares
+[polynomials with whole coefficients](../docs/reference.md#verifying-dense-rational-bounds-in-lean).
 
 ## Can a bound on a subspace prove a quadratic extremum?
 
@@ -732,10 +728,11 @@ unequal offsets, a rescaled metric and a reversed objective. Diameter
 bounds control the intervals and opposing sites. Positive barycentric
 weights give independent bounds for the triangle and tetrahedron.
 
-The previous release answered none of the eight queries. The five
-rational optima now pass native replay and Lean verification. A missing
-lower branch restriction, strict tangency and an irrational optimum
-leave the three remaining queries open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
+The solver bounds the square of the radius by an ordinary sum of squares,
+without a rule for this shape. The five rational optima pass native replay and Lean verification. The disk around (0, 0) and
+(1, 1) has the irrational radius √2/2, which native replay verifies. A missing
+lower branch restriction and a strict tangency leave the two remaining queries
+open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
 
 ## Can a few constraints certify sharp moment bounds?
 
@@ -763,8 +760,8 @@ constructs independent examples for a minimum and a maximum. The
 engine receives the interval, lower moments and objective. It must
 prove the bound and provide an attaining distribution using no more
 than the declared slots. Each result must replay within its discovery
-budget and fail after removal of the leading node coefficient.
-See the [certificate and proof](../docs/reference.md#certifying-bounds-on-the-next-moment).
+budget and fail once a point of the distribution loses its weight.
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a projection certify a least-squares matrix fit?
 
@@ -778,9 +775,9 @@ inner dimension. Dropping the shortest columns gives an independent
 attainable loss. The solver receives only scalar products in a real
 model and must prove optimality. Each certificate must replay within
 the discovery budget and reject the feasible zero product at its true
-loss. See the [projection argument](../docs/reference.md#certifying-a-least-squares-matrix-fit).
+loss. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can symmetry reduce cubic extrema to multiplicities?
+## Do sums of squares reach the extremes of a cubic?
 
 ```sh
 nietslov run cubic-moments --output cubics
@@ -791,10 +788,12 @@ matrix and the support of a nonnegative vector. Each of the nine
 questions goes to the public engine as an ordinary real model.
 Independent examples give attainable values. The engine must prove
 matching bounds, replay within the discovery budget and reject each
-altered value. The [derivation](../docs/reference.md#certifying-symmetric-cubic-extrema)
-describes the two ways a cubic can reduce to multiplicities.
+altered value. The matrices have up to 28 free entries. A change of
+basis that keeps the question removes the entries off the diagonal
+before the search for squares begins. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can a convolution prove a sharp coefficient bound?
+## Can squares prove a sharp bound on one coefficient?
 
 ```sh
 nietslov run coefficient-bounds --output coefficients
@@ -803,12 +802,12 @@ nietslov run coefficient-bounds --output coefficients
 The [experiment](coefficient_bounds.rs) varies degree and coefficient
 position over twelve real systems. Expanding a product of complex
 linear factors independently gives an attainable value. The engine
-receives only the coefficient equations and objective, recovers
-the structure and must prove a matching upper bound. Each proof
-must replay within the discovery budget. Removing the multipliers
-must invalidate it. See the [derivation](../docs/reference.md#certifying-bounds-on-polynomial-coefficients).
+receives only the coefficient equations and objective and must prove
+a matching upper bound. Each proof must replay within the discovery
+budget. Without its squares it must be refused. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can one rank identity certify three different geometric bounds?
+## Can one method prove three different geometric bounds?
 
 ```sh
 nietslov run gram-projections --output projections
@@ -818,8 +817,8 @@ The [experiment](gram_projections.rs) varies the dimension, number
 of points and objective. Independent controls use repeated simplex
 vertices for a diameter bound, equal nonzero eigenvalues for a frame,
 and oriented edges of a simplex for signed correlations. Each result
-must pass native replay within the work used for discovery. See the
-[proof and representation](../docs/reference.md#certifying-bounds-by-gram-projections).
+must pass native replay within the work used for discovery. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a Gram matrix certify the largest attainable volume?
 
@@ -832,7 +831,7 @@ dimension from two through four. It uses mutually orthogonal points,
 a fixed squared length of their sum, and a simplex on the sphere.
 Direct evaluation of the three attaining matrices gives independent
 controls. Each answer must include a witness and pass native replay.
-See the [bounds and input requirements](../docs/reference.md#certifying-volume-bounds-on-a-sphere).
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a Gram matrix prove an inverse-power energy minimum on a sphere?
 
@@ -844,7 +843,7 @@ five. Two reciprocal-distance cases require a global inequality on the
 zero-sum unit sphere. Their controls use the lengths within orthogonal
 regular simplices and between them. The solver receives only the
 coordinate equations and the requested sum. All certificates must
-replay within their reported work. See the [proof and limits](../docs/reference.md#certifying-inverse-power-energy-on-a-sphere).
+replay within their reported work. See [points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can distances determine a configuration without choosing coordinates?
 
@@ -856,19 +855,14 @@ nietslov run spherical-distances --output distances
 In dimensions 2 through 6 it compares the results with centered simplices
 and signed coordinate vectors. A regular hexagon and an icosahedron
 supply two further chord-length controls. Every model has a second
-version with one strict comparison, outside the supported representation.
-Those controls check that the reduction declines incomplete evidence.
-They make no claim about the existence of another optimum.
+version with one strict comparison. In a simplex all pairs have the
+least distance. None can be farther apart, so the strict version has no
+greatest value and must stay open. Every other arrangement has a pair
+that is farther apart, and the value stays the same.
 
-On 24 requests the release built from `9235c0e` returned no answers.
-The new search certified all 12 supported maxima with native replay and
-abstained on the 12 strict variants. Total work fell from 33,057 to
-24,709 units. Median time was 12.4 ms before and 10.2 ms after across
-five alternating release JSONL runs after warmup. A separate set of
-88 variations of dimension, radius, term order and malformed comparisons
-went from zero to 52 verified answers. Work rose from 0 to 50,136 units
-and median time from 18.3 to 21.5 ms. All 1,870 historical replies were
-unchanged. See the [proof and representation](../docs/reference.md#certifying-optimal-separation-on-a-sphere).
+The engine proves the bound for one typical pair of points and then
+looks for an arrangement that reaches it. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can a target lead back to a useful question?
 
@@ -1277,13 +1271,13 @@ certificate natively and in Lean. Replay a proof with
 `nietslov verify --verifier lean - < optima/certificate0.json`.
 The timing covers discovery alone.
 
-The previous build at `fd5f06d` answered two. The new build answers nine,
-including a simplex bound, a quadratic minimum, a weighted product,
-a polynomial chain, a conic, a product matrix and an ordered draw.
-The eight unresolved controls include an open endpoint, an indefinite
-objective, inconsistent equations and a pole outside a filter. One
-is a genuine miss. The five-strategy cyclic game has value 3 by uniform
-mixing and averaging its constraints, but projection exceeds its limit.
+The first build with these methods answered nine, among them a simplex bound,
+a quadratic minimum, a weighted product, a polynomial chain, a conic, a
+product matrix and an ordered draw. It missed the cyclic game with five
+strategies. Its value is 3 by uniform mixing and averaging the constraints,
+which the solver now proves. The seven unresolved controls include an open
+endpoint, an indefinite objective, inconsistent equations and a pole outside
+a filter.
 An unresolved case makes no assertion about feasibility.
 
 ## Which reductions preserve the observation and its domain?
@@ -2660,28 +2654,26 @@ build abstained on all twelve. All eight optima now pass native and Lean
 verification. The four negative controls still receive no certificate.
 
 The three separation controls change the center, spread, normalization
-and direction. The last adds a constant to the objective. Bounded sums
-that exceed the expansion estimate combine like terms before applying
-the same 4,096-term limit.
-After removing translation, three orthogonal contrasts have squares with
-fixed sum S. Subtract their least member. The remaining two values x and
-y satisfy x+y ≤ S. Writing a = x+y, the difference between a⁶ and
-108(xy(x−y))² factors as (a²−6xy)²(a²+12xy). Equality requires the least
-member to vanish and xy = S²/6. Inverting the contrasts constructs the
-attaining coordinates. The other controls test polynomial square identities,
-linear objectives on orthogonal frames and dual weights for a dense system
-of inequalities. Every answer requires equality at an admissible point.
+and direction. The last adds a constant to the objective. The other
+controls test polynomial square identities, linear objectives on
+orthogonal frames and dual weights for a dense system of inequalities.
+Every answer requires equality at an admissible point. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can hidden relations determine an observation?
 
 Run `nietslov run hidden-relations --output relations` with Lean 4.37.1
-on PATH. The [study](hidden_relations.rs) compares twelve requests.
-The original 0.2.6 release answers one. Eight now have native and Lean
+on PATH. The [study](hidden_relations.rs) compares fifteen requests.
+The original 0.2.6 release answers one. Ten now have native and Lean
 certificates. Two weighted sums change the declaration order. Two cubics
 reverse the sign of a root. Two complete correlations ask for different
-observations and require all signs and scales. Removing the guard from
-either cancellation, inconsistent data and an incomplete correlation
-give four abstentions. Replay the first result with
+observations and require all signs and scales. Equations that contradict
+each other give the empty image. The pairings of four numbers with given
+symmetric sums take three values. All these images follow from one rule, a
+dependence among the powers of the observation. Removing the guard from
+either cancellation, a correlation that only complex numbers satisfy, an
+incomplete correlation and an irrational image give five abstentions.
+Replay the first result with
 `nietslov verify --verifier lean - < relations/certificate0.json`.
 
 ## Can matching bounds determine an observation?
@@ -2729,25 +2721,12 @@ These generated cases measure this inference rule only.
 Run `nietslov run simplex-bounds --output simplex` with Lean 4.37.1.
 The [study](simplex_bounds.rs) varies the objective, the orientation
 and weights of the constraint, and the number of coordinates. It checks
-seven attained bounds natively and in Lean. Four controls exercise a
-better interior point, an excluded optimum, a missing nonnegativity
-assumption and an integral domain. The edge candidate is insufficient
-in each control. Replay with
+nine attained bounds natively and in Lean. In two of them the best edge is
+not the answer. On the unit simplex xy + yz + zx reaches 1/4 on an edge, but
+the center gives 1/3. With x ≤ 1/3 the best value of 4xy + 2xz falls from 1 to
+8/9. Without the sign of z the values grow without a bound, and over whole
+numbers the real bound is not attained. Both of these stay open. Replay with
 `nietslov verify --verifier lean - < simplex/certificate0.json`.
-
-Write y for the rescaled nonnegative coordinates and S for their sum,
-which is one. Homogenize the objective using S and negate it for a
-maximum. Subtract the candidate times S² to get the quadratic gap H.
-For each i take dᵢ = Hᵢᵢ and bᵢⱼ = min(1, Hᵢⱼ/dᵢ). Strict improvement
-over all vertices gives dᵢ > 0. Expand
-
-    S (yᵀ H y) − Σᵢ dᵢ yᵢ (bᵢ · y)².
-
-Every cubic coefficient must be nonnegative. Native replay reconstructs
-this identity from the original question. Lean proves the polynomial
-identity, signs and attainment independently. For example, on the unit
-simplex xy + yz + zx reaches 1/4 on an edge, but the center gives 1/3.
-The negative coefficient of xyz prevents accepting that edge bound.
 
 ## Can equal-sum partitions count draws without replacement?
 

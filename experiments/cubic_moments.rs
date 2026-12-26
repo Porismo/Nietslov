@@ -1,18 +1,18 @@
 //! Give the engine only the equations and objective. Compare its conclusion
 //! with a direct evaluation of an independently constructed point.
 use crate::{
-    goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+    goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
 
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
-    let mut check = |problem: String, expected: i64, kind: BoundIdentity| -> Result<()> {
+    let mut check = |problem: String, expected: i64| -> Result<()> {
         let result = discover(&problem, DEFAULT_BUDGET);
         let mut c = result.certificate.ok_or("no cubic bound")?;
         if c.problem != problem
-            || !matches!(&c.answer,Answer::Extremum{identity:Some(id),value,..} if id==&kind && value==&expected.to_string())
+            || !matches!(&c.answer, Answer::Bound { value, .. } if value == &expected.to_string())
             || c.verify_with_resources(Resources::with_work(result.work))
                 .is_err()
         {
@@ -21,7 +21,7 @@ pub fn study() -> Result<Value> {
         cases.push(
             json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
         );
-        if let Answer::Extremum { value, .. } = &mut c.answer {
+        if let Answer::Bound { value, .. } = &mut c.answer {
             *value = (expected + 1).to_string()
         }
         if c.verify() {
@@ -53,11 +53,7 @@ pub fn study() -> Result<Value> {
             diag.join("+"),
             cube.join("+")
         );
-        check(
-            problem,
-            ((n - 1).pow(3) - (n - 1)).pow(2),
-            BoundIdentity::CenteredTrace,
-        )?;
+        check(problem, ((n - 1).pow(3) - (n - 1)).pow(2))?;
     }
     for k in 1..=4i64 {
         // In homogeneous coordinates with j ones and the rest zero,
@@ -86,7 +82,7 @@ pub fn study() -> Result<Value> {
             }
         }
         let problem = format!("Model real u0,u1,u2; minimum 11{}", terms.concat());
-        check(problem, 11, BoundIdentity::CubicSupport)?;
+        check(problem, 11)?;
     }
     Ok(json!({"answered":cases.len(),"cases":cases}))
 }

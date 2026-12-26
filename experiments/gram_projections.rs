@@ -82,7 +82,7 @@ pub fn study() -> Result<Value> {
             .certificate
             .ok_or_else(|| format!("missing projection for {question}"))?;
         if c.problem != question
-            || !matches!(&c.answer,Answer::GramExtremum{value,..} if value==expected)
+            || !matches!(&c.answer,Answer::Bound { value, .. } if value == expected)
             || c.verify_with_resources(Resources::with_work(result.work))
                 .is_err()
         {

@@ -41,7 +41,7 @@ fn full_law(n: usize, k: usize, direction: &str) -> Result<Value> {
     if !proof.verify() {
         return Err("invalid joint law control".into());
     }
-    let Answer::Extremum { value, .. } = &proof.answer else {
+    let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &proof.answer else {
         return Err("expected extremum".into());
     };
     Ok(json!({"value":value,"work":control.work,"certificate":proof}))

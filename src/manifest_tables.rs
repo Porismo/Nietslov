@@ -6,7 +6,12 @@ use super::{goal, Entry, Names, Result, Table};
 use crate::{Int, Rational as Q};
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
-use std::{collections::HashMap, fmt, mem::size_of, rc::Rc};
+use std::{
+    collections::HashMap,
+    fmt,
+    mem::{size_of, take},
+    rc::Rc,
+};
 
 pub(super) const WORK: &str = "budget exhausted";
 pub(super) const BYTES: &str = "table budget exhausted";
@@ -78,6 +83,12 @@ impl Num {
     // Long numbers take longer. Count their words as steps.
     fn words(&self) -> usize {
         self.bits() as usize / 64
+    }
+    fn heap(&self) -> usize {
+        match self {
+            Small(_) => 0,
+            Long(_) => size_of::<Q>() + 8 * self.words(),
+        }
     }
     fn whole(self) -> Result<Int> {
         match self {
@@ -193,6 +204,8 @@ enum Op {
 
 struct Code {
     name: String,
+    /// The indices of the table come first in its slots.
+    takes: usize,
     slots: usize,
     ops: Vec<Op>,
 }
@@ -560,7 +573,6 @@ impl<'a> Reader<'a> {
 /// An entry that is being worked out.
 struct Frame {
     table: usize,
-    key: Rc<[i64]>,
     at: usize,
     base: usize,
 }
@@ -577,16 +589,14 @@ struct Machine {
     loops: Vec<Loop>,
     totals: Vec<Option<Num>>,
     values: Vec<Num>,
+    key: Vec<i64>,
 }
 impl Machine {
-    // The reader has checked that every operand is there.
-    fn pop(&mut self) -> Num {
-        self.values.pop().expect("an operand")
-    }
-    fn index(&mut self) -> Result<i64> {
-        let v = self.pop();
-        v.index()
-            .ok_or_else(|| format!("expected a bounded whole number, not {}", short(&v)))
+    fn bytes(&self) -> usize {
+        self.frames.len() * size_of::<Frame>()
+            + self.loops.len() * size_of::<Loop>()
+            + self.slots.len() * size_of::<i64>()
+            + (self.totals.len() + self.values.len()) * size_of::<Option<Num>>()
     }
 }
 
@@ -605,7 +615,7 @@ pub(super) struct Tables {
     scope: Scope,
     codes: Vec<Code>,
     /// No value yet marks an entry that is being worked out.
-    memo: Vec<HashMap<Rc<[i64]>, Option<Num>>>,
+    memo: Vec<HashMap<Box<[i64]>, Option<Num>>>,
     limits: (usize, usize),
     work: usize,
     bytes: usize,
@@ -667,7 +677,7 @@ impl Tables {
         if key.len() != takes {
             return Some(Err(format!("{id} takes {takes} values, not {}", key.len())));
         }
-        Some(self.work_out(table, key.into()))
+        Some(self.work_out(table, key))
     }
 
     /// The value of an expression that mentions only tables and given numbers.
@@ -677,17 +687,18 @@ impl Tables {
         r.ops.push(Op::Return);
         self.codes.push(Code {
             name: "goal".into(),
+            takes: 0,
             slots: r.slots,
             ops: r.ops,
         });
         self.memo.push(HashMap::new());
-        let value = self.work_out(self.codes.len() - 1, [].into());
+        let value = self.work_out(self.codes.len() - 1, &[]);
         self.codes.pop();
         self.memo.pop();
         Some(value)
     }
 
-    fn work_out(&mut self, table: usize, key: Rc<[i64]>) -> Result<Num> {
+    fn work_out(&mut self, table: usize, key: &[i64]) -> Result<Num> {
         let mut m = Machine::default();
         let value = self
             .open(&mut m, table, key)
@@ -695,21 +706,26 @@ impl Tables {
         value.map_err(|e| {
             // The next question must not take these for circular.
             for f in &m.frames {
-                self.memo[f.table].remove(&f.key);
+                let key = self.key(&m, f);
+                self.memo[f.table].remove(key);
             }
             match m.frames.last() {
-                Some(f) if e != WORK && e != BYTES => format!("{}: {e}", self.label(f)),
+                Some(f) if e != WORK && e != BYTES => format!("{}: {e}", self.label(&m, f)),
                 _ => e,
             }
         })
     }
 
-    fn label(&self, f: &Frame) -> String {
-        let name = &self.codes[f.table].name;
-        if f.key.is_empty() {
+    fn key<'a>(&self, m: &'a Machine, f: &Frame) -> &'a [i64] {
+        &m.slots[f.base..f.base + self.codes[f.table].takes]
+    }
+
+    fn label(&self, m: &Machine, f: &Frame) -> String {
+        let (name, key) = (&self.codes[f.table].name, self.key(m, f));
+        if key.is_empty() {
             return name.clone();
         }
-        let key = f.key.iter().map(i64::to_string).collect::<Vec<_>>();
+        let key = key.iter().map(i64::to_string).collect::<Vec<_>>();
         format!("{name}({})", key.join(","))
     }
 
@@ -719,29 +735,58 @@ impl Tables {
     }
     fn reserve(&mut self, bytes: usize) -> Result<()> {
         self.bytes += bytes;
-        self.peak = self.peak.max(self.bytes);
-        if self.bytes > self.limits.1 {
+        self.within(self.bytes)
+    }
+    fn within(&mut self, bytes: usize) -> Result<()> {
+        self.peak = self.peak.max(bytes);
+        if bytes > self.limits.1 {
             return Err(BYTES.into());
         }
         Ok(())
     }
 
-    fn open(&mut self, m: &mut Machine, table: usize, key: Rc<[i64]>) -> Result<()> {
-        match self.memo[table].get(&key) {
+    // A number can wait for a long chain of entries, so count it like them.
+    fn push(&mut self, m: &mut Machine, v: Num) -> Result<()> {
+        if let Long(_) = v {
+            self.reserve(v.heap())?;
+        }
+        m.values.push(v);
+        Ok(())
+    }
+    fn copy(&mut self, m: &mut Machine, v: Num) -> Result<()> {
+        if let Long(_) = v {
+            self.spend(v.words())?;
+        }
+        self.push(m, v)
+    }
+    // The reader has checked that every operand is there.
+    fn pop(&mut self, m: &mut Machine) -> Num {
+        let v = m.values.pop().expect("an operand");
+        self.bytes -= v.heap();
+        v
+    }
+    fn index(&mut self, m: &mut Machine) -> Result<i64> {
+        let v = self.pop(m);
+        v.index()
+            .ok_or_else(|| format!("expected a bounded whole number, not {}", short(&v)))
+    }
+
+    fn open(&mut self, m: &mut Machine, table: usize, key: &[i64]) -> Result<()> {
+        match self.memo[table].get(key) {
             Some(Some(v)) => {
-                m.values.push(v.clone());
-                return Ok(());
+                let v = v.clone();
+                return self.copy(m, v);
             }
             Some(None) => {
                 let start = m
                     .frames
                     .iter()
-                    .position(|f| f.table == table && f.key == key)
+                    .position(|f| f.table == table && self.key(m, f) == key)
                     .unwrap_or(0);
                 let mut path = m.frames[start..]
                     .iter()
                     .take(4)
-                    .map(|f| self.label(f))
+                    .map(|f| self.label(m, f))
                     .collect::<Vec<_>>();
                 path.push(if m.frames.len() - start > 4 {
                     "...".into()
@@ -752,19 +797,14 @@ impl Tables {
             }
             None => {}
         }
-        let slots = self.codes[table].slots;
-        self.reserve(size_of::<(Frame, Rc<[i64]>, Option<Num>)>() + 8 * (key.len() + slots))?;
-        self.memo[table].insert(key.clone(), None);
+        // Lists and maps double when they are full, so count twice their content.
+        self.reserve(2 * size_of::<(Box<[i64]>, Option<Num>)>() + 8 * (key.len() + 1))?;
+        self.memo[table].insert(key.into(), None);
         let base = m.slots.len();
-        m.slots.extend_from_slice(&key);
-        m.slots.resize(base + slots, 0);
-        m.frames.push(Frame {
-            table,
-            key,
-            at: 0,
-            base,
-        });
-        Ok(())
+        m.slots.extend_from_slice(key);
+        m.slots.resize(base + self.codes[table].slots, 0);
+        m.frames.push(Frame { table, at: 0, base });
+        self.within(self.bytes + 2 * m.bytes())
     }
 
     fn steps(&mut self, m: &mut Machine) -> Result<Num> {
@@ -774,7 +814,10 @@ impl Tables {
             f.at += 1;
             self.work = self.work.checked_sub(1).ok_or(WORK)?;
             match op {
-                Op::Number(n) => m.values.push(n.clone()),
+                Op::Number(n) => {
+                    let v = n.clone();
+                    self.copy(m, v)?;
+                }
                 Op::Index(slot) => m.values.push(Small(m.slots[base + slot])),
                 Op::All(to) | Op::Any(to) => {
                     let stop = m.values.last().is_some_and(Num::is_zero);
@@ -795,8 +838,8 @@ impl Tables {
                     let (at, last) = match &list {
                         Some(xs) => (0, xs.len() as i64 - 1),
                         None => {
-                            let last = m.index()?;
-                            (m.index()?, last)
+                            let last = self.index(m)?;
+                            (self.index(m)?, last)
                         }
                     };
                     if at > last {
@@ -824,7 +867,7 @@ impl Tables {
                 }
                 Op::Compare(sign) => {
                     let sign = *sign;
-                    let (b, a) = (m.pop(), m.pop());
+                    let (b, a) = (self.pop(m), self.pop(m));
                     self.spend(a.words() + b.words())?;
                     let order = a.cmp(&b);
                     let holds = match sign {
@@ -839,76 +882,85 @@ impl Tables {
                 }
                 Op::Apply(sign) => {
                     let sign = *sign;
-                    let (b, a) = (m.pop(), m.pop());
+                    let (b, a) = (self.pop(m), self.pop(m));
                     let v = self.apply(sign, a, b)?;
-                    m.values.push(v);
+                    self.push(m, v)?;
                 }
                 Op::Negate => {
-                    let v = m.pop();
-                    m.values.push(self.apply('-', Small(0), v)?);
+                    let v = self.pop(m);
+                    let v = self.apply('-', Small(0), v)?;
+                    self.push(m, v)?;
                 }
                 Op::Power => {
-                    let (n, a) = (m.pop(), m.pop());
+                    let (n, a) = (self.pop(m), self.pop(m));
                     let v = self.power(a, n)?;
-                    m.values.push(v);
+                    self.push(m, v)?;
                 }
                 Op::Call(function, count) => {
                     let (function, count) = (*function, *count);
                     let args = m.values.split_off(m.values.len() - count);
+                    self.bytes -= args.iter().map(Num::heap).sum::<usize>();
                     let v = self.call(function, args)?;
-                    m.values.push(v);
+                    self.push(m, v)?;
                 }
                 Op::Fold(fold) => {
                     let fold = *fold;
-                    let v = m.pop();
+                    let v = self.pop(m);
                     let total = m.totals.last_mut().unwrap();
-                    *total = Some(match (total.take(), fold) {
+                    let old = total.take();
+                    self.bytes -= old.as_ref().map_or(0, Num::heap);
+                    let new = match (old, fold) {
                         (None, _) => v,
                         (Some(t), Fold::Sum) => self.apply('+', t, v)?,
                         (Some(t), Fold::Product) => self.apply('*', t, v)?,
                         (Some(t), Fold::Min) if t.cmp(&v).is_le() => t,
                         (Some(t), Fold::Max) if t.cmp(&v).is_ge() => t,
                         _ => v,
-                    });
+                    };
+                    self.reserve(new.heap())?;
+                    *total = Some(new);
                 }
                 Op::Close => {
+                    // The total stays in memory and only moves.
                     let total = m.totals.pop().unwrap();
                     m.values
                         .push(total.ok_or("the lowest or largest of no values")?);
                 }
                 Op::Cell(grid) => {
                     let grid = *grid;
-                    let (j, i) = (m.index()?, m.index()?);
+                    let (j, i) = (self.index(m)?, self.index(m)?);
                     let (id, rows) = self.scope.grids.get_index(grid).unwrap();
                     let at = |k: i64| usize::try_from(k).ok()?.checked_sub(1);
                     let v = at(i)
                         .and_then(|i| rows.get(i)?.get(at(j)?))
                         .ok_or_else(|| format!("{id}({i},{j}) is outside the matrix"))?;
-                    m.values.push(v.clone());
+                    let v = v.clone();
+                    self.copy(m, v)?;
                 }
                 Op::Entry(table) => {
                     let table = *table;
-                    let mut key = vec![0; self.scope.arity[table]];
+                    let mut key = take(&mut m.key);
+                    key.resize(self.codes[table].takes, 0);
                     for k in key.iter_mut().rev() {
-                        *k = m.index()?;
+                        *k = self.index(m)?;
                     }
-                    self.open(m, table, key.into())?;
+                    self.open(m, table, &key)?;
+                    m.key = key;
                 }
                 Op::Missing => return Err("no rule applies".into()),
                 Op::Return => {
-                    let v = m.pop();
-                    if v.words() > 1 {
-                        self.reserve(8 * v.words())?;
-                    }
+                    // One copy is kept and one goes on.
+                    let v = self.pop(m);
+                    self.reserve(v.heap())?;
                     let f = m.frames.pop().unwrap();
-                    self.bytes -= size_of::<Frame>() + 8 * (m.slots.len() - f.base);
+                    let key = self.key(m, &f);
+                    *self.memo[f.table].get_mut(key).unwrap() = Some(v.clone());
                     m.slots.truncate(f.base);
-                    self.memo[f.table].insert(f.key, Some(v.clone()));
-                    m.values.push(v);
+                    self.push(m, v)?;
                 }
             }
         }
-        Ok(m.pop())
+        Ok(self.pop(m))
     }
 
     // Charge long numbers before the work on them starts.
@@ -1041,6 +1093,7 @@ fn code(id: &str, table: &Table, scope: &Scope) -> Result<Code> {
     r.ops.push(Op::Missing);
     Ok(Code {
         name: id.into(),
+        takes: table.indices.len(),
         slots: r.slots,
         ops: r.ops,
     })

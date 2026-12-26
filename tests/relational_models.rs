@@ -78,7 +78,6 @@ fn guards_belong_to_existence_and_every_excluded_factor() {
 fn never_weaken_a_question_to_fit() {
     for s in [
         "real x; x^2=16; find x",
-        "positive x; x^2=2; find x",
         "positive x; x=-1; find x",
         "natural x; 2*x=1; find x",
         "natural n; n=-3; find n",
@@ -109,6 +108,10 @@ fn never_weaken_a_question_to_fit() {
         let q = format!("Model {s}");
         assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none(), "{q}")
     }
+    // Without the sign the same equation leaves two values.
+    solved("Model positive x; x^2=2; find x", "0 + 1*sqrt(2)");
+    let q = "Model real x; x^2=2; find x";
+    assert!(discover(q, DEFAULT_BUDGET).certificate.is_none());
 }
 
 #[test]

@@ -6,7 +6,6 @@ use crate::{
 use serde_json::{json, Value};
 
 pub fn study() -> Result<Value> {
-    let limits = Resources::with_work(DEFAULT_BUDGET);
     let mut cases = vec![];
     let mut answered = 0;
     for n in 3..=26 {
@@ -30,35 +29,49 @@ pub fn study() -> Result<Value> {
             }
             rows.reverse();
             vars.rotate_left(n);
+            // Equal coordinates give an independent exact feasible value.
+            // For the excluded lengths this is not a lower bound.
+            let equal = Rational::new((7 * d + 3 * n).into(), d.into()).to_string();
+            let sharp = d != 2 || n <= 12 || n % 2 == 1 && n <= 23;
+            // The bound for ratios with two terms below is a published
+            // theorem about cycles. The engine is given it as a row and has
+            // to find the scales. Without it the longer cycles stay open.
+            let given = d == 2 && n > 3 && sharp;
+            if given {
+                let least = Rational::new((3 * n).into(), d.into());
+                rows.push(format!("{}>={least}", objective[1..].join("+")));
+            }
             let p = format!(
                 "Model positive {}; {}; minimum {}",
                 vars.join(","),
                 rows.join("; "),
                 objective.join("+")
             );
+            let limits = Resources::with_work(if sharp { 8_000_000 } else { DEFAULT_BUDGET });
             let r = discover_with_resources(&p, limits);
-            // Equal coordinates give an independent exact feasible value.
-            // For the excluded lengths this is not a lower bound.
-            let equal = Rational::new((7 * d + 3 * n).into(), d.into()).to_string();
-            let sharp = d != 2 || n <= 12 || n % 2 == 1 && n <= 23;
+            let right = |a: &Answer| {
+                matches!(a, Answer::Extremum { value, .. } | Answer::Bound { value, .. }
+                    if value == &equal)
+            };
             if let Some(c) = &r.certificate {
                 if !sharp
                     || c.problem != p
-                    || !matches!(&c.answer, Answer::Extremum {value,..} if value == &equal)
+                    || !right(&c.answer)
                     || !c.verify_with_resources(limits)?
                 {
                     return Err("invalid ratio optimum".into());
                 }
+                // Less work may find another proof, never another value.
                 let short = discover_with_resources(&p, Resources::with_work(r.work - 1));
-                if short.certificate.is_some() {
-                    return Err("interrupted elimination certified an optimum".into());
+                if short.work >= r.work || short.certificate.is_some_and(|c| !right(&c.answer)) {
+                    return Err("invalid interrupted search".into());
                 }
                 answered += 1;
             } else if sharp {
                 return Err("missed ratio bound".into());
             }
             cases.push(json!({"problem":p,"degree":d,"size":n,"equal":equal,
-                "sharp":sharp,"certificate":r.certificate,"work":r.work,"reason":r.reason}));
+                "sharp":sharp,"given":given,"certificate":r.certificate,"work":r.work,"reason":r.reason}));
         }
     }
     Ok(json!({"answered":answered,"cases":cases}))

@@ -1,6 +1,6 @@
-//! Can a tangent on a boundary certify the original inequality problem?
+//! Can squares times inequalities certify a best point on a boundary?
 use crate::{
-    goal::{discover, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+    goal::{discover, Answer, BoundProof, Resources, DEFAULT_BUDGET},
     lean, Result,
 };
 use serde_json::{json, Value};
@@ -25,20 +25,9 @@ pub fn study() -> Result<Value> {
         ),
     ] {
         let d = discover(problem, DEFAULT_BUDGET);
-        let mut c = d.certificate.ok_or("no tangent on a face")?;
-        let Answer::Extremum {
-            identity: Some(id),
-            value,
-            weights,
-            ..
-        } = &c.answer
-        else {
-            return Err("missing extremum identity".into());
-        };
-        let face = *id == BoundIdentity::Tangent && !weights.is_empty();
+        let mut c = d.certificate.ok_or("no bound on a face")?;
         if c.problem != problem
-            || value != expected
-            || !(face || *id == BoundIdentity::SimplexSquares)
+            || !matches!(&c.answer, Answer::Bound { value, .. } if value == expected)
             || c.verify_with_resources(Resources::with_work(d.work))
                 .is_err()
             || !lean::verify_goal(&c)?
@@ -46,9 +35,18 @@ pub fn study() -> Result<Value> {
             return Err(format!("invalid face proof for {problem}"));
         }
         cases.push(json!({"problem":problem,"expected":expected,"certificate":c,"work":d.work}));
-        if let Answer::Extremum { weights, .. } = &mut c.answer {
-            weights.push((0, "-1".into()));
-        }
+        // The best point lies on a face, so some inequality is used. No
+        // multiple of one may be negative.
+        let Answer::Bound {
+            proof: BoundProof::Squares(p),
+            ..
+        } = &mut c.answer
+        else {
+            return Err("missing squares".into());
+        };
+        let face = p.squares.iter_mut().find(|b| !b.rows.is_empty());
+        let entry = &mut face.ok_or("no inequality used")?.gram[0][0];
+        *entry = format!("-{entry}");
         if c.verify() {
             return Err("accepted a negative inequality multiplier".into());
         }

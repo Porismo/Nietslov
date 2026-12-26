@@ -13,17 +13,12 @@ const SHAPE: &str = "expected a rectangular matrix";
 const SQUARE: &str = "expected a square matrix";
 
 enum Operation {
-    TracePower(Box<traces::Power>),
     Rank,
     Inverse,
     Nullspace,
     Characteristic,
     Eigenvalues,
 }
-
-#[path = "goal_trace.rs"]
-mod traces;
-pub(super) use traces::read as trace_model;
 
 pub(in crate::goal) struct Matrix {
     op: Operation,
@@ -108,13 +103,14 @@ impl Reader<'_> {
             return Err(SQUARE.into());
         }
         if matches!(self.mode, super::ReadMode::Shared | super::ReadMode::Terms) {
-            if name != "det" || !self.eat(')') {
+            let exponent = self.exponent()?;
+            if !self.eat(')') || name == "det" && exponent > 1 {
                 return Err(SYNTAX.into());
             }
-            return Ok(Expr::Scalar(
-                name.into(),
-                rows.into_iter().flatten().collect(),
-            ));
+            // The entries of a power share their factors, so keep it whole.
+            let power = (name == "trace").then(|| Expr::Number(Q::from_integer(exponent.into())));
+            let entries = power.into_iter().chain(rows.into_iter().flatten());
+            return Ok(Expr::Scalar(name.into(), entries.collect()));
         }
         let exponent = self.exponent()?;
         let sum = if self.eat('+') {
@@ -339,9 +335,6 @@ impl Matrix {
         left: &mut usize,
         trials: &mut Vec<Trial>,
     ) -> Result<Answer> {
-        if let Operation::TracePower(power) = &self.op {
-            return power.answer(left, trials);
-        }
         let m = self.entries.len();
         let n = self.entries[0].len();
         let inverse = matches!(self.op, Operation::Inverse);
@@ -448,9 +441,6 @@ fn identity(a: &Rows, b: &Rows) -> String {
 
 impl Matrix {
     pub(in crate::goal) fn proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
-        if let Operation::TracePower(power) = &self.op {
-            return power.proof(p, answer);
-        }
         let a: Rows = self
             .entries
             .iter()

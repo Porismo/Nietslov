@@ -242,6 +242,18 @@ fn hostile_rules_stop_at_the_limits() {
     assert_eq!(value(&found.certificate().unwrap().proof.answer), "200001");
     let nested = format!("{}n{}", "(".repeat(5000), ")".repeat(5000));
     assert!(one(&nested, "F(1)").compile().is_err());
+    // So do long numbers that wait for a chain of short entries.
+    let long = "7".repeat(4000);
+    let chain = one(&format!("({long}+F(n-1))%1000"), "F(1000)");
+    let ask = |bytes| chain.discover_with_resources(limits(1 << 24, bytes));
+    let found = ask(1 << 20).unwrap();
+    assert_eq!(
+        found.result.reason.as_deref(),
+        Some("table budget exhausted")
+    );
+    let found = ask(1 << 24).unwrap();
+    assert_eq!(value(&found.certificate().unwrap().proof.answer), "1");
+    assert!(found.result.resources.unwrap().peak_table_bytes > 1 << 20);
 }
 
 #[test]

@@ -1,0 +1,297 @@
+//! A proof may change its question by steps that keep the best value. Every
+//! altered certificate here would show a false value if its step were taken.
+use nietslov::{
+    execute,
+    goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
+};
+use serde_json::{json, Value};
+
+fn certificate(problem: &str, value: &str, example: Value, proof: Value) -> Certificate {
+    let c = json!({"schema":"nietslov/goal/v1","problem":problem,"depth":0,
+        "answer":{"kind":"bound","value":value,"example":example,"proof":{"squares":proof}}});
+    serde_json::from_value(c).unwrap()
+}
+
+fn unit(rows: Value, basis: &str) -> Value {
+    json!({"rows":rows,"basis":[basis],"gram":[["1"]]})
+}
+
+#[test]
+fn an_unknown_that_was_solved_for_cannot_turn() {
+    let q = "Model real x,y,u; x=u^2; y=u+1; minimum x";
+    let solve = |i: usize, n: &str| json!({"solve":{"equation":i,"unknown":n}});
+    let steps = [solve(0, "x"), solve(1, "y")];
+    let honest = json!({"steps":steps,"squares":[unit(json!([]), "1*u")]});
+    assert!(certificate(q, "0", json!({"u":"0","x":"0","y":"1"}), honest).verify());
+    // x and y are free names by now. Their motion says nothing about u + 1.
+    let turn = json!({"turn":{"moves":[{"unknown":"x",
+        "motions":[{"x":{"y":"1"},"y":{"x":"-1"}}]}]}});
+    let steps = json!([steps[0], steps[1], turn]);
+    let forged = json!({"steps":steps,"squares":[],"equations":[[2, "-1 + 1*u"]]});
+    let c = certificate(q, "1", json!({"u":"-1","x":"1","y":"0"}), forged);
+    assert!(!c.verify());
+    assert!(c.lean_source().is_err());
+}
+
+#[test]
+fn nothing_may_change_along_a_slide() {
+    let slide = |n: &str| json!([{"slide":{"unknown":n,"direction":{"x":"1","y":"1"}}}]);
+    let square = json!([unit(json!([]), "1*y")]);
+    let zero = json!({"x":"0","y":"0"});
+    let q = "Model real x,y; minimum (x-y)^2+1";
+    let c = certificate(
+        q,
+        "1",
+        zero.clone(),
+        json!({"steps":slide("x"),"squares":square}),
+    );
+    assert!(c.verify());
+    // The second square moves.
+    let q = "Model real x,y; minimum (x-y)^2+(x-1)^2";
+    let c = certificate(
+        q,
+        "1",
+        zero.clone(),
+        json!({"steps":slide("x"),"squares":square}),
+    );
+    assert!(!c.verify());
+    // So does this row.
+    let q = "Model real x,y; x>=1; y=0; minimum (x-y)^2+1";
+    let c = certificate(
+        q,
+        "1",
+        zero.clone(),
+        json!({"steps":slide("x"),"squares":square}),
+    );
+    assert!(!c.verify());
+    // An unknown that the direction leaves alone stays where it is.
+    let q = "Model real x,y,z; minimum (x-y)^2+(z-1)^2";
+    let still = json!([{"slide":{"unknown":"z","direction":{"x":"1","y":"1"}}}]);
+    let zero = json!({"x":"0","y":"0","z":"0"});
+    let c = certificate(
+        q,
+        "1",
+        zero,
+        json!({"steps":still,"squares":[unit(json!([]), "1*x + -1*y")]}),
+    );
+    assert!(!c.verify());
+}
+
+#[test]
+fn only_alike_unknowns_can_be_sorted() {
+    let sort = |all: &[&str]| json!([{"sort":{"unknowns":all}}]);
+    let zero = json!({"x":"0","y":"0"});
+    let square = "Model real x,y; x>=0; x<=1; y>=0; y<=1; ";
+    // The greatest value is 1, at x=1 and y=0.
+    let q = format!("{square}maximum x-y");
+    let proof = json!({"steps":sort(&["x", "y"]),"squares":[unit(json!([4]), "1")]});
+    assert!(!certificate(&q, "0", zero.clone(), proof).verify());
+    // One bound differs.
+    let q = "Model real x,y; x>=0; x<=1; y>=0; y<=2; maximum -(x-y)*(x-y-1)";
+    let proof = json!({"steps":sort(&["x", "y"]),"squares":[unit(json!([4]), "1")]});
+    assert!(!certificate(q, "0", zero.clone(), proof).verify());
+    // A name in both places would make all of them equal.
+    let q = format!("{square}maximum (x-y)^2");
+    let proof = json!({"steps":sort(&["x", "y", "x"]),"squares":[unit(json!([4, 5]), "1")]});
+    assert!(!certificate(&q, "0", zero.clone(), proof).verify());
+    // Alike unknowns may ascend: x - y is not positive then.
+    let q = format!("{square}minimum (x-y)^2");
+    let proof = json!({"steps":sort(&["x", "y"]),"squares":[unit(json!([4, 4]), "1")]});
+    assert!(certificate(&q, "0", zero, proof).verify());
+}
+
+#[test]
+fn a_square_stands_only_for_a_growing_row() {
+    let square = |i: usize| json!({"square":{"row":i}});
+    let x = json!([unit(json!([]), "1*x")]);
+    // The row falls where the objective grows. The least value is -5.
+    let q = "Model real x; x>=0; x<=5; minimum -x";
+    let c = certificate(
+        q,
+        "0",
+        json!({"x":"0"}),
+        json!({"steps":[square(0)],"squares":x}),
+    );
+    assert!(!c.verify());
+    let q = "Model real x; x>=0; x<=5; minimum 3*x+1";
+    let c = certificate(
+        q,
+        "1",
+        json!({"x":"0"}),
+        json!({"steps":[square(0)],"squares":x}),
+    );
+    assert!(c.verify());
+    let twice = json!({"steps":[square(0), square(0)],"squares":x});
+    assert!(!certificate(q, "1", json!({"x":"0"}), twice).verify());
+    // A row with another unknown is no measure of the objective.
+    let q = "Model real x,y; x+y>=0; y>=-1; y<=1; minimum x";
+    let sum = json!([unit(json!([]), "1*x + 1*y")]);
+    let c = certificate(
+        q,
+        "0",
+        json!({"x":"0","y":"0"}),
+        json!({"steps":[square(0)],"squares":sum}),
+    );
+    assert!(!c.verify());
+}
+
+#[test]
+fn only_a_sum_of_nothing_vanishes() {
+    // Both would give x = 0 on the circle, where the least x is -1.
+    let q = "Model real x,y; x^2+y^2=1; minimum x";
+    let point = json!({"x":"0","y":"1"});
+    let block = |c: &str| json!({"basis":["1*x"],"gram":[[c]]});
+    for squares in [
+        json!([block("1")]),
+        json!([block("1"), block("-1")]),
+        json!([]),
+    ] {
+        let steps = json!([{"vanish":{"squares":squares}}]);
+        let forged = json!({"steps":steps,"squares":[],"equations":[[1, "1"]]});
+        assert!(!certificate(q, "0", point.clone(), forged).verify());
+    }
+    // Here the row leaves no other choice.
+    let q = "Model real x,y; x^2+y^2=1; x^2<=0; minimum x";
+    let own = json!([block("1"), {"rows":[0],"basis":["1"],"gram":[["1"]]}]);
+    let steps = json!([{"vanish":{"squares":own}}]);
+    let proof = json!({"steps":steps,"squares":[],"equations":[[1, "1"]]});
+    assert!(certificate(q, "0", point.clone(), proof).verify());
+    let steps = json!([{"vanish":{"squares":own,"equations":[[7, "1"]]}}]);
+    let proof = json!({"steps":steps,"squares":[],"equations":[[1, "1"]]});
+    assert!(!certificate(q, "0", point, proof).verify());
+}
+
+#[test]
+fn a_name_for_a_number_keeps_its_value() {
+    let q = "Model real x,y; x^2=2; y>=1; minimum y";
+    let example = json!({"x":"sqrt(2)","y":"1"});
+    let squares = json!([unit(json!([0]), "1")]);
+    let root = json!({"root":{"number":"sqrt(2)"}});
+    let c = |steps: Value| {
+        let proof = json!({"steps":steps,"squares":squares});
+        certificate(q, "1", example.clone(), proof).verify()
+    };
+    assert!(c(json!([root])));
+    // The name is the third unknown. No step may move it.
+    for step in [
+        json!({"sort":{"unknowns":["x", "~2"]}}),
+        json!({"shift":{"from":{"~2":"1"}}}),
+        json!({"slide":{"unknown":"~2","direction":{"~2":"1"}}}),
+        json!({"solve":{"equation":1,"unknown":"~2"}}),
+    ] {
+        assert!(!c(json!([root, step])), "{step}");
+    }
+}
+
+#[test]
+fn powers_beyond_every_degree_are_refused_at_once() {
+    // Such a power of the factor would overflow 32 bits and pass as constant.
+    let q = "Model real x; x>0; x^4>=1/1000; minimum x^4";
+    let scale = |k: i64| json!([{"scale":{"powers":{"x":k},"sum":["x"]}}]);
+    let sum = json!([[0, "1 + 1*x + 1*x^2 + 1*x^3"]]);
+    for k in [1, 1 << 30, i64::from(i32::MIN)] {
+        let proof = json!({"steps":scale(k),"squares":[],"equations":sum});
+        assert!(
+            !certificate(q, "1", json!({"x":"1"}), proof).verify(),
+            "{k}"
+        );
+    }
+    let zero = json!({"x":"0"});
+    let q = "Model real x; minimum x^2";
+    let square = json!([unit(json!([]), "1*x")]);
+    assert!(certificate(q, "0", zero.clone(), json!({"squares":square})).verify());
+    for k in [u32::MAX, 1 << 31, 61] {
+        let proof = json!({"power":k,"squares":square});
+        assert!(!certificate(q, "0", zero.clone(), proof).verify(), "{k}");
+        let q = "Model real x; x*0=0; minimum x^2";
+        let steps = json!([{"express":{"terms":[["1", [[0, k]]]]}}]);
+        let proof = json!({"steps":steps,"squares":square});
+        assert!(!certificate(q, "0", zero.clone(), proof).verify(), "{k}");
+    }
+}
+
+#[test]
+fn long_numbers_are_paid_for() {
+    let roots = |k: usize| {
+        let one = |c: &usize| format!("root([-{c}, 0, 0, 0, 0, 0, 0, 0, 1], 1, 2)");
+        let all: Vec<String> = [2, 3, 5, 7, 11, 13, 17].iter().map(one).collect();
+        let powers = |r: &String| (1..=k).map(|k| format!(" + 1*{r}^{k}")).collect::<String>();
+        format!("1{}", all.iter().map(powers).collect::<String>())
+    };
+    let q = "Model real x; minimum (x-x)^2+x^2-x^2";
+    let zero = |x: String| certificate(q, "0", json!({"x":x}), json!({"squares":[]}));
+    assert!(zero("1 + 1*sqrt(2)*sqrt(3)".into()).verify());
+    // The powers of these sums have thousands of terms.
+    for x in [
+        format!("0 + 1*sqrt({})^14", roots(7)),
+        format!("0 + 1*sqrt({0})^2*sqrt({0})^2", roots(7)),
+        "0 + 1*sqrt(2)*sqrt(2)".into(),
+        "0 + 1*sqrt(2)^2".into(),
+    ] {
+        assert!(!zero(x).verify());
+    }
+    // Every step makes the numbers longer than the certificate is.
+    let long = |k: u32| format!("{}/{}", 7u128.pow(k), 5u128.pow(k + 9));
+    let all = json!({"x":long(43),"y":long(44),"z":long(42),"w":long(41)});
+    let q = "Model real x,y,z,w; minimum (x+y+z+w)^30";
+    let zero = json!({"x":"0","y":"0","z":"0","w":"0"});
+    let c = certificate(
+        q,
+        "0",
+        zero,
+        json!({"steps":[{"shift":{"from":all}}],"squares":[]}),
+    );
+    let request = json!({"operation":"verify","certificate":c,"budget":2_000});
+    assert_eq!(execute(&request).unwrap_err(), "budget exhausted");
+}
+
+#[test]
+fn hidden_equations_and_squared_rows_are_found_and_replayed() {
+    for (problem, expected) in [
+        ("Model real x,y; x^2+y^2=1; x>=1; find y", "0"),
+        (
+            "Model real x,y,z; x^2+y^2+z^2<=1; x+2*y+2*z>=3; find x*y*z",
+            "4/27",
+        ),
+        ("Model real a,b; a^2+b^2<=2*a*b; a+b=6; find a*b", "9"),
+        (
+            "Model real x,y; x^2+y^2=25; 3*x+4*y>=25; minimum x+y/2",
+            "5",
+        ),
+        (
+            "Model real x,y,z; x^2+y^2+z^2<=3; x+y+z>=3; maximum x*y^2*z^3",
+            "1",
+        ),
+        // The far end of the smallest disk around two disks.
+        (
+            "Model real x,y,s; s<=4; (x-3)^2+(y-4)^2<=(4-s)^2; (x+3)^2+(y+4)^2<=(4-s)^2; maximum 3*s",
+            "-3",
+        ),
+        // Three numbers below and four above, not a common distance.
+        (
+            "Model real a,b,c,d,e; let s=a+b+c+d+e; 5*(a^2+b^2+c^2+d^2+e^2)-s^2=6; \
+             minimum 5*(a^4+b^4+c^4+d^4+e^4)-4*s*(a^3+b^3+c^3+d^3+e^3)\
+             +3*(a^2+b^2+c^2+d^2+e^2)^2",
+            "6",
+        ),
+    ] {
+        let d = discover(problem, DEFAULT_BUDGET);
+        let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));
+        assert!(c.verify(), "{problem}");
+        let (Answer::Determined { value, .. } | Answer::Bound { value, .. }) = &c.answer else {
+            panic!("{problem}: {:?}", c.answer)
+        };
+        assert_eq!(value, expected, "{problem}");
+        // The same work finds the same answer again.
+        assert_eq!(discover(problem, d.work).certificate.unwrap().answer, c.answer);
+        let request = json!({"operation":"verify","certificate":c,"budget":0});
+        assert_eq!(execute(&request).unwrap_err(), "budget exhausted");
+        let mut bad = c.clone();
+        let (Answer::Determined { value, .. } | Answer::Bound { value, .. }) = &mut bad.answer
+        else {
+            unreachable!()
+        };
+        *value = "7/3".into();
+        assert!(!bad.verify(), "{problem}");
+    }
+}

@@ -115,6 +115,15 @@ fn a_word_of_the_question_never_changes_a_file() {
         let e = manifest(q, json!(["curves"])).unwrap_err();
         assert!(e.contains("uses marks, which the question defines"), "{e}");
     }
+    // Repeating a definition of the file does not change what it needs.
+    let curves = Library::shipped("curves").unwrap();
+    let table = |name: &str| json!(curves.tables[name]);
+    let mut q = json!({"goal":goal,"tables":{"marks":table("marks")}});
+    let r = manifest(q.clone(), json!(["curves"])).unwrap();
+    assert_eq!(r["answer"]["value"], "2");
+    q["tables"]["splits"] = json!({"indices":["d","t","a"],"rules":[{"value":0}]});
+    let e = manifest(q.clone(), json!(["curves"])).unwrap_err();
+    assert!(e.contains("uses splits, which the question defines"), "{e}");
     // The same in a text. The file measures a pole by its own span.
     let ropes = json!([{"title":"Ropes","statements":["unit span","unit pole=3 span",
         "type Rope(whole:nonnegative span,cut:nonnegative span)=whole=2*cut"]}]);
@@ -124,9 +133,16 @@ fn a_word_of_the_question_never_changes_a_file() {
     )
     .unwrap();
     assert_eq!(r["answer"]["value"], "3");
-    let own = "Measure unit span=1/2 m; R:Rope; R.whole=2 pole; find R.cut in span";
-    let e = construct(own, ropes).unwrap_err();
-    assert!(e.contains("uses span, which the question defines"), "{e}");
+    for unit in ["unit span=1/2 m", "unit span=1/2 m; unit pole=3 span"] {
+        let own = format!("Measure {unit}; R:Rope; R.whole=2 pole; find R.cut in span");
+        let e = construct(&own, ropes.clone()).unwrap_err();
+        assert!(e.contains("uses span, which the question defines"), "{e}");
+    }
+    let all = "Measure unit span; unit pole=2 span; \
+        type Rope(whole:nonnegative span,cut:nonnegative span)=whole=2*cut; \
+        R:Rope; R.whole=2 pole; find R.cut in span";
+    let r = construct(all, ropes).unwrap();
+    assert_eq!(r["answer"]["value"], "2");
 }
 
 #[test]

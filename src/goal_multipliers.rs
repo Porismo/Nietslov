@@ -300,7 +300,6 @@ impl Graph {
                 v.clone()
             }
         };
-        let trace = std::env::var_os("NIETSLOV_TRACE").is_some();
         if let Some(s) = self.system(p.task, false, left)? {
             if let Some((value, x)) = s.powers(left)? {
                 let example = p
@@ -323,24 +322,14 @@ impl Graph {
         let Some(found) = search::propose(&s, left)? else {
             return Ok(None);
         };
-        if trace {
-            eprintln!("numeric {} {:?}", found.value, found.weights);
-        }
         for (value, mut weights, shares) in found.candidates() {
             // A share is written as a weight whose number lies after the rows.
             let rows = s.equal.len() + s.least.len();
             weights.extend(shares.into_iter().map(|(i, c)| (rows + i, c)));
-            let ok = s.proves(&value, &weights, left)?;
-            if trace {
-                eprintln!("try {value} {ok}");
-            }
-            if !ok {
+            if !s.proves(&value, &weights, left)? {
                 continue;
             }
             let Some(point) = s.exact(&found.x, &value, left)? else {
-                if trace {
-                    eprintln!("bound {value} without a point");
-                }
                 continue;
             };
             let (example, points) = point.write(&p.vars);
@@ -409,6 +398,7 @@ impl Graph {
                         .collect::<Result<Vec<_>>>()?;
                     s.balanced(&x, left)?
                 }
+                BoundProof::Squares(_) => false,
             };
         ok.then_some(()).ok_or_else(|| BAD.into())
     }

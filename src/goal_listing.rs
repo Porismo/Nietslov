@@ -123,7 +123,7 @@ impl Graph {
             rows.iter().all(|&(i, op, j)| compare(op, &out[i], &out[j]))
                 && (self.paths.iter()).all(|l| l.event != event || l.hold(&out))
         };
-        if !met(given, false) || !self.apart(&out) {
+        if !met(given, false) || !self.differ(&out) {
             return Ok(());
         }
         t.count += times;

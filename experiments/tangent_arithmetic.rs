@@ -1,6 +1,6 @@
-//! Do rational tangent identities remain checkable as the number of terms grows?
+//! Do identities for sums of many squares remain checkable as their number grows?
 use crate::{
-    goal::{discover, Answer, BoundIdentity, DEFAULT_BUDGET},
+    goal::{discover, Answer, DEFAULT_BUDGET},
     lean, Int, Rational, Result,
 };
 use serde_json::{json, Value};
@@ -36,13 +36,13 @@ pub fn study() -> Result<Value> {
         let expected =
             Rational::new(Int::from(sign) * Int::from(n + 1), Int::from(2 * n + 3)).to_string();
         let d = discover(&problem, DEFAULT_BUDGET);
-        let c = d.certificate.ok_or("no tangent certificate")?;
+        let c = d.certificate.ok_or("no certificate")?;
         if c.problem != problem
-            || !matches!(&c.answer,Answer::Extremum{identity:Some(BoundIdentity::Tangent),value,..} if value==&expected)
+            || !matches!(&c.answer,Answer::Bound { value, .. } if value == &expected)
             || !c.verify()
             || !lean::verify_goal(&c)?
         {
-            return Err(format!("invalid tangent proof for {problem}"));
+            return Err(format!("invalid proof for {problem}"));
         }
         cases.push(json!({"problem":problem,"expected":expected,"certificate":c,"work":d.work}));
     }

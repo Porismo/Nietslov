@@ -69,7 +69,7 @@ pub fn study() -> Result<Value> {
             let result = discover(&problem, DEFAULT_BUDGET);
             let c = result.certificate.ok_or("missing volume certificate")?;
             if c.problem != problem
-                || !matches!(&c.answer,Answer::GramExtremum{value,..} if value==expected)
+                || !matches!(&c.answer,Answer::Bound { value, .. } if value == expected)
                 || !c.verify()
             {
                 return Err(format!("unverified volume for {problem}"));

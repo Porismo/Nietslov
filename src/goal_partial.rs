@@ -2,7 +2,11 @@
 //! supplies a witness or an exact answer.
 use super::space;
 use crate::{
-    goal::{discover, input, Answer, Goal, Problem},
+    goal::{
+        discover, input,
+        squares::{self, Squares},
+        Answer, Goal, Problem,
+    },
     Rational, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +20,10 @@ pub struct Bound {
     pub problem: String,
     pub direction: Direction,
     pub value: String,
+    /// The difference is a sum of squares, times the given rows. Without
+    /// this proof the same search has to find the bound again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub squares: Option<Box<Squares>>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -46,12 +54,40 @@ impl Bound {
             problem: problem.into(),
             direction,
             value: value.to_string(),
+            squares: None,
         }
     }
 
-    /// Search again. What this much work finds or rules out has to reach the
-    /// bound. An error means that it did not suffice.
+    /// A bound for a best value over the reals that no known point reaches.
+    pub(in crate::goal) fn squares(
+        problem: &str,
+        task: Goal,
+        value: String,
+        proof: Squares,
+    ) -> Self {
+        let direction = match task {
+            Goal::Maximum => Direction::Upper,
+            _ => Direction::Lower,
+        };
+        Self {
+            schema: SCHEMA.into(),
+            problem: problem.into(),
+            direction,
+            value,
+            squares: Some(Box::new(proof)),
+        }
+    }
+
+    /// Check the proof, or search again. What this much work finds or rules
+    /// out has to reach the bound. An error means that it did not suffice.
     pub fn verify(&self, work: usize) -> Result<bool> {
+        if let Some(proof) = self.squares.as_ref().filter(|_| self.schema == SCHEMA) {
+            let task = match self.direction {
+                Direction::Lower => Goal::Minimum,
+                Direction::Upper => Goal::Maximum,
+            };
+            return squares::bounds(&self.problem, task, &self.value, proof, work);
+        }
         let sense = input::parse(&self.problem)
             .ok()
             .as_ref()

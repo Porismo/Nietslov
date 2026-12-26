@@ -1,6 +1,6 @@
 //! Exact numbers a + b * sqrt(d) for one shared positive integer d.
 use crate::{Int, Rational as Q};
-use num_traits::{One, Pow, Zero};
+use num_traits::{One, Zero};
 use std::{
     cmp::Ordering,
     fmt,
@@ -8,7 +8,7 @@ use std::{
 };
 
 #[derive(Clone, Debug)]
-pub(super) struct Surd {
+pub struct Surd {
     a: Q,
     b: Q,
     // Zero for a rational number.
@@ -63,12 +63,6 @@ impl Surd {
     }
     pub fn one() -> Self {
         Q::one().into()
-    }
-    pub fn pow(&self, k: u32) -> Self {
-        if let Some(a) = self.rational() {
-            return Pow::pow(a, k).into();
-        }
-        (0..k).fold(Self::one(), |x, _| &x * self)
     }
     pub fn read(s: &str) -> crate::Result<Self> {
         let number = crate::goal::projection::number;
@@ -215,7 +209,7 @@ mod tests {
         let q = |a: i64, b: i64| Q::new(a.into(), b.into());
         let x = Surd::new(q(-7, 5), q(1, 1), 2);
         assert!(x.is_positive());
-        assert!((&Surd::new(q(-3, 2), q(1, 1), 2)).is_negative());
+        assert!(Surd::new(q(-3, 2), q(1, 1), 2).is_negative());
         assert_eq!(&(&x / &x), &Surd::one());
         assert_eq!(Surd::read(&x.to_string()).unwrap(), x);
         assert!(Surd::read("1 + 1*sqrt(8)").is_err());

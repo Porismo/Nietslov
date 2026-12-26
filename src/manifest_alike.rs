@@ -37,13 +37,13 @@ impl Compiler {
             out.push(values(&points)?);
             rest = pairs.trim_start().strip_prefix(',').unwrap_or("").trim();
         }
-        if self.heads(rest).is_some() {
+        if quantified(rest)?.is_some() {
             self.pairs(rest, &mut out)?;
         } else if !rest.is_empty() {
             for item in goal::parts(rest, ',')? {
                 let item = item.trim();
                 match call(item).ok().filter(|_| item.starts_with('(')) {
-                    Some((inner, "")) if self.heads(inner).is_some() => {
+                    Some((inner, "")) if quantified(inner)?.is_some() => {
                         self.pairs(inner, &mut out)?
                     }
                     _ => out.push(self.pair(item)?),
@@ -54,7 +54,7 @@ impl Compiler {
     }
 
     fn pairs(&mut self, body: &str, out: &mut Vec<String>) -> Result<()> {
-        let (vars, filter, term) = self.heads(body).ok_or("expected indexed pairs")?;
+        let (vars, filter, term) = quantified(body)?.ok_or("expected indexed pairs")?;
         self.for_indices(&vars, filter, &mut |c| {
             out.push(c.pair(term)?);
             Ok(())

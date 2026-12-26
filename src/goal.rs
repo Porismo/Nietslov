@@ -20,16 +20,19 @@ pub(crate) const MODEL_AXES: usize = 128;
 pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
-#[path = "goal_measures.rs"]
-pub mod measure;
 #[path = "goal_parts.rs"]
 mod parts;
 #[path = "goal_projection.rs"]
 mod projection;
 #[path = "goal_square_forms.rs"]
 mod square_forms;
+#[path = "goal_squares.rs"]
+mod squares;
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
+pub use squares::{
+    AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep,
+};
 #[path = "goal_resources.rs"]
 mod resources;
 pub use resources::{ResourceUsage, Resources};
@@ -93,26 +96,7 @@ pub enum ProjectionBound {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
-    Hankel,
-    RankFit {
-        transpose: bool,
-    },
     Linear,
-    Contacts,
-    Tangent,
-    Discriminant,
-    SymmetricVertex,
-    CubicSupport,
-    CenteredTrace,
-    SphericalSelection,
-    KissingBound {
-        dimension: usize,
-    },
-    SumOfSquares,
-    SimplexSquares,
-    Separation,
-    BalancedProduct,
-    FiniteImage,
     Mediants,
     Support {
         fourth_powers: bool,
@@ -124,19 +108,8 @@ pub enum BoundIdentity {
         second: Option<u64>,
     },
     Sublevel,
-    OrderedGaps,
-    PrincipalMinors,
     Critical,
     Constant,
-    Capacity {
-        first: usize,
-    },
-    RatioSum {
-        shapiro: bool,
-    },
-    Spectral {
-        width: usize,
-    },
 }
 
 /// A real algebraic number. If the ends agree, it is that rational number.
@@ -168,6 +141,9 @@ pub enum BoundProof {
     Split { weights: Vec<(usize, String)> },
     /// A sum of powers is least where its logarithmic slopes balance.
     Powers,
+    /// Squares and multiples of the rows add up to the objective less its
+    /// value.
+    Squares(Box<squares::Squares>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -234,20 +210,6 @@ pub enum Answer {
         squared_norm: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         companion: Option<BTreeMap<String, String>>,
-    },
-    /// The ordered real roots of the monic node polynomial carry
-    /// masses numerator(root) / nodes′(root). Coefficients ascend.
-    /// Additional (site, mass) slots have zero mass at the left endpoint.
-    Quadrature {
-        value: String,
-        nodes: Vec<String>,
-        numerator: Vec<String>,
-        slots: Vec<(String, String)>,
-    },
-    /// Normalized inner products in norm-equation order, up to rotation.
-    GramExtremum {
-        value: String,
-        gram: Vec<Vec<String>>,
     },
     /// Every element of the declared field except these sorted rationals.
     Cofinite {
@@ -823,25 +785,140 @@ pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
     result
 }
 
-fn special(problem: &str, usage: &mut ResourceUsage) -> Option<Discovery> {
-    measure::discover(problem, usage).or_else(|| identities::discover(problem, usage.limits.work))
-}
-
 fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
-    if let Some(result) = special(problem, usage) {
+    if let Some(result) = identities::discover(problem, usage.limits.work) {
         return result;
     }
+    let budget = usage.limits.work;
+    if let Some(goal) = squares::points::goal(problem) {
+        let mut left = budget;
+        let mut partial = None;
+        let found = squares::discover(problem, &mut partial, &mut left);
+        let missing = || "no certified attainable bound".to_string();
+        let certificate = found.and_then(|c| c.ok_or_else(missing));
+        return Discovery {
+            goal: Some(goal),
+            work: budget - left,
+            reason: certificate.as_ref().err().cloned(),
+            certificate: certificate.ok(),
+            partial,
+            ..Discovery::default()
+        };
+    }
+    let mut left = budget;
+    let able = budget > 0 && squares::reads(problem, &mut left);
+    let read = budget - left;
+    // Sums of squares are the strongest method for real polynomials and
+    // the slowest one. Give the others a short run before them, and what
+    // is left of the budget after them.
+    // Their share does not depend on a small budget, so the work that they
+    // report finds the same answer again.
+    let first = left.min(if able {
+        DEFAULT_BUDGET - DEFAULT_BUDGET / 4
+    } else {
+        left
+    });
+    usage.limits.work = first;
+    let mut result = other_methods(problem, usage);
+    result.work += read;
+    // A turning point with a rational value may have a plainer proof, one
+    // that Lean can check.
+    let plain = |c: &Certificate| match &c.answer {
+        Answer::AlgebraicExtremum { value, .. } => value.polynomial.len() != 2,
+        Answer::Extremum {
+            identity: Some(BoundIdentity::Critical),
+            ..
+        } => c.lean_source().is_ok(),
+        _ => true,
+    };
+    if able && !result.certificate.as_ref().is_some_and(plain) {
+        // Many unknowns make squares slow. With work to spare they get a
+        // short look first, and then splitting, which takes many quick steps.
+        let many = || input::factored_model(problem.trim()).is_ok_and(|p| p.vars.len() > 10);
+        if result.certificate.is_none() && budget - result.work > 4 * first && many() {
+            let mut left = first / 3;
+            let mut found = squares::discover(problem, &mut None, &mut left).unwrap_or(None);
+            result.work += first / 3 - left;
+            if found.is_none() {
+                let share = (budget - result.work) / 4;
+                let mut left = share;
+                found = split(problem, &mut left);
+                result.work += share - left;
+            }
+            if found.is_some() {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = found;
+                usage.limits.work = budget;
+                return result;
+            }
+        }
+        let rest = budget - result.work;
+        let share = if rest > 4 * first { rest / 2 } else { rest };
+        let mut left = share;
+        let mut partial = None;
+        let found = squares::discover(problem, &mut partial, &mut left);
+        result.work += share - left;
+        if let Ok(Some(c)) = found {
+            result.reason = None;
+            result.partial = None;
+            result.certificate = Some(c);
+        } else if result.certificate.is_none() && budget - result.work > first {
+            usage.limits.work = budget - result.work;
+            let spent = result.work;
+            result = other_methods(problem, usage);
+            result.work += spent;
+        }
+        // Splitting only had a share so far. It gets what the others leave.
+        if result.certificate.is_none() && budget - result.work > first {
+            let mut left = budget - result.work;
+            if let Some(c) = split(problem, &mut left) {
+                result.reason = None;
+                result.partial = None;
+                result.certificate = Some(c);
+            }
+            result.work = budget - left;
+        }
+        if result.certificate.is_none() && result.partial.is_none() {
+            result.partial = partial;
+        }
+    }
+    usage.limits.work = budget;
+    result
+}
+
+fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
+    let p = input::factored_model(problem.trim()).ok()?;
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return None;
+    };
+    Some(Certificate {
+        schema: SCHEMA.into(),
+        problem: problem.into(),
+        depth: 0,
+        answer: g.multipliers(&p, left).ok()??,
+        projection: None,
+        composition: None,
+    })
+}
+
+fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut result = search_all(problem, usage);
+    if !matches!(result.goal, Some(Goal::Minimum | Goal::Maximum)) {
+        return result;
+    }
+    if result.certificate.is_none() && result.work < usage.limits.work {
+        turning_point(problem, &mut result, usage.limits.work);
+    }
     // Keep existing dense proofs. An unresolved small model may have
     // lost its pair structure when the polynomial reader expanded it.
     if result.certificate.is_none()
         && result.factorization.is_none()
-        && matches!(result.goal, Some(Goal::Minimum | Goal::Maximum))
         && result.work < usage.limits.work
         && problem.trim_start().starts_with("Model ")
     {
         if let Ok(p) = input::factored_model(problem.trim()) {
-            if matches!(&p.space, Some(input::Space::Factored(g)) if g.retry_extremum(p.task)) {
+            if p.space.is_some() {
                 let mut next =
                     direct_search(problem, &mut Ok(p), usage.limits.work - result.work, usage);
                 next.work += result.work;
@@ -854,14 +931,10 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             }
         }
     }
-    let extremum = matches!(result.goal, Some(Goal::Minimum | Goal::Maximum));
-    if extremum && result.certificate.is_none() && result.work < usage.limits.work {
-        turning_point(problem, &mut result, usage.limits.work);
-    }
     result
 }
 
-// Every other method of proof comes first.
+// The proofs of the dense reader come first.
 fn turning_point(problem: &str, result: &mut Discovery, budget: usize) {
     let Ok(p) = input::parse(problem) else { return };
     if p.space.is_some() || p.objective.is_some() {
@@ -896,48 +969,21 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let mut deferred = input::Deferred::default();
     let (mut parsed, reading) = prepare_observation(problem, &mut deferred);
     let mut result = search(problem, &mut parsed, reading, deferred, usage);
-    // A dense relaxation can miss a bounded integer search or the geometry
-    // of a distance objective. Keep the work from both attempts.
+    // A dense relaxation can miss a bounded integer search. Keep the work
+    // from both attempts.
     if result.certificate.is_none()
         && result.work < budget
         && problem.trim_start().starts_with("Model ")
     {
-        let alternative = parsed
-            .as_ref()
-            .ok()
-            .filter(|p| p.space.is_none() && p.objective.is_none())
-            .and_then(|p| match p.task {
-                Goal::Minimum => input::sublevel(problem).ok(),
-                Goal::Maximum if p.real_coordinates && problem.contains("det(") => {
-                    input::factored_model(problem.trim()).ok()
-                }
-                Goal::Maximum
-                    if p.real_coordinates
-                        && p.original.len() >= 2
-                        && p.vars.len() > p.original.len()
-                        && p.target
-                            .as_ref()
-                            .is_some_and(|(x, _, _)| matches!(x, input::Expr::Variable(_))) =>
-                {
-                    input::factored_model(problem.trim()).ok()
-                }
-                _ => None,
-            });
+        let alternative = (parsed.as_ref().ok())
+            .filter(|p| p.space.is_none() && p.objective.is_none() && p.task == Goal::Minimum)
+            .and_then(|_| input::sublevel(problem).ok());
         if let Some(p) = alternative {
-            let minimum = p.task == Goal::Minimum;
             let mut next = direct_search(problem, &mut Ok(p), budget - result.work, usage);
             next.work += result.work;
             result.trials.append(&mut next.trials);
-            if minimum
-                || next
-                    .certificate
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.answer, Answer::GramExtremum { .. }))
-            {
-                next.trials = result.trials;
-                return next;
-            }
-            result.work = next.work;
+            next.trials = result.trials;
+            return next;
         }
     }
     // Constancy plus an example proves both extrema. Only this stronger
@@ -1093,7 +1139,7 @@ fn search(
 /// Run the original solver without searching for intermediate observations.
 pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
     let mut usage = ResourceUsage::new(Resources::with_work(budget));
-    if let Some(result) = special(problem, &mut usage) {
+    if let Some(result) = identities::discover(problem, budget) {
         return result;
     }
     direct_search(problem, &mut input::parse(problem), budget, &mut usage)
@@ -1101,7 +1147,7 @@ pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
 
 pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Discovery {
     let mut usage = ResourceUsage::new(limits);
-    let mut result = special(problem, &mut usage).unwrap_or_else(|| {
+    let mut result = identities::discover(problem, limits.work).unwrap_or_else(|| {
         direct_search(problem, &mut input::parse(problem), limits.work, &mut usage)
     });
     result.resources = Some(usage);
@@ -1131,39 +1177,6 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
-    // Preserve the original pairing before dense elimination can
-    // consume the budget on a distance system or a moment sequence.
-    if p.space.is_none()
-        && p.real_coordinates
-        && (p.task == Goal::Maximum || p.task == Goal::Minimum && p.rows.len() >= 2)
-        && p.guards.len() >= 3
-        && problem.trim_start().starts_with("Model ")
-    {
-        if let Ok(q) = input::factored_model(problem.trim()) {
-            if let Some(input::Space::Factored(g)) = &q.space {
-                let proposal = if g.moment_candidate(p.task) {
-                    g.quadrature(&q, &mut left)
-                } else if p.task == Goal::Maximum {
-                    g.projector(p.task, &mut left)
-                } else {
-                    Ok(None)
-                };
-                if let Ok(Some(answer)) = proposal {
-                    result.factorization = Some(g.summary());
-                    result.work = initial - left;
-                    result.certificate = Some(Certificate {
-                        schema: SCHEMA.into(),
-                        problem: problem.into(),
-                        answer,
-                        depth: 0,
-                        projection: None,
-                        composition: None,
-                    });
-                    return result;
-                }
-            }
-        }
-    }
     if p.task == Goal::Observables || roots::applies(p) {
         let attempt = if p.task == Goal::Observables {
             p.observables(&mut left, &mut result.trials, false)
@@ -1207,10 +1220,7 @@ fn direct_search(
         DEPTH + 1
     };
     for depth in 0..rounds {
-        let attempt = match p.eliminate_ratios(problem, &mut left) {
-            Ok(None) => p.at(depth, &mut left, &mut result.trials, usage),
-            other => other,
-        };
+        let attempt = p.at(depth, &mut left, &mut result.trials, usage);
         result.work = initial - left;
         match attempt {
             Ok(Some(answer)) => {
@@ -1247,14 +1257,9 @@ fn direct_search(
 
     if project {
         // A factor that is nonzero on the domain can be cancelled before
-        // projection. Likewise a full autocorrelation can split an image
-        // without ever introducing the target as another variable.
+        // projection.
         let mut plan = None;
-        if p.task == Goal::Image
-            || (p.rows.len() >= 2
-                && p.guards.iter().any(|g| g.cancellable().is_some())
-                && !p.affine())
-        {
+        if p.rows.len() >= 2 && p.guards.iter().any(|g| g.cancellable().is_some()) && !p.affine() {
             plan = projection::relations::reduce(p, &mut left, false)
                 .ok()
                 .map(|(a, _)| (a, CompositionPlan::Relations));
@@ -1458,6 +1463,13 @@ fn affine_identity(p: &Problem, value: &str, example: &BTreeMap<String, String>)
     Some(format!("have idn : {} - ({value}:K) = {sum} := by grind (ringSteps := 500000)\n    {split}\n    apply Lean.Grind.AddCommGroup.sub_eq_zero_iff.mp\n    rw [idn]\n    clear idn\n{steps}    clear {}\n    grind",expr.lean(),names.replace(", "," ")))
 }
 
+type Squared<'a> = (
+    &'a str,
+    &'a BTreeMap<String, String>,
+    &'a [PointTable],
+    &'a [squares::Squares],
+);
+
 impl Certificate {
     fn composed(&self, proof: &Composition, emit: bool, work: usize) -> Result<String> {
         if self.schema != SCHEMA || self.depth != 0 {
@@ -1525,9 +1537,35 @@ impl Certificate {
         proof.check(&reading, &self.answer, emit, work)
     }
 
+    /// The value, an example and the identity of a proof by squares.
+    fn squares(&self) -> Result<Option<Squared<'_>>> {
+        Ok(match (&self.answer, &self.projection) {
+            (
+                Answer::Bound {
+                    value,
+                    example,
+                    points,
+                    proof: BoundProof::Squares(proof),
+                },
+                None,
+            ) => Some((value, example, points, std::slice::from_ref(&**proof))),
+            (Answer::Determined { value, example }, Some(proof)) if !proof.identity.is_empty() => {
+                let proof = proof.sole().ok_or("invalid identity")?;
+                Some((value, example, &[], proof))
+            }
+            _ => None,
+        })
+    }
+
     fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
+        }
+        if let Some((value, example, points, proof)) = self.squares()? {
+            if self.depth != 0 || self.composition.is_some() {
+                return Err("invalid sum of squares".into());
+            }
+            return squares::check(&self.problem, value, example, points, proof, limits);
         }
         let mut p = if matches!(
             self.answer,
@@ -1537,28 +1575,7 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
-        } else if matches!(
-            self.answer,
-            Answer::Quadrature { .. }
-                | Answer::Bound { .. }
-                | Answer::GramExtremum { .. }
-                | Answer::Extremum {
-                    identity: Some(
-                        BoundIdentity::Hankel
-                            | BoundIdentity::RankFit { .. }
-                            | BoundIdentity::Spectral { .. }
-                            | BoundIdentity::CenteredTrace
-                            | BoundIdentity::SphericalSelection
-                            | BoundIdentity::KissingBound { .. }
-                            | BoundIdentity::CubicSupport
-                    ),
-                    ..
-                }
-                | Answer::Extremum {
-                    identity: Some(BoundIdentity::RatioSum { .. }),
-                    ..
-                }
-        ) {
+        } else if matches!(self.answer, Answer::Bound { .. }) {
             input::factored_model(self.problem.trim())?
         } else {
             input::parse(&self.problem)?
@@ -1641,55 +1658,11 @@ impl Certificate {
                 )?;
                 return Ok(p);
             }
-            if matches!(self.answer, Answer::Quadrature { .. }) {
-                if self.depth != 0 {
-                    return Err("invalid quadrature depth".into());
-                }
-                g.check_quadrature(&p, &self.answer, &mut limit)?;
-                return Ok(p);
-            }
-            if matches!(self.answer, Answer::GramExtremum { .. }) {
-                let expected = match p.task {
-                    Goal::Maximum => g.packing(&mut limit, Some(&self.answer))?,
-                    Goal::Minimum => g.energy(&mut limit)?,
-                    _ => None,
-                };
-                let expected = match expected {
-                    Some(a) => Some(a),
-                    None => g.projector(p.task, &mut limit)?,
-                };
-                if self.depth != 0 || expected.as_ref() != Some(&self.answer) {
-                    return Err("invalid distance bound".into());
-                }
-                return Ok(p);
-            }
             if matches!(self.answer, Answer::Bound { .. }) {
                 if self.depth != 0 {
                     return Err("invalid bound depth".into());
                 }
                 g.check_multipliers(&p, &self.answer, &mut limit)?;
-                return Ok(p);
-            }
-            if let Answer::Extremum {
-                identity:
-                    Some(
-                        id @ (BoundIdentity::Hankel
-                        | BoundIdentity::RankFit { .. }
-                        | BoundIdentity::CenteredTrace
-                        | BoundIdentity::SphericalSelection
-                        | BoundIdentity::KissingBound { .. }
-                        | BoundIdentity::CubicSupport
-                        | BoundIdentity::Capacity { .. }
-                        | BoundIdentity::RatioSum { .. }
-                        | BoundIdentity::Spectral { .. }),
-                    ),
-                ..
-            } = &self.answer
-            {
-                if self.depth != 0 {
-                    return Err("invalid sharp bound depth".into());
-                }
-                g.check_sharp(&p, &self.answer, *id, &mut limit)?;
                 return Ok(p);
             }
             g.check_example(&p, &self.answer)?;
@@ -1722,9 +1695,6 @@ impl Certificate {
     }
 
     fn replay(&self, limits: Option<Resources>) -> Result<()> {
-        if let Some(result) = measure::replay(self, limits.unwrap_or_default()) {
-            return result;
-        }
         if let Some(c) = self.polynomial_identity()? {
             return c.check_budget(limits.unwrap_or_default().work);
         }
@@ -1760,11 +1730,6 @@ impl Certificate {
     }
 
     fn export(&self, limits: Option<Resources>) -> Result<String> {
-        // Replay recognizes closed measures by name. The expression parser
-        // would call them unsupported requests.
-        if measure::request(&self.problem).is_some() {
-            return Err("closed measure has no Lean export".into());
-        }
         let work = limits.unwrap_or_default().work;
         if let Some(c) = self.polynomial_identity()? {
             return c.lean_with_budget(work);
@@ -1773,6 +1738,9 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
+        if let Some((value, example, _, proof)) = self.squares()? {
+            return squares::lean::lean(&self.problem, value, example, proof, work);
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);
         }
@@ -1822,8 +1790,6 @@ impl Certificate {
             } => return roots::square_proof(&p, center, squares),
             Answer::Extremum { .. }
             | Answer::Bound { .. }
-            | Answer::GramExtremum { .. }
-            | Answer::Quadrature { .. }
             | Answer::AlgebraicExtremum { .. }
             | Answer::NormalizedExtremum { .. } => return Err("unexpected extremum".into()),
             Answer::Derivative { .. } | Answer::Antiderivative { .. } | Answer::Integral { .. } => {

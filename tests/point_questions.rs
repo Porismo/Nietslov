@@ -1,0 +1,171 @@
+//! Questions about many points as a whole. One typical pair stands for all.
+use nietslov::{
+    execute,
+    goal::{discover, Answer, Certificate},
+};
+use serde_json::{json, Value};
+
+const WORK: usize = 200_000;
+
+fn sphere(count: usize, dimension: usize, goal: &str) -> String {
+    format!("Model points v[{count}] in {dimension}; all i: norm2(v(i))=1; {goal}")
+}
+
+/// Every copy of a value with one text changed.
+fn altered(v: &Value, change: &dyn Fn(&str) -> Option<String>) -> Vec<Value> {
+    match v {
+        Value::String(s) => change(s).map(Value::String).into_iter().collect(),
+        Value::Array(list) => (0..list.len())
+            .flat_map(|i| {
+                altered(&list[i], change).into_iter().map(move |x| {
+                    let mut out = list.clone();
+                    out[i] = x;
+                    Value::Array(out)
+                })
+            })
+            .collect(),
+        Value::Object(map) => (map.iter())
+            .flat_map(|(k, x)| {
+                altered(x, change).into_iter().map(move |x| {
+                    let mut out = map.clone();
+                    out.insert(k.clone(), x);
+                    Value::Object(out)
+                })
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn verifies(c: &Value) -> bool {
+    serde_json::from_value::<Certificate>(c.clone()).is_ok_and(|c| c.verify())
+}
+
+#[test]
+fn best_values_replay_and_no_altered_copy_does() {
+    for (problem, expected) in [
+        (
+            sphere(3, 2, "minimum 2*sum(i<j: dot(v(i),v(j)))-7/2"),
+            "-13/2",
+        ),
+        (
+            sphere(
+                3,
+                2,
+                "minimum 3*max(i<j: dot(v(i),v(j)))+sum(i: norm2(v(i))^2)/3",
+            ),
+            "-1/2",
+        ),
+        (
+            sphere(4, 3, "maximum min(i<j: distance2(v(i),v(j)))"),
+            "8/3",
+        ),
+        (
+            sphere(3, 2, "maximum 2*product(i<j: distance2(v(i),v(j)))"),
+            "54",
+        ),
+        (
+            sphere(
+                6,
+                3,
+                "all i<j: distance2(v(i),v(j))>0; minimum sum(i<j: 1/distance2(v(i),v(j)))",
+            ),
+            "27/4",
+        ),
+    ] {
+        let d = discover(&problem, WORK);
+        let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));
+        let Answer::Bound { value, .. } = &c.answer else {
+            panic!("{problem}: {:?}", c.answer)
+        };
+        assert_eq!(value, expected, "{problem}");
+        assert!(c.verify(), "{problem}");
+        assert!(d.work <= WORK);
+        assert!(discover(&problem, 0).certificate.is_none());
+        let request = json!({"operation":"verify","certificate":c,"budget":0});
+        assert_eq!(execute(&request).unwrap_err(), "budget exhausted");
+        // Another value, another place of a point or another square.
+        let c = serde_json::to_value(&c).unwrap();
+        let change = |s: &str| match s.parse::<i64>() {
+            Ok(n) => Some((n + 1).to_string()),
+            Err(_) => s.contains('/').then(|| format!("-{s}").replace("--", "")),
+        };
+        for bad in altered(&c["answer"], &change) {
+            let mut c = c.clone();
+            c["answer"] = bad;
+            assert!(!verifies(&c), "{problem}: {}", c["answer"]);
+        }
+    }
+}
+
+#[test]
+fn a_pair_stands_only_for_sums() {
+    for goal in [
+        // The least square of this sum is 0, not the square of an average.
+        "minimum sum(i<j: dot(v(i),v(j)))^2",
+        "minimum sum(i<j: dot(v(i),v(j)))*sum(i<j: dot(v(i),v(j)))",
+        "minimum 1/sum(i<j: distance2(v(i),v(j)))",
+        "minimum max(i<j: dot(v(i),v(j)))^2",
+        "maximum sum(i<j: dot(v(i),v(j)))-product(i<j: distance2(v(i),v(j)))",
+        // One point of a pair, two of a point, and a point that is not there.
+        "minimum sum(i<j: dot(v(i),v(i)))",
+        "minimum sum(i: dot(v(i),v(j)))",
+        "minimum sum(i<j: dot(v(i),v(k)))",
+        "minimum sum(i<j: dot(v(i),w(j)))",
+        // The least value of a largest value only.
+        "maximum max(i<j: dot(v(i),v(j)))",
+        "minimum min(i<j: dot(v(i),v(j)))",
+        "minimum sum(i<j: indicator(dot(v(i),v(j))=0))",
+        // Two equal points have no distance to divide by.
+        "minimum sum(i<j: 1/distance2(v(i),v(j)))",
+        "minimum",
+        "",
+    ] {
+        let d = discover(&sphere(3, 2, goal), WORK);
+        assert!(d.certificate.is_none(), "{goal}: {:?}", d.certificate);
+        assert!(d.partial.is_none(), "{goal}: {:?}", d.partial);
+    }
+    for head in [
+        "v[2] in 2",
+        "v[3] in 1",
+        "v[1025] in 2",
+        "v[3] in 65",
+        "v[99999999999999999999] in 2",
+        "1[3] in 2",
+        "v[3]",
+    ] {
+        let q =
+            format!("Model points {head}; all i: norm2(v(i))=1; minimum sum(i<j: dot(v(i),v(j)))");
+        assert!(discover(&q, WORK).certificate.is_none(), "{head}");
+    }
+}
+
+#[test]
+fn averages_need_positive_tables_of_small_degree() {
+    let problem = sphere(3, 2, "minimum sum(i<j: dot(v(i),v(j)))");
+    let c = discover(&problem, WORK).certificate.unwrap();
+    let c = serde_json::to_value(&c).unwrap();
+    assert_eq!(c["answer"]["value"], "-3/2");
+    let averages = &c["answer"]["proof"]["squares"]["averages"];
+    assert!(verifies(&c) && averages["tables"].is_array(), "{averages}");
+    let table = |zone: u64, basis: Value, gram: Value| {
+        let mut c = c.clone();
+        c["answer"]["proof"]["squares"] = json!({"squares":[],
+            "averages":{"tables":[{"zone":zone,"basis":basis,"gram":gram}]}});
+        c
+    };
+    let one = json!([[[0, "1"]]]);
+    // Half of the squared length of the sum of all points.
+    assert!(verifies(&table(1, one.clone(), json!([["1/2"]]))));
+    for bad in [
+        table(1, one.clone(), json!([["-1/2"]])),
+        table(1, json!([[[1, "1"]]]), json!([["1/2"]])),
+        table(1, one.clone(), json!([["1/2", "0"]])),
+        table(1, one.clone(), json!([])),
+        table(61, one.clone(), json!([["1/2"]])),
+        table(1 << 31, one.clone(), json!([["1/2"]])),
+        table(u64::from(u32::MAX), one, json!([["1/2"]])),
+    ] {
+        assert!(!verifies(&bad), "{bad}");
+    }
+}

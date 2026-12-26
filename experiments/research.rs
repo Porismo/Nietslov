@@ -352,13 +352,13 @@ pub const CATALOG: &[Experiment] = &[
     },
     Experiment {
         name: "convex-faces",
-        title: "Can a tangent on a face prove a global quadratic bound?",
+        title: "Can tight constraints prove a global quadratic bound?",
         requires: LEAN,
         native: Some(experiments::convex_faces),
     },
     Experiment {
         name: "tangent-arithmetic",
-        title: "Can Lean check dense rational tangent identities under the same proof limits?",
+        title: "Can Lean check dense rational bounds under the same proof limits?",
         requires: LEAN,
         native: Some(experiments::tangent_arithmetic),
     },

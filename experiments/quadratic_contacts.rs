@@ -12,9 +12,10 @@ pub fn study() -> Result<Value> {
         // weights are (3/8,5/16,5/16) and (1/4,1/4,1/4,1/4).
         ("Model real x,y; nonnegative t; (x-5)^2+y^2<=t^2; (x+3)^2+(y-4)^2<=t^2; (x+3)^2+(y+4)^2<=t^2; minimum t",Some("5")),
         ("Model real r,z,x,y; r>=2; (x-1)^2+(y-2)^2+(z-2)^2<=(r-2)^2; (x-1)^2+(y+2)^2+(z+2)^2<=(r-2)^2; (x+1)^2+(y-2)^2+(z+2)^2<=(r-2)^2; (x+1)^2+(y+2)^2+(z-2)^2<=(r-2)^2; minimum r",Some("5")),
-        // Unbounded lower branch, excluded contact and irrational radius.
+        // An irrational radius.
+        ("Model real x,y,r; r>=0; x^2+y^2<=r^2; (x-1)^2+(y-1)^2<=r^2; minimum r",Some("0 + 1/2*sqrt(2)")),
+        // Unbounded lower branch and excluded contact.
         ("Model real x,r; (x+1)^2<=r^2; (x-1)^2<=r^2; minimum r",None),
         ("Model real x,r; r>=0; (x+1)^2<r^2; (x-1)^2<=r^2; minimum r",None),
-        ("Model real x,y,r; r>=0; x^2+y^2<=r^2; (x-1)^2+(y-1)^2<=r^2; minimum r",None),
     ])
 }
