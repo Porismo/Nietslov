@@ -222,7 +222,7 @@ impl Graph {
         }
     }
 
-    fn finite_axes(&self) -> bool {
+    pub(in crate::goal) fn finite_axes(&self) -> bool {
         matches!(
             self.domains.first(),
             Some(Domain::Finite(_) | Domain::Long(..))

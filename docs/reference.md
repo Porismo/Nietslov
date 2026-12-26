@@ -3528,8 +3528,9 @@ slack for ≤ or subtract one for ≥, move the constant to the right, and
 negate rows with negative right sides. This gives `Ax = b, x ≥ 0`.
 Strict constraints are relaxed only for bounding.
 
-An exact two-phase simplex searches for a feasible point and a bound.
-For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
+A best value is first proved as a [sum of rows](#bounds-by-sums-of-squares),
+which Lean can check. Where that finds nothing in a short time, an exact
+two-phase simplex searches for a feasible point and a bound. For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
 An extremum with `identity: "linear"` carries a rational example and sparse
 `weights` in increasing, zero-based source row order. Native replay
 reconstructs the normalized rows and checks
@@ -3652,7 +3653,8 @@ from the bounds of its roots.
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. `powers` balances the
-logarithmic slopes of a sum of powers.
+logarithmic slopes of a sum of powers. Lean checks neither, so a short search
+for squares comes before them.
 
 ### Points as a whole
 

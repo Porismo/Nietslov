@@ -63,6 +63,8 @@ pub(crate) fn readable(text: &str) -> Result<()> {
 
 pub const SCHEMA: &str = "nietslov/goal/v1";
 pub const DEFAULT_BUDGET: usize = 16_384;
+/// Work for a proof that Lean can check, before the methods without one.
+const SHORT: usize = 128;
 /// Largest representable explicit work request.
 pub const MAX_EXTENDED_BUDGET: usize = usize::MAX;
 const DEPTH: usize = 2;
@@ -1273,6 +1275,19 @@ fn direct_search(
             Err(reason) => result.reason = Some(reason),
         }
         return result;
+    }
+    // Lean checks sums of squares, but no other proof about real numbers in
+    // this form. So a short search for one comes first.
+    if matches!(&p.space, Some(input::Space::Factored(g)) if !g.finite_axes()) {
+        let share = SHORT.min(left);
+        let mut own = share;
+        let found = squares::plain(problem, &mut own);
+        left -= share - own;
+        result.work = initial - left;
+        if let Ok(Some(c)) = found {
+            result.certificate = Some(c);
+            return result;
+        }
     }
     // A nonlinear observation may have a finite image even when no
     // hidden coordinate is fixed. Keep the unlifted fast path, then
