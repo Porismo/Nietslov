@@ -27,6 +27,9 @@ pub(in crate::goal) struct Steps {
     /// times the size of the coefficient on its square.
     sums: Vec<Poly>,
     products: Vec<(Poly, i128)>,
+    /// For each unknown, so many times the square of the distance of its two
+    /// values, and how many times.
+    gaps: Vec<(Poly, i128)>,
     /// Interchangeable unknowns over the same range.
     same: bool,
 }
@@ -78,6 +81,44 @@ fn span(p: &Poly, lo: &[i128], hi: &[i128]) -> Result<(i128, i128)> {
     Ok((a, b))
 }
 
+/// One more term. Equal powers are added up.
+fn push(p: &mut Poly, m: Vec<u32>, c: i128) -> Option<()> {
+    match p.iter_mut().find(|t| t.0 == m) {
+        Some(t) => t.1 = t.1.checked_add(c)?,
+        None => p.push((m, c)),
+    }
+    Some(())
+}
+
+/// Two values with this sum and, times k, this product. The square of their
+/// distance times k.
+fn gap(sum: &Poly, (product, k): &(Poly, i128)) -> Option<(Poly, i128)> {
+    let mut out = vec![];
+    for (a, x) in sum {
+        for (b, y) in sum {
+            let m = a.iter().zip(b).map(|(i, j)| i + j).collect();
+            push(&mut out, m, k.checked_mul(*x)?.checked_mul(*y)?)?;
+        }
+    }
+    for (m, c) in product {
+        push(&mut out, m.clone(), c.checked_mul(-4)?)?;
+    }
+    Some((out, *k))
+}
+
+/// The polynomial on a box, with every unknown put in that has one value there.
+fn settled(p: &Poly, lo: &[i128], hi: &[i128]) -> Option<Poly> {
+    let mut out = vec![];
+    for (m, c) in p {
+        let (mut m, mut c) = (m.clone(), *c);
+        for (j, k) in m.iter_mut().enumerate().filter(|(j, _)| lo[*j] == hi[*j]) {
+            c = c.checked_mul(lo[j].checked_pow(std::mem::take(k))?)?;
+        }
+        push(&mut out, m, c)?;
+    }
+    Some(out)
+}
+
 fn swapped(p: &Poly, i: usize) -> Poly {
     let mut q: Poly = p
         .iter()
@@ -114,10 +155,12 @@ impl Steps {
                 sorted.sort();
                 let same = ranges.windows(2).all(|w| w[0] == w[1])
                     && (0..n - 1).all(|i| swapped(&sorted, i) == sorted);
+                let gaps = sums.iter().zip(&products);
                 Self {
                     ranges,
                     row,
                     filters,
+                    gaps: gaps.filter_map(|(s, q)| gap(s, q)).collect(),
                     poly,
                     sums,
                     products,
@@ -250,7 +293,7 @@ impl Steps {
                 continue;
             }
             let (low, high) = span(&self.poly, &lo, &hi)?;
-            if low > 0 || high < 0 || self.descends(&lo, &hi)? {
+            if low > 0 || high < 0 || self.apart(&lo, &hi) || self.descends(&lo, &hi)? {
                 continue;
             }
             if lo == hi {
@@ -272,6 +315,21 @@ impl Steps {
             todo.push((right_lo, hi));
         }
         Ok(out)
+    }
+
+    /// Is there an unknown without a whole value in the box? The square of the
+    /// distance of its two values depends on the others alone. It is never
+    /// negative, and if the box leaves it one value, that is a square.
+    fn apart(&self, lo: &[i128], hi: &[i128]) -> bool {
+        self.gaps.iter().any(|(gap, k)| {
+            let gap = settled(gap, lo, hi);
+            // Beyond the arithmetic nothing is known.
+            let Some(Ok((low, high))) = gap.map(|g| span(&g, lo, hi)) else {
+                return false;
+            };
+            let square = || high % k == 0 && (high / k).sqrt().pow(2) == high / k;
+            high < 0 || low == high && !square()
+        })
     }
 
     /// Does every point of the box have a smaller other value of some
