@@ -833,12 +833,11 @@ replaced it. On the same 13 questions, with five alternating runs:
 | | Own method | Sums of squares |
 | --- | ---: | ---: |
 | Answers | 9 | 10 |
-| Work | 6,084 | 46,549 |
-| Median time of the batch, ms | 14 | 183 |
+| Work | 6,084 | 659 |
+| Median time of the batch, ms | 18 | 483 |
 
-The nine old answers are the same. Half of the new work goes into the three
-questions without an answer. The new answers name an exact point, and Lean
-can check the ones with a rational value.
+The nine old answers are the same. The new answers name an exact point, and
+Lean can check the ones with a rational value.
 
 ## Can a few touching constraints prove a global bound?
 
@@ -1038,10 +1037,11 @@ to be guessed. On the same 96 questions, with five alternating runs:
 | | Search for questions | Sums of squares |
 | --- | ---: | ---: |
 | Answers | 60 | 60 |
-| Work | @BQ_WO | @BQ_WN |
-| Median time of the batch, ms | @BQ_TO | @BQ_TN |
+| Work | 762,525 | 109,314 |
+| Median time of the batch, ms | 176 | 3,185 |
 
-@BQ_TEXT
+The 60 answers take 987 units together. The rest of the work and nearly all of
+the time go to the 36 questions that stay open.
 
 ## Can several rows together fix a value that none of them fixes alone?
 
@@ -1079,10 +1079,10 @@ replaced it. On the same 144 questions, with five alternating runs:
 | | Chain of questions | Sums of squares |
 | --- | ---: | ---: |
 | Answers | 72 | 72 |
-| Work | @TR_WO | @TR_WN |
-| Median time of the batch, ms | @TR_TO | @TR_TN |
+| Work | 1,111,025 | 516,664 |
+| Median time of the batch, ms | 1,048 | 1,224 |
 
-@TR_TEXT
+All 72 answers can be exported to Lean. Before, 54 could.
 
 ## Can one counted graph answer many conditional questions?
 
@@ -2845,8 +2845,8 @@ assignment. Neither control group warrants a determined value.
 A separate step used to prove the two bounds after everything else.
 [Sums of squares](../docs/reference.md#determining-a-value-from-matching-bounds)
 replaced it. The 60 answers and abstentions are the same. The work fell from
-147,852 to 55,869 units, and the median time of the batch rose from 47 to
-113 ms over five alternating runs.
+147,852 to 52,837 units, and the median time of the batch rose from 49 to
+102 ms over five alternating runs.
 
 ## When is a quadratic edge optimum global?
 
@@ -3064,10 +3064,10 @@ replaced that step. On the same 312 requests, with five alternating runs:
 | | Lookup in the basis | Sums of squares |
 | --- | ---: | ---: |
 | Answers | 145 | 145 |
-| Work | @OB_WO | @OB_WN |
-| Median time of the batch, ms | @OB_TO | @OB_TN |
+| Work | 1,170,447 | 552,792 |
+| Median time of the batch, ms | 597 | 1,293 |
 
-@OB_TEXT These cases measure affine models only.
+Half of the work takes about twice the time. These cases measure affine models only.
 
 ### Composable search
 
