@@ -10,8 +10,9 @@ use super::{
     search::{Numeric, Relaxation},
     spend,
     steps::{Stage, Step},
+    tied::{CrowdSum, Tied},
     view::layout,
-    weave, SquareBlock, Squares, BAD, DEGREE,
+    weave, SquareBlock, Squares, BAD, DEGREE, WIDTH,
 };
 use crate::{goal::PointTable, Rational as Q, Result};
 use num_traits::One;
@@ -27,6 +28,13 @@ pub struct Averages {
     /// numbers of its first element.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<(usize, usize, String)>,
+    /// More points than dimensions satisfy a linear relation whose weights
+    /// have the sum zero. This is the sum of the squares of the weights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<String>,
+    /// More inequalities over all elements, each with a proof of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sums: Vec<CrowdSum>,
 }
 
 /// A positive semidefinite combination of zonal polynomials of all pairs, or
@@ -44,6 +52,13 @@ pub struct AverageTable {
 
 /// The highest degree of a proof.
 const TOP: u32 = 24;
+
+/// A program with its numerical solution, for these sizes of the unknowns.
+pub(super) struct Solved {
+    pub r: Relaxation,
+    pub n: Numeric,
+    pub size: Vec<f64>,
+}
 
 /// A best value with points that reach it.
 pub(super) struct Known {
@@ -79,19 +94,29 @@ impl Crowd {
 
     /// Find the best points first. Then raise the degree until the bound
     /// meets them. A product asks for terms that are all alike.
-    pub fn best(&self, alike: bool, left: &mut usize) -> Result<Option<Known>> {
+    pub fn best(
+        &self,
+        alike: bool,
+        known: Option<Placed>,
+        left: &mut usize,
+    ) -> Result<Option<Known>> {
         let mut dice = Dice::new(1);
-        let samples = Finder::plain(&self.s).samples(&mut dice, left)?;
-        let (_, plain, _) = layout(&samples, self.s.names.len(), &[]);
-        let Some(mut seeker) = Seeker::new(self) else {
-            return Ok(None);
-        };
-        let mut own = *left / 2;
-        let all = own;
-        let placed = seeker.best(&mut own);
-        *left -= all - own;
-        let Some(placed) = placed? else {
-            return Ok(None);
+        let plain = self.sizes(&mut dice, left)?;
+        let placed = match known {
+            Some(p) => p,
+            None => {
+                let Some(mut seeker) = Seeker::new(self) else {
+                    return Ok(None);
+                };
+                let mut own = *left / 2;
+                let all = own;
+                let placed = seeker.best(&mut own);
+                *left -= all - own;
+                let Some(placed) = placed? else {
+                    return Ok(None);
+                };
+                placed
+            }
         };
         let value = self.average_of(&placed.field, &placed.points, left)?;
         let goal = placed.field.float(&value);
@@ -102,32 +127,17 @@ impl Crowd {
                 }
             }
         }
+        let mut tied = Tied::new(self, &placed, &mut dice, left)?;
         let lowest = self.s.objective.degree().max(2);
         for degree in lowest..=TOP {
             for level in 1..=2 {
-                let Some(r) = self.relax(degree, level, left)? else {
-                    continue;
-                };
-                let mut size = plain.clone();
-                let Some(mut n) = r.numeric(&size, left)? else {
-                    continue;
-                };
-                let better = n.typical(&size);
-                if better
-                    .iter()
-                    .zip(&size)
-                    .any(|(a, b)| !(0.4..2.5).contains(&(a / b)))
-                {
-                    if let Some(m) = r.numeric(&better, left)? {
-                        if m.converged || !n.converged {
-                            (n, size) = (m, better);
-                        }
-                    }
+                let mut proof = None;
+                if let Some(p) = self.program((degree, level), &plain, goal, &[], left)? {
+                    proof = self.prove(&p, degree, &placed, &value, left)?;
                 }
-                if !n.converged || n.bound < goal - 1e-5 * goal.abs().max(1.0) {
-                    continue;
+                if let (None, Some(t)) = (&proof, &mut tied) {
+                    proof = t.prove(self, (degree, level), &value, goal, left)?;
                 }
-                let proof = self.prove(&r, &n, &size, degree, &placed, &value, left)?;
                 let Some(proof) = proof else { continue };
                 if self.proves(placed.field.clone(), &value, &proof, left)? {
                     return Ok(Some(Known {
@@ -141,13 +151,52 @@ impl Crowd {
         Ok(None)
     }
 
-    /// An exact certificate. The points show where its squares vanish.
-    #[allow(clippy::too_many_arguments)]
-    fn prove(
+    /// Typical sizes of the unknowns of a pair.
+    pub fn sizes(&self, dice: &mut Dice, left: &mut usize) -> Result<Vec<f64>> {
+        let samples = Finder::plain(&self.s).samples(dice, left)?;
+        Ok(layout(&samples, self.s.names.len(), &[]).1)
+    }
+
+    /// Solve the program of this degree and level. None if its bound stays
+    /// below the goal.
+    pub fn program(
         &self,
-        r: &Relaxation,
-        n: &Numeric,
-        size: &[f64],
+        (degree, level): (u32, usize),
+        plain: &[f64],
+        goal: f64,
+        tuples: &[Vec<f64>],
+        left: &mut usize,
+    ) -> Result<Option<Solved>> {
+        let Some(r) = self.relax(degree, level, tuples, left)? else {
+            return Ok(None);
+        };
+        // Only the shares of tuples come after the unknowns of a pair.
+        let filled = |mut size: Vec<f64>| {
+            size.truncate(self.s.names.len());
+            size.resize(WIDTH, 1.0);
+            size
+        };
+        let mut size = filled(plain.to_vec());
+        let Some(mut n) = r.numeric(&size, left)? else {
+            return Ok(None);
+        };
+        let better = filled(n.typical(&size));
+        let far = |(a, b): (&f64, &f64)| !(0.4..2.5).contains(&(a / b));
+        if better.iter().zip(&size).any(far) {
+            if let Some(m) = r.numeric(&better, left)? {
+                if m.converged || !n.converged {
+                    (n, size) = (m, better);
+                }
+            }
+        }
+        let good = n.converged && n.bound >= goal - 1e-5 * goal.abs().max(1.0);
+        Ok(good.then_some(Solved { r, n, size }))
+    }
+
+    /// An exact certificate. The points show where its squares vanish.
+    pub fn prove(
+        &self,
+        p: &Solved,
         degree: u32,
         placed: &Placed,
         value: &Poly,
@@ -155,7 +204,7 @@ impl Crowd {
     ) -> Result<Option<Squares>> {
         let mut stage = Stage::new(self.s.clone(), Field::default());
         if let Some(q) = rational(value) {
-            let c = self.within(&Rationals, &q, r, n, size, placed, left)?;
+            let c = self.within(&Rationals, &q, p, placed, left)?;
             return c
                 .map(|c| self.write(&stage, &Poly::constant(q), c, degree, left))
                 .transpose()
@@ -174,20 +223,17 @@ impl Crowd {
         let Some(q) = own.and_then(|mut v| v.remove(&Monomial::ONE)) else {
             return Ok(None);
         };
-        let c = self.within(&k, &q, r, n, size, placed, left)?;
+        let c = self.within(&k, &q, p, placed, left)?;
         c.map(|c| self.write(&stage, &k.level(&q), c, high, left))
             .transpose()
             .map(Option::flatten)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn within<S: Scalars>(
         &self,
         scalars: &S,
         value: &S::N,
-        r: &Relaxation,
-        n: &Numeric,
-        size: &[f64],
+        Solved { r, n, size }: &Solved,
         placed: &Placed,
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
@@ -219,7 +265,10 @@ impl Crowd {
         if let Some(c) = r.within(scalars, value, &faces, n, size, left)? {
             return Ok(Some(c));
         }
-        r.exact(scalars, value, n, size, false, left)
+        if let Some(c) = r.exact(scalars, value, n, size, false, left)? {
+            return Ok(Some(c));
+        }
+        r.narrow(scalars, value, &faces, size, left)
     }
 
     fn write(
@@ -360,6 +409,25 @@ impl Crowd {
         let Some(averages) = &proof.averages else {
             return Ok(false);
         };
+        if averages.weights.is_none() && averages.sums.is_empty() {
+            return self.expands(field, value, proof, averages, left);
+        }
+        let size = averages.weights.as_ref();
+        let size = size
+            .map(|t| super::super::projection::number(t))
+            .transpose()?;
+        let tied = self.tied(size.as_ref(), &averages.sums, left)?;
+        tied.expands(field, value, proof, averages, left)
+    }
+
+    fn expands(
+        &self,
+        field: Field,
+        value: &Poly,
+        proof: &Squares,
+        averages: &Averages,
+        left: &mut usize,
+    ) -> Result<bool> {
         let mut stage = Stage::new(self.s.clone(), field);
         for step in &proof.steps {
             if !matches!(step, Step::Root { .. }) {

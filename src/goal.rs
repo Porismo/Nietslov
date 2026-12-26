@@ -31,7 +31,8 @@ mod squares;
 pub(crate) use identities::{coefficients as operator_coefficients, request as operator_request};
 pub use projection::{Projection, QuadraticWitness};
 pub use squares::{
-    AverageTable, Averages, Move as SquareMove, SquareBlock, Squares, Step as SquareStep,
+    AverageTable, Averages, CaseBound, CrowdSum, Move as SquareMove, SquareBlock, Squares,
+    Step as SquareStep,
 };
 #[path = "goal_resources.rs"]
 mod resources;
@@ -144,6 +145,25 @@ pub enum BoundProof {
     /// Squares and multiples of the rows add up to the objective less its
     /// value.
     Squares(Box<squares::Squares>),
+    /// The question is how close a product of two thin tables comes to a given
+    /// one. The example keeps every direction whose squared width is above
+    /// this number, and none below it.
+    Rank { cut: String },
+    /// Unknowns of a group can change places, and the degrees are low. Some
+    /// best point then has few different values in the group. The replay lists
+    /// these cases. One that leaves unknowns open has a bound here.
+    Levels {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cases: Vec<squares::CaseBound>,
+    },
+    /// The objective wraps one inner expression, whose best values are
+    /// questions of their own. With weights the inner expression is a
+    /// determinant, and the question asks for that weighted sum of entries.
+    Inner {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        weights: Vec<Vec<String>>,
+        bounds: Vec<Certificate>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -312,7 +332,7 @@ pub enum Answer {
     All,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Certificate {
     pub schema: String,
@@ -793,6 +813,48 @@ pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
     result
 }
 
+/// Check a best value by its own proof.
+fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Problem> {
+    let Answer::Bound {
+        value,
+        example,
+        points,
+        proof,
+    } = answer
+    else {
+        return Err("missing bound".into());
+    };
+    let inner = matches!(proof, BoundProof::Inner { .. });
+    match proof {
+        BoundProof::Squares(proof) => {
+            let proof = std::slice::from_ref(&**proof);
+            return squares::check(problem, value, example, points, proof, left);
+        }
+        BoundProof::Rank { cut } if points.is_empty() => {
+            return squares::check_fit(problem, value, example, cut, left);
+        }
+        BoundProof::Levels { cases } if points.is_empty() => {
+            return squares::check_levels(problem, value, example, cases, left);
+        }
+        BoundProof::Rank { .. } | BoundProof::Levels { .. } => return Err("invalid bound".into()),
+        BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
+    }
+    let p = if inner {
+        input::algebra(problem.trim())?
+    } else {
+        input::factored_model(problem.trim())?
+    };
+    let Some(input::Space::Factored(g)) = &p.space else {
+        return Err("invalid bound".into());
+    };
+    if inner {
+        g.check_inner(&p, problem, answer, left)?;
+    } else {
+        g.check_multipliers(&p, answer, left)?;
+    }
+    Ok(p)
+}
+
 fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     if let Some(result) = identities::discover(problem, usage.limits.work) {
         return result;
@@ -814,7 +876,8 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         };
     }
     let mut left = budget;
-    let able = budget > 0 && squares::reads(problem, &mut left);
+    let inner = budget > 0 && input::inner::reads(problem);
+    let able = budget > 0 && squares::reads(problem, &mut left) || inner;
     let mut spent = budget - left;
     if !able {
         usage.limits.work = left;
@@ -833,7 +896,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         left = budget - spent;
         let share = if left / 2 < round { left } else { round };
         usage.limits.work = share;
-        let mut result = polynomial(problem, usage);
+        let mut result = polynomial(problem, inner, usage);
         usage.limits.work = budget;
         spent += result.work;
         // The same work again means that nothing was cut short.
@@ -862,7 +925,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
 }
 
 /// One round for a question about real polynomials.
-fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
+fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discovery {
     let budget = usage.limits.work;
     // Sums of squares are the strongest method here and the slowest one. The
     // others go first, with a share that does not depend on a small budget, so
@@ -884,7 +947,7 @@ fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         let share = budget - result.work;
         let mut left = share;
         let mut partial = None;
-        let found = squares::discover(problem, &mut partial, &mut left);
+        let found = real(problem, inner, &mut partial, &mut left);
         result.work += share - left;
         let short = found
             .as_ref()
@@ -916,19 +979,35 @@ fn polynomial(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     result
 }
 
+/// The strong methods for real unknowns. A question about one inner expression
+/// is asked about that expression first.
+fn real(
+    problem: &str,
+    inner: bool,
+    partial: &mut Option<PartialBound>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
+    if inner {
+        let all = *left / 2;
+        let mut own = all;
+        let found = input::inner::discover(problem, &mut own);
+        *left -= all - own;
+        if let Ok(Some(c)) = found {
+            return Ok(Some(c));
+        }
+    }
+    squares::discover(problem, partial, left)
+}
+
 fn split(problem: &str, left: &mut usize) -> Option<Certificate> {
     let p = input::factored_model(problem.trim()).ok()?;
     let Some(input::Space::Factored(g)) = &p.space else {
         return None;
     };
-    Some(Certificate {
-        schema: SCHEMA.into(),
-        problem: problem.into(),
-        depth: 0,
-        answer: g.multipliers(&p, left).ok()??,
-        projection: None,
-        composition: None,
-    })
+    Some(Certificate::direct(
+        problem,
+        g.multipliers(&p, None, left).ok()??,
+    ))
 }
 
 fn other_methods(problem: &str, usage: &mut ResourceUsage) -> Discovery {
@@ -1500,6 +1579,18 @@ type Squared<'a> = (
 );
 
 impl Certificate {
+    /// An answer to a question as it was asked.
+    fn direct(problem: &str, answer: Answer) -> Self {
+        Self {
+            schema: SCHEMA.into(),
+            problem: problem.into(),
+            depth: 0,
+            answer,
+            projection: None,
+            composition: None,
+        }
+    }
+
     fn composed(&self, proof: &Composition, emit: bool, work: usize) -> Result<String> {
         if self.schema != SCHEMA || self.depth != 0 {
             return Err("invalid composition header".into());
@@ -1594,7 +1685,16 @@ impl Certificate {
             if self.depth != 0 || self.composition.is_some() {
                 return Err("invalid sum of squares".into());
             }
-            return squares::check(&self.problem, value, example, points, proof, limits);
+            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+            return squares::check(&self.problem, value, example, points, proof, &mut left);
+        }
+        if matches!(self.answer, Answer::Bound { .. }) {
+            let alone = self.projection.is_none() && self.composition.is_none();
+            if self.depth != 0 || !alone {
+                return Err("invalid bound depth".into());
+            }
+            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+            return check_bound(&self.problem, &self.answer, &mut left);
         }
         let mut p = if matches!(
             self.answer,
@@ -1604,8 +1704,6 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
-        } else if matches!(self.answer, Answer::Bound { .. }) {
-            input::factored_model(self.problem.trim())?
         } else {
             input::parse(&self.problem)?
         };
@@ -1685,13 +1783,6 @@ impl Certificate {
                     &mut limit,
                     &mut ResourceUsage::new(limits),
                 )?;
-                return Ok(p);
-            }
-            if matches!(self.answer, Answer::Bound { .. }) {
-                if self.depth != 0 {
-                    return Err("invalid bound depth".into());
-                }
-                g.check_multipliers(&p, &self.answer, &mut limit)?;
                 return Ok(p);
             }
             g.check_example(&p, &self.answer)?;

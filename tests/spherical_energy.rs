@@ -4,7 +4,6 @@ use nietslov::{
 };
 
 #[test]
-#[ignore = "waits for the rule about two points more than a simplex"]
 fn replay_binds_every_edge_exponent_and_budget() {
     let q = &api::specification("construct").unwrap()["energy_example"];
     let p = q["problem"].as_str().unwrap();

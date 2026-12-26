@@ -3,7 +3,7 @@
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
     goal::{
-        squares::{self, Ring, Statement},
+        squares::{self, Ring, Statement, Terms},
         Answer, ResourceUsage, Trial,
     },
     Int, Rational as Q, Result,
@@ -24,6 +24,8 @@ mod boxes;
 mod choices;
 #[path = "goal_images.rs"]
 mod images;
+#[path = "goal_inner.rs"]
+pub(in crate::goal) mod inner;
 #[path = "goal_listing.rs"]
 mod listing;
 #[path = "goal_partial.rs"]
@@ -862,7 +864,7 @@ impl Graph {
     /// The question as polynomials over the reals, if it is one. An unknown
     /// stands for the inverse of a divisor that is nowhere zero, and one for a
     /// largest value that has to be small.
-    pub(in crate::goal) fn statement<P: Ring>(
+    pub(in crate::goal) fn statement<P: Ring + Terms>(
         &self,
         p: &Problem,
         left: &mut usize,
@@ -1009,7 +1011,7 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+        Ok(self.nowhere_zero(&divisors, &done, &s).then(|| s.trimmed()))
     }
 }
 

@@ -368,6 +368,7 @@ impl View {
         Relaxation::new(
             &self.s,
             &self.groups,
+            &super::search::sign_changes(&self.s, &self.s.live()),
             vec![],
             ideal,
             degree,

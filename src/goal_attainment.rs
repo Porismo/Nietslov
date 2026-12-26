@@ -70,7 +70,7 @@ impl Graph {
         // Leave most of the work for the other methods if this one fails.
         let share = *left / 4;
         let mut own = share;
-        let found = self.multipliers(p, &mut own);
+        let found = self.multipliers(p, None, &mut own);
         spend(left, share - own)?;
         match found {
             Err(e) if e == EXHAUSTED => Ok(None),

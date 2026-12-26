@@ -1,8 +1,9 @@
 //! Turn a numerical solution into an exact one: find the directions in which
 //! every solution vanishes, round inside what remains and solve the rows.
 use super::{
+    long::Long,
     number::Field,
-    numeric::{spectrum, Aim, Entry, Matrix, Outcome, Program},
+    numeric::{spectrum, Aim, Entry, Matrix, Outcome, Program, Real},
     polynomial::{Monomial, Poly},
     scalar::{invert, multiply, Scalars},
     search::{index, Block, Cell, Numeric, Relaxation},
@@ -58,6 +59,17 @@ struct Order {
     pivots: BTreeSet<usize>,
     /// All independent rows.
     rows: Vec<usize>,
+}
+
+/// A certificate as unknown numbers: polynomials whose products fill the
+/// blocks, and the equations that the entries have to meet.
+struct Frame<'a, S: Scalars> {
+    bases: Vec<Vec<Row<S::N>>>,
+    table: Table<S::N>,
+    cells: BTreeMap<Cell, usize>,
+    system: System<'a, S>,
+    order: Order,
+    scale: Vec<Vec<f64>>,
 }
 
 impl Relaxation {
@@ -278,17 +290,15 @@ impl Relaxation {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn round<S: Scalars>(
+    /// None if the equations contradict each other.
+    fn frame<'a, S: Scalars>(
         &self,
-        scalars: &S,
+        scalars: &'a S,
         value: &S::N,
         bases: Vec<Vec<Row<S::N>>>,
-        guess: Option<(Vec<Matrix>, bool)>,
         size: &[f64],
-        depth: usize,
         left: &mut usize,
-    ) -> Result<Option<Certificate>> {
+    ) -> Result<Option<Frame<'a, S>>> {
         let number = |q: &Q| scalars.number(q);
         let target = |m: Monomial| {
             let mut c = number(&self.claim.get(m));
@@ -321,7 +331,7 @@ impl Relaxation {
         let Some(order) = system.order(left)? else {
             return Ok(None);
         };
-        let scale: Vec<Vec<f64>> = (self.blocks.iter().zip(&bases))
+        let scale = (self.blocks.iter().zip(&bases))
             .map(|(b, basis)| {
                 let own = b.scale(size);
                 let one = |row: &Row<S::N>| {
@@ -331,97 +341,103 @@ impl Relaxation {
                 basis.iter().map(one).collect()
             })
             .collect();
-        let mut program = Program {
-            sizes: bases.iter().map(Vec::len).collect(),
-            rows: vec![],
-            right: vec![],
-            cost: vec![],
-        };
-        if program.sizes.iter().all(|n| *n == 0) {
-            let done = system.right.iter().all(|r| scalars.vanishes(r));
-            return Ok(done.then(Vec::new));
-        }
-        // The nearest exact solution of the rows, if it is positive.
-        let settle = |x: &[Matrix], left: &mut usize| -> Result<Option<Certificate>> {
-            for bits in [6, 12, 20, 30, 44] {
-                let unit: Int = Int::one() << bits;
-                let mut exact: BTreeMap<usize, S::N> = BTreeMap::new();
-                for (&(k, i, j), c) in cells.iter().filter(|x| !order.pivots.contains(x.1)) {
-                    let v = (x[k][i * bases[k].len() + j] * f64::from(bits).exp2()).round();
-                    let Some(v) = num_traits::FromPrimitive::from_f64(v) else {
-                        return Ok(None);
-                    };
-                    exact.insert(*c, number(&Q::new(v, unit.clone())));
-                }
-                system.fill(&order, &mut exact, left)?;
-                let zero = number(&Q::zero());
-                let gram = |(k, basis): (usize, &Vec<Row<S::N>>)| -> Vec<Vec<S::N>> {
-                    let at = |i: usize, j: usize| {
-                        let c = cells.get(&(k, i.min(j), i.max(j)));
-                        c.and_then(|c| exact.get(c)).unwrap_or(&zero).clone()
-                    };
-                    (0..basis.len())
-                        .map(|i| (0..basis.len()).map(|j| at(i, j)).collect())
-                        .collect()
+        Ok(Some(Frame {
+            bases,
+            table,
+            cells,
+            system,
+            order,
+            scale,
+        }))
+    }
+
+    /// The nearest exact solution of the rows, if it is positive.
+    fn settle<S: Scalars>(
+        &self,
+        f: &Frame<S>,
+        x: &[Matrix],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let scalars = f.system.scalars;
+        for bits in [6, 12, 20, 30, 44] {
+            let unit: Int = Int::one() << bits;
+            let mut exact: BTreeMap<usize, S::N> = BTreeMap::new();
+            for (&(k, i, j), c) in f.cells.iter().filter(|x| !f.order.pivots.contains(x.1)) {
+                let v = (x[k][i * f.bases[k].len() + j] * f64::from(bits).exp2()).round();
+                let Some(v) = num_traits::FromPrimitive::from_f64(v) else {
+                    return Ok(None);
                 };
-                let gram: Vec<_> = bases.iter().enumerate().map(gram).collect();
-                let mut positive = true;
-                for g in &gram {
-                    positive = positive && scalars.positive(g, left)?;
-                }
-                if !positive {
-                    continue;
-                }
-                let polynomial = |b: &Block, row: &Row<S::N>| {
-                    let mut out: BTreeMap<usize, Poly> = BTreeMap::new();
-                    for (i, c) in row {
-                        let kind = b.table.as_ref().map_or(0, |t| t.kinds[*i]);
-                        out.entry(kind).or_default().shifted(
-                            &scalars.level(c),
-                            b.basis[*i],
-                            &Q::one(),
-                        );
-                    }
-                    out
-                };
-                let write = |b: &Block, basis: &[Row<S::N>], g: Vec<Vec<S::N>>| {
-                    let line = |r: Vec<S::N>| r.iter().map(|c| scalars.level(c)).collect();
-                    Piece {
-                        rows: b.rows.clone(),
-                        table: b.table.as_ref().map(|t| (t.zone, t.mean)),
-                        basis: basis.iter().map(|r| polynomial(b, r)).collect(),
-                        gram: g.into_iter().map(line).collect(),
-                    }
-                };
-                let parts = self.blocks.iter().zip(&bases).zip(gram);
-                let parts = parts.filter(|x| !x.1.is_empty());
-                return Ok(Some(parts.map(|((b, r), g)| write(b, r, g)).collect()));
+                exact.insert(*c, scalars.number(&Q::new(v, unit.clone())));
             }
-            Ok(None)
+            f.system.fill(&f.order, &mut exact, left)?;
+            let zero = scalars.number(&Q::zero());
+            let gram = |(k, basis): (usize, &Vec<Row<S::N>>)| -> Vec<Vec<S::N>> {
+                let at = |i: usize, j: usize| {
+                    let c = f.cells.get(&(k, i.min(j), i.max(j)));
+                    c.and_then(|c| exact.get(c)).unwrap_or(&zero).clone()
+                };
+                (0..basis.len())
+                    .map(|i| (0..basis.len()).map(|j| at(i, j)).collect())
+                    .collect()
+            };
+            let gram: Vec<_> = f.bases.iter().enumerate().map(gram).collect();
+            let mut positive = true;
+            for g in &gram {
+                positive = positive && scalars.positive(g, left)?;
+            }
+            if !positive {
+                continue;
+            }
+            let polynomial = |b: &Block, row: &Row<S::N>| {
+                let mut out: BTreeMap<usize, Poly> = BTreeMap::new();
+                for (i, c) in row {
+                    let kind = b.table.as_ref().map_or(0, |t| t.kinds[*i]);
+                    out.entry(kind)
+                        .or_default()
+                        .shifted(&scalars.level(c), b.basis[*i], &Q::one());
+                }
+                out
+            };
+            let write = |b: &Block, basis: &[Row<S::N>], g: Vec<Vec<S::N>>| {
+                let line = |r: Vec<S::N>| r.iter().map(|c| scalars.level(c)).collect();
+                Piece {
+                    rows: b.rows.clone(),
+                    table: b.table.as_ref().map(|t| (t.zone, t.mean)),
+                    basis: basis.iter().map(|r| polynomial(b, r)).collect(),
+                    gram: g.into_iter().map(line).collect(),
+                }
+            };
+            let parts = self.blocks.iter().zip(&f.bases).zip(gram);
+            let parts = parts.filter(|x| !x.1.is_empty());
+            return Ok(Some(parts.map(|((b, r), g)| write(b, r, g)).collect()));
+        }
+        Ok(None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn round<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        bases: Vec<Vec<Row<S::N>>>,
+        guess: Option<(Vec<Matrix>, bool)>,
+        size: &[f64],
+        depth: usize,
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let Some(f) = self.frame(scalars, value, bases, size, left)? else {
+            return Ok(None);
         };
+        if f.bases.iter().all(Vec::is_empty) {
+            return Ok(f.solved().then(Vec::new));
+        }
         if let Some((x, quick)) = &guess {
-            let c = settle(x, left)?;
+            let c = self.settle(&f, x, left)?;
             if c.is_some() || *quick {
                 return Ok(c);
             }
         }
-        let lists: Vec<_> = table.values().collect();
-        for &r in &order.rows {
-            let mut row: Vec<(usize, Vec<Entry>)> = vec![];
-            for ((k, i, j), v) in lists[r] {
-                let v = scalars.float(v) / scale[*k][*i] / scale[*k][*j];
-                match row.iter_mut().find(|b| b.0 == *k) {
-                    Some((_, list)) => list.push((*i, *j, v)),
-                    None => row.push((*k, vec![(*i, *j, v)])),
-                }
-            }
-            let top = (row.iter().flat_map(|r| &r.1)).fold(0.0f64, |a, e| a.max(e.2.abs()));
-            row.iter_mut()
-                .flat_map(|r| &mut r.1)
-                .for_each(|e| e.2 /= top);
-            program.rows.push(row);
-            program.right.push(scalars.float(&system.right[r]) / top);
-        }
+        let mut program: Program = f.program();
         let mut o = program.solve(Aim::Centre, 1e-10, 80, left)?;
         if o.miss > 1e-6 {
             // Without a cost the certificates may run off to infinity.
@@ -442,14 +458,7 @@ impl Relaxation {
             .map(|x| x.0)
             .fold(f64::INFINITY, f64::min);
         if o.miss < 1e-6 && lowest > 1e-9 {
-            let plain = |(k, x): (usize, &Matrix)| -> Matrix {
-                let (n, scale) = (program.sizes[k], &scale[k]);
-                (0..n * n)
-                    .map(|at| x[at] / scale[at / n] / scale[at % n])
-                    .collect()
-            };
-            let x: Vec<Matrix> = o.x.iter().enumerate().map(plain).collect();
-            if let Some(c) = settle(&x, left)? {
+            if let Some(c) = self.settle(&f, &f.plain(&o.x), left)? {
                 return Ok(Some(c));
             }
         }
@@ -463,7 +472,7 @@ impl Relaxation {
         let mut tried = BTreeSet::new();
         let mut parts = vec![];
         for (spread, cut) in list {
-            let (kernels, all) = kernels(scalars, &below(spread, cut), &scale);
+            let (kernels, all) = kernels(scalars, &below(spread, cut), &f.scale);
             if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}"))
             {
                 continue;
@@ -472,27 +481,146 @@ impl Relaxation {
                 parts.push(kernels);
                 continue;
             }
-            let next = bases
-                .iter()
-                .zip(&kernels)
-                .map(|(b, k)| k.apply(scalars, b))
-                .collect();
+            let next = f.without(&kernels);
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
             }
         }
         // Directions of some blocks can show those of the others.
         for kernels in parts.into_iter().take(2) {
-            let next = bases
-                .iter()
-                .zip(&kernels)
-                .map(|(b, k)| k.apply(scalars, b))
-                .collect();
+            let next = f.without(&kernels);
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
             }
         }
         Ok(None)
+    }
+
+    /// The last way, for certificates that lack room in several steps: cut
+    /// what has to vanish and look again, with more and more digits.
+    pub fn narrow<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        faces: &[Face<S::N>],
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        let mut bases: Vec<_> = (self.whole(scalars).iter().zip(faces))
+            .map(|(b, f)| f.kernel(b.len()).apply(scalars, b))
+            .collect();
+        let mut wide = false;
+        for _ in 0..12 {
+            let Some(f) = self.frame(scalars, value, bases, size, left)? else {
+                return Ok(None);
+            };
+            if f.bases.iter().all(Vec::is_empty) {
+                return Ok(f.solved().then(Vec::new));
+            }
+            let mut next = if wide {
+                f.look::<Long<8>>(left)?
+            } else {
+                f.look::<Long<4>>(left)?
+            };
+            if matches!(next, Look::Unclear) && !wide {
+                wide = true;
+                next = f.look::<Long<8>>(left)?;
+            }
+            match next {
+                Look::Room(x) => return self.settle(&f, &f.plain(&x), left),
+                Look::Vanish(kernels) => bases = f.without(&kernels),
+                Look::Nothing | Look::Unclear => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// What a program shows.
+enum Look<N> {
+    /// A solution away from the boundary.
+    Room(Vec<Matrix>),
+    /// No solution.
+    Nothing,
+    /// All solutions vanish here.
+    Vanish(Vec<Kernel<N>>),
+    /// More digits may help.
+    Unclear,
+}
+
+impl<S: Scalars> Frame<'_, S> {
+    /// Whether nothing is left to be done.
+    fn solved(&self) -> bool {
+        let right = &self.system.right;
+        right.iter().all(|r| self.system.scalars.vanishes(r))
+    }
+
+    /// The equations with every polynomial brought to size one.
+    fn program<T: Real>(&self) -> Program<T> {
+        let mut program = Program {
+            sizes: self.bases.iter().map(Vec::len).collect(),
+            rows: vec![],
+            right: vec![],
+            cost: vec![],
+        };
+        let lists: Vec<_> = self.table.values().collect();
+        let (scalars, scale) = (self.system.scalars, &self.scale);
+        for &r in &self.order.rows {
+            let mut row: Vec<(usize, Vec<Entry<T>>)> = vec![];
+            for ((k, i, j), v) in lists[r] {
+                let v = T::number(scalars, v) / (T::of(scale[*k][*i]) * T::of(scale[*k][*j]));
+                match row.iter_mut().find(|b| b.0 == *k) {
+                    Some((_, list)) => list.push((*i, *j, v)),
+                    None => row.push((*k, vec![(*i, *j, v)])),
+                }
+            }
+            let sizes = row.iter().flat_map(|r| &r.1).map(|e| e.2.float().abs());
+            let by = T::of(1.0) / T::of(sizes.fold(0.0, f64::max));
+            row.iter_mut()
+                .flat_map(|r| &mut r.1)
+                .for_each(|e| e.2 = e.2 * by);
+            program.rows.push(row);
+            program
+                .right
+                .push(T::number(scalars, &self.system.right[r]) * by);
+        }
+        program
+    }
+
+    fn look<T: Real>(&self, left: &mut usize) -> Result<Look<S::N>> {
+        let program: Program<T> = self.program();
+        let sizes = program.sizes.clone();
+        let (o, room) = program.apart(left)?;
+        if room > 1e-9 {
+            let float = |x: &Matrix<T>| x.iter().map(|v| v.float()).collect();
+            return Ok(Look::Room(o.x.iter().map(float).collect()));
+        }
+        if room < -1e-9 {
+            return Ok(Look::Nothing);
+        }
+        let (kernels, all) = kernels(self.system.scalars, &o.vanishing(&sizes), &self.scale);
+        let some = kernels.iter().any(|k| !k.pivots.is_empty());
+        Ok(if all && some {
+            Look::Vanish(kernels)
+        } else {
+            Look::Unclear
+        })
+    }
+
+    /// A solution of the program in terms of the polynomials as they are.
+    fn plain(&self, x: &[Matrix]) -> Vec<Matrix> {
+        let one = |(x, s): (&Matrix, &Vec<f64>)| {
+            let n = s.len();
+            (0..n * n).map(|at| x[at] / s[at / n] / s[at % n]).collect()
+        };
+        x.iter().zip(&self.scale).map(one).collect()
+    }
+
+    fn without(&self, kernels: &[Kernel<S::N>]) -> Vec<Vec<Row<S::N>>> {
+        let parts = self.bases.iter().zip(kernels);
+        parts
+            .map(|(b, k)| k.apply(self.system.scalars, b))
+            .collect()
     }
 }
 
@@ -569,6 +697,23 @@ impl<N: Clone> Kernel<N> {
 }
 
 type Spread = Vec<Vec<(f64, Vec<f64>)>>;
+
+impl<T: Real> Outcome<T> {
+    /// Directions of every block in which Z leaves nothing to X. Where both
+    /// tend to zero the next look decides.
+    fn vanishing(&self, sizes: &[usize]) -> Vec<Vec<Vec<T>>> {
+        let one = |((x, z), &n): ((&Matrix<T>, &Matrix<T>), &usize)| {
+            let small = |(w, v): &(T, Vec<T>)| {
+                let on = (0..n).map(|i| v[i] * T::dot(&x[i * n..i * n + n], v));
+                let size = on.fold(T::of(0.0), |a, b| a + b).float().abs();
+                w.float() > 1e12 * size
+            };
+            let list = spectrum(z, n).into_iter().filter(small);
+            list.map(|x| x.1).collect()
+        };
+        self.x.iter().zip(&self.z).zip(sizes).map(one).collect()
+    }
+}
 
 impl Outcome {
     /// Size of X against Z in every eigendirection of X. The two trade
@@ -647,16 +792,16 @@ fn below(spread: &Spread, cut: f64) -> Vec<Vec<Vec<f64>>> {
 
 /// Exact spans of these vectors, and whether every block shows short numbers.
 /// A block that does not is left whole.
-fn kernels<S: Scalars>(
+fn kernels<S: Scalars, T: Real>(
     scalars: &S,
-    spans: &[Vec<Vec<f64>>],
+    spans: &[Vec<Vec<T>>],
     scale: &[Vec<f64>],
 ) -> (Vec<Kernel<S::N>>, bool) {
     let mut all = true;
-    let one = |(own, scale): (&Vec<Vec<f64>>, &Vec<f64>)| {
+    let one = |(own, scale): (&Vec<Vec<T>>, &Vec<f64>)| {
         let own = own
             .iter()
-            .map(|v| v.iter().zip(scale).map(|(a, b)| a * b).collect());
+            .map(|v| v.iter().zip(scale).map(|(a, b)| *a * T::of(*b)).collect());
         kernel(scalars, own.collect(), scale.len()).unwrap_or_else(|| {
             all = false;
             Kernel {
@@ -669,7 +814,8 @@ fn kernels<S: Scalars>(
 }
 
 // Bring the vectors to echelon form and read every entry as a short number.
-fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Kernel<S::N>> {
+fn kernel<S: Scalars, T: Real>(scalars: &S, mut v: Vec<Vec<T>>, n: usize) -> Option<Kernel<S::N>> {
+    let size = |x: &T| x.float().abs();
     let mut pivots = vec![];
     for i in 0..n {
         let k = pivots.len();
@@ -679,19 +825,20 @@ fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Ker
         let top = v[k..]
             .iter()
             .flat_map(|r| &r[i..])
-            .fold(0.0f64, |a, x| a.max(x.abs()));
-        let t = (k..v.len()).max_by(|a, b| v[*a][i].abs().total_cmp(&v[*b][i].abs()))?;
-        if v[t][i] == 0.0 || v[t][i].abs() < 0.02 * top {
+            .fold(0.0f64, |a, x| a.max(size(x)));
+        let t = (k..v.len()).max_by(|a, b| size(&v[*a][i]).total_cmp(&size(&v[*b][i])))?;
+        if size(&v[t][i]) == 0.0 || size(&v[t][i]) < 0.02 * top {
             continue;
         }
         v.swap(k, t);
-        let by = v[k][i];
-        v[k].iter_mut().for_each(|x| *x /= by);
+        let by = T::of(1.0) / v[k][i];
+        v[k].iter_mut().for_each(|x| *x = *x * by);
         let row = v[k].clone();
         for (t, other) in v.iter_mut().enumerate() {
             let c = other[i];
-            if t != k && c != 0.0 {
-                other.iter_mut().zip(&row).for_each(|(x, y)| *x -= c * y);
+            if t != k && size(&c) != 0.0 {
+                let pairs = other.iter_mut().zip(&row);
+                pairs.for_each(|(x, y)| *x = *x - c * *y);
             }
         }
         pivots.push(i);
@@ -701,11 +848,11 @@ fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Ker
     }
     let rest: Vec<usize> = (0..n).filter(|i| !pivots.contains(i)).collect();
     // The finest reading of each vector in which no number looks like chance.
-    let read = |r: &Vec<f64>| -> Option<Vec<S::N>> {
-        (5..25).rev().find_map(|k| {
+    let read = |r: &Vec<T>| -> Option<Vec<S::N>> {
+        (5..=T::READ).rev().find_map(|k| {
             let tolerance = 10f64.powf(-0.5 * f64::from(k));
             rest.iter()
-                .map(|i| scalars.near(r[*i], tolerance))
+                .map(|i| r[*i].near(scalars, tolerance))
                 .collect()
         })
     };

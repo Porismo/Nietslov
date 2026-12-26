@@ -234,7 +234,7 @@ fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
 }
 
 /// A number that is zero or a root of a short linear or quadratic equation.
-fn read(field: &mut Field, v: f64) -> Option<Poly> {
+pub(super) fn read(field: &mut Field, v: f64) -> Option<Poly> {
     let near = 1e-7;
     if let Some(q) = simplest(v - near, v + near).filter(|q| q.denom() < &Int::from(1000)) {
         return Some(Poly::constant(q));

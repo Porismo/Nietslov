@@ -263,7 +263,7 @@ impl Problem {
                 }
             }
         }
-        Some(s)
+        Some(s.trimmed())
     }
 }
 

@@ -163,6 +163,7 @@ impl Relaxation {
     pub fn new(
         s: &Statement,
         cliques: &[Vec<usize>],
+        group: &[u32],
         tables: Vec<Block>,
         ideal: &mut Ideal,
         degree: u32,
@@ -170,12 +171,10 @@ impl Relaxation {
         power: u32,
         left: &mut usize,
     ) -> Result<Option<Self>> {
-        let live = s.live();
         let weight = s.weight(power);
         if weight.degree() + s.objective.degree() > degree {
             return Ok(None);
         }
-        let group = sign_changes(s, &live);
         let free = tables.is_empty() && s.equal.iter().chain(&s.least).all(Poly::is_zero);
         let mut blocks: Vec<Block> = vec![];
         for clique in cliques {

@@ -62,7 +62,11 @@ impl Statement {
         back.objective = back.objective.scaled(&-Q::one());
         // The point that has the least value should have the largest one too.
         let point = low.point.clone().map(|x| (low.field.clone(), x));
-        let Some(high) = back.search(point, left)?.filter(|f| f.point.is_some()) else {
+        let climb = Climb {
+            point,
+            ..Climb::new(&back)
+        };
+        let Some(high) = back.search(climb, left)?.filter(|f| f.point.is_some()) else {
             return Ok(None);
         };
         let same = low.field.write(&low.value) == high.field.write(&high.value.scaled(&-Q::one()));
@@ -71,12 +75,20 @@ impl Statement {
 
     /// The least value, or else a proved bound without a point.
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
-        self.search(None, left)
+        self.search(Climb::new(self), left)
     }
 
-    fn search(&self, point: Option<(Field, Vec<Poly>)>, left: &mut usize) -> Result<Option<Found>> {
-        let mut climb = Climb::new(self);
-        climb.point = point;
+    /// The same, but a proof that nothing is below this value is enough.
+    pub fn above(&self, value: &Q, left: &mut usize) -> Result<Option<Found>> {
+        let enough = Some(value.clone());
+        let climb = Climb {
+            enough,
+            ..Climb::new(self)
+        };
+        self.search(climb, left)
+    }
+
+    fn search(&self, mut climb: Climb, left: &mut usize) -> Result<Option<Found>> {
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
         let mut samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
@@ -134,6 +146,8 @@ pub(super) struct Climb<'a> {
     below: Option<(Q, Squares)>,
     /// Whether a program needed more work than it had.
     short: bool,
+    /// A bound that is good enough.
+    enough: Option<Q>,
 }
 
 /// How long to look for a point that meets a bound.
@@ -155,6 +169,7 @@ impl<'a> Climb<'a> {
             last: vec![],
             below: None,
             short: false,
+            enough: None,
         }
     }
 
@@ -333,6 +348,28 @@ impl<'a> Climb<'a> {
         }
         // Exact numbers are found best where all unknowns have size one.
         let fit = n.typical(&size);
+        let room = 1e-6 * n.bound.abs().max(1.0);
+        let enough = self.enough.clone().filter(|q| float(q) + room < n.bound);
+        if let Some(q) = enough.filter(|_| v.stage.squared.is_none()) {
+            let c = r.within(&Rationals, &q, &r.faces(), &n, &fit, left)?;
+            let value = Poly::constant(q);
+            let write = |c| v.write(&value, c, power, &ideal, left);
+            if let Some(proof) = c.map(write).transpose()?.flatten() {
+                let field = Field::default();
+                if self.question.proves(field.clone(), &value, &proof, left)? {
+                    let point = None;
+                    return Ok((
+                        Some(Found {
+                            value,
+                            field,
+                            point,
+                            proof,
+                        }),
+                        true,
+                    ));
+                }
+            }
+        }
         // A point whose value meets the bound shows that the bound is tight.
         let around = v.region(&n.moments, samples, &mut ideal, left)?;
         let mut hunt = Hunt {
