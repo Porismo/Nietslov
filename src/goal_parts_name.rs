@@ -4,8 +4,12 @@
 use super::{bits, Con, Mask, Op, Solver, State, Step, Weight, GONE};
 use std::cmp::Reverse;
 
-/// How many rules there are to pick the next set.
-pub(super) const WAYS: u8 = 2;
+/// The rule to pick the next set that adds conditions some cheapest choice
+/// meets.
+pub(super) const SHARE: u8 = 2;
+/// The rules in turn, each with a limit on the cost or without one.
+pub(super) const TURNS: [(u8, bool); 5] =
+    [(0, false), (0, true), (1, false), (1, true), (SHARE, true)];
 const EVENT: u64 = 1;
 const ONE: u64 = 2;
 const FEW: u64 = 3;
@@ -35,6 +39,41 @@ pub(super) fn mix(a: u64, b: u64) -> u64 {
     x ^ (x >> 32)
 }
 
+/// The colors of the points while they are told apart.
+struct Paint {
+    color: Vec<u64>,
+    shade: Vec<u64>,
+    sorted: Vec<u64>,
+    sum: Vec<u64>,
+    classes: usize,
+}
+
+impl Paint {
+    /// Mix into each color those of the neighbours until this tells no more
+    /// points apart.
+    fn settle(&mut self, lines: &[(u32, u32, u64)]) {
+        loop {
+            self.sum.fill(0);
+            for (&(a, b, _), &s) in lines.iter().zip(&self.shade) {
+                let (a, b) = (a as usize, b as usize);
+                self.sum[a] = self.sum[a].wrapping_add(mix(self.color[b], s));
+                self.sum[b] = self.sum[b].wrapping_add(mix(self.color[a], s));
+            }
+            for (c, s) in self.color.iter_mut().zip(&self.sum) {
+                *c = mix(*c, *s);
+            }
+            self.sorted.copy_from_slice(&self.color);
+            self.sorted.sort_unstable();
+            let k = 1 + self.sorted.windows(2).filter(|w| w[0] != w[1]).count();
+            let stable = k <= self.classes || k == self.color.len();
+            self.classes = k;
+            if stable {
+                return;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Net {
     /// The words that describe point `i` end at `ends[i]`.
@@ -44,7 +83,7 @@ pub(super) struct Net {
     /// Exactly one of these events happens. The point that says so.
     sets: Vec<(u32, Vec<u32>)>,
     /// The unknown and the position behind each event.
-    event: Vec<(u32, u8)>,
+    pub(super) event: Vec<(u32, u8)>,
     /// How tightly each unknown is held. Only guides the search.
     load: Vec<u64>,
     /// What each event adds to the sums it is in, for the same purpose.
@@ -91,8 +130,14 @@ impl Net {
         self.look[i as usize] == self.look[j as usize]
     }
 
-    /// The events of the set to branch on, as unknown and positions.
-    pub(super) fn choose(&self, rank: &[u32], way: u8) -> Vec<(u32, Mask)> {
+    /// The events of the set to branch on, as unknown and positions. If there
+    /// are any, a set of unknowns to settle first.
+    pub(super) fn choose(
+        &self,
+        rank: &[u32],
+        way: u8,
+        first: impl Fn(u32) -> bool,
+    ) -> Vec<(u32, Mask)> {
         let mut looks = vec![];
         let mut score = |(node, events): &&(u32, Vec<u32>)| {
             let load: u64 = events
@@ -121,6 +166,7 @@ impl Net {
             // branches settle the same labels in the same order.
             let lead = if way == 1 { heft } else { 0 };
             (
+                !events.iter().all(|&e| first(self.event[e as usize].0)),
                 Reverse(lead),
                 looks.len(),
                 Reverse(load / n),
@@ -138,9 +184,7 @@ impl Net {
             .collect()
     }
 
-    /// The whole drawing with its points in an order that depends on the
-    /// drawing alone, as far as symmetry allows. Also returns that order.
-    pub(super) fn name(&self) -> (Box<[u8]>, Vec<u32>) {
+    fn paint(&self, marks: &[u32]) -> Paint {
         let n = self.ends.len();
         let mut color: Vec<u64> = Vec::with_capacity(n);
         let mut from = 0;
@@ -149,31 +193,43 @@ impl Net {
             color.push(words.iter().fold(7, |c, &w| mix(c, w)));
             from = to as usize;
         }
-        let shade: Vec<u64> = self.lines.iter().map(|l| mix(11, l.2)).collect();
-        let mut sorted = vec![0u64; n];
-        let mut sum = vec![0u64; n];
-        let mut classes = 0;
+        for (c, m) in color.iter_mut().zip(marks) {
+            *c = mix(*c, u64::from(*m));
+        }
+        Paint {
+            color,
+            shade: self.lines.iter().map(|l| mix(11, l.2)).collect(),
+            sorted: vec![0; n],
+            sum: vec![0; n],
+            classes: 0,
+        }
+    }
+
+    /// Points that a trade can carry to each other have the same color.
+    pub(super) fn colors(&self, marks: &[u32]) -> Vec<u64> {
+        let mut paint = self.paint(marks);
+        paint.settle(&self.lines);
+        paint.color
+    }
+
+    /// The whole drawing with its points in an order that depends on the
+    /// drawing alone, as far as symmetry allows, and on a point singled out.
+    /// Also returns that order.
+    pub(super) fn name(&self, single: Option<u32>, marks: &[u32]) -> (Box<[u8]>, Vec<u32>) {
+        let n = self.ends.len();
+        let mut paint = self.paint(marks);
+        if let Some(i) = single {
+            paint.color[i as usize] = mix(paint.color[i as usize], 99);
+        }
         loop {
-            loop {
-                sum.fill(0);
-                for (&(a, b, _), &s) in self.lines.iter().zip(&shade) {
-                    let (a, b) = (a as usize, b as usize);
-                    sum[a] = sum[a].wrapping_add(mix(color[b], s));
-                    sum[b] = sum[b].wrapping_add(mix(color[a], s));
-                }
-                for (c, s) in color.iter_mut().zip(&sum) {
-                    *c = mix(*c, *s);
-                }
-                sorted.copy_from_slice(&color);
-                sorted.sort_unstable();
-                let k = 1 + sorted.windows(2).filter(|w| w[0] != w[1]).count();
-                let stable = k <= classes || k == n;
-                classes = k;
-                if stable {
-                    break;
-                }
-            }
-            if classes == n {
+            paint.settle(&self.lines);
+            let Paint {
+                color,
+                sorted,
+                classes,
+                ..
+            } = &mut paint;
+            if *classes == n {
                 break;
             }
             // Points that still look alike: single one out and look again.
@@ -193,7 +249,7 @@ impl Net {
             color[v] = mix(color[v], 99);
         }
         let mut order: Vec<u32> = (0..n as u32).collect();
-        order.sort_unstable_by_key(|&i| color[i as usize]);
+        order.sort_unstable_by_key(|&i| paint.color[i as usize]);
         let mut rank = vec![0u32; n];
         for (r, &i) in order.iter().enumerate() {
             rank[i as usize] = r as u32;

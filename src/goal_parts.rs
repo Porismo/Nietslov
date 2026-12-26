@@ -24,6 +24,8 @@ mod name;
 mod order;
 #[path = "goal_parts_setup.rs"]
 mod setup;
+#[path = "goal_parts_share.rs"]
+mod share;
 #[path = "goal_parts_thin.rs"]
 mod thin;
 pub(super) use det::{reach, value};
@@ -1020,6 +1022,8 @@ pub(super) struct Solver<'a, W> {
     place: Vec<u32>,
     /// The rank of each unknown when one sweep is best.
     rank: Vec<u32>,
+    /// Which unknowns the last rule of choice settles first.
+    first: Vec<u32>,
     memo: HashMap<Box<[u8]>, Known<W>>,
     live: usize,
     steps: usize,
@@ -1040,6 +1044,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             usage,
             place: vec![GONE; count],
             rank: vec![],
+            first: vec![],
             memo: HashMap::new(),
             live: 0,
             steps: 0,
@@ -1570,26 +1575,26 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
+        let (plain, mut shared) = (st, None);
         loop {
-            for way in 0..name::WAYS {
-                self.way = way;
-                for free in [false, true] {
-                    self.stop = self.steps + slice;
-                    let result = loop {
-                        let cap = Some(low + gap).filter(|_| !free);
-                        match self.solve(st.clone(), cap, None) {
-                            Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
-                                low += gap;
-                                gap *= 2;
-                                self.least = Some(low);
-                            }
-                            result => break result,
+            for (way, free) in name::TURNS {
+                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                    continue;
+                };
+                let result = loop {
+                    let cap = Some(low + gap).filter(|_| !free);
+                    match self.solve(st.clone(), cap, None) {
+                        Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
+                            low += gap;
+                            gap *= 2;
+                            self.least = Some(low);
                         }
-                    };
-                    if !result.as_ref().is_err_and(|e| e == TURN) {
-                        self.stop = usize::MAX;
-                        return result;
+                        result => break result,
                     }
+                };
+                if !result.as_ref().is_err_and(|e| e == TURN) {
+                    self.stop = usize::MAX;
+                    return result;
                 }
             }
             slice *= 2;
@@ -1600,10 +1605,12 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let mut slice = SLICE;
+        let (plain, mut shared) = (st, None);
         loop {
-            for way in 0..name::WAYS {
-                self.way = way;
-                self.stop = self.steps + slice;
+            for way in 0..=name::SHARE {
+                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                    continue;
+                };
                 match self.solve(st.clone(), cap, None) {
                     Err(e) if e == TURN => {}
                     result => {
@@ -1614,6 +1621,32 @@ impl<'a, W: Weight> Solver<'a, W> {
             }
             slice *= 2;
         }
+    }
+
+    /// Start the turn of a rule of choice with the question as it sees it,
+    /// if that rule can help.
+    fn version<'s>(
+        &mut self,
+        plain: &'s State<W>,
+        shared: &'s mut Option<Option<State<W>>>,
+        way: u8,
+        slice: usize,
+    ) -> Result<Option<&'s State<W>>> {
+        self.way = way;
+        if way != name::SHARE {
+            self.stop = self.steps + slice;
+            return Ok(Some(plain));
+        }
+        if !W::LEAST {
+            return Ok(None);
+        }
+        if shared.is_none() {
+            self.stop = usize::MAX;
+            *shared = Some(self.shared(plain)?);
+        }
+        // Where it applies it is the most likely to get through.
+        self.stop = self.steps + 4 * slice;
+        Ok(shared.as_ref().unwrap().as_ref())
     }
 
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
@@ -1777,7 +1810,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             (None, vec![])
         } else {
             self.spend(1 + net.size() / 1024)?;
-            let (key, rank) = net.name();
+            let (key, rank) = net.name(None, &[]);
             if let Some(k) = self.memo.get(&key[..]) {
                 let v = k.value.cost();
                 if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
@@ -1795,7 +1828,12 @@ impl<'a, W: Weight> Solver<'a, W> {
             .filter(|r| r.0 != GONE);
         let ways = match sweep {
             Some((_, i)) if self.way == 0 => bits(st.dom[i]).map(|p| (i as u32, 1 << p)).collect(),
-            _ => net.choose(&rank, self.way),
+            _ => {
+                let step = |i: u32| self.first[st.vars[i as usize] as usize];
+                let all = 0..if self.way == name::SHARE { st.vars.len() as u32 } else { 0 };
+                let now = all.map(step).min();
+                net.choose(&rank, self.way, |i| now.is_none_or(|n| step(i) == n))
+            }
         };
         // Unknowns that can change places need only one of them tried.
         let mut kinds: Vec<(u32, Mask, u32)> = vec![];
