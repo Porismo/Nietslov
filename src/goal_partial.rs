@@ -2,7 +2,7 @@
 //! supplies a witness or an exact answer.
 use super::space;
 use crate::{
-    goal::{discover, input, Answer, Goal, Problem},
+    goal::{assume, discover, input, Answer, Goal, Problem},
     Rational, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,9 @@ impl Bound {
     /// Search again. What this much work finds or rules out has to reach the
     /// bound. An error means that it did not suffice.
     pub fn verify(&self, work: usize) -> Result<bool> {
-        let sense = input::parse(&self.problem)
+        // The sense comes from the conditions, assumed or not.
+        let sense = assume::split(&self.problem)
+            .and_then(|(plain, _)| input::parse(&plain))
             .ok()
             .as_ref()
             .and_then(Direction::of);

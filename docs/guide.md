@@ -461,6 +461,22 @@ A cube leaves the remainder 0, 1 or 8, and three of these never add up to
 and y = 1. The [search](reference.md#integer-points) alternates between
 points and moduli, since it cannot know which of the two exists.
 
+## What if the answer rests on a published theorem?
+
+```sh
+echo '{"version":1,"unknowns":{"x":"natural","y":"natural"},"constraints":["9*x*(x+1)*(2*x+1)=6*y^2"],"assume":[{"name":"Watson 1918","statement":"x<=24"}],"goal":{"maximum":"x+y"}}' | nietslov manifest -
+```
+
+The equation says 1² + 2² + … + x² = (y/3)². Watson proved in 1918 that
+such a sum is a square only for x = 1 and x = 24. Nietslov does not prove
+the theorem. The declaration [assumes](reference.md#assumptions) it under
+its source's name. The answer **234**, at (24, 210), lists the assumption
+and so does its certificate. The replay demands the same list. A point of
+the equation itself must reach the value, so an assumption never becomes
+the answer on its own. An assumption that contradicts the conditions
+would make every answer provable, so the result warns when only the
+assumptions leave nothing.
+
 ## Can several possible values force one answer?
 
 ```sh

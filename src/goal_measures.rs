@@ -61,6 +61,7 @@ pub(super) fn discover(problem: &str, usage: &mut ResourceUsage) -> Option<Disco
                 depth: 0,
                 projection: None,
                 composition: None,
+                assumptions: vec![],
             })
         }
         Err(e) => d.reason = Some(e),

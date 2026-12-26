@@ -1522,6 +1522,23 @@ impl Compiler {
         )])
     }
 
+    // Each assumption becomes one or more conditions that keep its name.
+    fn assumptions(&mut self, d: &Declaration) -> Result<Vec<String>> {
+        let mut parts = vec![];
+        for (number, a) in d.assume.iter().enumerate() {
+            if !goal::assume::valid_name(&a.name) {
+                return Err(format!(
+                    "assume[{number}]: a name has 1 to 256 characters without ; or :"
+                ));
+            }
+            let mut own = IndexSet::new();
+            self.each(&[], None, &a.statement, &mut own)
+                .map_err(|e| format!("assume[{number}]: {e}"))?;
+            parts.extend(own.iter().map(|f| goal::assume::spell(&a.name, f)));
+        }
+        Ok(parts)
+    }
+
     fn each(
         &mut self,
         vars: &[(&str, &str)],
@@ -1641,6 +1658,14 @@ pub(super) fn declaration(
         ..Compiler::default()
     };
     let text = lower(&mut c, d, coordinates)?;
+    // No form of the question may drop an assumption.
+    let kept = goal::assume::split(&text)?.1;
+    if d.assume
+        .iter()
+        .any(|a| kept.iter().all(|k| k.name != a.name))
+    {
+        return Err("assume needs unknowns and the goal of a model or a finite space".into());
+    }
     let used = c.tables.borrow().used();
     Ok((text, used))
 }
@@ -1811,6 +1836,7 @@ fn lower(
         }
     }
     let mut facts = tests.into_iter().collect::<Vec<_>>();
+    let assumed = c.assumptions(d)?;
     let alike = c.alike(d)?;
     if let Some(model) = c.ordered(d, &facts) {
         return Ok(model);
@@ -1864,6 +1890,7 @@ fn lower(
         };
         if !finite
             || alike.is_some()
+            || !assumed.is_empty()
             || facts.iter().any(|f| {
                 f.matches('=').count() != 1 || f.contains([',', '|', '&', '/'])
                     // Adjacent letters name functions, e.g. abs or sqrt,
@@ -1924,6 +1951,7 @@ fn lower(
         }
         Goal::Count(x)
             if !finite
+                && assumed.is_empty()
                 && named(x)
                 && (all("positive_integer") || all("natural"))
                 && (!integral || equations(c).is_ok()) =>
@@ -1935,14 +1963,17 @@ fn lower(
             };
             format!("Count {} over {domain} integers", equations(c)?)
         }
-        Goal::Image(s) if all("real") || all("rational") || c.matrix_image => {
+        Goal::Image(s)
+            if assumed.is_empty() && (all("real") || all("rational") || c.matrix_image) =>
+        {
             format!("Image {} given {}", c.expr(s, 0)?, equations(c)?)
         }
-        Goal::Solve(x) if named(x) && all("natural") => {
+        Goal::Solve(x) if assumed.is_empty() && named(x) && all("natural") => {
             format!("Solve {} over nonnegative integers", equations(c)?)
         }
         Goal::Solve(x)
-            if named(x)
+            if assumed.is_empty()
+                && named(x)
                 && all("integer")
                 && facts.len() == 1
                 && d.unknowns.len() == 1
@@ -1950,7 +1981,7 @@ fn lower(
         {
             format!("Solve {} over the integers", equations(c)?)
         }
-        Goal::Solve(x) if named(x) && all("real") => {
+        Goal::Solve(x) if assumed.is_empty() && named(x) && all("real") => {
             format!("Solve {} over the reals", equations(c)?)
         }
         goal if !rows.is_empty() => {
@@ -1981,6 +2012,7 @@ fn lower(
                 if !facts.is_empty() {
                     rows.push(format!("where {}", facts.join(" & ")))
                 }
+                rows.extend(assumed.iter().cloned());
                 rows.extend(alike);
                 "Space"
             } else {
@@ -1999,6 +2031,7 @@ fn lower(
                 }
                 rows.append(&mut c.definitions);
                 rows.extend(facts);
+                rows.extend(assumed.iter().cloned());
                 "Model"
             };
             rows.push(target);

@@ -8,6 +8,7 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-26
 
+- A question can [assume](docs/reference.md#assumptions) statements, such as a published theorem, with `assume` in a manifest or `assume NAME: STATEMENT` in a text request. They work like constraints. The result and its certificate list them, `verify` demands the same list, and a result that is empty only because of them says so.
 - A manifest can bring [tables given by rules](docs/reference.md#tables-given-by-rules), such as `T(n)=T(n-1)+T(n-3)`, and use their entries wherever it takes a number. Unknowns can be [random](docs/reference.md#averages-over-random-unknowns) with a normal or uniform law or with given moments, and the average of a polynomial in them is exact. [Constant terms](docs/reference.md#constant-terms) read longer polynomials in several unknowns. The `given-rules` study compares all three with direct lists.
 - Questions can include files of [shared definitions](docs/reference.md#shared-definitions). Seven files come with the package. `nietslov library` lists them, `--include` and the field `include` use them, and a certificate holds the definitions that its question uses.
 - **Breaking.** The solver no longer knows shapes, quantities, relations and units by name. Include `shapes`, `quantities`, `relations` or `units`, or declare them in the question. The constants `THEORY_TYPES`, `OBJECT_TYPES`, `MEASURE_TYPES` and `MEASURE_UNITS` are gone.

@@ -986,6 +986,44 @@ that a change leaves as they are. The engine counts one change of each cycle
 type for arrangements of a list and lists all changes of any other group.
 These counts have no Lean export.
 
+### Assumptions
+
+```yaml
+version: 1
+unknowns: {x: natural, y: natural}
+constraints: ["9*x*(x+1)*(2*x+1)=6*y^2"]
+assume:
+  - name: Watson 1918
+    statement: x<=24
+goal: {maximum: x+y}
+```
+
+A question can bring statements that it takes as true without proof, such as a
+published theorem. `x(x+1)(2x+1)/6` is a square only for `x` = 0, 1 and 24, so
+the maximum is 234 at `x=24`. Each entry of `assume` has the source as its
+`name` and a condition on the unknowns as its `statement`, written like a
+constraint. The engine uses the statement like any other condition, with every
+method. The result lists every assumption under `assumptions`, the
+certificate holds the same list, and `verify` refuses a certificate whose list
+differs from the question. A Lean export starts with one comment line for each
+assumption, and the theorem has each one as a hypothesis.
+
+An assumption never stands in for an example: a best value still comes with a
+point that satisfies every condition. Give the published statement about the
+equation, such as its complete solution set or a bound from it, not the answer
+to the question. An assumption that contradicts the constraints makes every
+conclusion provable. When the engine finds that nothing satisfies the
+conditions, it asks again without the assumptions, and if that does not show
+the same, the result has `warning: nothing satisfies the conditions together
+with the assumptions`.
+
+A text request writes each assumption as one part of a `Model` or `Space`,
+between the unknowns and the question, with the name before the first colon:
+`Model natural x,y; 9*x*(x+1)*(2*x+1)=6*y^2; assume Watson 1918: x<=24; maximum x+y`.
+A name has 1 to 256 characters without `;` or `:`. A declaration with
+assumptions compiles to such a model or space, so its goal has to be one that
+they ask.
+
 ### Replay and scope
 
 The Rust entry points are `manifest::Manifest::parse`, `inspect`,
