@@ -12,8 +12,6 @@ use std::{cmp::Ordering, collections::BTreeMap};
 mod added;
 #[path = "goal_squares_crowd.rs"]
 mod crowd;
-#[path = "goal_squares_exchange.rs"]
-mod exchange;
 #[path = "goal_squares_frame.rs"]
 mod frame;
 #[path = "goal_squares_guide.rs"]
@@ -26,6 +24,8 @@ mod known;
 pub(super) mod lean;
 #[path = "goal_squares_number.rs"]
 mod number;
+#[path = "goal_squares_levels.rs"]
+mod levels;
 #[path = "goal_squares_numeric.rs"]
 mod numeric;
 #[path = "goal_squares_place.rs"]
@@ -54,6 +54,8 @@ mod symmetry;
 mod table;
 #[path = "goal_squares_tight.rs"]
 mod tight;
+#[path = "goal_squares_tied.rs"]
+mod tied;
 #[path = "goal_squares_typical.rs"]
 mod typical;
 #[path = "goal_squares_view.rs"]
@@ -65,9 +67,11 @@ pub(in crate::goal) use ideal::Ideal;
 pub(in crate::goal) use number::{rational, Field};
 use polynomial::{bounded, Terms};
 pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, DEGREE, WIDTH};
+pub use levels::CaseBound;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use table::inverse;
+pub use tied::CrowdSum;
 pub use typical::{AverageTable, Averages};
 
 const BAD: &str = "invalid sum of squares";
@@ -196,7 +200,7 @@ pub(in crate::goal) fn discover(
         if points::goal(text).is_some() {
             return typical_answer(text, None, left);
         }
-        for method in [exchanged_answer, fitted_answer] {
+        for method in [alike_answer, fitted_answer] {
             if let Ok(Some(c)) = lend(left, 2, |left| method(text, left)) {
                 return Ok(Some(c));
             }
@@ -492,50 +496,59 @@ pub(super) fn check_fit(
     })
 }
 
-type Exchanged = (Problem, Statement<wide::Wide>, exchange::Exchange);
+type Alike = (Problem, Statement<wide::Wide>, levels::Levels);
 
-fn exchange(text: &str, left: &mut usize) -> Result<Option<Exchanged>> {
+fn alike(text: &str, left: &mut usize) -> Result<Option<Alike>> {
     let Some((p, s)) = long(text, left)?.filter(|x| x.0.task != Goal::Determine) else {
         return Ok(None);
     };
     if s.names.len() != p.vars.len() {
         return Ok(None);
     }
-    let own = exchange::Exchange::read(s.clone(), left)?;
+    let own = levels::Levels::read(s.clone(), left)?;
     Ok(own.map(|own| (p, s, own)))
 }
 
-fn exchanged_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some((p, s, own)) = exchange(text, left)? else {
+fn alike_answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    let Some((p, s, own)) = alike(text, left)? else {
+        return Ok(None);
+    };
+    let Some(levels::Best {
+        value,
+        field,
+        point,
+        cases,
+    }) = own.best(left)?
+    else {
         return Ok(None);
     };
     // A strict row can exclude the best point.
-    let Some((value, x)) = own.best(left)?.filter(|(v, x)| s.at(x).as_ref() == Some(v)) else {
+    if !s.attained(&field, &point, left)? || !own.proves(&field, &value, &cases, left)? {
         return Ok(None);
-    };
-    let example = p.vars.iter().zip(&x);
-    let example = example.map(|(n, x)| (n.clone(), x.to_string())).collect();
-    let value = (value * sign(p.task)).to_string();
-    let proof = BoundProof::Exchange;
+    }
+    let example = p.vars.iter().zip(&point);
+    let example = example.map(|(n, x)| (n.clone(), field.write(x))).collect();
+    let value = field.write(&value.scaled(&sign(p.task)));
+    let proof = BoundProof::Levels { cases };
     Ok(Some(bound(text, value, example, vec![], proof)))
 }
 
-/// Compare the points again that an exchange of unknowns leaves.
-pub(super) fn check_exchange(
+/// List the cases with few different values again and check their bounds.
+pub(super) fn check_levels(
     text: &str,
     value: &str,
     example: &BTreeMap<String, String>,
+    cases: &[CaseBound],
     left: &mut usize,
 ) -> Result<Problem> {
     metered(left, |left| {
-        let (p, s, own) = exchange(text, left)?.ok_or(BAD)?;
-        let (best, _) = own.best(left)?.ok_or(BAD)?;
-        let named = p.vars.iter().map(|n| example.get(n).ok_or(BAD));
-        let x = named
-            .map(|v| super::projection::number(v?))
-            .collect::<Result<Vec<_>>>()?;
-        let same = super::projection::number(value)? * sign(p.task) == best;
-        let valid = same && example.len() == x.len() && s.at(&x) == Some(best);
+        let (p, s, own) = alike(text, left)?.ok_or(BAD)?;
+        let mut field = Field::default();
+        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let value = field.read(value)?.scaled(&sign(p.task));
+        let valid = s.attained(&field, &x, left)?
+            && field.value(&s.objective, &x, left)? == value
+            && own.proves(&field, &value, cases, left)?;
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
 }

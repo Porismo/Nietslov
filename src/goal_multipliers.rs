@@ -421,7 +421,7 @@ impl Graph {
                         .collect::<Result<Vec<_>>>()?;
                     s.balanced(&x, left)?
                 }
-                BoundProof::Squares(_) | BoundProof::Rank { .. } | BoundProof::Exchange | BoundProof::Inner { .. } => false,
+                BoundProof::Squares(_) | BoundProof::Rank { .. } | BoundProof::Levels { .. } | BoundProof::Inner { .. } => false,
             };
         ok.then_some(()).ok_or_else(|| BAD.into())
     }

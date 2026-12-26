@@ -164,10 +164,13 @@ pub enum BoundProof {
     /// one. The example keeps every direction whose squared width is above
     /// this number, and none below it.
     Rank { cut: String },
-    /// Unknowns of a group can swap places, and the objective has degree one
-    /// in each. Some best point then has every unknown of the group at an end
-    /// of its range or equal to the others. The replay compares these points.
-    Exchange,
+    /// Unknowns of a group can change places, and the degrees are low. Some
+    /// best point then has few different values in the group. The replay lists
+    /// these cases. One that leaves unknowns open has a bound here.
+    Levels {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cases: Vec<squares::CaseBound>,
+    },
     /// The objective wraps one inner expression, whose best values are
     /// questions of their own. With weights the inner expression is a
     /// determinant, and the question asks for that weighted sum of entries.
@@ -837,10 +840,10 @@ fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Probl
         BoundProof::Rank { cut } if points.is_empty() => {
             return squares::check_fit(problem, value, example, cut, left);
         }
-        BoundProof::Exchange if points.is_empty() => {
-            return squares::check_exchange(problem, value, example, left);
+        BoundProof::Levels { cases } if points.is_empty() => {
+            return squares::check_levels(problem, value, example, cases, left);
         }
-        BoundProof::Rank { .. } | BoundProof::Exchange => return Err("invalid bound".into()),
+        BoundProof::Rank { .. } | BoundProof::Levels { .. } => return Err("invalid bound".into()),
         BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
     }
     let p = if inner {

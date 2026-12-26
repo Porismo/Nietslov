@@ -13,7 +13,7 @@ use crate::{
     goal::{
         self,
         squares::{self, rational, Field, Poly},
-        Answer, BoundProof, Certificate, Goal, Resources, SCHEMA,
+        Answer, BoundProof, Certificate, Goal, PointTable, Resources, SCHEMA,
     },
     Int, Rational as Q, Result,
 };
@@ -49,6 +49,12 @@ fn spend(left: &mut usize, n: usize) -> Result<()> {
 fn power(field: &Field, a: &Poly, k: u32, left: &mut usize) -> Result<Poly> {
     let one = Poly::constant(Q::one());
     (0..k).try_fold(one, |p, _| field.product(&p, a, left))
+}
+
+/// The objective where the inner expression has this value.
+fn along(field: &Field, steps: &[Step], v: Poly, left: &mut usize) -> Result<Poly> {
+    let [low, _] = outward(field, steps, [Some(v.clone()), Some(v)], left)?;
+    low.ok_or_else(|| BAD.into())
 }
 
 /// Which ends of the inner range decide one end of the objective.
@@ -155,17 +161,19 @@ fn find(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     } else {
         g.range(&p, text, inner, need, left)?
     };
-    let Some((example, weights, bounds)) = found else { return Ok(None) };
+    let Some(((example, points), weights, bounds)) = found else { return Ok(None) };
     let mut field = Field::default();
     let Some(best) = g.outer(&mut field, &p, text, &weights, &bounds, left)? else { return Ok(None) };
     let value = field.write(&best);
-    let holds = g.valued(&p, &example, &value, left)?;
+    let holds = g.carried(&p, &example, &points, &bounds, &value, left)?;
     let proof = BoundProof::Inner { weights, bounds };
-    let answer = Answer::Bound { value, example, points: vec![], proof };
+    let answer = Answer::Bound { value, example, points, proof };
     Ok(holds.then(|| Certificate::direct(text, answer)))
 }
 
-type Found = (BTreeMap<String, String>, Vec<Vec<String>>, Vec<Certificate>);
+/// The declared unknowns, or a table of dot products in their place.
+type Point = (BTreeMap<String, String>, Vec<PointTable>);
+type Found = (Point, Vec<Vec<String>>, Vec<Certificate>);
 
 /// Answer an inner question by a bound with a proof. A best point may be known.
 fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize) -> Result<Option<Certificate>> {
@@ -195,7 +203,7 @@ fn solve(text: &str, known: Option<&BTreeMap<String, String>>, left: &mut usize)
         *left -= found.work.min(*left);
         Ok(found.certificate.filter(|c| matches!(c.answer, Answer::Bound { .. })))
     };
-    Ok(half(left, &general).or_else(|| half(left, &|left| squares::discover(text, &mut None, left))))
+    Ok(half(left, &general))
 }
 
 impl Graph {
@@ -335,22 +343,19 @@ impl Graph {
             bounds.push(c);
         }
         // The objective is best where one of the inner questions is.
-        let end = usize::from(p.task == Goal::Maximum);
-        let mut best: Option<(Poly, BTreeMap<String, String>)> = None;
+        let (end, steps) = (usize::from(p.task == Goal::Maximum), self.wrapped().1);
+        let mut best: Option<(Poly, Point)> = None;
         let mut field = Field::default();
         for c in &bounds {
-            let Answer::Bound { example, points, .. } = &c.answer else { return Ok(None) };
-            if !points.is_empty() {
-                continue;
-            }
-            let x = p.vars.iter().map(|n| field.read(example.get(n).ok_or(BAD)?)).collect::<Result<Vec<_>>>()?;
-            let Some(v) = self.settled(&field, &x, left)? else { continue };
+            let Answer::Bound { value, example, points, .. } = &c.answer else { return Ok(None) };
+            let value = field.read(value)?;
+            let v = along(&field, &steps, value, left)?;
             let better = |b: &Poly| field.sign(&v.minus(b)) == Some([Ordering::Less, Ordering::Greater][end]);
             if best.as_ref().is_none_or(|b| better(&b.0)) {
-                best = Some((v, example.clone()));
+                best = Some((v, (example.clone(), points.clone())));
             }
         }
-        Ok(best.map(|(_, example)| (example, vec![], bounds)))
+        Ok(best.map(|(_, point)| (point, vec![], bounds)))
     }
 
     /// The question about a weighted sum of the entries of E. Without
@@ -445,7 +450,7 @@ impl Graph {
             let Some(c) = solve(&own, Some(&example), left)? else { continue };
             trace!("inner: found, left {left}");
             let weights = weights.iter().map(|r| r.iter().map(Q::to_string).collect()).collect();
-            return Ok(Some((example, weights, vec![c])));
+            return Ok(Some(((example, vec![]), weights, vec![c])));
         }
         Ok(None)
     }
@@ -517,7 +522,7 @@ impl Graph {
             let best = self.outer(&mut field, p, text, weights, bounds, left)?.ok_or(BAD)?;
             let best = best.minus(&field.read(value)?);
             let same = field.reduce(best).is_zero();
-            let valid = same && points.is_empty() && self.valued(p, example, value, left)?;
+            let valid = same && self.carried(p, example, points, bounds, value, left)?;
             valid.then_some(()).ok_or_else(|| BAD.into())
         })
     }
@@ -531,6 +536,38 @@ impl Graph {
         left: &mut usize,
     ) -> Result<bool> {
         squares::metered(left, |left| self.valued(p, example, value, left))
+    }
+
+    /// The same for a point that may be given by dot products. Then it has to
+    /// be the one of an inner certificate, which checks it, and the objective
+    /// follows from the inner value there.
+    fn carried(
+        &self,
+        p: &Problem,
+        example: &BTreeMap<String, String>,
+        points: &[PointTable],
+        bounds: &[Certificate],
+        value: &str,
+        left: &mut usize,
+    ) -> Result<bool> {
+        if points.is_empty() {
+            return self.valued(p, example, value, left);
+        }
+        let (inner, steps) = self.wrapped();
+        if matches!(self.nodes[inner], Node::Det(_)) {
+            return Ok(false);
+        }
+        let mut field = Field::default();
+        let asked = field.read(value)?;
+        for c in bounds {
+            let Answer::Bound { value, example: x, points: t, .. } = &c.answer else { continue };
+            if x == example && t == points {
+                let own = field.read(value)?;
+                let own = along(&field, &steps, own, left)?;
+                return Ok(field.reduce(own.minus(&asked)).is_zero());
+            }
+        }
+        Ok(false)
     }
 
     fn valued(
