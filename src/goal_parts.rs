@@ -6,6 +6,7 @@
 use super::{BoundDirection, ResourceUsage};
 use crate::{Int, Nat, Result};
 use bound::Floor;
+use line::Track;
 use num_integer::Integer;
 use num_traits::{One, Zero};
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
@@ -1033,6 +1034,8 @@ pub(super) struct Solver<'a, W> {
     whole: Option<State<W>>,
     memo: HashMap<Box<[u8]>, Known<W>>,
     live: usize,
+    /// The bytes of what goes along a line.
+    held: usize,
     steps: usize,
     pub(super) hits: usize,
     /// Which rule of choice is on, and until when.
@@ -1055,6 +1058,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             whole: None,
             memo: HashMap::new(),
             live: 0,
+            held: 0,
             steps: 0,
             hits: 0,
             way: 0,
@@ -1583,11 +1587,12 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
-        let (plain, mut shared, mut line) = (st, None, Some(0));
+        let (plain, mut shared, mut line) = (st, None, Track::New);
+        self.held = 0;
         loop {
             for (way, free) in name::TURNS {
                 if way == name::LINE {
-                    match self.lined(&plain, None, &mut line, slice)? {
+                    match self.along(&plain, None, &mut line, slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
@@ -1619,12 +1624,13 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let mut slice = SLICE;
-        let (plain, mut shared, mut line) = (st, None, Some(0));
+        let (plain, mut shared, mut line) = (st, None, Track::New);
+        self.held = 0;
         let mut ways = [0, name::LINE, name::SHARE, 1];
         loop {
             for way in ways {
                 if way == name::LINE {
-                    match self.lined(&plain, cap, &mut line, slice)? {
+                    match self.along(&plain, cap, &mut line, slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
@@ -1647,36 +1653,6 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Start the turn of a rule of choice with the question as it sees it,
     /// if that rule can help.
-    /// Settle all unknowns along one line. None if that takes too long, or
-    /// if it cannot be done, and then it is not tried again.
-    fn lined(
-        &mut self,
-        st: &State<W>,
-        cap: Option<i64>,
-        turn: &mut Option<usize>,
-        slice: usize,
-    ) -> Result<Option<W>> {
-        let Some(n) = *turn else {
-            return Ok(None);
-        };
-        self.stop = self.steps + slice;
-        let whole = self.whole.take();
-        let found = self.along(whole.as_ref().unwrap_or(st), cap, n);
-        self.whole = whole;
-        let found = match found {
-            Err(e) if e == TURN => {
-                *turn = Some(n + 1);
-                return Ok(None);
-            }
-            found => found?,
-        };
-        if found.is_none() {
-            *turn = None;
-        }
-        self.stop = usize::MAX;
-        Ok(found)
-    }
-
     fn version<'s>(
         &mut self,
         plain: &'s State<W>,
@@ -1982,7 +1958,7 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn store(&mut self, key: Box<[u8]>, value: W, exact: bool, steps: usize) {
         let bytes = |k: &[u8]| k.len() + 96;
         let size = bytes(&key);
-        let limit = self.usage.limits.table_bytes;
+        let limit = self.usage.limits.table_bytes - self.held;
         if size > limit / 4 {
             return;
         }
@@ -2005,7 +1981,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         if self.memo.insert(key, known).is_none() {
             self.live += size;
         }
-        let _ = self.usage.table(self.live);
+        let _ = self.usage.table(self.live + self.held);
     }
 }
 

@@ -150,6 +150,11 @@ impl Settled {
         line
     }
 
+    fn done(mut self) -> Vec<u32> {
+        (0..self.done.len() as u32).for_each(|v| self.add(v));
+        self.order
+    }
+
     fn add(&mut self, v: u32) {
         if std::mem::replace(&mut self.done[v as usize], true) {
             return;
@@ -181,22 +186,29 @@ impl<W: Weight> Solver<'_, W> {
         rank
     }
 
-    /// An order for settling all choices alike. Another turn tries another
-    /// one.
-    pub(super) fn line_order(&self, st: &State<W>, turn: usize) -> Vec<u32> {
+    /// The orders for settling all choices alike: one that leaves few
+    /// conditions open at a time, one that goes by the parts that the
+    /// unknowns play. The likely better one comes first.
+    pub(super) fn line_orders(&self, st: &State<W>) -> Vec<Vec<u32>> {
         let near = self.near(st);
-        let first = near.as_ref().is_none_or(|n| n.1 > NARROW);
+        let wide = near.as_ref().is_none_or(|n| n.1 > NARROW);
         let mut line = Settled::new(self, st);
-        if turn % 2 != usize::from(!first) || !self.roles(st, &mut line) {
-            let all = (0..st.vars.len() as u32).collect();
-            for v in near.map_or(all, |n| n.0) {
-                if !line.values[v as usize] {
-                    line.add(v);
-                }
+        let all = (0..st.vars.len() as u32).collect();
+        for v in near.map_or(all, |n| n.0) {
+            if !line.values[v as usize] {
+                line.add(v);
             }
         }
-        (0..st.vars.len() as u32).for_each(|v| line.add(v));
-        line.order
+        let mut orders = vec![line.done()];
+        let mut line = Settled::new(self, st);
+        if self.roles(st, &mut line) {
+            orders.push(line.done());
+        }
+        if wide {
+            orders.reverse();
+        }
+        orders.dedup();
+        orders
     }
 
     /// Settle unknowns first that play few parts in the conditions. What
