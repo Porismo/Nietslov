@@ -720,20 +720,9 @@ impl Graph {
         })
     }
 
-    /// Whether a point of exact numbers meets every row and has this value.
-    pub(in crate::goal) fn reaches(
-        &self,
-        p: &Problem,
-        example: &BTreeMap<String, String>,
-        value: &str,
-        left: &mut usize,
-    ) -> Result<bool> {
-        squares::metered(left, |left| self.valued(p, example, value, left))
-    }
-
-    /// The same for a point that may be given by dot products. Then it has to
-    /// be the one of an inner certificate, which checks it, and the objective
-    /// follows from the inner value there.
+    /// The same for a point that dot products may give. Then it has to be the
+    /// one of an inner certificate, which checks it, and the objective follows
+    /// from the inner value there.
     fn carried(
         &self,
         p: &Problem,
@@ -744,7 +733,7 @@ impl Graph {
         left: &mut usize,
     ) -> Result<bool> {
         if points.is_empty() {
-            return self.valued(p, example, value, left);
+            return self.reaches(p, example, value, left);
         }
         let (inner, steps) = self.wrapped();
         if matches!(self.nodes[inner], Node::Det(_)) {
@@ -771,7 +760,8 @@ impl Graph {
         Ok(false)
     }
 
-    fn valued(
+    /// Whether a point of exact numbers meets every row and has this value.
+    pub(in crate::goal) fn reaches(
         &self,
         p: &Problem,
         example: &BTreeMap<String, String>,

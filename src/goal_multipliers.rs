@@ -5,6 +5,7 @@ use super::{Domain, Graph, Id, Node, EXHAUSTED};
 use crate::{
     goal::{
         rules::{may, Rule},
+        squares::rows::holds,
         Answer, BoundProof, Goal, Problem,
     },
     Rational as Q, Result,
@@ -301,6 +302,7 @@ impl Graph {
             scale: None,
             tied: false,
         };
+        s.trim();
         s.fix_scale(left)?;
         s.shorten(left)?;
         Ok(Some(s))
@@ -327,18 +329,17 @@ impl Graph {
         };
         if let Some(s) = plain {
             if let Some((value, x)) = s.powers(left)? {
-                let example = p
-                    .vars
-                    .iter()
-                    .cloned()
-                    .zip(x.iter().map(ToString::to_string))
-                    .collect();
-                return Ok(Some(Answer::Bound {
-                    value: signed(&value.into()).to_string(),
-                    example,
-                    points: vec![],
-                    proof: BoundProof::Powers,
-                }));
+                let texts = x.iter().map(ToString::to_string);
+                let example = p.vars.iter().cloned().zip(texts).collect();
+                let value = signed(&value.into()).to_string();
+                if self.reaches(p, &example, &value, left)? {
+                    return Ok(Some(Answer::Bound {
+                        value,
+                        example,
+                        points: vec![],
+                        proof: BoundProof::Powers,
+                    }));
+                }
             }
         }
         if !may(Rule::Split) {
@@ -458,6 +459,24 @@ impl Graph {
 impl System {
     pub(super) fn width(&self) -> usize {
         self.positive.len()
+    }
+
+    /// Leave out the rows that hold for all numbers of these signs. They
+    /// would hide a common factor.
+    fn trim(&mut self) {
+        let rows = std::mem::take(&mut self.least).into_iter();
+        for (p, strict) in rows.zip(std::mem::take(&mut self.strict)) {
+            let one = |(m, c): (&Monomial, &Surd)| Some((m.clone(), c.rational()?.clone()));
+            let terms: Option<Vec<_>> = p.iter().map(one).collect();
+            let even = |&(v, k): &(usize, u32)| self.nonnegative[v] || k % 2 == 0;
+            let plus = p.values().all(|c| c.is_positive()) && p.keys().flatten().all(even);
+            let above = |m: &Monomial| m.iter().all(|x| self.positive[x.0]);
+            let idle = plus && (!strict || p.keys().any(above));
+            if !idle && !terms.is_some_and(|t| holds(&t, strict)) {
+                self.least.push(p);
+                self.strict.push(strict);
+            }
+        }
     }
 
     /// If all rows survive a common factor on some positive unknowns and the
@@ -754,16 +773,6 @@ impl System {
             .collect();
         let y = search::gauge(rows, y);
         let x: Vec<Q> = y.iter().map(|y| search::rational(y.exp(), 1e-9)).collect();
-        for p in self
-            .equal
-            .iter()
-            .enumerate()
-            .filter(|p| self.tied || self.scale != Some(p.0))
-        {
-            if !value(p.1, &x).is_zero() {
-                return Ok(None);
-            }
-        }
         Ok(self
             .balanced(&x, left)?
             .then(|| (value(&self.objective, &x), x)))
