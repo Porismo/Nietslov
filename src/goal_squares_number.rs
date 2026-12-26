@@ -226,29 +226,38 @@ impl Field {
 
     /// One divided by the number, if it is not zero.
     pub fn inverse(&self, a: &Poly) -> Option<Poly> {
+        self.inverted(a, &mut { usize::MAX }).expect("no limit")
+    }
+
+    /// The same within the budget.
+    pub fn inverted(&self, a: &Poly, left: &mut usize) -> Result<Option<Poly>> {
         if let Some(q) = rational(a) {
-            return (!q.is_zero()).then(|| Poly::constant(q.recip()));
+            return Ok((!q.is_zero()).then(|| Poly::constant(q.recip())));
         }
         // Solve a * x = 1 for the coordinates of x.
-        let basis = self.basis();
-        let mut rows: Vec<(Poly, Poly)> = basis
-            .iter()
-            .map(|b| (self.times(a, b), b.clone()))
-            .collect();
+        let mut rows = vec![];
+        for b in self.basis() {
+            rows.push((self.product(a, &b, left)?, b));
+        }
         for k in 0..rows.len() {
-            let m = *rows[k].0 .0.keys().next()?;
+            let Some(&m) = rows[k].0 .0.keys().next() else {
+                return Ok(None);
+            };
             let by = rows[k].0.get(m).recip();
             rows[k] = (rows[k].0.scaled(&by), rows[k].1.scaled(&by));
             let (p, x) = rows[k].clone();
             for (i, row) in rows.iter_mut().enumerate() {
                 let c = -row.0.get(m);
                 if i != k && !c.is_zero() {
+                    let all = p.0.values().chain(x.0.values());
+                    spend(left, price(all, std::iter::once(&c)))?;
                     row.0.combine(&p, &c);
                     row.1.combine(&x, &c);
                 }
             }
         }
-        rows.into_iter().find(|r| r.0.degree() == 0).map(|r| r.1)
+        let own = rows.into_iter().find(|r| r.0.degree() == 0);
+        Ok(own.map(|r| r.1))
     }
 
     /// The number times 2^bits, up to a few units.

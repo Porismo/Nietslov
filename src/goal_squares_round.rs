@@ -15,8 +15,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Combination of the monomials of one block.
 type Row<N> = Vec<(usize, N)>;
 type Table<N> = BTreeMap<Monomial, Vec<(Cell, N)>>;
-/// An equation with its right hand side.
-type Line<N> = (BTreeMap<usize, N>, N);
 
 /// Squares of one block: the rows, the polynomials and their matrix. A table
 /// has a polynomial for each kind of element, its zone and the row behind it.
@@ -59,6 +57,16 @@ struct Order {
     /// All independent rows.
     rows: Vec<usize>,
 }
+
+/// The core with one unknown fewer in every step.
+struct Triangle<N> {
+    rows: Vec<BTreeMap<usize, N>>,
+    steps: Vec<Reduced<N>>,
+}
+
+/// A row, its unknown, one over the number there and how often the row goes
+/// into the later ones.
+type Reduced<N> = (usize, usize, N, Vec<(usize, N)>);
 
 impl Relaxation {
     /// Room for the vectors that every certificate has to kill.
@@ -107,8 +115,7 @@ impl Relaxation {
                 }
             }
             for row in parts.into_values() {
-                spend(left, face.rows.len() * row.len())?;
-                new |= face.insert(scalars, row);
+                new |= face.insert(scalars, row, left)?;
             }
         }
         Ok(new)
@@ -147,7 +154,7 @@ impl Relaxation {
                     }
                 }
                 for row in parts.into_values() {
-                    new |= face.insert(scalars, row);
+                    new |= face.insert(scalars, row, left)?;
                 }
             }
         }
@@ -185,11 +192,9 @@ impl Relaxation {
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
         let whole = self.whole(scalars);
-        let bases = whole
-            .iter()
-            .zip(kernels)
-            .map(|(b, k)| k.apply(scalars, b))
-            .collect();
+        let bases = (whole.iter().zip(kernels))
+            .map(|(b, k)| k.apply(scalars, b, left))
+            .collect::<Result<_>>()?;
         let part = |(k, own): (usize, &Kernel<S::N>)| -> Matrix {
             let (width, scale, x) = (whole[k].len(), &n.scale[k], &n.outcome.x[k]);
             let at = |i: usize, j: usize| x[i * width + j] / scale[i] / scale[j];
@@ -219,7 +224,8 @@ impl Relaxation {
             let sharp =
                 n.program
                     .sharpen(&n.outcome.y, &ranks, n.start - scalars.float(value), left)?;
-            let (kernels, true) = kernels(scalars, sharp.as_ref().unwrap_or(&own), &n.scale) else {
+            let own = sharp.as_ref().unwrap_or(&own);
+            let (kernels, true) = kernels(scalars, own, &n.scale, left)? else {
                 continue;
             };
             if tried.insert(format!("{kernels:?}")) {
@@ -259,14 +265,14 @@ impl Relaxation {
                                 spend(left, q.0.len())?;
                                 for (m, v) in &q.0 {
                                     let to = h.entry(*m).or_insert_with(zero);
-                                    scalars.gather(to, &scalars.number(v), d);
+                                    scalars.gather(to, &scalars.number(v), d, left)?;
                                 }
                             }
                             half.insert(*s, h);
                         }
                         spend(left, half[s].len())?;
                         for (m, v) in &half[s] {
-                            scalars.gather(p.entry(*m).or_insert_with(zero), v, c);
+                            scalars.gather(p.entry(*m).or_insert_with(zero), v, c, left)?;
                         }
                     }
                     for (m, c) in p.into_iter().filter(|x| !scalars.vanishes(&x.1)) {
@@ -290,15 +296,15 @@ impl Relaxation {
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
         let number = |q: &Q| scalars.number(q);
-        let target = |m: Monomial| {
-            let mut c = number(&self.claim.get(m));
-            scalars.gather(&mut c, &number(&-self.unit.get(m)), value);
-            c
+        let target = |m: Monomial, left: &mut usize| -> Result<S::N> {
+            let own = scalars.times(&number(&self.unit.get(m)), value, left)?;
+            Ok(scalars.minus(&number(&self.claim.get(m)), &own))
         };
         let table = self.table(scalars, &bases, left)?;
-        let mut needed = self.claim.0.keys().chain(self.unit.0.keys());
-        if needed.any(|m| !table.contains_key(m) && !scalars.vanishes(&target(*m))) {
-            return Ok(None);
+        for m in self.claim.0.keys().chain(self.unit.0.keys()) {
+            if !table.contains_key(m) && !scalars.vanishes(&target(*m, left)?) {
+                return Ok(None);
+            }
         }
         let mut cells: BTreeMap<Cell, usize> = BTreeMap::new();
         for row in table.values() {
@@ -309,15 +315,18 @@ impl Relaxation {
         }
         // Off the diagonal an entry counts twice.
         let twice = |c: &Cell| number(&Q::from_integer(if c.1 == c.2 { 1 } else { 2 }.into()));
-        let weigh = |(c, v): &(Cell, S::N)| (cells[c], scalars.times(v, &twice(c)));
-        let system = System {
+        let mut system = System {
             scalars,
-            rows: table
-                .values()
-                .map(|row| row.iter().map(weigh).collect())
-                .collect(),
-            right: table.keys().map(|m| target(*m)).collect(),
+            rows: vec![],
+            right: vec![],
         };
+        for (m, row) in &table {
+            let weigh = |(c, v): &(Cell, S::N)| Ok((cells[c], scalars.times(v, &twice(c), left)?));
+            let row: Result<_> = row.iter().map(weigh).collect();
+            system.rows.push(row?);
+            system.right.push(target(*m, left)?);
+        }
+        let system = system;
         let Some(order) = system.order(left)? else {
             return Ok(None);
         };
@@ -342,7 +351,12 @@ impl Relaxation {
             return Ok(done.then(Vec::new));
         }
         // The nearest exact solution of the rows, if it is positive.
-        let settle = |x: &[Matrix], left: &mut usize| -> Result<Option<Certificate>> {
+        let mut core = None;
+        let mut settle = |x: &[Matrix], left: &mut usize| -> Result<Option<Certificate>> {
+            if core.is_none() {
+                core = Some(system.triangle(&order, left)?);
+            }
+            let core = core.as_ref().unwrap();
             for bits in [6, 12, 20, 30, 44] {
                 let unit: Int = Int::one() << bits;
                 let mut exact: BTreeMap<usize, S::N> = BTreeMap::new();
@@ -353,7 +367,7 @@ impl Relaxation {
                     };
                     exact.insert(*c, number(&Q::new(v, unit.clone())));
                 }
-                system.fill(&order, &mut exact, left)?;
+                system.fill(&order, core, &mut exact, left)?;
                 let zero = number(&Q::zero());
                 let gram = |(k, basis): (usize, &Vec<Row<S::N>>)| -> Vec<Vec<S::N>> {
                     let at = |i: usize, j: usize| {
@@ -463,7 +477,7 @@ impl Relaxation {
         let mut tried = BTreeSet::new();
         let mut parts = vec![];
         for (spread, cut) in list {
-            let (kernels, all) = kernels(scalars, &below(spread, cut), &scale);
+            let (kernels, all) = kernels(scalars, &below(spread, cut), &scale, left)?;
             if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}"))
             {
                 continue;
@@ -472,22 +486,18 @@ impl Relaxation {
                 parts.push(kernels);
                 continue;
             }
-            let next = bases
-                .iter()
-                .zip(&kernels)
-                .map(|(b, k)| k.apply(scalars, b))
-                .collect();
+            let next = (bases.iter().zip(&kernels))
+                .map(|(b, k)| k.apply(scalars, b, left))
+                .collect::<Result<_>>()?;
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
             }
         }
         // Directions of some blocks can show those of the others.
         for kernels in parts.into_iter().take(2) {
-            let next = bases
-                .iter()
-                .zip(&kernels)
-                .map(|(b, k)| k.apply(scalars, b))
-                .collect();
+            let next = (bases.iter().zip(&kernels))
+                .map(|(b, k)| k.apply(scalars, b, left))
+                .collect::<Result<_>>()?;
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
             }
@@ -497,32 +507,41 @@ impl Relaxation {
 }
 
 impl<N: Clone + PartialEq> Face<N> {
-    fn insert<S: Scalars<N = N>>(&mut self, scalars: &S, mut v: Vec<N>) -> bool {
-        let minus = |c: &N| scalars.times(c, &scalars.number(&-Q::one()));
-        let gather = |v: &mut [N], c: &N, row: &[N]| {
+    fn insert<S: Scalars<N = N>>(
+        &mut self,
+        scalars: &S,
+        mut v: Vec<N>,
+        left: &mut usize,
+    ) -> Result<bool> {
+        spend(left, self.rows.len() * v.len())?;
+        let minus = |c: &N| scalars.minus(&scalars.number(&Q::zero()), c);
+        let gather = |v: &mut [N], c: &N, row: &[N], left: &mut usize| -> Result<()> {
             for (x, y) in v.iter_mut().zip(row).filter(|x| !scalars.vanishes(x.1)) {
-                scalars.gather(x, c, y);
+                scalars.gather(x, c, y, left)?;
             }
+            Ok(())
         };
         for (p, row) in &self.rows {
             if !scalars.vanishes(&v[*p]) {
                 let c = minus(&v[*p]);
-                gather(&mut v, &c, row);
+                gather(&mut v, &c, row, left)?;
             }
         }
         let Some(p) = v.iter().position(|x| !scalars.vanishes(x)) else {
-            return false;
+            return Ok(false);
         };
-        let Some(by) = scalars.inverse(&v[p]) else {
-            return false;
+        let Some(by) = scalars.inverse(&v[p], left)? else {
+            return Ok(false);
         };
-        v.iter_mut().for_each(|x| *x = scalars.times(x, &by));
+        for x in &mut v {
+            *x = scalars.times(x, &by, left)?;
+        }
         for row in self.rows.values_mut().filter(|r| !scalars.vanishes(&r[p])) {
             let c = minus(&row[p]);
-            gather(row, &c, &v);
+            gather(row, &c, &v, left)?;
         }
         self.rows.insert(p, v);
-        true
+        Ok(true)
     }
 
     fn kernel(&self, n: usize) -> Kernel<N> {
@@ -538,11 +557,16 @@ impl<N: Clone + PartialEq> Face<N> {
 
 impl<N: Clone> Kernel<N> {
     /// The combinations of a basis that vanish on the kernel.
-    fn apply<S: Scalars<N = N>>(&self, scalars: &S, basis: &[Row<N>]) -> Vec<Row<N>> {
+    fn apply<S: Scalars<N = N>>(
+        &self,
+        scalars: &S,
+        basis: &[Row<N>],
+        left: &mut usize,
+    ) -> Result<Vec<Row<N>>> {
         if self.pivots.is_empty() {
-            return basis.to_vec();
+            return Ok(basis.to_vec());
         }
-        let minus = scalars.number(&-Q::one());
+        let zero = || scalars.number(&Q::zero());
         let mut out = vec![];
         for (i, by) in &self.others {
             let mut row: BTreeMap<usize, N> = basis[*i].iter().cloned().collect();
@@ -552,10 +576,9 @@ impl<N: Clone> Kernel<N> {
                 .zip(by)
                 .filter(|x| !scalars.vanishes(x.1))
             {
-                let c = scalars.times(c, &minus);
+                let c = scalars.minus(&zero(), c);
                 for (k, v) in &basis[*p] {
-                    let to = row.entry(*k).or_insert_with(|| scalars.number(&Q::zero()));
-                    scalars.gather(to, &c, v);
+                    scalars.gather(row.entry(*k).or_insert_with(zero), &c, v, left)?;
                 }
             }
             out.push(
@@ -564,11 +587,12 @@ impl<N: Clone> Kernel<N> {
                     .collect(),
             );
         }
-        out
+        Ok(out)
     }
 }
 
 type Spread = Vec<Vec<(f64, Vec<f64>)>>;
+const SINGULAR: &str = "singular system";
 
 impl Outcome {
     /// Size of X against Z in every eigendirection of X. The two trade
@@ -651,25 +675,33 @@ fn kernels<S: Scalars>(
     scalars: &S,
     spans: &[Vec<Vec<f64>>],
     scale: &[Vec<f64>],
-) -> (Vec<Kernel<S::N>>, bool) {
+    left: &mut usize,
+) -> Result<(Vec<Kernel<S::N>>, bool)> {
     let mut all = true;
-    let one = |(own, scale): (&Vec<Vec<f64>>, &Vec<f64>)| {
+    let mut out = vec![];
+    for (own, scale) in spans.iter().zip(scale) {
         let own = own
             .iter()
             .map(|v| v.iter().zip(scale).map(|(a, b)| a * b).collect());
-        kernel(scalars, own.collect(), scale.len()).unwrap_or_else(|| {
+        let own = kernel(scalars, own.collect(), scale.len(), left)?;
+        out.push(own.unwrap_or_else(|| {
             all = false;
             Kernel {
                 pivots: vec![],
                 others: (0..scale.len()).map(|i| (i, vec![])).collect(),
             }
-        })
-    };
-    (spans.iter().zip(scale).map(one).collect(), all)
+        }));
+    }
+    Ok((out, all))
 }
 
 // Bring the vectors to echelon form and read every entry as a short number.
-fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Kernel<S::N>> {
+fn kernel<S: Scalars>(
+    scalars: &S,
+    mut v: Vec<Vec<f64>>,
+    n: usize,
+    left: &mut usize,
+) -> Result<Option<Kernel<S::N>>> {
     let mut pivots = vec![];
     for i in 0..n {
         let k = pivots.len();
@@ -680,7 +712,10 @@ fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Ker
             .iter()
             .flat_map(|r| &r[i..])
             .fold(0.0f64, |a, x| a.max(x.abs()));
-        let t = (k..v.len()).max_by(|a, b| v[*a][i].abs().total_cmp(&v[*b][i].abs()))?;
+        let size = |t: &usize| v[*t][i].abs();
+        let Some(t) = (k..v.len()).max_by(|a, b| size(a).total_cmp(&size(b))) else {
+            break;
+        };
         if v[t][i] == 0.0 || v[t][i].abs() < 0.02 * top {
             continue;
         }
@@ -697,22 +732,28 @@ fn kernel<S: Scalars>(scalars: &S, mut v: Vec<Vec<f64>>, n: usize) -> Option<Ker
         pivots.push(i);
     }
     if pivots.len() < v.len() {
-        return None;
+        return Ok(None);
     }
     let rest: Vec<usize> = (0..n).filter(|i| !pivots.contains(i)).collect();
     // The finest reading of each vector in which no number looks like chance.
-    let read = |r: &Vec<f64>| -> Option<Vec<S::N>> {
-        (5..25).rev().find_map(|k| {
+    let mut read = |r: &Vec<f64>| -> Result<Option<Vec<S::N>>> {
+        for k in (5..25).rev() {
             let tolerance = 10f64.powf(-0.5 * f64::from(k));
-            rest.iter()
-                .map(|i| scalars.near(r[*i], tolerance))
-                .collect()
-        })
+            let own = rest.iter().map(|i| scalars.near(r[*i], tolerance, left));
+            let own: Option<_> = own.collect::<Result<_>>()?;
+            if own.is_some() {
+                return Ok(own);
+            }
+        }
+        Ok(None)
     };
-    let rows: Vec<_> = v.iter().map(read).collect::<Option<_>>()?;
-    let column = |(k, i): (usize, &usize)| (*i, rows.iter().map(|r| r[k].clone()).collect());
-    let others = rest.iter().enumerate().map(column).collect();
-    Some(Kernel { pivots, others })
+    let rows: Option<Vec<Vec<_>>> = v.iter().map(&mut read).collect::<Result<_>>()?;
+    let kernel = |rows: Vec<Vec<S::N>>| {
+        let column = |(k, i): (usize, &usize)| (*i, rows.iter().map(|r| r[k].clone()).collect());
+        let others = rest.iter().enumerate().map(column).collect();
+        Kernel { pivots, others }
+    };
+    Ok(rows.map(kernel))
 }
 
 impl<S: Scalars> System<'_, S> {
@@ -824,85 +865,87 @@ impl<S: Scalars> System<'_, S> {
         let mut sum = self.scalars.number(&Q::zero());
         for (c, v) in &self.rows[r] {
             if let Some(x) = x.get(c) {
-                self.scalars.gather(&mut sum, v, x);
+                self.scalars.gather(&mut sum, v, x, left)?;
             }
         }
-        Ok(self.minus(&self.right[r], &sum))
-    }
-
-    fn minus(&self, a: &S::N, b: &S::N) -> S::N {
-        let mut a = a.clone();
-        self.scalars
-            .gather(&mut a, b, &self.scalars.number(&-Q::one()));
-        a
+        Ok(self.scalars.minus(&self.right[r], &sum))
     }
 
     /// Give every chosen unknown the value that its row asks for.
-    fn fill(&self, order: &Order, x: &mut BTreeMap<usize, S::N>, left: &mut usize) -> Result<()> {
-        let mut rows = vec![];
-        for &r in &order.core {
-            let own = self.rows[r].iter().filter(|y| order.inner.contains(&y.0));
-            rows.push((own.cloned().collect(), self.open(r, x, left)?));
+    fn fill(
+        &self,
+        order: &Order,
+        core: &Triangle<S::N>,
+        x: &mut BTreeMap<usize, S::N>,
+        left: &mut usize,
+    ) -> Result<()> {
+        let scalars = self.scalars;
+        let right = order.core.iter().map(|r| self.open(*r, x, left));
+        let mut right: Vec<S::N> = right.collect::<Result<_>>()?;
+        for (r, _, _, others) in &core.steps {
+            let own = right[*r].clone();
+            for (k, by) in others {
+                scalars.gather(&mut right[*k], by, &own, left)?;
+            }
         }
-        for (c, v) in self.solve(rows, left)? {
-            x.insert(c, v);
+        for (r, c, by, _) in core.steps.iter().rev() {
+            let mut sum = scalars.number(&Q::zero());
+            for (d, w) in core.rows[*r].iter().filter(|y| y.0 != c) {
+                scalars.gather(&mut sum, w, &x[d], left)?;
+            }
+            let v = scalars.times(&scalars.minus(&right[*r], &sum), by, left)?;
+            x.insert(*c, v);
         }
         for &(r, c) in order.peeled.iter().rev() {
             let v = self.rows[r].iter().find(|y| y.0 == c).unwrap();
-            let by = self.scalars.inverse(&v.1).ok_or("singular system")?;
-            let value = self.scalars.times(&self.open(r, x, left)?, &by);
-            x.insert(c, value);
+            let by = self.scalars.inverse(&v.1, left)?;
+            let own = self.open(r, x, left)?;
+            let own = self.scalars.times(&own, &by.ok_or(SINGULAR)?, left)?;
+            x.insert(c, own);
         }
         Ok(())
     }
 
     // Sparse elimination that starts with the shortest rows.
-    fn solve(&self, mut rows: Vec<Line<S::N>>, left: &mut usize) -> Result<BTreeMap<usize, S::N>> {
+    fn triangle(&self, order: &Order, left: &mut usize) -> Result<Triangle<S::N>> {
         let scalars = self.scalars;
         let zero = || scalars.number(&Q::zero());
+        let own = |r: &usize| {
+            let own = self.rows[*r].iter().filter(|y| order.inner.contains(&y.0));
+            own.cloned().collect()
+        };
+        let mut rows: Vec<BTreeMap<usize, S::N>> = order.core.iter().map(own).collect();
         let mut open: BTreeSet<usize> = (0..rows.len()).collect();
-        let mut steps: Vec<(usize, usize, S::N)> = vec![];
-        while let Some(&r) = open.iter().min_by_key(|r| rows[**r].0.len()) {
+        let mut steps = vec![];
+        while let Some(&r) = open.iter().min_by_key(|r| rows[**r].len()) {
             open.remove(&r);
-            let mut count: BTreeMap<usize, usize> = rows[r].0.keys().map(|c| (*c, 0)).collect();
+            let mut count: BTreeMap<usize, usize> = rows[r].keys().map(|c| (*c, 0)).collect();
             for k in &open {
-                for c in rows[*k].0.keys() {
+                for c in rows[*k].keys() {
                     if let Some(n) = count.get_mut(c) {
                         *n += 1;
                     }
                 }
             }
-            let c = count
-                .into_iter()
-                .min_by_key(|x| x.1)
-                .ok_or("singular system")?
-                .0;
-            let (row, right) = rows[r].clone();
-            let by = scalars.inverse(&row[&c]).ok_or("singular system")?;
+            let c = count.into_iter().min_by_key(|x| x.1).ok_or(SINGULAR)?.0;
+            let row = rows[r].clone();
+            let one = scalars.inverse(&row[&c], left)?.ok_or(SINGULAR)?;
+            let mut others = vec![];
             for &k in &open {
-                let Some(v) = rows[k].0.get(&c) else { continue };
-                let by = self.minus(&zero(), &scalars.times(v, &by));
+                let Some(v) = rows[k].get(&c) else { continue };
+                let by = scalars.minus(&zero(), &scalars.times(v, &one, left)?);
                 spend(left, row.len())?;
                 for (d, w) in &row {
-                    let x = rows[k].0.entry(*d).or_insert_with(zero);
-                    scalars.gather(x, &by, w);
+                    let x = rows[k].entry(*d).or_insert_with(zero);
+                    scalars.gather(x, &by, w, left)?;
                     if scalars.vanishes(x) {
-                        rows[k].0.remove(d);
+                        rows[k].remove(d);
                     }
                 }
-                scalars.gather(&mut rows[k].1, &by, &right);
+                others.push((k, by));
             }
-            steps.push((r, c, by));
+            steps.push((r, c, one, others));
         }
-        let mut out: BTreeMap<usize, S::N> = BTreeMap::new();
-        for (r, c, by) in steps.into_iter().rev() {
-            let (row, right) = &rows[r];
-            let mut sum = zero();
-            for (d, w) in row.iter().filter(|x| *x.0 != c) {
-                scalars.gather(&mut sum, w, &out[d]);
-            }
-            out.insert(c, scalars.times(&self.minus(right, &sum), &by));
-        }
-        Ok(out)
+        Ok(Triangle { rows, steps })
     }
 }

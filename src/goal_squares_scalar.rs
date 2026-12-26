@@ -2,23 +2,25 @@
 //! best value needs. Linear systems over either have the same solver.
 use super::{
     number::Field,
-    polynomial::{self, Monomial, Poly},
-    semidefinite,
+    polynomial::{self, price, Monomial, Poly},
+    semidefinite, spend,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, iter::once};
 
 pub(super) trait Scalars {
     type N: Clone + std::fmt::Debug + PartialEq;
     fn number(&self, q: &Q) -> Self::N;
     fn vanishes(&self, a: &Self::N) -> bool;
-    /// a += b * c.
-    fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N);
-    fn inverse(&self, a: &Self::N) -> Option<Self::N>;
+    /// a += b * c. The caller counts one operation. Long numbers and roots
+    /// take more.
+    fn gather(&self, a: &mut Self::N, b: &Self::N, c: &Self::N, left: &mut usize) -> Result<()>;
+    fn minus(&self, a: &Self::N, b: &Self::N) -> Self::N;
+    fn inverse(&self, a: &Self::N, left: &mut usize) -> Result<Option<Self::N>>;
     fn float(&self, a: &Self::N) -> f64;
     /// A short number near this value that is hardly there by chance.
-    fn near(&self, v: f64, tolerance: f64) -> Option<Self::N>;
+    fn near(&self, v: f64, tolerance: f64, left: &mut usize) -> Result<Option<Self::N>>;
     /// A prime, and the image of a number modulo this prime.
     fn prime(&self) -> u64;
     fn image(&self, a: &Self::N) -> Option<u64>;
@@ -28,10 +30,10 @@ pub(super) trait Scalars {
     fn level(&self, a: &Self::N) -> Poly;
     fn positive(&self, a: &[Vec<Self::N>], left: &mut usize) -> Result<bool>;
 
-    fn times(&self, a: &Self::N, b: &Self::N) -> Self::N {
+    fn times(&self, a: &Self::N, b: &Self::N, left: &mut usize) -> Result<Self::N> {
         let mut out = self.number(&Q::zero());
-        self.gather(&mut out, a, b);
-        out
+        self.gather(&mut out, a, b, left)?;
+        Ok(out)
     }
 }
 
@@ -45,20 +47,29 @@ impl Scalars for Rationals {
     fn vanishes(&self, a: &Q) -> bool {
         a.is_zero()
     }
-    fn gather(&self, a: &mut Q, b: &Q, c: &Q) {
-        *a += b * c;
+    fn gather(&self, a: &mut Q, b: &Q, c: &Q, left: &mut usize) -> Result<()> {
+        spend(left, price(once(b), once(c)) - 1)?;
+        let v = b * c;
+        spend(left, price(once(&*a), once(&v)) - 1)?;
+        *a += v;
+        Ok(())
     }
-    fn inverse(&self, a: &Q) -> Option<Q> {
-        (!a.is_zero()).then(|| a.recip())
+    fn minus(&self, a: &Q, b: &Q) -> Q {
+        a - b
+    }
+    fn inverse(&self, a: &Q, _: &mut usize) -> Result<Option<Q>> {
+        Ok((!a.is_zero()).then(|| a.recip()))
     }
     fn float(&self, a: &Q) -> f64 {
         polynomial::float(a)
     }
-    fn near(&self, v: f64, tolerance: f64) -> Option<Q> {
+    fn near(&self, v: f64, tolerance: f64, _: &mut usize) -> Result<Option<Q>> {
         let t = tolerance * v.abs().max(1.0);
-        let q = polynomial::simplest(v - t, v + t)?;
-        let d = polynomial::float(&Q::from_integer(q.denom().clone()));
-        (d * d * tolerance < 0.05).then_some(q)
+        let short = |q: &Q| {
+            let d = polynomial::float(&Q::from_integer(q.denom().clone()));
+            d * d * tolerance < 0.05
+        };
+        Ok(polynomial::simplest(v - t, v + t).filter(short))
     }
     fn prime(&self) -> u64 {
         (1 << 61) - 1
@@ -125,26 +136,33 @@ impl Scalars for Extension {
     fn vanishes(&self, a: &Poly) -> bool {
         a.is_zero()
     }
-    fn gather(&self, a: &mut Poly, b: &Poly, c: &Poly) {
-        a.combine(&self.field.times(b, c), &Q::one());
+    fn gather(&self, a: &mut Poly, b: &Poly, c: &Poly, left: &mut usize) -> Result<()> {
+        let v = self.field.product(b, c, left)?;
+        spend(left, price(a.0.values(), once(&Q::one())))?;
+        a.combine(&v, &Q::one());
+        Ok(())
     }
-    fn inverse(&self, a: &Poly) -> Option<Poly> {
-        self.field.inverse(a)
+    fn minus(&self, a: &Poly, b: &Poly) -> Poly {
+        a.minus(b)
+    }
+    fn inverse(&self, a: &Poly, left: &mut usize) -> Result<Option<Poly>> {
+        self.field.inverted(a, left)
     }
     fn float(&self, a: &Poly) -> f64 {
         self.field.float(a)
     }
-    fn near(&self, v: f64, tolerance: f64) -> Option<Poly> {
-        if let Some(q) = Rationals.near(v, tolerance) {
-            return Some(self.number(&q));
+    fn near(&self, v: f64, tolerance: f64, left: &mut usize) -> Result<Option<Poly>> {
+        if let Some(q) = Rationals.near(v, tolerance, left)? {
+            return Ok(Some(self.number(&q)));
         }
         let unit = tolerance * v.abs().max(1.0);
         let list = [v]
             .into_iter()
             .chain(self.basis.iter().map(|b| self.field.float(b)));
-        let list: Vec<Int> = list
-            .map(|x| Int::from_f64((x / unit).round()))
-            .collect::<Option<_>>()?;
+        let list: Option<Vec<Int>> = list.map(|x| Int::from_f64((x / unit).round())).collect();
+        let Some(list) = list else {
+            return Ok(None);
+        };
         let n = list.len();
         let row = |i: usize| {
             (0..n)
@@ -152,20 +170,20 @@ impl Scalars for Extension {
                 .chain([list[i].clone()])
         };
         let mut rows: Vec<Vec<Int>> = (0..n).map(|i| row(i).collect()).collect();
-        super::point::reduce(&mut rows);
+        super::point::shorten(&mut rows, left)?;
         let c = rows.swap_remove(0);
         let top = c[..n]
             .iter()
             .map(|c| c.to_f64().unwrap_or(f64::MAX).abs())
             .fold(0.0, f64::max);
         if c[0].is_zero() || 8.0 * top.powi(n as i32 - 1) * tolerance > 0.05 {
-            return None;
+            return Ok(None);
         }
         let mut out = Poly::default();
         for (b, k) in self.basis.iter().zip(&c[1..]) {
             out.combine(b, &-Q::new(k.clone(), c[0].clone()));
         }
-        Some(out)
+        Ok(Some(out))
     }
     fn prime(&self) -> u64 {
         self.prime
@@ -330,13 +348,15 @@ mod tests {
         let mut a = Poly::unknown(0);
         a.add(Monomial::power(1, 2), Q::new(2.into(), 3.into()));
         a.add(Monomial::ONE, Q::from_integer(7.into()));
-        let b = k.inverse(&a).unwrap();
-        assert_eq!(k.times(&a, &b), Poly::constant(Q::one()));
+        let left = &mut 10_000;
+        let b = k.inverse(&a, left).unwrap().unwrap();
+        assert_eq!(k.times(&a, &b, left), Ok(Poly::constant(Q::one())));
+        assert!(*left < 9_800 && k.times(&a, &b, &mut 9).is_err());
         let (x, y) = (k.image(&a).unwrap(), k.image(&b).unwrap());
         assert_eq!(multiply(x, y, k.prime()), 1);
         assert!((k.float(&a) * k.float(&b) - 1.0).abs() < 1e-12);
         let r = k.images[0];
         assert_eq!(multiply(r, r, k.prime), 3);
-        assert!(k.inverse(&Poly::default()).is_none());
+        assert_eq!(k.inverse(&Poly::default(), left), Ok(None));
     }
 }
