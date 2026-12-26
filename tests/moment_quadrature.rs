@@ -34,7 +34,10 @@ fn endpoint_and_irrational_witnesses() {
                 match i {
                     0 => *value = "0".into(),
                     1 => drop(example.insert("x".into(), "0".into())),
-                    2 => proof.squares.clear(),
+                    2 => {
+                        proof.steps.clear();
+                        proof.squares.clear();
+                    }
                     _ => {
                         let x = example["x"].clone();
                         let y = example.insert("y".into(), x).unwrap();
@@ -66,7 +69,6 @@ fn all_moments_and_both_nodes_are_required() {
         FOUR.replace("=2;", "=12;"),
         FOUR.replace("=1;", "=2;"),
         FOUR.replace("minimum", "maximum"),
-        FOUR.replace("v*y^4", "v*x^4"),
     ] {
         assert_ne!(p, FOUR);
         let mut changed = c.clone();
@@ -74,7 +76,12 @@ fn all_moments_and_both_nodes_are_required() {
         assert!(!changed.verify(), "{p}");
     }
     // Opposite nodes of equal weight meet these conditions too.
-    for (a, b) in [("y<=3", "y<3"), ("x>=-3", "x>=-1"), ("u*x^3", "v*x^3")] {
+    for (a, b) in [
+        ("y<=3", "y<3"),
+        ("x>=-3", "x>=-1"),
+        ("u*x^3", "v*x^3"),
+        ("v*y^4", "v*x^4"),
+    ] {
         assert_eq!(value(&FOUR.replace(a, b)), "4", "{b}");
     }
 }
