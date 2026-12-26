@@ -260,7 +260,7 @@ pub(super) fn short(q: &Q, near: f64) -> bool {
 }
 
 /// Repeatable pseudo-random numbers.
-pub(super) struct Dice(u64);
+pub(in crate::goal) struct Dice(u64);
 
 impl Dice {
     pub fn new(seed: u64) -> Self {

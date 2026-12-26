@@ -80,6 +80,7 @@ pub(in crate::goal) use frame::{recognise, settle};
 pub(in crate::goal) use ideal::Ideal;
 pub use levels::CaseBound;
 pub(in crate::goal) use number::{rational, Field};
+pub(in crate::goal) use point::Dice;
 use polynomial::bounded;
 pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, Terms, DEGREE, WIDTH};
 use steps::Stage;

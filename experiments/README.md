@@ -867,9 +867,14 @@ plan 12, 25 or 40 steps that wait for each other, and play three fair games
 with 7, 11 or 15 moves. A list of all sets of tasks, a walk through the steps
 and the symmetry of the games are the controls.
 
-All 45 requests have matching answers and native replays at the default
-allowance. The engine before the general methods answered the first 36 and
-four of the larger nine. See how the
+Six dense programs have 30, 60 or 120 unknowns and 25, 50 or 100 rows, with
+and without signs. They are made around a chosen point. Every row touches it
+or leaves room there, and the objective adds touching rows, so the best value
+is known in advance.
+
+All 51 requests have matching answers and native replays at the default
+allowance, and a changed value is refused. The engine before the general
+methods answered the first 36 and four of the larger nine. See how the
 [weights of the rows](../docs/reference.md#proving-affine-bounds-by-duality)
 are found and checked.
 

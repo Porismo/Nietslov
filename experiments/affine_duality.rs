@@ -1,10 +1,12 @@
 //! Extremal second moments on an integer grid with a prescribed mean, and
-//! larger linear programs whose value an independent count gives as well.
+//! larger linear programs whose value is known from an independent count or
+//! by construction.
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Rational, Result,
 };
 use serde_json::{json, Value};
+use std::str::FromStr;
 
 /// One question, asked at the default allowance and replayed within the work
 /// that the answer took.
@@ -19,6 +21,21 @@ fn case(problem: String, expected: String) -> Result<Value> {
         || !proof.verify_with_resources(Resources::with_work(result.work))?
     {
         return Err(format!("unverified: {problem}"));
+    }
+    let mut wrong = proof.clone();
+    if let Answer::Extremum { value, .. }
+    | Answer::Bound { value, .. }
+    | Answer::Determined { value, .. } = &mut wrong.answer
+    {
+        *value = (Rational::from_str(value).map_err(|e| e.to_string())?
+            + Rational::from_integer(1.into()))
+        .to_string();
+    }
+    if wrong
+        .verify_with_resources(Resources::default())
+        .is_ok_and(|valid| valid)
+    {
+        return Err(format!("accepted another value: {problem}"));
     }
     Ok(json!({"problem":problem,"expected":expected,"result":result}))
 }
@@ -101,6 +118,41 @@ fn game(n: usize) -> (String, String) {
     )
 }
 
+/// A program with `n` unknowns and `m` rows whose best value is known. Every
+/// row touches a chosen point or leaves room there. The objective is a sum of
+/// touching rows, so nothing can beat the point.
+fn around(kind: &str, n: usize, m: usize) -> (String, String) {
+    let mut state = (n * m) as u64;
+    let mut dice = |k: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 33) % k) as i64
+    };
+    let line = |row: &[i64]| {
+        let terms = row.iter().enumerate().filter(|x| *x.1 != 0);
+        let terms: Vec<_> = terms.map(|(i, a)| format!("({a})*x{i}")).collect();
+        terms.join("+")
+    };
+    let dot = |a: &[i64], b: &[i64]| -> i64 { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+    let point: Vec<i64> = (0..n).map(|_| dice(4)).collect();
+    let mut cost = vec![0; n];
+    let mut rows = vec![];
+    for _ in 0..m {
+        let row: Vec<i64> = (0..n)
+            .map(|_| [0, 0, 1, 1, 2, -1][dice(6) as usize])
+            .collect();
+        let price = (dice(5) - 1).max(0);
+        let room = if price == 0 { 1 + dice(4) } else { 0 };
+        cost.iter_mut().zip(&row).for_each(|(c, a)| *c += price * a);
+        rows.push(format!("{}<={}", line(&row), dot(&row, &point) + room));
+    }
+    let names: Vec<_> = (0..n).map(|i| format!("x{i}")).collect();
+    let (names, rows) = (names.join(","), rows.join("; "));
+    let problem = format!("Model {kind} {names}; {rows}; maximum {}", line(&cost));
+    (problem, dot(&cost, &point).to_string())
+}
+
 pub fn study() -> Result<Value> {
     let mut cases = Vec::new();
     for n in [12, 16, 20, 24] {
@@ -134,7 +186,10 @@ pub fn study() -> Result<Value> {
     }
     let larger = [6, 8, 10].map(assignment).into_iter();
     let larger = larger.chain([12, 25, 40].map(plan));
-    for (problem, expected) in larger.chain([7, 11, 15].map(game)) {
+    let larger = larger.chain([7, 11, 15].map(game));
+    let sizes = [(30, 25), (60, 50), (120, 100)];
+    let dense = ["nonnegative", "real"].map(|kind| sizes.map(|(n, m)| around(kind, n, m)));
+    for (problem, expected) in larger.chain(dense.into_iter().flatten()) {
         cases.push(case(problem, expected)?);
     }
     Ok(json!({"budget":DEFAULT_BUDGET,"cases":cases}))

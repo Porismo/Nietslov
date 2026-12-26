@@ -2,7 +2,10 @@
 //! x >= 0. Floats walk to a corner, and whole numbers prove that it is the
 //! best one. So nothing depends on a rounding error.
 use super::{spend, Result, Q};
-use crate::{goal::squares::FAST, Int};
+use crate::{
+    goal::squares::{Dice, FAST},
+    Int,
+};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
@@ -48,22 +51,34 @@ fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Option<Option<V
     if t.iter().flatten().any(|x| !x.is_finite()) {
         return Ok(None);
     }
+    t.iter_mut().for_each(|r| r.push(0.0));
+    let mut dice = Dice::new(1);
     let mut basic: Vec<usize> = (n..n + m).collect();
     let mut free: Vec<usize> = (0..n).collect();
     for goal in [m, m + 1] {
+        // Where many corners share a place, a small push to every row keeps
+        // the walk from going round in circles.
+        t[..m].iter_mut().for_each(|r| r[n + 1] = 1.0 + dice.unit());
         let mut steps = 16 * (m + n);
         loop {
-            spend(left, (m + 2) * (n + 1) / FAST + 1)?;
+            spend(left, (m + 2) * (n + 2) / FAST + 1)?;
             let open = (0..n).filter(|&j| free[j] < n && t[goal][j] < -NEAR);
             let Some(j) = open.min_by(|&a, &b| t[goal][a].total_cmp(&t[goal][b])) else {
                 break;
             };
             let ends = (0..m).filter(|&i| t[i][j] > NEAR);
-            let step = |i: usize| t[i][n].max(0.0) / t[i][j];
-            let least = ends.clone().map(step).fold(f64::INFINITY, f64::min);
-            // Of the rows that end the step, the one with the largest divisor.
-            let ends = ends.filter(|&i| step(i) <= least + NEAR);
-            let Some(i) = ends.max_by(|&a, &b| t[a][j].total_cmp(&t[b][j])) else {
+            let step = |i: usize, k: usize| t[i][k].max(0.0) / t[i][j];
+            let least = ends
+                .clone()
+                .map(|i| step(i, n))
+                .fold(f64::INFINITY, f64::min);
+            let ends = ends.filter(|&i| step(i, n) <= least + NEAR);
+            let top = ends.clone().map(|i| t[i][j]).fold(0.0, f64::max);
+            // Of the rows that end the step, the one that the push ends first,
+            // without a division by a small number.
+            let ends = ends.filter(|&i| t[i][j] > 0.01 * top);
+            let first = |a: &usize, b: &usize| step(*a, n + 1).total_cmp(&step(*b, n + 1));
+            let Some(i) = ends.min_by(first) else {
                 return Ok(Some(None));
             };
             turn(&mut t, i, j);
@@ -82,7 +97,7 @@ fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Option<Option<V
             _ => {}
         }
         for i in (0..m).filter(|&i| basic[i] >= n).collect::<Vec<_>>() {
-            spend(left, (m + 2) * (n + 1) / FAST + 1)?;
+            spend(left, (m + 2) * (n + 2) / FAST + 1)?;
             let open = (0..n).filter(|&j| free[j] < n && t[i][j].abs() > 1e-7);
             if let Some(j) = open.max_by(|&a, &b| t[i][a].abs().total_cmp(&t[i][b].abs())) {
                 turn(&mut t, i, j);
