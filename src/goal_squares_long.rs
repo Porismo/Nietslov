@@ -132,7 +132,6 @@ impl<const N: usize> Real for Long<N> {
     const UNIT: f64 = unit(N);
     const PRICE: usize = 4 * N + N * N;
     const READ: i32 = 15 * N as i32;
-    const LOOKS: u32 = 6;
     fn of(v: f64) -> Self {
         if v == 0.0 {
             return Self::ZERO;

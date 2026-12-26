@@ -33,6 +33,7 @@ rules! {
     Inner "inner" "Ask about one inner expression first, then about the rest.";
     TurningPoint "turning-point" "Compare the values where every derivative is zero.";
     Sublevel "sublevel" "Bound the best value over whole numbers more and more loosely until a point meets the bound.";
+    Join "join" "List whole solutions row by row, and join rows by the unknowns they share.";
     OtherRoot "other-root" "Step from one whole solution to the next by the other root of one unknown.";
     FractionSums "fraction-sums" "Take the terms of a sum of fractions that reach the average, then ask about the others.";
     Relations "relations" "Divide by factors that are never zero before anything is eliminated.";

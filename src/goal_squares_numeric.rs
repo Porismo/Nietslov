@@ -21,8 +21,6 @@ pub(super) trait Real:
     const PRICE: usize;
     /// Twice the digits that a vector may show at best.
     const READ: i32;
-    /// How often to halve the range of the longest step.
-    const LOOKS: u32;
     fn of(v: f64) -> Self;
     fn float(self) -> f64;
     fn sqrt(self) -> Self;
@@ -74,7 +72,6 @@ impl Real for f64 {
     const UNIT: f64 = 1e-15;
     const PRICE: usize = 1;
     const READ: i32 = 24;
-    const LOOKS: u32 = 14;
     fn of(v: f64) -> f64 {
         v
     }
@@ -220,6 +217,10 @@ fn largest<'a, T: Real + 'a>(x: impl IntoIterator<Item = &'a T>) -> f64 {
     x.into_iter().fold(0.0, |a, v| a.max(v.float().abs()))
 }
 
+/// How often to halve the range of the longest step. A step stops short of
+/// the edge anyway, so a rough length is enough.
+const LOOKS: u32 = 6;
+
 /// The longest step, up to one, that keeps every block positive.
 fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
     let inside = |a: f64| {
@@ -233,7 +234,7 @@ fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
         return 1.0;
     }
     let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..T::LOOKS {
+    for _ in 0..LOOKS {
         let middle = 0.5 * (low + high);
         if inside(middle) {
             low = middle;

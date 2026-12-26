@@ -6,7 +6,10 @@
 //! be listed, the unknowns that one row fixes are taken from it instead.
 use super::{Answer, Domain, Goal, Graph, Id, Node, Problem, Result, EXHAUSTED};
 use crate::{
-    goal::{BoundDirection, BoundIdentity, ResourceUsage},
+    goal::{
+        rules::{may, Rule},
+        BoundDirection, BoundIdentity, ResourceUsage,
+    },
     Rational,
 };
 use indexmap::IndexSet;
@@ -161,7 +164,7 @@ impl Graph {
             }
         }
         match stuck {
-            Some(stuck) => self.joined(
+            Some(stuck) if may(Rule::Join) => self.joined(
                 p,
                 nodes,
                 &rows,
@@ -171,7 +174,7 @@ impl Graph {
                 left,
                 usage,
             ),
-            None => Ok(None),
+            _ => Ok(None),
         }
     }
 
