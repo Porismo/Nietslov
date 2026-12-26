@@ -2,6 +2,7 @@
 //! put in, and an expression of one unknown becomes a list of its values.
 use super::{add, bits, first, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row};
 use num_integer::Integer;
+use std::sync::Arc;
 
 /// One step of an expression. Steps refer to earlier ones by index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -14,6 +15,26 @@ pub(crate) enum Step {
     Most(u32, u32),
     Fewest(u32, u32),
     Rest(u32, u32),
+    /// Any other function, given by its values.
+    Look(Vec<u32>, Arc<Look>),
+}
+/// A function of a few numbers. Each argument has a sorted list of values,
+/// the last one counts fastest.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Look {
+    /// No two tables of one question share it.
+    pub id: u32,
+    pub args: Vec<Vec<i64>>,
+    pub values: Vec<i64>,
+    pub ends: (i64, i64),
+}
+impl Look {
+    pub(crate) fn at(&self, xs: impl Iterator<Item = i64>) -> i64 {
+        let index = xs.zip(&self.args).fold(0, |n, (x, list)| {
+            n * list.len() + list.binary_search(&x).unwrap_or(0)
+        });
+        self.values[index]
+    }
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Form {
@@ -77,6 +98,7 @@ impl Form {
                 Step::Times(a, b) | Step::Most(a, b) | Step::Fewest(a, b) | Step::Rest(a, b) => {
                     apply(s, r(a), r(b))
                 }
+                Step::Look(args, l) => l.at(args.iter().map(r)),
             };
             regs.push(v);
         }
@@ -111,6 +133,7 @@ impl Form {
                         if hi > 0 { top.min(hi) } else { 0 },
                     )
                 }
+                Step::Look(_, l) => l.ends,
             };
             at.push(v);
         }
@@ -214,6 +237,9 @@ impl Form {
                 Step::Times(a, b) | Step::Most(a, b) | Step::Fewest(a, b) | Step::Rest(a, b) => {
                     let (a, b) = (vals[*a as usize].clone(), vals[*b as usize].clone());
                     binary(s, a, b, &mut out)
+                }
+                Step::Look(args, l) => {
+                    look(l, args.iter().map(|&a| vals[a as usize].clone()), &mut out)
                 }
             };
             vals.push(v);
@@ -448,6 +474,33 @@ fn binary(s: &Step, a: Val, b: Val, out: &mut Vec<Step>) -> Val {
     Val::Many(out.len() as u32 - 1)
 }
 
+/// A table with some arguments known.
+fn look(l: &Arc<Look>, args: impl Iterator<Item = Val>, out: &mut Vec<Step>) -> Val {
+    let args: Vec<Val> = args.collect();
+    let mut on: Option<(u32, usize)> = None;
+    let plain = args.iter().all(|a| match a {
+        Val::Num(_) => true,
+        Val::One(v, xs) => on.get_or_insert((*v, xs.len())).0 == *v,
+        Val::Many(_) => false,
+    });
+    if plain {
+        let at = |p: usize| {
+            l.at(args.iter().map(|a| match a {
+                Val::One(_, xs) => xs[p],
+                Val::Num(n) => *n,
+                Val::Many(_) => unreachable!(),
+            }))
+        };
+        return match on {
+            None => Val::Num(at(0)),
+            Some((v, n)) => Val::One(v, (0..n).map(at).collect()),
+        };
+    }
+    let args = args.into_iter().map(|a| emit(a, out)).collect();
+    out.push(Step::Look(args, l.clone()));
+    Val::Many(out.len() as u32 - 1)
+}
+
 fn sum(
     c: i64,
     ts: &[(i64, u32)],
@@ -567,6 +620,7 @@ impl Step {
             &Step::Most(a, b) => Step::Most(at(a), at(b)),
             &Step::Fewest(a, b) => Step::Fewest(at(a), at(b)),
             &Step::Rest(a, b) => Step::Rest(at(a), at(b)),
+            Step::Look(args, l) => Step::Look(args.iter().map(|&a| at(a)).collect(), l.clone()),
         }
     }
     pub(super) fn args(&self, mut see: impl FnMut(u32)) {
@@ -578,6 +632,7 @@ impl Step {
                 see(*a);
                 see(*b);
             }
+            Step::Look(args, _) => args.iter().for_each(|&a| see(a)),
         }
     }
 }

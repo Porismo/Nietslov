@@ -21,7 +21,7 @@ mod order;
 mod setup;
 #[path = "goal_parts_thin.rs"]
 mod thin;
-pub(super) use form::{Form, Step};
+pub(super) use form::{Form, Look, Step};
 pub(super) use links::{Link, Links};
 pub(super) use setup::{Question, BASE};
 

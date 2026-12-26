@@ -1,20 +1,15 @@
-//! Fold a finite space by its remaining observations. Partial assignments
-//! that leave identical coefficient vectors and available positions have
-//! indistinguishable continuations. Keep their combined multiplicity.
-use super::{model, theory, Expr, Goal, Problem, LIMIT};
+//! Read a finite space: lists of positions, conditions on them and one
+//! observation. One search answers it. What has no whole numbers of moderate
+//! size is listed instead.
+use super::{model, theory, Expr, Goal, Problem, ReadMode, Reader, LIMIT};
+use crate::polynomial::Terms;
 #[path = "goal_descent.rs"]
 mod descent;
-#[path = "goal_space_fields.rs"]
-mod fields;
 use crate::{
-    goal::{Answer, IndexTrial, ResourceUsage, Trial},
-    polynomial::Terms,
+    goal::{Answer, ResourceUsage, Trial},
     Int, Rational as Q, Result,
 };
-use fields::Fields;
-use indexmap::{map::raw_entry_v1::RawEntryMut, map::RawEntryApiV1, IndexMap};
 use num_traits::Zero;
-use std::{collections::BTreeMap, hash::BuildHasher};
 
 const BAD: &str = "invalid finite space";
 const EMPTY: &str = "empty conditioning space";
@@ -31,7 +26,6 @@ struct Axis {
     values: Vec<i32>,
     choice: Choice,
     preceding: usize,
-    last: bool,
 }
 
 // Compare at the top level only. In particular, "2*(x=3)" must
@@ -127,8 +121,8 @@ impl Predicate {
         Self::read(inner, depth + 1, atom)
     }
 
-    fn holds(&self, terms: &[Int]) -> bool {
-        self.test(&|i| terms[i].cmp(&Int::ZERO))
+    fn holds(&self, terms: &[Q]) -> bool {
+        self.test(&|i| terms[i].cmp(&Q::zero()))
     }
 
     pub(super) fn test(&self, compare: &impl Fn(usize) -> std::cmp::Ordering) -> bool {
@@ -200,10 +194,7 @@ pub(in crate::goal) enum Plan {
 }
 impl Plan {
     pub(in crate::goal) fn replay_budget(&self) -> usize {
-        match self {
-            Self::Axes(_) => crate::goal::DEFAULT_BUDGET,
-            _ => 100_000_000_000u64.min(usize::MAX as u64) as usize,
-        }
+        100_000_000_000u64.min(usize::MAX as u64) as usize
     }
 
     pub(in crate::goal) fn solve(
@@ -256,7 +247,8 @@ pub(in crate::goal) struct Space {
     fold: Fold,
     filters: Vec<Predicate>,
     fixed: usize,
-    deferred: Option<Fields>,
+    // Conditions and observation that are more than polynomials.
+    deferred: Option<(Vec<Expr>, Expr)>,
 }
 
 fn values(s: &str) -> Result<Vec<i32>> {
@@ -357,7 +349,6 @@ pub(super) fn read(body: &str) -> Result<Problem> {
                 values: xs.clone(),
                 choice,
                 preceding: if choice == Choice::Independent { 0 } else { i },
-                last: choice == Choice::Independent || i + 1 == ids.len(),
             });
         }
     }
@@ -400,7 +391,7 @@ pub(super) fn read(body: &str) -> Result<Problem> {
                     return Ok(p);
                 }
             }
-            let plan = Fields::prepare(&names, &tests, &query).map_err(|_| reason)?;
+            let plan = expressions(&names, &tests, &query).map_err(|_| reason)?;
             (
                 Problem::observation(Goal::Measure, names.iter().map(|s| s.to_string()).collect()),
                 Some(plan),
@@ -413,13 +404,6 @@ pub(super) fn read(body: &str) -> Result<Problem> {
     }
     for (axis, name) in axes.iter_mut().zip(names) {
         axis.coordinate = p.vars.iter().position(|v| v == name).ok_or(BAD)?;
-    }
-    // Check the coefficient table while the reader can still choose
-    // the expression graph. A short product can expand past the limit.
-    if let Some(fields) = &deferred {
-        check_width(fields.polynomials())?;
-    } else {
-        check_width(polynomials(&p)?)?;
     }
     p.task = Goal::Measure;
     p.space = Some(Plan::Axes(Space {
@@ -436,126 +420,54 @@ pub(super) fn read(body: &str) -> Result<Problem> {
     Ok(p)
 }
 
-// Each step removes one power from the exponent vectors. Compile the
-// resulting collisions once per axis, shared by every partial assignment.
-struct Step {
-    width: usize,
-    slots: Vec<(usize, usize)>,
-    powers: Vec<Vec<Int>>,
-}
-
-impl Step {
-    fn prepare(
-        axis: &Axis,
-        terms: &mut Vec<(usize, Vec<usize>)>,
-        outputs: usize,
-        n: usize,
-    ) -> Result<Self> {
-        let mut dest = BTreeMap::new();
-        let mut degrees = BTreeMap::new();
-        let mut next = vec![];
-        let mut slots = vec![];
-        for (index, mut monomial) in terms.drain(..) {
-            let d = std::mem::take(&mut monomial[axis.coordinate]);
-            if d > 64 {
-                return Err(LIMIT.into());
-            }
-            let power = degrees.len();
-            let power = *degrees.entry(d).or_insert(power);
-            let dst = if monomial.iter().all(|&x| x == 0) {
-                index
-            } else {
-                let key = (index, monomial);
-                *dest.entry(key.clone()).or_insert_with(|| {
-                    let j = outputs + next.len();
-                    next.push(key);
-                    j
-                })
-            };
-            slots.push((dst, power));
-        }
-        *terms = (0..outputs).map(|k| (k, vec![0; n])).collect();
-        terms.extend(next);
-        let powers = axis
-            .values
-            .iter()
-            .map(|&x| {
-                let mut values = vec![Int::zero(); degrees.len()];
-                for (&d, &i) in &degrees {
-                    values[i] = Int::from(x).pow(d as u32)
-                }
-                values
-            })
-            .collect();
-        Ok(Self {
-            width: terms.len(),
-            slots,
-            powers,
-        })
-    }
-    fn apply(&self, coeffs: &[Int], pos: usize, row: &mut Vec<Int>) {
-        row.clear();
-        row.resize(self.width, Int::zero());
-        for (&(j, k), c) in self.slots.iter().zip(coeffs) {
-            if !c.is_zero() {
-                row[j] += c * &self.powers[pos][k]
-            }
+// The conditions and the observation as they are written.
+fn expressions(names: &[&str], tests: &[String], query: &str) -> Result<(Vec<Expr>, Expr)> {
+    let mut symbols = model::Symbols::new();
+    for (i, name) in names.iter().enumerate() {
+        let object = model::Object::Scalar(Expr::Variable(i));
+        if symbols.insert(model::name(name)?.into(), object).is_some() {
+            return Err(BAD.into());
         }
     }
-}
-
-// Stable traversal also makes partial storage and work reports reproducible.
-type States = IndexMap<(u64, Vec<Int>), u64>;
-
-impl Axis {
-    fn choices(&self, used: u64) -> impl Iterator<Item = (usize, u64)> + '_ {
-        let all = u64::MAX >> (64 - self.values.len());
-        let mut available = all & !used;
-        std::iter::from_fn(move || {
-            if available == 0 {
-                return None;
-            }
-            let j = available.trailing_zeros();
-            available &= available - 1;
-            let next = if self.last {
-                0
-            } else if self.choice == Choice::Pick {
-                all & !available
-            } else {
-                used | (1u64 << j)
-            };
-            Some((j as usize, next))
-        })
-    }
-}
-
-fn check_width<'a>(polys: impl Iterator<Item = &'a Terms>) -> Result<()> {
-    if polys.map(|p| 1 + p.len()).sum::<usize>() > 128 {
-        return Err(LIMIT.into());
-    }
-    Ok(())
-}
-
-fn polynomials(p: &Problem) -> Result<impl Iterator<Item = &Terms>> {
-    let (_, target, _) = p.target.as_ref().ok_or(BAD)?;
-    Ok(std::iter::once(target)
-        .chain(p.rows.iter().map(|(ts, _)| ts))
-        .chain(p.guards.iter().map(|g| g.finite().0)))
+    let parse = |text: &str| -> Result<Expr> {
+        let mut r = Reader {
+            text,
+            names: &mut vec![],
+            definitions: &[],
+            checks: &mut vec![],
+            symbols: Some(&symbols),
+            mode: ReadMode::Deferred,
+            left: 48,
+        };
+        let e = r.sum()?;
+        if r.peek().is_some() || !r.checks.is_empty() || !e.valid_observation() {
+            return Err(BAD.into());
+        }
+        Ok(e)
+    };
+    let tests = tests
+        .iter()
+        .map(|s| parse(s.strip_suffix("=0").ok_or(BAD)?));
+    Ok((tests.collect::<Result<_>>()?, parse(query)?))
 }
 
 impl Space {
-    // The same question as a graph of whole numbers. None: it has fractions
-    // or conditions on other numbers.
+    // Equations, conditions to combine and the observation.
+    fn stated<'a>(&'a self, p: &'a Problem) -> Option<(&'a [Expr], &'a [Expr], &'a Expr)> {
+        Some(if let Some((tests, target)) = &self.deferred {
+            (&[][..], tests.as_slice(), target)
+        } else {
+            let (fixed, tests) = p.original.split_at(self.fixed);
+            (fixed, tests, &p.target.as_ref()?.0)
+        })
+    }
+
+    // The same question as one graph of expressions.
     fn graph(&self, p: &Problem) -> Option<(super::factored::Graph, Goal)> {
         if !p.guards.is_empty() {
             return None;
         }
-        let (fixed, tests, target) = if let Some(fields) = &self.deferred {
-            (&[][..], fields.tests.as_slice(), &fields.target)
-        } else {
-            let (fixed, tests) = p.original.split_at(self.fixed);
-            (fixed, tests, &p.target.as_ref()?.0)
-        };
+        let (fixed, tests, target) = self.stated(p)?;
         let mut domains = vec![&[][..]; self.axes.len()];
         let mut drawn: Vec<(Vec<usize>, bool)> = vec![];
         for axis in &self.axes {
@@ -571,7 +483,7 @@ impl Space {
         super::factored::Graph::from_axes(&domains, drawn, conditions, &self.fold, target)
     }
 
-    // One search answers every question about whole numbers of moderate size.
+    // None: some number is too large or the question has no graph.
     fn integers(
         &self,
         p: &Problem,
@@ -610,85 +522,6 @@ impl Space {
         graph.table_proof(&q, a).ok()
     }
 
-    fn distribution(
-        &self,
-        polys: &[&Terms],
-        left: &mut usize,
-        early: &[Vec<(&Predicate, usize)>],
-        usage: &mut ResourceUsage,
-    ) -> Result<(States, usize)> {
-        let mut terms = vec![];
-        let mut initial = vec![];
-        for (i, p) in polys.iter().enumerate() {
-            for (m, c) in *p {
-                if c.bits() > 1024 {
-                    return Err(LIMIT.into());
-                }
-                terms.push((i, m.clone()));
-                initial.push(c.clone());
-            }
-        }
-        // With at most eight axes of at most 64 choices, multiplicities
-        // are bounded by 2^48. The observation itself is arbitrary precision.
-        // Account both frontiers until the new one replaces the old.
-        let entry_bytes = |row: &[Int]| {
-            size_of::<((u64, Vec<Int>), u64)>()
-                + size_of_val(row)
-                + row
-                    .iter()
-                    .map(|n| n.bits().div_ceil(8) as usize)
-                    .sum::<usize>()
-        };
-        let mut previous = entry_bytes(&initial);
-        usage.table(previous)?;
-        let mut states = States::from([((0, initial), 1u64)]);
-        let mut visited = 1;
-        for (i, axis) in self.axes.iter().enumerate() {
-            let step = Step::prepare(axis, &mut terms, polys.len(), self.axes.len())?;
-            let filters = early.get(i).map_or(&[][..], Vec::as_slice);
-            let mut next = States::new();
-            let mut bytes = 0usize;
-            // Only a new state takes ownership of the scratch row.
-            let mut child = (0, Vec::new());
-            for ((used, row), weight) in states {
-                for (j, mask) in axis.choices(used) {
-                    *left = left.checked_sub(1).ok_or("budget exhausted")?;
-                    child.0 = mask;
-                    step.apply(&row, j, &mut child.1);
-                    if filters
-                        .iter()
-                        .all(|(p, k)| p.test(&|_| child.1[*k].cmp(&Int::ZERO)))
-                    {
-                        let hash = next.hasher().hash_one(&child);
-                        match next
-                            .raw_entry_mut_v1()
-                            .from_key_hashed_nocheck(hash, &child)
-                        {
-                            RawEntryMut::Occupied(mut slot) => *slot.get_mut() += weight,
-                            RawEntryMut::Vacant(slot) => {
-                                bytes = bytes
-                                    .checked_add(entry_bytes(&child.1))
-                                    .ok_or("table size overflow")?;
-                                usage.table(
-                                    previous.checked_add(bytes).ok_or("table size overflow")?,
-                                )?;
-                                slot.insert_hashed_nocheck(
-                                    hash,
-                                    std::mem::take(&mut child),
-                                    weight,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            visited += next.len();
-            states = next;
-            previous = bytes;
-        }
-        Ok((states, visited))
-    }
-
     pub(in crate::goal) fn solve(
         &self,
         p: &Problem,
@@ -696,119 +529,87 @@ impl Space {
         trace: &mut Vec<Trial>,
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
-        if let Some(answer) = self.integers(p, left, trace, usage) {
-            return answer;
-        }
-        if let Some(fields) = &self.deferred {
-            return fields.solve(self, left, trace, usage);
-        }
-        let (_, _, den) = p.target.as_ref().ok_or(BAD)?;
-        if den.bits() > 1024
-            || p.rows.iter().any(|(_, d)| d.bits() > 1024)
-            || p.guards.iter().any(|g| g.finite().1.bits() > 1024)
-        {
-            return Err(LIMIT.into());
-        }
-        let polys = polynomials(p)?.collect::<Vec<_>>();
-        let distribution = self.distribution(&polys, left, &[], usage)?;
-        self.aggregate(
-            distribution,
-            p.rows.len() + p.guards.len(),
-            trace,
-            |mut row| {
-                let (eqs, guards) = row[1..].split_at(p.rows.len());
-                let (eqs, tests) = eqs.split_at(self.fixed);
-                if !eqs.iter().all(Zero::is_zero)
-                    || !self.filters.iter().all(|f| f.holds(tests))
-                    || !p
-                        .guards
-                        .iter()
-                        .zip(guards)
-                        .all(|(g, c)| g.holds(&Q::new(c.clone(), g.finite().1.clone())))
-                {
-                    return Ok(None);
-                }
-                Ok(Some(if let Fold::Probability(event) = &self.fold {
-                    Int::from(event.holds(tests))
-                } else {
-                    row.swap_remove(0)
-                }))
-            },
-            |v, w| v * w,
-            |v| Q::new(v, den.clone()),
-        )
+        (self.integers(p, left, trace, usage)).unwrap_or_else(|| self.listed(p, left, trace))
     }
 
-    fn aggregate<T: Ord + Zero + std::ops::AddAssign>(
-        &self,
-        distribution: (States, usize),
-        equations: usize,
-        trace: &mut Vec<Trial>,
-        mut observe: impl FnMut(Vec<Int>) -> Result<Option<T>>,
-        weighted: impl Fn(&T, u64) -> T,
-        value: impl Fn(T) -> Q,
-    ) -> Result<Answer> {
-        let (states, visited) = distribution;
-        let mut count = 0u64;
-        let mut sum = T::zero();
-        let mut endpoint: Option<T> = None;
-        let mut varies = false;
-        for ((_, row), weight) in states {
-            let Some(x) = observe(row)? else {
-                continue;
-            };
-            count += weight;
-            match self.fold {
-                Fold::Count => (),
-                Fold::Sum | Fold::Expectation | Fold::Probability(_) => sum += weighted(&x, weight),
-                Fold::Find => {
-                    if let Some(v) = &endpoint {
-                        varies |= x != *v;
-                    } else {
-                        endpoint = Some(x)
-                    }
-                }
-                Fold::Maximum => {
-                    if endpoint.as_ref().is_none_or(|v| x > *v) {
-                        endpoint = Some(x)
-                    }
-                }
-                Fold::Minimum => {
-                    if endpoint.as_ref().is_none_or(|v| x < *v) {
-                        endpoint = Some(x)
-                    }
-                }
-            }
-        }
+    // Visit every choice and compute with exact fractions of any size.
+    fn listed(&self, p: &Problem, left: &mut usize, trace: &mut Vec<Trial>) -> Result<Answer> {
+        let (fixed, tests, target) = self.stated(p).ok_or(BAD)?;
         trace.push(Trial {
             depth: 0,
-            equations,
+            equations: fixed.len() + tests.len() + p.guards.len(),
             coordinates: self.axes.len(),
             parameters: None,
-            index: Some(IndexTrial {
-                bounds: self
-                    .axes
-                    .iter()
-                    .map(|a| a.values.len() as u32 - 1)
-                    .collect(),
-                states: visited,
-                count: Some(count.to_string()),
-            }),
+            index: None,
         });
-        let v = match self.fold {
-            Fold::Count => {
-                return Ok(Answer::Count {
-                    count: count.to_string(),
-                })
+        let mut facts: Vec<(Expr, Q)> = (self.axes.iter())
+            .map(|a| (Expr::Variable(a.coordinate), Q::zero()))
+            .collect();
+        let mut at = vec![0];
+        let (mut count, mut sum) = (0u64, Q::zero());
+        let mut found: Option<Q> = None;
+        while let Some(&j) = at.last() {
+            let i = at.len() - 1;
+            let axis = &self.axes[i];
+            if j == axis.values.len() {
+                at.pop();
+                at.last_mut().into_iter().for_each(|j| *j += 1);
+                continue;
             }
-            Fold::Sum => value(sum),
+            let mut before = at[i - axis.preceding..i].iter();
+            let fits = match axis.choice {
+                Choice::Independent => true,
+                Choice::Draw => before.all(|&k| k != j),
+                Choice::Pick => before.all(|&k| k < j),
+            };
+            if fits {
+                *left = left.checked_sub(1).ok_or("budget exhausted")?;
+                facts[i].1 = Q::from_integer(axis.values[j].into());
+                if i + 1 < self.axes.len() {
+                    at.push(0);
+                    continue;
+                }
+                // Every expression needs a value, also those that a
+                // condition would leave out.
+                let value = |e: &Expr| e.evaluate(&facts);
+                let fixed = fixed.iter().map(value).collect::<Result<Vec<_>>>()?;
+                let tests = tests.iter().map(value).collect::<Result<Vec<_>>>()?;
+                let mut x = value(target)?;
+                let mut keep = fixed.iter().all(Zero::is_zero);
+                keep &= self.filters.iter().all(|f| f.holds(&tests));
+                for g in &p.guards {
+                    keep &= g.at(&facts)?;
+                }
+                if keep {
+                    if let Fold::Probability(event) = &self.fold {
+                        x = Q::from_integer(u8::from(event.holds(&tests)).into());
+                    }
+                    count += 1;
+                    match (&self.fold, &found) {
+                        (Fold::Find, Some(v)) if x != *v => {
+                            return Err("quantity varies".into());
+                        }
+                        (Fold::Maximum, Some(v)) if x <= *v => {}
+                        (Fold::Minimum, Some(v)) if x >= *v => {}
+                        (Fold::Maximum | Fold::Minimum | Fold::Find, _) => found = Some(x),
+                        _ => sum += x,
+                    }
+                }
+            }
+            at[i] += 1;
+        }
+        let value = match self.fold {
+            Fold::Count => {
+                let count = count.to_string();
+                return Ok(Answer::Count { count });
+            }
+            Fold::Sum => sum,
             _ if count == 0 => return Err(EMPTY.into()),
-            Fold::Expectation | Fold::Probability(_) => value(sum) / Int::from(count),
-            Fold::Find if varies => return Err("quantity varies".into()),
-            _ => value(endpoint.ok_or(EMPTY)?),
+            Fold::Expectation | Fold::Probability(_) => sum / Int::from(count),
+            _ => found.ok_or(EMPTY)?,
         };
         Ok(Answer::Value {
-            value: v.to_string(),
+            value: value.to_string(),
         })
     }
 
@@ -849,7 +650,7 @@ impl Space {
     // Place each conjunct at the first depth where all its operands
     // are bound. Count visited prefixes before emitting the nested fold.
     fn prefix_proof(&self, a: &Answer, mut room: usize) -> Option<String> {
-        let fields = self.deferred.as_ref()?;
+        let (tests, target) = self.deferred.as_ref()?;
         if self
             .axes
             .iter()
@@ -864,7 +665,7 @@ impl Space {
                 Predicate::All(children) => stack.extend(children),
                 Predicate::Any(_) => return None,
                 Predicate::Atom(i, _) => {
-                    let e = fields.tests.get(*i)?;
+                    let e = tests.get(*i)?;
                     let Expr::Apply('-', x, y) = e else {
                         return None;
                     };
@@ -881,7 +682,7 @@ impl Space {
         }
         let (mut body, claim) = match (&self.fold, a) {
             (Fold::Sum, Answer::Value { value }) => (
-                format!("[{}]", self.natural(&fields.target)?),
+                format!("[{}]", self.natural(target)?),
                 format!("output.sum = {value}"),
             ),
             (Fold::Count, Answer::Count { count }) => {
@@ -957,13 +758,8 @@ impl Space {
                     .ok_or_else(|| "Lean enumeration limit".into());
             }
         }
-        let (fixed, tests, target) = if let Some(fields) = &self.deferred {
-            (&[][..], fields.tests.as_slice(), &fields.target)
-        } else {
-            let (fixed, tests) = p.original.split_at(self.fixed);
-            (fixed, tests, &p.target.as_ref().ok_or(BAD)?.0)
-        };
-        let target = target.lean_over("Rat");
+        let (fixed, tests, target) = self.stated(p).ok_or(BAD)?;
+        let shown = target.lean_over("Rat");
         let value = match a {
             Answer::Count { count } => count,
             Answer::Value { value } => value,
@@ -973,7 +769,7 @@ impl Space {
             Fold::Probability(ref predicate) => {
                 format!("(if {} then (1:Rat) else 0)", predicate.lean(tests))
             }
-            _ => target,
+            _ => shown,
         };
         let mut conditions = fixed
             .iter()
@@ -1007,11 +803,11 @@ impl Space {
         };
         let mut extra = String::new();
         let mut claim = claim;
-        if let Some(fields) = &self.deferred {
+        if self.deferred.is_some() {
             extra += super::SORT;
             extra += crate::goal::composition::NATURAL_DEFS;
             let mut domains = vec![];
-            for e in tests.iter().chain([&fields.target]) {
+            for e in tests.iter().chain([target]) {
                 crate::goal::composition::scalar_guards(e, &mut domains);
             }
             if !domains.is_empty() {

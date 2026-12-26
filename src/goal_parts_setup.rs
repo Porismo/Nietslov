@@ -171,10 +171,11 @@ impl Setup {
                     .collect();
                 let s = s.clone();
                 self.table(on, &mut |pick| {
-                    let x = reads[0].1[pick[slots[0]]];
-                    match s {
-                        Step::Power(..) => x.pow(power),
-                        _ => super::form::apply(&s, x, reads[1].1[pick[slots[1]]]),
+                    let x = |i: usize| reads[i].1[pick[slots[i]]];
+                    match &s {
+                        Step::Power(..) => x(0).pow(power),
+                        Step::Look(args, l) => l.at((0..args.len()).map(x)),
+                        _ => super::form::apply(&s, x(0), x(1)),
                     }
                 })
             }
@@ -620,6 +621,10 @@ impl Question {
                     Step::Most(a, b) => two(4, a, b),
                     Step::Fewest(a, b) => two(5, a, b),
                     Step::Rest(a, b) => vec![6, ids[*a as usize], ids[*b as usize]],
+                    Step::Look(args, l) => [11, l.id.into()]
+                        .into_iter()
+                        .chain(args.iter().map(|&a| ids[a as usize]))
+                        .collect(),
                 };
                 ids.push(name(key));
             }

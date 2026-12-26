@@ -1,19 +1,38 @@
 //! Read a graph of expressions over finite lists as one question about
 //! positions. Every way to ask about finitely many choices ends here.
-use super::{assignment, Domain, Goal, Graph, Id, Measure, Node, Problem, OVERFLOW};
+use super::OVERFLOW;
+use super::{super::scalar_value, assignment, Domain, Goal, Graph, Id, Measure, Node, Problem};
 use crate::{
     goal::{
-        parts::{Form, Link, Links, List, Op, Question, Step, BASE, BOUND},
+        parts::{Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND},
         Answer, ResourceUsage,
     },
-    Rational as Q, Result,
+    Int, Rational as Q, Result,
 };
-use std::collections::{BTreeMap, HashMap};
+use num_integer::Integer;
+use num_traits::{One, Zero};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 const EMPTY: &str = "empty conditioning space";
 /// An unknown with more values than this is read as two digits.
 const WIDE: usize = 128;
 const DIGIT: usize = BASE as usize;
+/// A function with more choices of arguments has no table.
+const ENTRIES: usize = 1 << 16;
+/// So many listed values in all.
+const ROOM: usize = 1 << 24;
+
+/// A whole number of the question, made of earlier ones.
+enum Part {
+    Var(usize),
+    Num(i64),
+    Binary(char, Id, Id),
+    Power(Id, u32),
+    Look(Vec<Id>, Arc<Look>),
+}
 
 /// What is known about a node before any choice.
 #[derive(Clone)]
@@ -27,16 +46,72 @@ enum Value {
 
 struct Reader<'a> {
     graph: &'a Graph,
-    /// Determinants written out as sums of products.
-    nodes: Vec<Node>,
-    place: Vec<Id>,
+    parts: Vec<Part>,
+    /// Where each node of the graph is found, and what it is divided by.
+    place: Vec<(Id, i64)>,
     lists: Vec<Vec<i64>>,
     /// The place in its declared list of every value that is left.
     seats: Vec<Vec<i64>>,
     values: Vec<Value>,
+    room: usize,
     /// The first unknown of the search for each unknown here. A second one
     /// follows for the high digit of a long list.
     first: Vec<u32>,
+    /// Numbers that are not zero where a function has no value, and why.
+    holes: Vec<(Id, String)>,
+}
+
+fn one(v: u32, xs: Vec<i64>) -> Value {
+    if xs.iter().all(|x| *x == xs[0]) {
+        Value::Known(xs[0])
+    } else {
+        Value::One(v, xs)
+    }
+}
+
+fn combine(op: char, a: &Value, b: &Value) -> Option<Value> {
+    use Value::*;
+    let list = |v: u32, xs: Option<Vec<i64>>| Some(one(v, xs?));
+    match (a, b) {
+        (Known(a), Known(b)) => return compute(op, *a, *b).map(Known),
+        (One(v, xs), Known(b)) => {
+            return list(*v, xs.iter().map(|&a| compute(op, a, *b)).collect())
+        }
+        (Known(a), One(v, ys)) => {
+            return list(*v, ys.iter().map(|&b| compute(op, *a, b)).collect())
+        }
+        (One(v, xs), One(u, ys)) if v == u => {
+            let both = xs.iter().zip(ys);
+            return list(*v, both.map(|(&a, &b)| compute(op, a, b)).collect());
+        }
+        _ => {}
+    }
+    let ((a, b), (c, d)) = (ends(a), ends(b));
+    let (lo, hi) = match op {
+        '^' => {
+            let (x, y) = (compute(op, a, c)?, compute(op, b, c)?);
+            let least = if c % 2 == 0 && a <= 0 && b >= 0 {
+                0
+            } else {
+                x.min(y)
+            };
+            (least, x.max(y))
+        }
+        '+' => (a + c, b + d),
+        '-' => (a - d, b - c),
+        '*' => {
+            let mut all = [0; 4];
+            for (o, (x, y)) in all.iter_mut().zip([(a, c), (a, d), (b, c), (b, d)]) {
+                *o = compute(op, x, y)?;
+            }
+            (*all.iter().min()?, *all.iter().max()?)
+        }
+        '>' => (a.max(c), b.max(d)),
+        '<' => (a.min(c), b.min(d)),
+        // Both are natural, and the divisor is not zero.
+        _ => (0, (d - 1).min(b)),
+    };
+    (lo.abs() < BOUND && hi.abs() < BOUND).then_some(Many(lo, hi))
 }
 
 /// A sum of nodes, with everything that one unknown decides put together.
@@ -47,88 +122,286 @@ struct Sum {
     rest: Vec<(i64, Id)>,
 }
 
-fn compute(node: &Node, a: i64, b: i64) -> Option<i64> {
-    let v = match *node {
-        Node::Power(_, k) => a.checked_pow(k),
-        Node::Binary(op, ..) => match op {
-            '+' => a.checked_add(b),
-            '-' => a.checked_sub(b),
-            '*' => a.checked_mul(b),
-            '>' => Some(a.max(b)),
-            '<' => Some(a.min(b)),
-            // Only natural numbers have a remainder here.
-            '%' if a >= 0 && b > 0 => Some(a % b),
-            _ => None,
-        },
-        _ => None,
+fn compute(op: char, a: i64, b: i64) -> Option<i64> {
+    let v = match op {
+        '^' => a.checked_pow(b as u32),
+        '+' => a.checked_add(b),
+        '-' => a.checked_sub(b),
+        '*' => a.checked_mul(b),
+        '>' => Some(a.max(b)),
+        '<' => Some(a.min(b)),
+        _ => a.checked_rem(b),
     };
     v.filter(|v| v.abs() < BOUND)
 }
 
+fn ends(v: &Value) -> (i64, i64) {
+    match v {
+        Value::Known(x) => (*x, *x),
+        Value::One(_, xs) => (*xs.iter().min().unwrap(), *xs.iter().max().unwrap()),
+        Value::Many(lo, hi) => (*lo, *hi),
+    }
+}
+
 impl<'a> Reader<'a> {
     fn new(graph: &'a Graph) -> Option<Self> {
-        let mut nodes = Vec::with_capacity(graph.nodes.len());
-        let mut place = Vec::with_capacity(graph.nodes.len());
-        for n in &graph.nodes {
-            let id = match n {
-                Node::Binary(op, a, b) => Node::Binary(*op, place[*a], place[*b]),
-                Node::Power(a, k) => Node::Power(place[*a], *k),
-                Node::Det(ids) => {
-                    let ids: Vec<Id> = ids.iter().map(|&i| place[i]).collect();
-                    place.push(expand(&ids, &mut nodes));
-                    continue;
-                }
-                n => n.clone(),
-            };
-            nodes.push(id);
-            place.push(nodes.len() - 1);
-        }
         let lists = graph.domains.iter().map(|d| match d {
             Domain::Finite(xs) => Some(xs.iter().map(|&x| x.into()).collect()),
             _ => None,
         });
+        let lists: Vec<Vec<i64>> = lists.collect::<Option<_>>()?;
+        let seats = lists.iter().map(|xs| (0..xs.len() as i64).collect());
         let mut r = Self {
             graph,
-            nodes,
-            place,
-            lists: lists.collect::<Option<_>>()?,
-            seats: vec![],
+            parts: vec![],
+            place: Vec::with_capacity(graph.nodes.len()),
+            seats: seats.collect(),
+            lists,
             values: vec![],
+            room: ROOM,
             first: vec![],
+            holes: vec![],
         };
-        r.seats = (r.lists.iter())
-            .map(|xs| (0..xs.len() as i64).collect())
-            .collect();
-        r.evaluate()?;
+        for n in &graph.nodes {
+            let (at, by) = r.whole(n)?;
+            // A constant needs no common divisor.
+            let place = match r.values[at] {
+                Value::Known(x) if by > 1 => {
+                    let g = x.gcd(&by);
+                    (r.put(Part::Num(x / g))?, by / g)
+                }
+                _ => (at, by),
+            };
+            r.place.push(place);
+        }
+        r.count();
         Some(r)
     }
 
-    fn evaluate(&mut self) -> Option<()> {
-        let mut out: Vec<Value> = Vec::with_capacity(self.nodes.len());
-        let mut room = 1usize << 24;
-        for n in &self.nodes {
-            let v = match n {
-                Node::Var(i) if self.lists[*i].len() == 1 => Value::Known(self.lists[*i][0]),
-                Node::Var(i) => Value::One(*i as u32, self.lists[*i].clone()),
-                Node::Num(n) => Value::Known(i64::try_from(*n).ok().filter(|n| n.abs() < BOUND)?),
-                Node::Power(a, _) => self.combine(n, &out[*a], &Value::Known(0))?,
-                Node::Binary(_, a, b) => self.combine(n, &out[*a], &out[*b])?,
-                Node::Det(_) => return None,
-            };
-            if let Value::One(_, xs) = &v {
-                room = room.checked_sub(xs.len())?;
-            }
-            out.push(v);
-        }
-        self.values = out;
+    /// Number the unknowns of the search.
+    fn count(&mut self) {
         let mut next = 0;
-        self.first = (self.lists.iter())
-            .map(|xs| {
-                next += 1 + u32::from(xs.len() > WIDE);
-                next - 1 - u32::from(xs.len() > WIDE)
-            })
-            .collect();
+        let first = self.lists.iter().map(|xs| {
+            let digits = 1 + u32::from(xs.len() > WIDE);
+            next += digits;
+            next - digits
+        });
+        self.first = first.collect();
+    }
+
+    fn put(&mut self, part: Part) -> Option<Id> {
+        let v = self.value(&part)?;
+        if let Value::One(_, xs) = &v {
+            self.room = self.room.checked_sub(xs.len())?;
+        }
+        self.parts.push(part);
+        self.values.push(v);
+        Some(self.parts.len() - 1)
+    }
+
+    fn evaluate(&mut self) -> Option<()> {
+        self.values.clear();
+        for i in 0..self.parts.len() {
+            let v = self.value(&self.parts[i])?;
+            self.values.push(v);
+        }
+        self.count();
         Some(())
+    }
+
+    fn value(&self, part: &Part) -> Option<Value> {
+        let v = &self.values;
+        Some(match part {
+            Part::Var(i) if self.lists[*i].len() == 1 => Value::Known(self.lists[*i][0]),
+            Part::Var(i) => Value::One(*i as u32, self.lists[*i].clone()),
+            Part::Num(n) => Value::Known(Some(*n).filter(|n| n.abs() < BOUND)?),
+            Part::Power(a, k) => combine('^', &v[*a], &Value::Known((*k).into()))?,
+            // The larger of a number and its negative.
+            Part::Binary('>', a, b)
+                if matches!((&v[*a], &self.parts[*b]), (Value::Many(..), Part::Binary('-', z, c))
+                    if c == a && matches!(v[*z], Value::Known(0))) =>
+            {
+                let (lo, hi) = ends(&v[*a]);
+                Value::Many(lo.max(-hi).max(0), hi.max(-lo))
+            }
+            Part::Binary(op, a, b) => combine(*op, &v[*a], &v[*b])?,
+            Part::Look(args, look) => {
+                let mut on: Option<(u32, usize)> = None;
+                let plain = args.iter().all(|&a| match &v[a] {
+                    Value::Known(_) => true,
+                    Value::One(u, xs) => on.get_or_insert((*u, xs.len())).0 == *u,
+                    Value::Many(..) => false,
+                });
+                if !plain {
+                    return Some(Value::Many(look.ends.0, look.ends.1));
+                }
+                let at = |p: usize| {
+                    look.at(args.iter().map(|&a| match &v[a] {
+                        Value::One(_, xs) => xs[p],
+                        v => ends(v).0,
+                    }))
+                };
+                match on {
+                    None => Value::Known(at(0)),
+                    Some((u, n)) => one(u, (0..n).map(at).collect()),
+                }
+            }
+        })
+    }
+
+    /// A node of the graph as a whole number over a constant.
+    fn whole(&mut self, n: &Node) -> Option<(Id, i64)> {
+        Some(match n {
+            Node::Var(i) => (self.put(Part::Var(*i))?, 1),
+            Node::Num(n) => (self.put(Part::Num(i64::try_from(*n).ok()?))?, 1),
+            Node::Power(a, k) => {
+                let (a, d) = self.place[*a];
+                (self.put(Part::Power(a, *k))?, d.checked_pow(*k)?)
+            }
+            Node::Binary('*', a, b) => {
+                let ((a, c), (b, d)) = (self.place[*a], self.place[*b]);
+                (self.put(Part::Binary('*', a, b))?, c.checked_mul(d)?)
+            }
+            Node::Binary('/', a, b) => {
+                let ((a, c), (b, d)) = (self.place[*a], self.place[*b]);
+                match self.values[b] {
+                    Value::Known(n) if n != 0 => {
+                        let a = self.scaled(a, d * n.signum())?;
+                        (a, c.checked_mul(n.abs())?)
+                    }
+                    _ => self.look("/", &[(a, c), (b, d)])?,
+                }
+            }
+            Node::Binary('%', a, b) => {
+                let (x, y) = (self.place[*a], self.place[*b]);
+                let low = |i: Id| ends(&self.values[i]).0;
+                if x.1 * y.1 == 1 && low(x.0) >= 0 && low(y.0) > 0 {
+                    (self.put(Part::Binary('%', x.0, y.0))?, 1)
+                } else {
+                    self.look("mod", &[x, y])?
+                }
+            }
+            Node::Binary(op, a, b) => {
+                let (ids, all) = self.level(&[*a, *b])?;
+                (self.put(Part::Binary(*op, ids[0], ids[1]))?, all)
+            }
+            Node::Det(ids) => {
+                let (ids, all) = self.level(ids)?;
+                let rows = ids.len().isqrt() as u32;
+                (self.expand(&ids)?, all.checked_pow(rows)?)
+            }
+            Node::Call(name, ids) => {
+                let args: Vec<_> = ids.iter().map(|&i| self.place[i]).collect();
+                self.look(name, &args)?
+            }
+        })
+    }
+
+    fn scaled(&mut self, a: Id, k: i64) -> Option<Id> {
+        if k == 1 {
+            return Some(a);
+        }
+        let k = self.put(Part::Num(k))?;
+        self.put(Part::Binary('*', a, k))
+    }
+
+    /// Nodes of the graph as whole numbers over one constant.
+    fn level(&mut self, nodes: &[Id]) -> Option<(Vec<Id>, i64)> {
+        let all = self.common(nodes)?;
+        let ids = nodes.iter().map(|&i| {
+            let (a, d) = self.place[i];
+            self.scaled(a, all / d)
+        });
+        Some((ids.collect::<Option<_>>()?, all))
+    }
+    fn common(&self, nodes: &[Id]) -> Option<i64> {
+        (nodes.iter()).try_fold(1i64, |n, &i| {
+            let d = self.place[i].1;
+            (n / n.gcd(&d)).checked_mul(d).filter(|n| *n < BOUND)
+        })
+    }
+
+    /// Cofactors of the last rows first, each shared by all that need it.
+    fn expand(&mut self, ids: &[Id]) -> Option<Id> {
+        let n = ids.len().isqrt();
+        let mut minors = vec![self.put(Part::Num(1))?];
+        for mask in 1usize..1 << n {
+            let row = n - mask.count_ones() as usize;
+            let mut value = self.put(Part::Num(0))?;
+            for (k, j) in (0..n).filter(|j| mask >> j & 1 == 1).enumerate() {
+                let minor = minors[mask ^ 1 << j];
+                let term = self.put(Part::Binary('*', ids[row * n + j], minor))?;
+                let op = if k % 2 == 0 { '+' } else { '-' };
+                value = self.put(Part::Binary(op, value, term))?;
+            }
+            minors.push(value);
+        }
+        minors.pop()
+    }
+
+    /// Any other function of a few numbers, as a list of its values.
+    fn look(&mut self, name: &str, args: &[(Id, i64)]) -> Option<(Id, i64)> {
+        let mut lists: Vec<Vec<i64>> = vec![];
+        let mut size = 1usize;
+        for &(i, _) in args {
+            let list = match &self.values[i] {
+                Value::Many(lo, hi) if hi - lo >= ENTRIES as i64 => return None,
+                Value::Many(lo, hi) => (*lo..=*hi).collect(),
+                Value::Known(x) => vec![*x],
+                Value::One(_, xs) => {
+                    let mut xs = xs.clone();
+                    xs.sort_unstable();
+                    xs.dedup();
+                    xs
+                }
+            };
+            size = size.checked_mul(list.len()).filter(|&n| n <= ENTRIES)?;
+            lists.push(list);
+        }
+        self.room = self.room.checked_sub(size)?;
+        let mut reason = None;
+        let mut values: Vec<Option<Q>> = Vec::with_capacity(size);
+        for mut k in 0..size {
+            let mut at = vec![Q::zero(); args.len()];
+            for ((x, list), (_, d)) in at.iter_mut().zip(&lists).zip(args).rev() {
+                *x = Q::new(list[k % list.len()].into(), (*d).into());
+                k /= list.len();
+            }
+            let v = match &at[..] {
+                [_, b] if name == "/" && b.is_zero() => Err("zero divisor".to_string()),
+                [a, b] if name == "/" => Ok(a / b),
+                _ => scalar_value(name, at),
+            };
+            values.push(v.map_err(|e| reason = Some(e)).ok());
+        }
+        let all = (values.iter().flatten()).fold(Int::one(), |n, v| n.lcm(v.denom()));
+        let by = i64::try_from(&all).ok().filter(|n| *n < BOUND)?;
+        let whole = |v: &Option<Q>| match v {
+            None => Some(0),
+            Some(v) => i64::try_from(v.numer() * (&all / v.denom())).ok(),
+        };
+        let list = values.iter().map(whole).collect::<Option<Vec<_>>>()?;
+        if list.iter().any(|x| x.abs() >= BOUND) {
+            return None;
+        }
+        let ids: Vec<Id> = args.iter().map(|a| a.0).collect();
+        if let Some(reason) = reason {
+            let holes = values.iter().map(|v| i64::from(v.is_none())).collect();
+            let hole = self.tabled(ids.clone(), lists.clone(), holes)?;
+            self.holes.push((hole, reason));
+        }
+        Some((self.tabled(ids, lists, list)?, by))
+    }
+    fn tabled(&mut self, ids: Vec<Id>, args: Vec<Vec<i64>>, values: Vec<i64>) -> Option<Id> {
+        let ends = (*values.iter().min()?, *values.iter().max()?);
+        let id = self.parts.len() as u32;
+        let look = Look {
+            id,
+            args,
+            values,
+            ends,
+        };
+        self.put(Part::Look(ids, Arc::new(look)))
     }
 
     /// A function of one unknown as a sum over unknowns of the search. None:
@@ -173,62 +446,6 @@ impl<'a> Reader<'a> {
         Step::Sum(0, terms)
     }
 
-    fn combine(&self, n: &Node, a: &Value, b: &Value) -> Option<Value> {
-        use Value::*;
-        let one = |v: u32, xs: Option<Vec<i64>>| -> Option<Value> {
-            let xs = xs?;
-            Some(if xs.iter().all(|x| *x == xs[0]) {
-                Known(xs[0])
-            } else {
-                One(v, xs)
-            })
-        };
-        match (a, b) {
-            (Known(a), Known(b)) => compute(n, *a, *b).map(Known),
-            (One(v, xs), Known(b)) => one(*v, xs.iter().map(|&a| compute(n, a, *b)).collect()),
-            (Known(a), One(v, ys)) => one(*v, ys.iter().map(|&b| compute(n, *a, b)).collect()),
-            (One(v, xs), One(u, ys)) if v == u => one(
-                *v,
-                xs.iter().zip(ys).map(|(&a, &b)| compute(n, a, b)).collect(),
-            ),
-            _ => {
-                let ends = |v: &Value| match v {
-                    Known(x) => (*x, *x),
-                    One(_, xs) => (*xs.iter().min().unwrap(), *xs.iter().max().unwrap()),
-                    Many(lo, hi) => (*lo, *hi),
-                };
-                let ((a, b), (c, d)) = (ends(a), ends(b));
-                let wide = |lo: i64, hi: i64| {
-                    (lo.abs() < BOUND && hi.abs() < BOUND).then_some(Many(lo, hi))
-                };
-                match *n {
-                    Node::Power(_, k) => {
-                        let (x, y) = (a.checked_pow(k)?, b.checked_pow(k)?);
-                        let lo = if k % 2 == 0 && a <= 0 && b >= 0 {
-                            0
-                        } else {
-                            x.min(y)
-                        };
-                        wide(lo, x.max(y))
-                    }
-                    Node::Binary('+', ..) => wide(a + c, b + d),
-                    Node::Binary('-', ..) => wide(a - d, b - c),
-                    Node::Binary('*', ..) => {
-                        let mut all = [0; 4];
-                        for (o, (x, y)) in all.iter_mut().zip([(a, c), (a, d), (b, c), (b, d)]) {
-                            *o = x.checked_mul(y)?;
-                        }
-                        wide(*all.iter().min()?, *all.iter().max()?)
-                    }
-                    Node::Binary('>', ..) => wide(a.max(c), b.max(d)),
-                    Node::Binary('<', ..) => wide(a.min(c), b.min(d)),
-                    Node::Binary('%', ..) if a >= 0 && c > 0 => wide(0, (d - 1).min(b)),
-                    _ => None,
-                }
-            }
-        }
-    }
-
     /// Conditions on one unknown shorten its list, which can leave others
     /// with one unknown. False: nothing is left.
     fn shorten(&mut self, rows: &[(Id, &'static str, Id)]) -> Option<bool> {
@@ -242,29 +459,21 @@ impl<'a> Reader<'a> {
     }
     fn cut(&mut self, rows: &[(Id, &'static str, Id)]) -> Option<bool> {
         let mut keep: Vec<Option<Vec<bool>>> = vec![None; self.lists.len()];
-        for &(a, op, b) in rows {
-            let (a, b) = (&self.values[self.place[a]], &self.values[self.place[b]]);
-            let at = |v: &Value, p: usize| match v {
-                Value::Known(x) => *x,
-                Value::One(_, xs) => xs[p],
-                Value::Many(..) => unreachable!(),
+        for r in rows {
+            let Some((v, holds)) = self.alone(r) else {
+                continue;
             };
-            let v = match (a, b) {
-                (Value::Known(a), Value::Known(b)) => {
-                    if !holds(op, *a, *b) {
-                        return None;
-                    }
-                    continue;
+            let Some(v) = v else {
+                if !holds(0) {
+                    return None;
                 }
-                (Value::One(v, _), Value::Known(_)) | (Value::Known(_), Value::One(v, _)) => *v,
-                (Value::One(v, _), Value::One(u, _)) if u == v => *v,
-                _ => continue,
-            } as usize;
-            let n = self.lists[v].len();
-            let keep = keep[v].get_or_insert_with(|| vec![true; n]);
-            for (p, k) in keep.iter_mut().enumerate() {
-                *k &= holds(op, at(a, p), at(b, p));
-            }
+                continue;
+            };
+            let n = self.lists[v as usize].len();
+            let keep = keep[v as usize].get_or_insert_with(|| vec![true; n]);
+            keep.iter_mut()
+                .enumerate()
+                .for_each(|(p, k)| *k &= holds(p));
         }
         let mut cut = false;
         for ((xs, seats), keep) in self.lists.iter_mut().zip(&mut self.seats).zip(keep) {
@@ -280,6 +489,27 @@ impl<'a> Reader<'a> {
             }
         }
         Some(cut)
+    }
+
+    /// A condition that at most one unknown decides: which, and where it
+    /// holds.
+    fn alone(
+        &self,
+        r: &(Id, &'static str, Id),
+    ) -> Option<(Option<u32>, impl Fn(usize) -> bool + '_)> {
+        let ((a, c), op, (b, d)) = (self.place[r.0], r.1, self.place[r.2]);
+        let (a, b) = (&self.values[a], &self.values[b]);
+        let v = match (a, b) {
+            (Value::Known(_), Value::Known(_)) => None,
+            (Value::One(v, _), Value::Known(_)) | (Value::Known(_), Value::One(v, _)) => Some(*v),
+            (Value::One(v, _), Value::One(u, _)) if u == v => Some(*v),
+            _ => return None,
+        };
+        let at = move |v: &Value, p: usize, k: i64| match v {
+            Value::One(_, xs) => i128::from(xs[p]) * i128::from(k),
+            v => i128::from(ends(v).0) * i128::from(k),
+        };
+        Some((v, move |p| holds(op, at(a, p, d), at(b, p, c))))
     }
 
     fn sum(&self, of: &[(i64, Id)]) -> Option<Sum> {
@@ -315,16 +545,16 @@ impl<'a> Reader<'a> {
                     .try_for_each(|(v, xs)| out.read(v, &xs, k))?;
                 continue;
             }
-            match self.nodes[i] {
-                Node::Binary('+', a, b) => {
+            match self.parts[i] {
+                Part::Binary('+', a, b) => {
                     push(&mut open, a, k)?;
                     push(&mut open, b, k)?;
                 }
-                Node::Binary('-', a, b) => {
+                Part::Binary('-', a, b) => {
                     push(&mut open, a, k)?;
                     push(&mut open, b, -k)?;
                 }
-                Node::Binary('*', a, b) => match (known(a), known(b)) {
+                Part::Binary('*', a, b) => match (known(a), known(b)) {
                     (Some(n), _) => push(&mut open, b, k.checked_mul(n)?)?,
                     (_, Some(n)) => push(&mut open, a, k.checked_mul(n)?)?,
                     _ => out.rest.push((k, i)),
@@ -351,22 +581,22 @@ impl<'a> Reader<'a> {
         };
         while let Some((i, ())) = open.pop_last() {
             let known = |j: Id| matches!(self.values[j], Value::Known(_));
-            let def = match self.nodes[i] {
-                Node::Binary('+' | '-', ..) => Def::Sum(self.sum(&[(1, i)])?),
-                Node::Binary('*', a, b) if known(a) || known(b) => Def::Sum(self.sum(&[(1, i)])?),
+            let def = match self.parts[i] {
+                Part::Binary('+' | '-', ..) => Def::Sum(self.sum(&[(1, i)])?),
+                Part::Binary('*', a, b) if known(a) || known(b) => Def::Sum(self.sum(&[(1, i)])?),
                 _ => Def::Op,
             };
             match &def {
                 Def::Sum(s) => open.extend(s.rest.iter().map(|r| (r.1, ()))),
-                Def::Op => match self.nodes[i] {
-                    Node::Var(_) => {}
-                    Node::Power(a, _) => open.extend(Some((a, ())).filter(|_| deep(a))),
-                    Node::Binary(_, a, b) => {
-                        let args = [a, b].into_iter().filter(|&i| deep(i));
-                        open.extend(args.map(|i| (i, ())))
+                Def::Op => {
+                    let mut need = |i: Id| open.extend(Some((i, ())).filter(|_| deep(i)));
+                    match &self.parts[i] {
+                        Part::Var(_) | Part::Num(_) => {}
+                        Part::Power(a, _) => need(*a),
+                        Part::Binary(_, a, b) => [*a, *b].into_iter().for_each(need),
+                        Part::Look(args, _) => args.iter().copied().for_each(need),
                     }
-                    _ => return None,
-                },
+                }
             }
             defs.insert(i, def);
         }
@@ -397,11 +627,15 @@ impl<'a> Reader<'a> {
                         at.insert(j, out.len() as u32 - 1);
                         out.len() as u32 - 1
                     };
-                    match self.nodes[i] {
-                        Node::Var(v) => self.long(v, &mut out),
-                        Node::Power(a, k) => Step::Power(arg(a), k),
-                        Node::Binary(op, a, b) => {
-                            let (a, b) = (arg(a), arg(b));
+                    match &self.parts[i] {
+                        Part::Var(v) => self.long(*v, &mut out),
+                        Part::Num(n) => Step::Sum(*n, vec![]),
+                        Part::Power(a, k) => Step::Power(arg(*a), *k),
+                        Part::Look(args, look) => {
+                            Step::Look(args.iter().map(|&a| arg(a)).collect(), look.clone())
+                        }
+                        Part::Binary(op, a, b) => {
+                            let (a, b) = (arg(*a), arg(*b));
                             match op {
                                 '*' => Step::Times(a, b),
                                 '>' => Step::Most(a, b),
@@ -410,7 +644,6 @@ impl<'a> Reader<'a> {
                                 _ => return None,
                             }
                         }
-                        _ => return None,
                     }
                 }
             };
@@ -423,7 +656,8 @@ impl<'a> Reader<'a> {
     }
 
     fn form(&self, (a, op, b): (Id, &'static str, Id)) -> Option<Form> {
-        let (a, b) = (self.place[a], self.place[b]);
+        let ((a, c), (b, d)) = (self.place[a], self.place[b]);
+        let g = c.gcd(&d);
         let (op, rhs, k) = match op {
             "=" => (Op::Equal, 0, 1),
             "!=" => (Op::Differ, 0, 1),
@@ -433,39 +667,39 @@ impl<'a> Reader<'a> {
             ">" => (Op::AtMost, -1, -1),
             _ => return None,
         };
-        Some(Form::new(op, rhs, self.steps(&[(k, a), (-k, b)])?))
+        Some(Form::new(
+            op,
+            rhs,
+            self.steps(&[(k * (d / g), a), (-k * (c / g), b)])?,
+        ))
     }
 
     /// Does the condition hold for every value that is left?
-    fn settled(&self, &(a, op, b): &(Id, &'static str, Id)) -> bool {
-        match (&self.values[self.place[a]], &self.values[self.place[b]]) {
-            (Value::Known(a), Value::Known(b)) => holds(op, *a, *b),
-            (Value::One(_, xs), Value::Known(b)) => xs.iter().all(|a| holds(op, *a, *b)),
-            (Value::Known(a), Value::One(_, ys)) => ys.iter().all(|b| holds(op, *a, *b)),
-            (Value::One(v, xs), Value::One(u, ys)) if v == u => {
-                xs.iter().zip(ys).all(|(a, b)| holds(op, *a, *b))
-            }
-            _ => false,
-        }
+    fn settled(&self, r: &(Id, &'static str, Id)) -> bool {
+        self.alone(r)
+            .is_some_and(|(v, holds)| (0..v.map_or(1, |v| self.lists[v as usize].len())).all(holds))
     }
 
     fn question(&self, rows: &[(Id, &'static str, Id)], event: bool) -> Option<Question> {
-        let mut forms = rows
-            .iter()
-            .filter(|r| !self.settled(r))
-            .map(|&r| self.form(r))
-            .collect::<Option<Vec<_>>>()?;
-        let mut distinct = vec![];
-        if !self.graph.distinct.is_empty() {
-            let steps = |&i: &Id| self.steps(&[(1, self.place[i])]);
-            distinct.push(
-                self.graph
-                    .distinct
-                    .iter()
-                    .map(steps)
-                    .collect::<Option<_>>()?,
-            );
+        let mut q = self.choice()?;
+        for &r in rows.iter().filter(|r| !self.settled(r)) {
+            q.forms.push(self.form(r)?);
         }
+        if !self.graph.distinct.is_empty() {
+            let all = self.common(&self.graph.distinct)?;
+            let steps = self.graph.distinct.iter().map(|&i| {
+                let (a, d) = self.place[i];
+                self.steps(&[(all / d, a)])
+            });
+            q.distinct.push(steps.collect::<Option<_>>()?);
+        }
+        self.links(&mut q, event)?;
+        Some(q)
+    }
+
+    /// Every choice of positions, whatever the conditions say.
+    fn choice(&self) -> Option<Question> {
+        let mut q = Question::default();
         // The place of an unknown in its list, or the difference of two.
         let seats = |of: &[(usize, i64)]| {
             let mut sum = Sum::default();
@@ -482,34 +716,33 @@ impl<'a> Reader<'a> {
         for d in &self.graph.drawn {
             if d.ordered {
                 for w in d.axes.windows(2) {
-                    forms.push(Form::new(Op::AtMost, -1, seats(&[(w[0], 1), (w[1], -1)])?));
+                    q.forms
+                        .push(Form::new(Op::AtMost, -1, seats(&[(w[0], 1), (w[1], -1)])?));
                 }
             } else {
                 let places = d.axes.iter().map(|&v| seats(&[(v, 1)]));
-                distinct.push(places.collect::<Option<_>>()?);
+                q.distinct.push(places.collect::<Option<_>>()?);
             }
         }
-        let mut sizes = vec![];
         for (xs, &low) in self.lists.iter().zip(&self.first) {
             if xs.len() <= WIDE {
-                sizes.push(xs.len());
+                q.sizes.push(xs.len());
                 continue;
             }
             let blocks = xs.len().div_ceil(DIGIT);
-            sizes.extend([DIGIT, blocks]);
+            q.sizes.extend([DIGIT, blocks]);
             let steps = vec![
                 Step::Read(low, (0..BASE).collect()),
                 Step::Read(low + 1, (0..blocks as i64).map(|i| i * BASE).collect()),
                 Step::Sum(0, vec![(1, 0), (1, 1)]),
             ];
-            forms.push(Form::new(Op::AtMost, xs.len() as i64 - 1, steps));
+            q.forms
+                .push(Form::new(Op::AtMost, xs.len() as i64 - 1, steps));
         }
-        let mut q = Question {
-            sizes,
-            forms,
-            distinct,
-            ..Question::default()
-        };
+        Some(q)
+    }
+
+    fn links(&self, q: &mut Question, event: bool) -> Option<()> {
         let mut known: HashMap<Id, u32> = HashMap::new();
         for p in self.graph.paths.iter().filter(|p| event || !p.event) {
             let mut l = Links {
@@ -520,7 +753,7 @@ impl<'a> Reader<'a> {
                 fixed: vec![],
             };
             for &(a, b, when) in &p.pairs {
-                let node = when.map(|i| self.place[i]);
+                let node = when.map(|i| self.place[i].0);
                 let (by, yes) = match node.map(|i| (i, &self.values[i])) {
                     None => {
                         l.fixed.push((a, b));
@@ -557,11 +790,11 @@ impl<'a> Reader<'a> {
             }
             q.links.push(l);
         }
-        Some(q)
+        Some(())
     }
 }
 
-fn holds(op: &str, a: i64, b: i64) -> bool {
+fn holds(op: &str, a: i128, b: i128) -> bool {
     match op {
         "=" => a == b,
         "!=" => a != b,
@@ -595,27 +828,6 @@ fn sum_step(s: Sum, at: &HashMap<Id, u32>, out: &mut Vec<Step>) -> Option<Step> 
     (s.base.abs() < BOUND).then_some(Step::Sum(s.base, terms))
 }
 
-/// Cofactors of the last rows first, each shared by all that need it.
-fn expand(ids: &[Id], nodes: &mut Vec<Node>) -> Id {
-    let n = ids.len().isqrt();
-    let mut add = |n: Node| {
-        nodes.push(n);
-        nodes.len() - 1
-    };
-    let mut minors = vec![add(Node::Num(1))];
-    for mask in 1usize..1 << n {
-        let row = n - mask.count_ones() as usize;
-        let mut value = add(Node::Num(0));
-        for (k, j) in (0..n).filter(|j| mask >> j & 1 == 1).enumerate() {
-            let term = add(Node::Binary('*', ids[row * n + j], minors[mask ^ 1 << j]));
-            let op = if k % 2 == 0 { '+' } else { '-' };
-            value = add(Node::Binary(op, value, term));
-        }
-        minors.push(value);
-    }
-    minors.pop().unwrap()
-}
-
 impl Graph {
     /// Answer a question about finite lists.
     pub(super) fn choices(
@@ -637,6 +849,17 @@ impl Graph {
         usage: &mut ResourceUsage,
     ) -> Option<Result<Answer>> {
         let mut r = Reader::new(self)?;
+        // A function has to have a value whatever the conditions leave out.
+        for (hole, reason) in &r.holes {
+            let mut q = r.choice()?;
+            q.forms
+                .push(Form::new(Op::AtMost, -1, r.steps(&[(-1, *hole)])?));
+            match q.count(left, usage)? {
+                Ok(n) if n.is_zero() => {}
+                Ok(_) => return Some(Err(reason.clone())),
+                Err(e) => return Some(Err(e)),
+            }
+        }
         let given = match self.measure {
             Some(Measure::Probability(k)) => &self.rows[..k],
             _ => &self.rows[..],
@@ -669,10 +892,13 @@ impl Graph {
                 count: n.to_string(),
             }));
         }
+        let (target, by) = match self.measure {
+            Some(Measure::Probability(_)) => (0, 1),
+            _ => r.place[self.target],
+        };
         let value = |v: Q| {
-            Ok(Answer::Value {
-                value: v.to_string(),
-            })
+            let value = (v / Int::from(by)).to_string();
+            Ok(Answer::Value { value })
         };
         if let Some(Measure::Probability(_)) = self.measure {
             let all = match q.count(left, usage)? {
@@ -691,7 +917,7 @@ impl Graph {
             return Some(value(Q::new(some.into(), all.into())));
         }
         let sign = if p.task == Goal::Maximum { -1 } else { 1 };
-        q.target = r.steps(&[(sign, r.place[self.target])])?;
+        q.target = r.steps(&[(sign, target)])?;
         if self.measure.is_some() {
             return Some(match q.total(left, usage)? {
                 Err(e) => Err(e),
@@ -712,7 +938,8 @@ impl Graph {
                     let x: Vec<i128> = (r.lists.iter().zip(&r.first))
                         .map(|(xs, &low)| xs[place(xs, low as usize)].into())
                         .collect();
-                    Ok(assignment(p, (sign * v).into(), &x, None))
+                    let best = Q::new((sign * v).into(), by.into());
+                    Ok(assignment(p, best.to_string(), &x, None))
                 }
             });
         }

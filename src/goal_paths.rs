@@ -4,6 +4,7 @@
 //! `a->b` can only be passed in that direction.
 use super::{model, space, Graph, Id, Result, LIMIT, SYNTAX};
 use indexmap::IndexSet;
+use num_traits::Zero;
 
 pub(super) struct Paths {
     pub joined: bool,
@@ -95,10 +96,10 @@ impl Graph {
 
 impl Paths {
     /// Check one choice by walking, without anything the search uses.
-    pub(super) fn hold(&self, out: &[i128]) -> bool {
+    pub(super) fn hold<T: Zero>(&self, out: &[T]) -> bool {
         let n = self.needed.len();
         let mut chosen: Vec<(usize, usize)> = (self.pairs.iter())
-            .filter(|p| p.2.is_none_or(|i| out[i] != 0))
+            .filter(|p| p.2.is_none_or(|i| !out[i].is_zero()))
             .map(|p| (p.0 as usize, p.1 as usize))
             .collect();
         if self.joined {

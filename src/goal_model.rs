@@ -195,6 +195,10 @@ pub(in crate::goal) struct Guard {
 }
 
 impl Guard {
+    /// Does it hold at one point?
+    pub(super) fn at(&self, facts: &[(Expr, Q)]) -> Result<bool> {
+        Ok(self.holds(&self.expr.evaluate(facts)?))
+    }
     pub(super) fn comparison(a: Expr, op: &str, b: Expr) -> Self {
         let expr = if op.starts_with('<') {
             binary('-', b, a)

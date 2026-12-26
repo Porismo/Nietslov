@@ -793,7 +793,7 @@ impl Graph {
                         format!(
                             "⟨by decide +kernel, ({proof} : {best_text} ∈ output ∧ {bound}).2⟩"
                         ),
-                        super::assignment(p, best, &point, None),
+                        super::assignment(p, best.to_string(), &point, None),
                     )
                 } else {
                     (

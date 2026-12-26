@@ -409,6 +409,7 @@ impl<W: Weight> Solver<'_, W> {
                             Step::Most(..) => [FORM + 4, 0],
                             Step::Fewest(..) => [FORM + 5, 0],
                             Step::Rest(..) => [FORM + 6, 0],
+                            Step::Look(_, l) => [FORM + 7, u64::from(l.id)],
                         };
                         let c = net.point(&[word[0], word[1], head[0], head[1]]);
                         spots.push(c);
@@ -425,7 +426,7 @@ impl<W: Weight> Solver<'_, W> {
                                 }
                             }
                             _ => s.args(|j| {
-                                slot += u64::from(matches!(s, Step::Rest(..)));
+                                slot += u64::from(matches!(s, Step::Rest(..) | Step::Look(..)));
                                 net.line(c, spots[j as usize], SLOT | slot);
                             }),
                         }

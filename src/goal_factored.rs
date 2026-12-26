@@ -3,12 +3,12 @@
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
     goal::{Answer, ResourceUsage, Trial},
-    Result,
+    Int, Rational as Q, Result,
 };
 use indexmap::IndexSet;
-use num_traits::ToPrimitive;
+use num_traits::{One, ToPrimitive, Zero};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[path = "goal_alike.rs"]
 mod alike;
@@ -51,6 +51,8 @@ enum Node {
     Binary(char, Id, Id),
     Power(Id, u32),
     Det(Vec<Id>),
+    /// Any other function of a few numbers.
+    Call(String, Vec<Id>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -110,6 +112,15 @@ impl Graph {
             // Scalar symbols, including let definitions, point into this arena.
             Expr::Variable(i) => return Ok(*i),
             Expr::Number(q) if q.is_integer() => Node::Num(q.numer().to_i128().ok_or(LIMIT)?),
+            Expr::Number(q) if axes => {
+                let part = |n: &Int| n.to_i128().ok_or(LIMIT);
+                let a = self.nodes.insert_full(Node::Num(part(q.numer())?)).0;
+                let b = self.nodes.insert_full(Node::Num(part(q.denom())?)).0;
+                Node::Binary('/', a, b)
+            }
+            Expr::Apply('/', a, b) if axes => {
+                Node::Binary('/', self.intern(a, axes)?, self.intern(b, axes)?)
+            }
             Expr::Apply(op @ ('+' | '-' | '*'), a, b) => {
                 Node::Binary(*op, self.intern(a, axes)?, self.intern(b, axes)?)
             }
@@ -139,6 +150,10 @@ impl Graph {
                     .map(|x| self.intern(x, axes))
                     .collect::<Result<_>>()?,
             ),
+            Expr::Scalar(op, xs) if axes => {
+                let ids = xs.iter().map(|x| self.intern(x, axes));
+                Node::Call(op.clone(), ids.collect::<Result<_>>()?)
+            }
             _ => return Err(SYNTAX.into()),
         };
         Ok(self.nodes.insert_full(n).0)
@@ -692,8 +707,44 @@ impl Node {
             }
             .ok_or(OVERFLOW)?,
             Node::Det(ref ids) => determinant(ids, out)?,
+            Node::Call(..) => return Err(OVERFLOW.into()),
         })
     }
+}
+
+/// Every node at one choice, fractions included.
+fn exact(nodes: &IndexSet<Node>, x: &[i128]) -> Result<Vec<Q>> {
+    let mut out: Vec<Q> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let v = match node {
+            Node::Power(a, k) => out[*a].pow(*k as i32),
+            Node::Binary('+', a, b) => &out[*a] + &out[*b],
+            Node::Binary('-', a, b) => &out[*a] - &out[*b],
+            Node::Binary('*', a, b) => &out[*a] * &out[*b],
+            Node::Binary('/', a, b) if !out[*b].is_zero() => &out[*a] / &out[*b],
+            Node::Binary('>', a, b) => out[*a].clone().max(out[*b].clone()),
+            Node::Binary('<', a, b) => out[*a].clone().min(out[*b].clone()),
+            Node::Binary('%', a, b) => {
+                super::scalar_value("mod", vec![out[*a].clone(), out[*b].clone()])?
+            }
+            Node::Call(name, ids) => {
+                super::scalar_value(name, ids.iter().map(|&i| out[i].clone()).collect())?
+            }
+            Node::Det(ids) => minors(ids, Q::one(), |value, id, minor, positive| {
+                let term = &out[id] * minor;
+                if positive {
+                    *value += term;
+                } else {
+                    *value -= term;
+                }
+                Some(())
+            })
+            .ok_or(OVERFLOW)?,
+            node => Q::from_integer(node.value(x, &[])?.into()),
+        };
+        out.push(v);
+    }
+    Ok(out)
 }
 
 fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
@@ -740,17 +791,18 @@ fn minors<T: Default>(
 }
 
 fn extremum(p: &Problem, value: i128, x: &[i128]) -> Answer {
-    assignment(p, value, x, Some(crate::goal::BoundIdentity::Sublevel))
+    let identity = Some(crate::goal::BoundIdentity::Sublevel);
+    assignment(p, value.to_string(), x, identity)
 }
 
 fn assignment(
     p: &Problem,
-    value: i128,
+    value: String,
     x: &[i128],
     identity: Option<crate::goal::BoundIdentity>,
 ) -> Answer {
     Answer::Extremum {
-        value: value.to_string(),
+        value,
         example: p
             .vars
             .iter()
@@ -805,8 +857,7 @@ impl Graph {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(bad)?;
-        let mut out = vec![0; self.nodes.len()];
-        evaluate(&self.nodes, &x, &mut out)?;
+        let out = exact(&self.nodes, &x)?;
         let places = self.drawn.iter().all(|d| match &self.domains[d.axes[0]] {
             Domain::Finite(list) => d.hold(list, &x),
             _ => false,
@@ -818,14 +869,10 @@ impl Graph {
         Ok(())
     }
 
-    fn holds(&self, out: &[i128]) -> bool {
-        self.holds_using(out, &mut HashSet::new())
-    }
-
-    fn holds_using(&self, out: &[i128], seen: &mut HashSet<i128>) -> bool {
-        seen.clear();
+    fn holds<T: Ord>(&self, out: &[T]) -> bool {
+        let mut seen = BTreeSet::new();
         self.rows.iter().all(|&(i, op, j)| {
-            let (a, b) = (out[i], out[j]);
+            let (a, b) = (&out[i], &out[j]);
             match op {
                 "=" => a == b,
                 "!=" => a != b,
@@ -835,6 +882,6 @@ impl Graph {
                 "<=" => a <= b,
                 _ => unreachable!(),
             }
-        }) && self.distinct.iter().all(|&i| seen.insert(out[i]))
+        }) && self.distinct.iter().all(|&i| seen.insert(&out[i]))
     }
 }
