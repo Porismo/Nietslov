@@ -4,15 +4,17 @@ use nietslov::{
 };
 use serde_json::json;
 #[test]
-fn composition_needs_bijections_on_the_same_set() {
+fn an_unknown_can_be_the_index_of_another() {
     let f = json!({"type":"function","from":"-2..0","to":"-2..0","sampling":"draw"});
-    let input = json!({"version":1,"unknowns":{"alpha":f,"beta":f},"constraints":["compose(alpha,beta,alpha^-1,beta^-1)=identity"],"goal":{"count":"all"}});
-    let c = Manifest::from_value(&input)
-        .unwrap()
-        .discover(DEFAULT_BUDGET)
-        .unwrap();
-    assert!(matches!(&c.certificate().unwrap().proof.answer,Answer::Count{count}if count=="18"));
-    for (k, v) in [("from", "1..3"), ("to", "1..3"), ("sampling", "pick")] {
+    // Two orders of three things that do not depend on which comes first.
+    let input = json!({"version":1,"unknowns":{"alpha":f,"beta":f},
+        "constraints":[{"forall":{"i":"-2..0"},"require":"alpha(beta(i))=beta(alpha(i))"}],
+        "goal":{"count":"all"}});
+    let m = Manifest::from_value(&input).unwrap();
+    let c = m.discover(1_000_000).unwrap().certificate().unwrap();
+    assert!(matches!(&c.proof.answer,Answer::Count{count}if count=="18"));
+    assert!(c.verify_against(&m, None).unwrap());
+    for (k, v) in [("from", "1..3"), ("to", "1..3")] {
         let mut bad = input.clone();
         bad["unknowns"]["alpha"][k] = json!(v);
         assert!(Manifest::from_value(&bad).unwrap().compile().is_err());

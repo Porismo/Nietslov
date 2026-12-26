@@ -317,8 +317,8 @@ impl Graph {
     // through text is involved, and every comparison keeps its own sign.
     pub(super) fn from_axes(
         domains: &[&[i32]],
-        tests: &[Expr],
-        filters: &[space::Predicate],
+        drawn: Vec<(Vec<usize>, bool)>,
+        (fixed, tests, filters): (&[Expr], &[Expr], &[space::Predicate]),
         fold: &space::Fold,
         target: &Expr,
     ) -> Option<(Self, Goal)> {
@@ -328,7 +328,15 @@ impl Graph {
             g.nodes.insert(Node::Var(i));
             g.domains.push(Domain::Finite(xs.to_vec()));
         }
+        g.drawn.extend(
+            (drawn.into_iter().filter(|(axes, _)| axes.len() > 1))
+                .map(|(axes, ordered)| Drawn { axes, ordered }),
+        );
         let zero = g.nodes.insert_full(Node::Num(0)).0;
+        for e in fixed {
+            let e = g.intern(e, true).ok()?;
+            g.rows.push((e, "=", zero));
+        }
         let atoms = tests
             .iter()
             .map(|e| Some((g.intern(e, true).ok()?, zero)))
@@ -336,63 +344,21 @@ impl Graph {
         for pred in filters {
             g.conjunction(pred, &atoms).ok()?;
         }
-        let goal = match fold {
-            Fold::Find => return None,
-            Fold::Count => Goal::Count,
-            Fold::Probability(event) => {
-                g.measure = Some(Measure::Probability(g.rows.len()));
-                g.conjunction(event, &atoms).ok()?;
-                Goal::Measure
-            }
-            _ => {
-                g.target = g.intern(target, true).ok()?;
-                match fold {
-                    Fold::Minimum => Goal::Minimum,
-                    Fold::Maximum => Goal::Maximum,
-                    Fold::Sum => {
-                        g.measure = Some(Measure::Sum);
-                        Goal::Measure
-                    }
-                    Fold::Expectation => {
-                        g.measure = Some(Measure::Expectation);
-                        Goal::Measure
-                    }
-                    _ => unreachable!(),
-                }
-            }
+        if let Fold::Probability(event) = fold {
+            g.measure = Some(Measure::Probability(g.rows.len()));
+            g.conjunction(event, &atoms).ok()?;
+            return Some((g, Goal::Measure));
+        }
+        let (goal, measure) = match fold {
+            Fold::Count => return Some((g, Goal::Count)),
+            Fold::Sum => (Goal::Measure, Some(Measure::Sum)),
+            Fold::Expectation => (Goal::Measure, Some(Measure::Expectation)),
+            Fold::Maximum => (Goal::Maximum, None),
+            // One value is found if the least and the greatest agree.
+            _ => (Goal::Minimum, None),
         };
-        // Bound each intermediate, even in branches that pruning might
-        // later skip. Wider calculations retain arbitrary precision.
-        let mut bounds = Vec::<i128>::with_capacity(g.nodes.len());
-        let mut natural = Vec::with_capacity(g.nodes.len());
-        for node in &g.nodes {
-            let bound = match *node {
-                Node::Var(i) => domains[i].iter().map(|&v| i128::from(v).abs()).max()?,
-                Node::Num(n) => n.checked_abs()?,
-                Node::Binary('+' | '-', a, b) => bounds[a].checked_add(bounds[b])?,
-                Node::Binary('*', a, b) => bounds[a].checked_mul(bounds[b])?,
-                Node::Binary('>' | '<', a, b) => bounds[a].max(bounds[b]),
-                Node::Binary('%', a, b) if natural[a] && matches!(g.nodes[b], Node::Num(1..)) => {
-                    bounds[a].min(bounds[b] - 1)
-                }
-                Node::Power(a, k) => bounds[a].checked_pow(k)?,
-                _ => return None,
-            };
-            natural.push(match *node {
-                Node::Var(i) => domains[i].iter().all(|&x| x >= 0),
-                Node::Num(v) => v >= 0,
-                Node::Binary('-', _, _) => false,
-                Node::Binary(_, a, b) => natural[a] && natural[b],
-                Node::Power(a, k) => k % 2 == 0 || natural[a],
-                Node::Det(_) => return None,
-            });
-            bounds.push(bound);
-        }
-        if matches!(fold, Fold::Sum | Fold::Expectation) {
-            domains
-                .iter()
-                .try_fold(bounds[g.target], |v, xs| v.checked_mul(xs.len() as i128))?;
-        }
+        g.target = g.intern(target, true).ok()?;
+        g.measure = measure;
         Some((g, goal))
     }
 
@@ -692,7 +658,7 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
     Ok(p)
 }
 
-const OVERFLOW: &str = "integer evaluation limit";
+pub(super) const OVERFLOW: &str = "integer evaluation limit";
 const EXHAUSTED: &str = "budget exhausted";
 
 // A topological program. All intermediates are exact or the whole trial

@@ -624,6 +624,7 @@ impl Graph {
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
+        *left = left.checked_sub(1).ok_or("budget exhausted")?;
         self.chosen(p, left, usage)
             .unwrap_or_else(|| Err(OVERFLOW.into()))
     }

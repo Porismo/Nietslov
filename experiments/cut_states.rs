@@ -1,4 +1,4 @@
-//! Check that changing both the edge order and the separator width
+//! Check that changing both the names of the points and the width of a cut
 //! preserves an exact count. The control explicitly lists assignments.
 use crate::{goal::Answer, manifest::Manifest, Result};
 use serde_json::{json, Value};
@@ -24,10 +24,10 @@ pub fn study() -> Result<Value> {
                     edges.iter().all(|&[a, b]| color(a) != color(b))
                 })
                 .count();
-            let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-                "domain":{"colorings":{"graph":{"vertices":6,"edges":edges},"colors":colors}},
-                "constraints":["proper"]
-            }}}))?;
+            let differ = edges.map(|[a, b]| format!("c({a})!=c({b})"));
+            let input = Manifest::from_value(&json!({"version":1,
+                "unknowns":{"c":{"type":"function","from":"1..6","to":format!("1..{colors}")}},
+                "constraints":differ,"goal":{"count":"c"}}))?;
             let reply = input.discover(100_000)?;
             let mut proof = reply.certificate().ok_or("missing coloring proof")?;
             if !matches!(&proof.proof.answer,Answer::Count{count:n} if n==&count.to_string())

@@ -1,5 +1,5 @@
 //! Two independent systems on the same labels. Compare complete
-//! enumeration against interval induction and a cyclic group action.
+//! enumeration against the search on a line and on a ring.
 use crate::{
     goal::{Answer, Resources},
     manifest::Manifest,
@@ -20,9 +20,11 @@ pub fn study() -> Result<Value> {
         let linear = json!({"version":1,"given":{"J":format!("1..{n}")},
             "unknowns":{"a":{"type":"function","from":"J","to":"0..1"}},
             "constraints":triples, "goal":{"maximum":"sum(j in J: a(j))"}});
-        let cycle = json!({"version":1,"goal":{"measure":{
-            "domain":{"vertex_sets":{"cayley":{"cyclic":n,"differences":[-3,-1,1,3]}}},
-            "constraints":["independent"],"maximum":"size"}}});
+        let apart =
+            |d: usize| json!({"forall":{"j":"J"},"require":format!("a(j)+a(mod(j+{d},{n}))<=1")});
+        let cycle = json!({"version":1,"given":{"J":format!("0..{}",n-1)},
+            "unknowns":{"a":{"type":"function","from":"J","to":"0..1"}},
+            "constraints":[apart(1),apart(3)],"goal":{"maximum":"sum(j in J: a(j))"}});
         let mut line = 0;
         let mut ring = 0;
         for mask in 0..1u32 << n {

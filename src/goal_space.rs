@@ -544,45 +544,64 @@ fn polynomials(p: &Problem) -> Result<impl Iterator<Item = &Terms>> {
 }
 
 impl Space {
-    // Keep the dense reader and its original expressions for proof export.
-    // Only independent, total integer calculations can use the shared DAG.
+    // The same question as a graph of whole numbers. None: it has fractions
+    // or conditions on other numbers.
     fn graph(&self, p: &Problem) -> Option<(super::factored::Graph, Goal)> {
-        if self.axes.iter().any(|a| a.choice != Choice::Independent)
-            || !p.guards.is_empty()
-            || matches!(self.fold, Fold::Find)
-        {
+        if !p.guards.is_empty() {
             return None;
         }
-        let (tests, target) = if let Some(fields) = &self.deferred {
-            (fields.tests.as_slice(), &fields.target)
+        let (fixed, tests, target) = if let Some(fields) = &self.deferred {
+            (&[][..], fields.tests.as_slice(), &fields.target)
         } else {
-            // A model without equations has a synthetic zero row. Any
-            // actual model equations still need the ordinary proof path.
-            if !p.original[..self.fixed]
-                .iter()
-                .all(|e| matches!(e, Expr::Number(v) if v.is_zero()))
-            {
-                return None;
-            }
-            (&p.original[self.fixed..], &p.target.as_ref()?.0)
+            let (fixed, tests) = p.original.split_at(self.fixed);
+            (fixed, tests, &p.target.as_ref()?.0)
         };
         let mut domains = vec![&[][..]; self.axes.len()];
+        let mut drawn: Vec<(Vec<usize>, bool)> = vec![];
         for axis in &self.axes {
             domains[axis.coordinate] = axis.values.as_slice();
+            if axis.choice != Choice::Independent {
+                if axis.preceding == 0 {
+                    drawn.push((vec![], axis.choice == Choice::Pick));
+                }
+                drawn.last_mut()?.0.push(axis.coordinate);
+            }
         }
-        super::factored::Graph::from_axes(&domains, tests, &self.filters, &self.fold, target)
+        let conditions = (fixed, tests, self.filters.as_slice());
+        super::factored::Graph::from_axes(&domains, drawn, conditions, &self.fold, target)
     }
 
-    fn integer_plan(&self, p: &Problem) -> Option<(super::factored::Graph, Goal)> {
-        let conditions = match (&self.deferred, &self.fold) {
-            (Some(fields), Fold::Probability(_)) => fields.tests.len(),
-            (None, Fold::Probability(_)) => p.original.len() - self.fixed,
-            _ => 0,
+    // One search answers every question about whole numbers of moderate size.
+    fn integers(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+        trace: &mut Vec<Trial>,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Answer>> {
+        let (graph, goal) = self.graph(p)?;
+        let before = trace.len();
+        let mut ask = |goal| {
+            let task = Problem::observation(goal, p.vars.clone());
+            graph.solve(&task, left, trace, usage)
         };
-        let useful = !self.filters.is_empty()
-            || matches!(self.fold, Fold::Sum | Fold::Expectation)
-            || conditions > 1;
-        useful.then(|| self.graph(p)).flatten()
+        let mut answer = ask(goal);
+        if matches!(self.fold, Fold::Find) && answer.is_ok() {
+            let most = ask(Goal::Maximum);
+            if most.is_err() {
+                answer = most;
+            } else if most != answer {
+                answer = Err("quantity varies".into());
+            }
+        }
+        if answer
+            .as_ref()
+            .is_err_and(|e| e == super::factored::OVERFLOW)
+        {
+            trace.truncate(before);
+            return None;
+        }
+        Some(answer)
     }
 
     fn table_proof(&self, p: &Problem, a: &Answer) -> Option<String> {
@@ -677,9 +696,8 @@ impl Space {
         trace: &mut Vec<Trial>,
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
-        if let Some((graph, goal)) = self.integer_plan(p) {
-            let task = Problem::observation(goal, p.vars.clone());
-            return graph.solve(&task, left, trace, usage);
+        if let Some(answer) = self.integers(p, left, trace, usage) {
+            return answer;
         }
         if let Some(fields) = &self.deferred {
             return fields.solve(self, left, trace, usage);

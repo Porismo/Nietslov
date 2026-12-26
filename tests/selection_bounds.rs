@@ -1,46 +1,26 @@
-use nietslov::{
-    goal::{Answer, Resources},
-    manifest::Manifest,
-};
+//! The largest choice without a forbidden pair or triple.
 use serde_json::{json, Value};
+mod replay;
+use replay::check;
 
-fn cyclic(n: usize, d: Value, kind: &str) -> Manifest {
-    Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-        "domain":{"vertex_sets":{"cayley":{"cyclic":n,"differences":d}}},
-        "constraints":[kind],"maximum":"size"}}}))
-    .unwrap()
-}
-fn check(input: &Manifest, v: usize) {
-    let r = input.discover(1_000_000).unwrap();
-    let mut c = r.certificate().unwrap();
-    assert!(matches!(&c.proof.answer,Answer::Value{value} if *value==v.to_string()));
-    assert!(c
-        .verify_against(input, Some(Resources::with_work(r.result.work)))
-        .unwrap());
-    let short = Resources::with_work(r.result.work - 1);
-    assert!(input
-        .discover_with_resources(short)
-        .unwrap()
-        .certificate()
-        .is_none());
-    assert!(c.verify_against(input, Some(short)).is_err());
-    c.proof.answer = Answer::Value {
-        value: (v + 1).to_string(),
-    };
-    assert!(!c
-        .verify_against(input, Some(Resources::with_work(r.result.work)))
-        .unwrap());
+/// Points on a ring of `n`, no two of them one of these steps apart.
+fn ring(n: usize, steps: &[usize]) -> Value {
+    let rules: Vec<Value> = (steps.iter())
+        .map(|d| json!({"forall":{"i":"R"},"require":format!("x(i)+x(mod(i+{d},{n}))<=1")}))
+        .collect();
+    json!({"given":{"R":format!("0..{}",n-1)},
+        "unknowns":{"x":{"type":"function","from":"R","to":"0..1"}},
+        "constraints":rules,"goal":{"maximum":"sum(i in R: x(i))"}})
 }
 #[test]
-fn edge_orbits_are_proved_on_the_full_relation() {
-    check(&cyclic(12, json!([1, -1, 4, 8]), "clique"), 3);
-    check(&cyclic(5, json!("nonzero_squares"), "clique"), 2);
-    check(&cyclic(9, json!([1, 8]), "independent"), 4);
-    check(&cyclic(70, json!([]), "independent"), 70);
-    check(&cyclic(7, json!([]), "clique"), 1);
-    for d in [json!([1]), json!([0]), json!("nonzero_squares")] {
-        assert!(cyclic(7, d, "clique").compile().is_err());
-    }
+fn rings_with_forbidden_steps() {
+    // Steps 1, 4, 8 and 11 are the only ones allowed between two points.
+    check(ring(12, &[2, 3, 5, 6]), "3");
+    // Only squares apart: on five points one is, up to sign.
+    check(ring(5, &[2]), "2");
+    check(ring(9, &[1]), "4");
+    check(ring(70, &[]), "70");
+    check(ring(7, &[1, 2, 3]), "1");
 }
 #[test]
 fn interval_optima_hold_at_their_exact_budget() {
@@ -48,8 +28,8 @@ fn interval_optima_hold_at_their_exact_budget() {
     let s = (1..=n - 2)
         .map(|i| format!("x({})+x({})+x({})<=2", i + 1, i + 2, i))
         .collect::<Vec<_>>();
-    let mut input = json!({"version":1,"given":{"I":format!("1..{n}")},"unknowns":{"x":{"type":"function","from":"I","to":"0..1"}},"constraints":s,"goal":{"maximum":"sum(i in I: x(i))"}});
-    check(&Manifest::from_value(&input).unwrap(), 12);
+    let mut input = json!({"given":{"I":format!("1..{n}")},"unknowns":{"x":{"type":"function","from":"I","to":"0..1"}},"constraints":s,"goal":{"maximum":"sum(i in I: x(i))"}});
+    check(input.clone(), "12");
     input["constraints"].as_array_mut().unwrap().remove(0);
-    check(&Manifest::from_value(&input).unwrap(), 13);
+    check(input, "13");
 }

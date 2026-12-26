@@ -36,6 +36,28 @@ fn direct(a: &mut [i32], i: usize, p: &[i32]) -> usize {
     }
     1
 }
+/// At any positions a < b < ... the values break the order of the pattern.
+fn avoiding(n: i32, p: &[i32]) -> Value {
+    let names = &["a", "b", "c", "d", "e", "f"][..p.len()];
+    let mut by_rank: Vec<usize> = (0..p.len()).collect();
+    by_rank.sort_by_key(|&i| p[i]);
+    let broken: Vec<_> = (by_rank.windows(2))
+        .map(|w| format!("p({})>p({})", names[w[0]], names[w[1]]))
+        .collect();
+    let rising: Vec<_> = names.windows(2).map(|w| w.join("<")).collect();
+    let domains: serde_json::Map<String, Value> =
+        names.iter().map(|x| (x.to_string(), json!("I"))).collect();
+    let mut rules = vec![];
+    if p.len() <= n as usize {
+        rules.push(
+            json!({"forall":domains,"where":rising.join(" & "),"require":broken.join(" | ")}),
+        );
+    }
+    json!({"version":1,"given":{"I":format!("1..{n}")},
+        "unknowns":{"p":{"type":"function","from":"I","to":"I","sampling":"draw"}},
+        "constraints":rules,"goal":{"count":"p"}})
+}
+
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
     for p in [
@@ -46,9 +68,7 @@ pub fn study() -> Result<Value> {
     ] {
         for n in 5..=7 {
             let count = direct(&mut (0..n).collect::<Vec<_>>(), 0, p);
-            let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-                "domain":{"permutations":n},"constraints":[{"avoids":p}]
-            }}}))?;
+            let input = Manifest::from_value(&avoiding(n, p))?;
             let limits = Resources::with_work(10_000_000);
             let r = input.discover_with_resources(limits)?;
             let mut proof = r.certificate().ok_or("missing order count")?;
