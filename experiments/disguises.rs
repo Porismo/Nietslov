@@ -95,7 +95,9 @@ impl Names {
     /// The source of an assumed statement keeps its own name.
     fn part(&self, s: &str) -> String {
         match s.split_once(':') {
-            Some((source, row)) if s.starts_with(ASSUMED) => format!("{source}:{}", self.write(row)),
+            Some((source, row)) if s.starts_with(ASSUMED) => {
+                format!("{source}:{}", self.write(row))
+            }
             _ => self.write(s),
         }
     }

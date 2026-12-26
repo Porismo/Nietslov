@@ -32,6 +32,7 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::equation;
 pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
@@ -118,19 +119,6 @@ impl Expr {
         (!self.depends_on_variables())
             .then(|| scalar::closed(self).ok())
             .flatten()
-    }
-
-    pub(super) fn abs_pair(&self) -> Option<(&Expr, &Expr)> {
-        fn operand(e: &Expr) -> Option<&Expr> {
-            match e {
-                Expr::Scalar(name, xs) if name == "abs" && xs.len() == 1 => Some(&xs[0]),
-                _ => None,
-            }
-        }
-        match self {
-            Expr::Apply('-', a, b) => Some((operand(a)?, operand(b)?)),
-            _ => None,
-        }
     }
 
     fn depends_on_variables(&self) -> bool {
@@ -1068,7 +1056,8 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         return Err("integer domain required".into());
     }
     // Disambiguate disequality from the postfix factorial before reading a sum.
-    let normalized = if task == Goal::Image && body.contains("!=") {
+    let compares = task == Goal::Image || real_equation;
+    let normalized = if compares && body.contains("!=") {
         notation(&body.replace("!=", "≠"))?
     } else {
         notation(body)?
@@ -1141,11 +1130,11 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         ) {
             if p.eat('=') {
                 original.push(binary('-', a, p.sum()?));
-            } else if task == Goal::Image {
+            } else if compares {
                 let (op, rest) = ["<=", ">=", "≠", "<", ">"]
                     .into_iter()
                     .find_map(|op| p.text.trim_start().strip_prefix(op).map(|rest| (op, rest)))
-                    .ok_or("expected an image equation or comparison")?;
+                    .ok_or("expected an equation or a comparison")?;
                 p.text = rest;
                 guards.push(Guard::comparison(a, op, p.sum()?));
             } else {
@@ -1220,15 +1209,11 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
                 .collect::<Result<Box<[_]>>>()
         })
         .transpose()?;
-    let pair = original.first().and_then(Expr::abs_pair);
-    let rows: Vec<_> = if let Some((a, b)) = pair {
-        if !real_equation || vars.len() != 1 || original.len() != 1 {
-            return Err(SYNTAX.into());
-        }
-        ['-', '+']
-            .into_iter()
-            .map(|op| binary(op, a.clone(), b.clone()).compile(1))
-            .collect::<Result<_>>()?
+    // Cases replace the rows of one real unknown where rows cannot say it.
+    let single = real_equation && vars.len() == 1;
+    let cases = single && (!guards.is_empty() || original.iter().any(equation::splits));
+    let rows: Vec<_> = if cases {
+        vec![]
     } else {
         positive_rows
             .as_deref()
@@ -1257,11 +1242,12 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         None
     };
     if !guards.is_empty() && (vars.len() != 1 || original.is_empty()) {
-        return Err("guarded image requires one coordinate and an equation".into());
+        return Err("a comparison needs one unknown and an equation".into());
     }
-    for g in &mut guards {
+    for g in guards.iter_mut().filter(|_| !cases) {
         g.compile(vars.len())?;
     }
+    let real_coordinates = real_coordinates || single;
     Ok(Problem {
         guards,
         interpretation: None,

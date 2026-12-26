@@ -1,5 +1,5 @@
 //! Does each reduction preserve the observation, its domain and attainment?
-use super::sample;
+use super::{sample, written};
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean, Result,
@@ -12,7 +12,7 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z=3; find x^4+y^4+z^4",Some("98")),
     ("Model poly f <=4; f(0)=1; f(1)=2; f(2)=17; f(-1)=2; f(-2)=17; find f(3)",Some("82")),
     ("Model positive a,b,c; a+b+c=9; a*b+a*c+b*c=25; minimum (a*b*c-21)^2+a+b+c",Some("9")),
-    ("Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",Some("0:3,2|4,3")),
+    ("Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",Some("-sqrt(4+sqrt(3)),-sqrt(3+sqrt(2)),-sqrt(4-sqrt(3)),-sqrt(3-sqrt(2)),sqrt(3-sqrt(2)),sqrt(4-sqrt(3)),sqrt(3+sqrt(2)),sqrt(4+sqrt(3))")),
     ("Model real x,y,z; x^2+2*x*y+3*y^2+z^2=13; z=2; minimum x+y+z",Some("-1")),
     ("Count 2*i^2+3*j^2=50 over nonnegative integers",Some("2")),
     ("Model real x,y; nonnegative d; d=4; x^2+y^2=9; (x-d)^2+y^2=9; find y^2",Some("5")),
@@ -40,14 +40,7 @@ fn value(a: &Answer) -> Result<String> {
         | Answer::Bound { value, .. }
         | Answer::Count { count: value } => Ok(value.clone()),
         Answer::Image { values, .. } => Ok(values.join(",")),
-        Answer::RadicalPairs { center, pairs, .. } => Ok(format!(
-            "{center}:{}",
-            pairs
-                .iter()
-                .map(|(a, d)| format!("{a},{d}"))
-                .collect::<Vec<_>>()
-                .join("|")
-        )),
+        Answer::RealRoots { roots, .. } => Ok(written(roots)),
         _ => Err("unexpected answer type".into()),
     }
 }
@@ -87,8 +80,12 @@ pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
         if got.as_deref() != expected {
             return Err(format!("unexpected result for {problem}: {d:?}"));
         }
-        // Only a rational value can be exported.
-        let native_only = expected.is_some_and(|v| v.contains("sqrt("));
+        // A best value needs to be rational for an export.
+        let solved = d
+            .certificate
+            .as_ref()
+            .is_some_and(|c| matches!(c.answer, Answer::RealRoots { .. }));
+        let native_only = !solved && expected.is_some_and(|v| v.contains("sqrt("));
         if let Some(c) = &d.certificate {
             if c.problem != problem
                 || !c.verify()

@@ -2,17 +2,30 @@
   "title": "All real roots of a product of two quadratics in t^2",
   "source": "Worked out by hand.",
   "problem": "Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",
-  "expected": {"kind": "radical_pairs", "variable": "t", "center": "0", "pairs": [["3", "2"], ["4", "3"]]},
+  "expected": [
+    "-sqrt(4+sqrt(3))",
+    "-sqrt(3+sqrt(2))",
+    "-sqrt(4-sqrt(3))",
+    "-sqrt(3-sqrt(2))",
+    "sqrt(3-sqrt(2))",
+    "sqrt(4-sqrt(3))",
+    "sqrt(3+sqrt(2))",
+    "sqrt(4+sqrt(3))"
+  ],
   "changed": [
     {
       "change": "another second factor",
       "problem": "Solve (t^4-6*t^2+7)*(t^4-10*t^2+22)=0 over the reals",
-      "expected": {
-        "kind": "radical_pairs",
-        "variable": "t",
-        "center": "0",
-        "pairs": [["3", "2"], ["5", "3"]]
-      }
+      "expected": [
+        "-sqrt(5+sqrt(3))",
+        "-sqrt(3+sqrt(2))",
+        "-sqrt(5-sqrt(3))",
+        "-sqrt(3-sqrt(2))",
+        "sqrt(3-sqrt(2))",
+        "sqrt(5-sqrt(3))",
+        "sqrt(3+sqrt(2))",
+        "sqrt(5+sqrt(3))"
+      ]
     }
   ]
 }

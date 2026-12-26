@@ -115,10 +115,13 @@ fn keep_the_original_domain_and_require_completeness() {
         "Solve u^2=4 over 0..7 over the reals",
         "Solve x^2=4 over the reals over the complex numbers",
         "Factor z^13-1",
-        "Solve x^2=100000000000000000000000000",
     ] {
         assert!(discover(q, DEFAULT_BUDGET).certificate.is_none(), "{q}");
     }
+    let large = discover("Solve x^2=100000000000000000000000000", DEFAULT_BUDGET);
+    let large = json!(large.certificate.unwrap().answer);
+    let root = |k: usize| large["roots"][k]["value"]["closed"].clone();
+    assert_eq!([root(0), root(1)], ["-10000000000000", "10000000000000"]);
     let response =
         execute(&json!({"operation":"construct","problem":"Solve x^2=4 over 0..7"})).unwrap();
     assert_eq!(response["answer"]["points"], json!([[2]]));

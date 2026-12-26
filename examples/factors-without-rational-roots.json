@@ -1,0 +1,15 @@
+{
+  "title": "Factors that have no rational root",
+  "source": "Multiplied out.",
+  "problem": "Factor x^4-4",
+  "expected": "(x^2-2)*(x^2+2)",
+  "open": "Only linear factors are split off.",
+  "changed": [
+    {
+      "change": "a sum of two fourth powers",
+      "problem": "Factor x^4+4",
+      "expected": "(x^2-2*x+2)*(x^2+2*x+2)",
+      "open": "Only linear factors are split off."
+    }
+  ]
+}

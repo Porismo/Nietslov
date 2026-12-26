@@ -50,6 +50,16 @@ theorem pow_ne {a : K} (h : a ≠ 0) : ∀ n : Nat, a ^ n ≠ 0
     have := mul_ne (pow_ne h n) h
     grind
 
+theorem nonneg_le {a b : K} (h : a < b) : a ≤ b := Std.le_of_lt h
+
+theorem zero_mul {a b : K} (h : a * b = 0) : a = 0 ∨ b = 0 := by
+  apply Classical.byContradiction
+  intro hn
+  exact mul_ne (fun z => hn (Or.inl z)) (fun z => hn (Or.inr z)) h
+
+theorem zero_pow {a : K} {n : Nat} (h : a ^ n = 0) : a = 0 :=
+  Classical.byContradiction fun hn => pow_ne hn n h
+
 theorem split (t c : K) : t ≤ c ∨ c ≤ t := Std.le_total
 
 theorem cases (t c : K) : t < c ∨ t = c ∨ c < t := Std.lt_trichotomy t c
@@ -94,6 +104,13 @@ theorem pos_of_scaled {e d p : K} (k : e * d = p) (hp : 0 < p) (hd : 0 < d) : 0 
   have := OrderedRing.mul_nonneg hl (Std.le_of_lt hd)
   grind
 
+/-- A quotient has the sign of its numerator times its denominator. -/
+theorem pos_of_sign {e d n : K} (k : e * d = n) (hd : d ≠ 0) (h : 0 < n * d) : 0 < e :=
+  pos_of_scaled (p := n * d) (d := d ^ 2) (by grind) h (sq_pos hd)
+
+theorem nonneg_of_sign {e d n : K} (k : e * d = n) (hd : d ≠ 0) (h : 0 ≤ n * d) : 0 ≤ e :=
+  nonneg_of_scaled (p := n * d) (d := d ^ 2) (by grind) h (sq_pos hd)
+
 theorem sq_nonneg (a : K) : 0 ≤ a ^ 2 := by
   have := OrderedRing.sq_nonneg (a := a)
   grind
@@ -105,5 +122,58 @@ theorem eq_mul_pos {q c p : K} (k : q = c * p) (hc : 0 < c) (hp : 0 < p) : 0 < q
 theorem eq_mul_neg {q c p : K} (k : q = c * p) (hc : c < 0) (hp : 0 < p) : q < 0 := by
   subst k
   exact OrderedRing.mul_neg_of_neg_of_pos hc hp
+
+/-- Between `-w` and `w` the values of a function and its difference quotients
+are no larger than `m` and `s`. -/
+structure Tame (w : K) (f : K → K) (m s : K) : Prop where
+  size : ∀ u, -w ≤ u → u ≤ w → -m ≤ f u ∧ f u ≤ m
+  slope : ∀ u v, -w ≤ u → u ≤ w → -w ≤ v → v ≤ w →
+    ∃ q, f u - f v = (u - v) * q ∧ -s ≤ q ∧ q ≤ s
+
+theorem size_mul {a b c d : K} (ha : -c ≤ a ∧ a ≤ c) (hb : -d ≤ b ∧ b ≤ d) :
+    -(c * d) ≤ a * b ∧ a * b ≤ c * d := by
+  have h1 := OrderedRing.mul_nonneg (show 0 ≤ c - a by grind) (show 0 ≤ d + b by grind)
+  have h2 := OrderedRing.mul_nonneg (show 0 ≤ c + a by grind) (show 0 ≤ d - b by grind)
+  have h3 := OrderedRing.mul_nonneg (show 0 ≤ c - a by grind) (show 0 ≤ d - b by grind)
+  have h4 := OrderedRing.mul_nonneg (show 0 ≤ c + a by grind) (show 0 ≤ d + b by grind)
+  constructor <;> grind
+
+theorem tame (w c n : K) (h : -n ≤ c ∧ c ≤ n) : Tame w (fun _ => c) n 0 :=
+  ⟨fun _ _ _ => h, fun _ _ _ _ _ _ => ⟨0, by grind, by grind, by grind⟩⟩
+
+theorem Tame.step {w m s : K} {f : K → K} (g : Tame w f m s) (c n : K) (h : -n ≤ c ∧ c ≤ n) :
+    Tame w (fun u => c + u * f u) (n + w * m) (m + w * s) := by
+  constructor
+  · intro u l r
+    have := size_mul ⟨l, r⟩ (g.size u l r)
+    constructor <;> grind
+  · intro u v ul ur vl vr
+    obtain ⟨q, e, low, high⟩ := g.slope u v ul ur vl vr
+    have a := g.size u ul ur
+    have b := size_mul ⟨vl, vr⟩ ⟨low, high⟩
+    refine ⟨f u + v * q, ?_, by grind, by grind⟩
+    have : c + u * f u - (c + v * f v) = (u - v) * f u + v * (f u - f v) := by grind
+    rw [this, e]
+    grind
+
+/-- A polynomial whose linear term outweighs the others has one zero at most. -/
+theorem Tame.alone {w m s : K} {f : K → K} (g : Tame w f m s) {a c u v : K}
+    (hc : w * (m + (m + w * s)) < c ∨ w * (m + (m + w * s)) < -c)
+    (hu : -w ≤ u ∧ u ≤ w) (hv : -w ≤ v ∧ v ≤ w)
+    (zu : a + u * (c + u * f u) = 0) (zv : a + v * (c + v * f v) = 0) : u = v := by
+  obtain ⟨q, e, low, high⟩ := g.slope u v hu.1 hu.2 hv.1 hv.2
+  have b := g.size u hu.1 hu.2
+  have d := size_mul hu b
+  have r := size_mul hv ⟨low, high⟩
+  have t := size_mul hv (show -(m + w * s) ≤ f u + v * q ∧ f u + v * q ≤ m + w * s by
+    constructor <;> grind)
+  have k : (u - v) * (c + (u * f u + v * (f u + v * q))) = 0 := by
+    have : (u - v) * (c + (u * f u + v * (f u + v * q))) = a + u * (c + u * f u) -
+        (a + v * (c + v * f v)) - v * v * ((f u - f v) - (u - v) * q) := by grind
+    rw [this, zu, zv, e]
+    grind
+  rcases zero_mul k with z | z
+  · grind
+  · rcases hc with hc | hc <;> grind
 
 end Nietslov.Signs

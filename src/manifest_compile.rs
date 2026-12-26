@@ -1899,6 +1899,7 @@ fn lower(
             .values()
             .all(|x| matches!(x,Unknown::Scalar(Domain::Named(s)) | Unknown::Object(Object::Function{to:Domain::Named(s),..}) if s==kind))
     };
+    let line = all("real") || all("positive") || all("nonnegative");
     let named = |x: &str| x == "all" || (d.unknowns.len() == 1 && d.unknowns.contains_key(x));
     let equations = |c: &Compiler| -> Result<String> {
         // This backend infers the variables from the emitted equations.
@@ -1910,11 +1911,13 @@ fn lower(
             .collect::<IndexSet<_>>();
         let comparison = |s: &String| s.contains(['<', '>', '!']);
         if facts.iter().any(comparison) {
-            if !matches!(d.goal, Goal::Image(_)) || !all("rational") || d.unknowns.len() != 1 {
-                return Err("image comparisons require a single rational coordinate".into());
+            let image = matches!(d.goal, Goal::Image(_)) && all("rational");
+            let solved = matches!(d.goal, Goal::Solve(_)) && line;
+            if !(image || solved) || d.unknowns.len() != 1 {
+                return Err("comparisons need a single rational coordinate or a single real unknown to solve for".into());
             }
             if facts.iter().all(comparison) {
-                return Err("guarded image requires an equation".into());
+                return Err("a comparison needs an equation beside it".into());
             }
         }
         if facts.is_empty()
@@ -2030,6 +2033,11 @@ fn lower(
         }
         Goal::Solve(x) if assumed.is_empty() && named(x) && all("real") => {
             format!("Solve {} over the reals", equations(c)?)
+        }
+        Goal::Solve(x) if assumed.is_empty() && named(x) && line && d.unknowns.len() == 1 => {
+            let sign = if all("positive") { ">" } else { ">=" };
+            let x = c.expr(&d.unknowns.keys().next().cloned().unwrap_or_default(), 0)?;
+            format!("Solve {}; {x}{sign}0 over the reals", equations(c)?)
         }
         goal if !rows.is_empty() => {
             let target = match goal {

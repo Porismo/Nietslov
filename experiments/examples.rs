@@ -228,13 +228,30 @@ fn questions(name: &str, e: &Example) -> Result<Vec<Question>> {
     Ok(out)
 }
 
+/// Whether an answer lists exactly these real solutions. One without square
+/// roots is known by its polynomial.
+fn solutions(answer: &Value, expected: &[Value]) -> bool {
+    let Some(roots) = answer.get("roots").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut pairs = roots.iter().zip(expected);
+    roots.len() == expected.len()
+        && pairs.all(|(root, x)| {
+            let value = &root["value"];
+            match x {
+                Value::Object(_) => x.get("polynomial") == value.get("polynomial"),
+                _ => value.get("closed") == Some(x),
+            }
+        })
+}
+
 pub(super) fn same(answer: &Value, expected: &Value) -> bool {
     match expected {
         Value::String(_) => {
             let value = answer.get("value").or_else(|| answer.get("count"));
             value.is_some_and(|v| v == expected || v.get("closed") == Some(expected))
         }
-        Value::Array(_) => answer.get("values") == Some(expected),
+        Value::Array(xs) => answer.get("values") == Some(expected) || solutions(answer, xs),
         Value::Object(map) => map.iter().all(|(k, v)| answer.get(k) == Some(v)),
         _ => false,
     }

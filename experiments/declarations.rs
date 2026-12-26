@@ -1,5 +1,6 @@
 //! Replay mathematical inputs and independent controls from the former
 //! intake studies. Only the declaration goes to the solver.
+use super::examples::same;
 use crate::{
     goal::{Answer, DEFAULT_BUDGET},
     manifest::Manifest,
@@ -48,6 +49,7 @@ pub(crate) fn compare(data: &str) -> Result<Value> {
                     value.closed.as_deref() == expected.as_str()
                 }
                 Answer::Image { values, .. } if expected.is_array() => json!(values) == expected,
+                Answer::RealRoots { .. } => same(&json!(c.proof.answer), &expected),
                 other => json!(other) == expected,
             };
             if !correct

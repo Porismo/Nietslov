@@ -1326,8 +1326,7 @@ and checks the exact answers against the roots used to generate them.
 On (x − 13)(x² + 2) = 0 the index finds 13. After exact division the
 residual degree is two. The solver withholds the list. The other three
 misses are a multivariate polynomial, the zero polynomial and an equation
-with irrational roots. The latter is now solved by the square preimage
-extension below. Inspect `roots/result.json` or run
+with irrational roots. The study below solves the latter. Inspect `roots/result.json` or run
 `(cd roots && lean Proof2.lean)` to check the repeated root case separately.
 
 The median release time per ten requests through `agent --jsonl` rose
@@ -1341,14 +1340,14 @@ Run `nietslov run inverse-images --output inverse` with Lean 4.37.1 on PATH.
 The [experiment](inverse_images.rs) asks 20 questions, including eight
 controls that must remain unanswered. It checks every answer natively
 and in Lean. Run `nietslov verify --verifier lean - < inverse/certificate0.json`
-to verify the first independently. For a square preimage the experiment
-records the expected center followed by the positive squared distances.
+to verify the first independently. For an equation the experiment records
+the expected real solutions in order, written with square roots.
 
 The first request gives only a polynomial definition and a composition.
-The solver recovers (w+2)² and proves both signs for each of 4 and 10.
+The solver finds the four solutions 0, −4 and −2 ± √10.
 An independent control generates 63 expanded quartics from seven centers
 and nine pairs of squared distances. It submits only coefficients and
-checks the exact center, both branches and their multiplicities.
+checks all four solutions.
 The other cases test positive denominators, constrained real witnesses,
 matrix powers and rejection of missing or conflicting domains.
 

@@ -23,7 +23,7 @@ use crate::{
 use num_traits::{One, Signed, Zero};
 use std::collections::BTreeMap;
 
-const LIBRARY: &str = include_str!("../lean/Signs.lean");
+pub(in crate::goal::input::model) const LIBRARY: &str = include_str!("../lean/Signs.lean");
 const REFUSED: &str = "turning point has no Lean export";
 const INVALID: &str = "invalid turning point";
 const LIMIT: &str = "Lean table limit";
@@ -35,7 +35,7 @@ const DEPTH: usize = 12;
 // Dense in the parameter, lowest degree first, without trailing zeros.
 type Poly = Vec<Q>;
 
-fn trim(mut p: Poly) -> Poly {
+pub(in crate::goal::input::model) fn trim(mut p: Poly) -> Poly {
     while p.last().is_some_and(Zero::is_zero) {
         p.pop();
     }
@@ -53,7 +53,7 @@ fn add(a: &[Q], b: &[Q]) -> Poly {
     trim(r)
 }
 
-fn scale(a: &[Q], c: &Q) -> Poly {
+pub(in crate::goal::input::model) fn scale(a: &[Q], c: &Q) -> Poly {
     trim(a.iter().map(|x| x * c).collect())
 }
 
@@ -75,7 +75,7 @@ fn at(p: &[Q], x: &Q) -> Q {
 }
 
 // The coefficients of p(lo + w*s) in s.
-fn shifted(p: &[Q], lo: &Q, w: &Q) -> Poly {
+pub(in crate::goal::input::model) fn shifted(p: &[Q], lo: &Q, w: &Q) -> Poly {
     let mut out: Poly = vec![];
     for c in p.iter().rev() {
         out = add(
@@ -86,11 +86,11 @@ fn shifted(p: &[Q], lo: &Q, w: &Q) -> Poly {
     out
 }
 
-fn number(q: &Q) -> String {
+pub(in crate::goal::input::model) fn number(q: &Q) -> String {
     format!("({q} : K)")
 }
 
-fn dense(p: &[Q], t: &str) -> String {
+pub(in crate::goal::input::model) fn dense(p: &[Q], t: &str) -> String {
     let terms = (p.iter().enumerate())
         .filter(|(_, c)| !c.is_zero())
         .map(|(k, c)| match k {
@@ -157,7 +157,7 @@ fn part(name: &str, k: usize, n: usize) -> String {
     s
 }
 
-fn indent(lines: Vec<String>, by: usize) -> Vec<String> {
+pub(in crate::goal::input::model) fn indent(lines: Vec<String>, by: usize) -> Vec<String> {
     let pad = " ".repeat(by);
     lines.into_iter().map(|l| format!("{pad}{l}")).collect()
 }
@@ -254,14 +254,14 @@ fn factor(p: &[Q], left: &mut usize) -> Result<Factors> {
 
 // A proof that a polynomial without rational roots is positive on a
 // closed piece, by subdividing until its Bernstein coefficients are.
-enum Tree {
+pub(in crate::goal::input::model) enum Tree {
     Bounded(Q, Q),
     Above(Q),
     Below(Q),
     Split(Q, Box<Tree>, Box<Tree>),
 }
 
-fn bernstein(p: &[Q], lo: &Q, hi: &Q) -> Poly {
+pub(in crate::goal::input::model) fn bernstein(p: &[Q], lo: &Q, hi: &Q) -> Poly {
     let a = shifted(p, lo, &(hi - lo));
     let n = p.len() - 1;
     let int = |k: usize| Q::from_integer(Int::from(k));
@@ -285,13 +285,13 @@ fn reach(a: &[Q]) -> Q {
     (most + Q::one()).ceil()
 }
 
-struct Certifier<'a> {
-    left: &'a mut usize,
-    leaves: usize,
+pub(in crate::goal::input::model) struct Certifier<'a> {
+    pub left: &'a mut usize,
+    pub leaves: usize,
 }
 
 impl Certifier<'_> {
-    fn certify(
+    pub fn certify(
         &mut self,
         p: &[Q],
         lo: Option<&Q>,
@@ -356,7 +356,7 @@ impl Certifier<'_> {
     }
 }
 
-fn tree_lines(tree: &Tree, n: usize) -> Vec<String> {
+pub(in crate::goal::input::model) fn tree_lines(tree: &Tree, n: usize) -> Vec<String> {
     match tree {
         Tree::Bounded(lo, hi) => {
             let mut v = vec![
@@ -1625,7 +1625,7 @@ impl<'a> Setup<'a> {
     }
 }
 
-fn bullet(lines: Vec<String>) -> Vec<String> {
+pub(in crate::goal::input::model) fn bullet(lines: Vec<String>) -> Vec<String> {
     let mut it = lines.into_iter();
     let mut out = vec![format!("· {}", it.next().unwrap_or_default())];
     out.extend(indent(it.collect(), 2));
@@ -1655,7 +1655,11 @@ fn parse(a: &AlgebraicNumber) -> Result<(Poly, Q, Q)> {
 }
 
 // The quotient and remainder of a by q.
-fn divide(a: &[Q], q: &[Q], left: &mut usize) -> Result<(Poly, Poly)> {
+pub(in crate::goal::input::model) fn divide(
+    a: &[Q],
+    q: &[Q],
+    left: &mut usize,
+) -> Result<(Poly, Poly)> {
     let q = trim(q.to_vec());
     let Some(lead) = q.last().cloned() else {
         return Err(INVALID.into());

@@ -8,16 +8,12 @@ use super::{
     sparse::{self, Sparse},
     Answer, Expr, Goal, Int, Problem, Test, Q,
 };
-use crate::{
-    goal::{AlgebraicNumber, BoundIdentity},
-    questions::Poly,
-    Result,
-};
+use crate::{goal::BoundIdentity, questions::Poly, Result};
 use num_integer::Integer;
 use num_traits::{One, Zero};
 
 #[path = "goal_critical_lean.rs"]
-mod lean;
+pub(super) mod lean;
 
 const INVALID: &str = "invalid turning point";
 const WIDE: &str = "a rational coordinate is a fraction of higher degree in the free one";
@@ -359,19 +355,10 @@ impl Parameter {
             self.check(p, &a, left)?;
             return Ok(a);
         }
-        let mut number = |x: Real| -> Result<AlgebraicNumber> {
-            let x = x.narrow(left)?;
-            Ok(AlgebraicNumber {
-                closed: x.text(),
-                polynomial: x.poly.iter().map(ToString::to_string).collect(),
-                lower: x.lower.to_string(),
-                upper: x.upper.to_string(),
-            })
-        };
         Ok(Answer::AlgebraicExtremum {
-            value: number(value)?,
+            value: value.number(left)?,
             example: (p.vars.iter().cloned().zip(example))
-                .map(|(key, x)| Ok((key, number(x)?)))
+                .map(|(key, x)| Ok((key, x.number(left)?)))
                 .collect::<Result<_>>()?,
         })
     }
