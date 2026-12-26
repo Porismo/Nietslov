@@ -38,7 +38,7 @@ pub struct AverageTable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<usize>,
     /// For each kind of element a polynomial in its numbers.
-    pub basis: Vec<BTreeMap<usize, String>>,
+    pub basis: Vec<Vec<(usize, String)>>,
     pub gram: Vec<Vec<String>>,
 }
 
@@ -322,7 +322,9 @@ impl Crowd {
                     if !p.0.keys().flat_map(|m| m.powers()).all(|x| known(x.0)) || p.degree() * 2 + t.zone * 2 > DEGREE {
                         return Ok(false);
                     }
-                    line.insert(*a, p);
+                    if line.insert(*a, p).is_some() {
+                        return Ok(false);
+                    }
                 }
                 basis.push(line);
             }

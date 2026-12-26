@@ -20,7 +20,7 @@ pub enum Step {
     Solve { equation: usize, unknown: String },
     /// The objective loses these multiples of products of equations, given
     /// by the power of each. All of them are zero.
-    Express { terms: Vec<(String, BTreeMap<usize, u32>)> },
+    Express { terms: Vec<(String, Vec<(usize, u32)>)> },
     /// A new unknown is the inverse of a row that is never zero.
     Inverse { row: usize },
     /// A new unknown is this irrational number.
@@ -120,7 +120,7 @@ impl Stage {
             Step::Express { terms } => {
                 for (c, powers) in terms {
                     let mut p = Poly::constant(number(c)?);
-                    if powers.values().all(|k| *k == 0) {
+                    if powers.iter().all(|x| x.1 == 0) {
                         return Err(BAD.into());
                     }
                     for (i, k) in powers {
@@ -278,7 +278,7 @@ impl Stage {
             let y: Vec<u64> = parts.iter().map(|q| at(q, &x)).collect();
             let value = |m: &Monomial| at(&vec![(1, *m)], &y);
             let mut row: Vec<u64> = used.iter().map(value).chain([at(&target, &x)]).collect();
-            let mut subtract = |row: &mut [u64], c: u64, other: &[u64]| {
+            let subtract = |row: &mut [u64], c: u64, other: &[u64]| {
                 for (a, b) in row.iter_mut().zip(other) {
                     *a = (*a + p - multiply(c, *b, p)) % p;
                 }
