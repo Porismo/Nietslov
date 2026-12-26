@@ -1,13 +1,13 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
-fn example() -> &'static str {
-    api::specification("construct").unwrap()["balanced_draws_example"]["problem"]
-        .as_str()
-        .unwrap()
+#[path = "common/worked.rs"]
+mod worked;
+
+fn example() -> String {
+    worked::question("magic-squares-from-a-draw")
 }
 
 fn check(q: &str, expected: u128) {
@@ -27,8 +27,8 @@ fn check(q: &str, expected: u128) {
 
 #[test]
 fn counts_position_bijections_and_rejects_tampering() {
-    check(example(), 8);
-    let mut c = discover(example(), DEFAULT_BUDGET).certificate.unwrap();
+    check(&example(), 8);
+    let mut c = discover(&example(), DEFAULT_BUDGET).certificate.unwrap();
     for q in [
         example().replace(" & c+e+g=t", ""),
         example().replace("1..9", "[1,2,3,4,5,6,7,8,10]"),
@@ -105,6 +105,6 @@ fn larger_budgets_are_explicit() {
 #[test]
 #[ignore = "requires Lean 4.37.1"]
 fn independent_position_count() {
-    let c = discover(example(), DEFAULT_BUDGET).certificate.unwrap();
+    let c = discover(&example(), DEFAULT_BUDGET).certificate.unwrap();
     assert!(lean::verify_goal(&c).unwrap());
 }

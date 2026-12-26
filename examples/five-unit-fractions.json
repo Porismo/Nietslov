@@ -1,0 +1,13 @@
+{
+  "title": "Ordered ways to write 1 as a sum of five unit fractions",
+  "source": "Counted one by one.",
+  "problem": "Count 1/a+1/b+1/c+1/d+1/e=1/1 over positive integers",
+  "expected": "12231",
+  "changed": [
+    {
+      "change": "four fractions that add up to 1/2",
+      "problem": "Count 1/a+1/b+1/c+1/d=1/2 over positive integers",
+      "expected": "2085"
+    }
+  ]
+}

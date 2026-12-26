@@ -1,0 +1,13 @@
+{
+  "title": "Chance that a repeated value gives a positive result",
+  "source": "Counted one by one.",
+  "problem": "Space x in [-2,-2,3]; a,b,c,d,e,f,g,h,j,k,l,m,n,o in 0..1; let t=max(0,x^2-5); where x+a<4; probability t>0",
+  "expected": "1/5",
+  "changed": [
+    {
+      "change": "a weaker condition",
+      "problem": "Space x in [-2,-2,3]; a,b,c,d,e,f,g,h,j,k,l,m,n,o in 0..1; let t=max(0,x^2-5); where x+a<5; probability t>0",
+      "expected": "1/3"
+    }
+  ]
+}

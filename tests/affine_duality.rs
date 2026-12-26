@@ -1,13 +1,12 @@
-use nietslov::{
-    api,
-    goal::{discover, discover_with_resources, Answer, BoundIdentity, Resources, DEFAULT_BUDGET},
+use nietslov::goal::{
+    discover, discover_with_resources, Answer, BoundIdentity, Resources, DEFAULT_BUDGET,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 fn grid() -> String {
-    api::specification("construct").unwrap()["affine_duality_example"]["problem"]
-        .as_str()
-        .unwrap()
-        .into()
+    worked::question("least-mean-square-of-a-number")
 }
 
 #[test]

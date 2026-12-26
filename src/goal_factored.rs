@@ -3,7 +3,8 @@
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
     goal::{
-        squares::{self, Ring, Statement},
+        rules::{may, Rule},
+        squares::{self, Ring, Statement, Terms},
         Answer, IndexTrial, ResourceUsage, Trial,
     },
     Int, Rational as Q, Result,
@@ -22,8 +23,8 @@ pub(in crate::goal) use attainment::cheapest;
 mod boxes;
 #[path = "goal_choices.rs"]
 mod choices;
-#[path = "goal_images.rs"]
-mod images;
+#[path = "goal_inner.rs"]
+pub(in crate::goal) mod inner;
 #[path = "goal_listing.rs"]
 mod listing;
 #[path = "goal_partial.rs"]
@@ -38,8 +39,6 @@ mod rows_lean;
 pub(in crate::goal) use rows_lean::Tree;
 #[path = "goal_signs.rs"]
 mod signs;
-#[path = "goal_sublevel.rs"]
-mod sublevel;
 #[path = "goal_table_lean.rs"]
 mod table;
 
@@ -49,10 +48,6 @@ pub struct Factorization {
     pub nodes: usize,
     pub constraints: usize,
     pub all_different: usize,
-    pub forced: usize,
-    pub additive_terms: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shared_images: Option<usize>,
 }
 
 /// The highest power that is written down.
@@ -112,8 +107,6 @@ pub(in crate::goal) struct Graph {
     target: Id,
     witness: bool,
     measure: Option<Measure>,
-    search: Option<sublevel::Search>,
-    images: Option<images::Images>,
     /// Real algebra only: quotients and traces are welcome.
     algebra: bool,
 }
@@ -557,12 +550,6 @@ impl Graph {
                 + self.paths.len()
                 + usize::from(!self.distinct.is_empty()),
             all_different: self.distinct.len(),
-            additive_terms: self
-                .search
-                .as_ref()
-                .map_or(0, |s| s.terms.len().saturating_sub(1)),
-            shared_images: self.images.as_ref().map(|s| s.copies.len()),
-            forced: self.search.as_ref().map_or(0, |s| s.rules.len()),
         }
     }
 
@@ -581,16 +568,6 @@ impl Graph {
             parameters: None,
             index: None,
         });
-        if let Some(search) = &self.search {
-            let answer = search.solve(p, left, usage)?;
-            self.check_example(p, &answer)?;
-            return Ok(answer);
-        }
-        if let Some(images) = &self.images {
-            let answer = images.solve(self, p, left, usage)?;
-            self.check_example(p, &answer)?;
-            return Ok(answer);
-        }
         if self.finite_axes() {
             let answer = if self.is_long() {
                 let (answer, states) = self.ranges(p, left, usage)?;
@@ -616,8 +593,10 @@ impl Graph {
         if let Some(a) = self.linear_answer(p, left, usage)? {
             return Ok(a);
         }
-        if let Some(a) = self.boxed(p, left, usage)? {
-            return Ok(a);
+        if may(Rule::Sublevel) {
+            if let Some(a) = self.boxed(p, left, usage)? {
+                return Ok(a);
+            }
         }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {
             "no bounded integer factorization"
@@ -630,8 +609,7 @@ impl Graph {
 
 pub(in crate::goal) fn sublevel(s: &str) -> Result<Problem> {
     let p = read(s.trim())?;
-    let finite = |g: &Graph| g.search.is_some() || g.images.is_some() || g.closed(p.task);
-    if matches!(&p.space, Some(space::Plan::Factored(g)) if finite(g)) {
+    if matches!(&p.space, Some(space::Plan::Factored(g)) if g.closed(p.task)) {
         Ok(p)
     } else {
         Err("no sublevel representation".into())
@@ -830,12 +808,6 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     if g.measure.is_none() {
         g.compress();
     }
-    if task == Goal::Minimum && g.domains.iter().all(|d| *d == Domain::Natural) {
-        g.search = sublevel::Search::compile(&g);
-        if g.search.is_none() {
-            g.images = images::Images::compile(&g);
-        }
-    }
     let mut p = Problem::observation(task, names);
     p.space = Some(space::Plan::Factored(Box::new(g)));
     Ok(p)
@@ -843,19 +815,6 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
 
 pub(super) const OVERFLOW: &str = "integer evaluation limit";
 const EXHAUSTED: &str = "budget exhausted";
-
-// A topological program. All intermediates are exact or the whole trial
-// abstains, including when overflow occurs on an otherwise discarded row.
-fn evaluate<'a>(
-    nodes: impl IntoIterator<Item = &'a Node>,
-    x: &[i128],
-    out: &mut [i128],
-) -> Result<()> {
-    for (i, node) in nodes.into_iter().enumerate() {
-        out[i] = node.value(x, out)?;
-    }
-    Ok(())
-}
 
 impl Node {
     fn args(&self, mut see: impl FnMut(Id)) {
@@ -942,7 +901,7 @@ impl Graph {
     /// The question as polynomials over the reals, if it is one. An unknown
     /// stands for the inverse of a divisor that is nowhere zero, and one for a
     /// largest value that has to be small.
-    pub(in crate::goal) fn statement<P: Ring>(
+    pub(in crate::goal) fn statement<P: Ring + Terms>(
         &self,
         p: &Problem,
         left: &mut usize,
@@ -1089,7 +1048,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        Ok(self.nowhere_zero(&divisors, &done, &s).then_some(s))
+        let whole = self.nowhere_zero(&divisors, &done, &s, left)?;
+        Ok(whole.then(|| s.trimmed()))
     }
 }
 
@@ -1155,11 +1115,6 @@ fn minors<T: Default>(
     minors.pop()
 }
 
-fn extremum(p: &Problem, value: i128, x: &[i128]) -> Answer {
-    let identity = Some(crate::goal::BoundIdentity::Sublevel);
-    assignment(p, value.to_string(), x, identity)
-}
-
 fn assignment(
     p: &Problem,
     value: String,
@@ -1185,10 +1140,16 @@ impl Graph {
     pub(in crate::goal) fn check_example(&self, p: &Problem, a: &Answer) -> Result<()> {
         // An empty optimizer set has no point to check. Replay still
         // recomputes the complete finite result against the declaration.
-        if self.witness && matches!(a, Answer::Empty) {
+        if (self.witness || self.closed(p.task)) && matches!(a, Answer::Empty) {
             return Ok(());
         }
-        let least = self.search.is_some() || self.images.is_some() || self.closed(p.task);
+        let least = matches!(
+            a,
+            Answer::Extremum {
+                identity: Some(crate::goal::BoundIdentity::Sublevel),
+                ..
+            }
+        );
         if !self.witness && !least {
             return Ok(());
         }

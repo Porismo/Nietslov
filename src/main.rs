@@ -51,8 +51,8 @@ fn options(mut request: Value, mut flags: &[String]) -> Result<Value> {
 
 fn arguments(op: &str, args: &[String]) -> Result<Value> {
     match (op, args) {
-        ("list" | "describe" | "library", []) => Ok(json!({})),
-        ("describe" | "library", [name]) if !name.starts_with('{') && name != "-" => {
+        ("list" | "describe" | "library" | "rules" | "examples", []) => Ok(json!({})),
+        ("describe" | "library" | "examples", [name]) if !name.starts_with('{') && name != "-" => {
             Ok(json!({"name":name}))
         }
         ("run", [name]) => Ok(json!({"name":name})),
@@ -161,9 +161,9 @@ fn run() -> Result<ExitCode> {
     if cmd == "--version" {
         println!("nietslov {}", env!("CARGO_PKG_VERSION"));
     } else if help(cmd) {
-        println!("nietslov describe [OPERATION]\nnietslov library [NAME]");
+        println!("nietslov describe [OPERATION]\nnietslov library [NAME]\nnietslov rules");
         #[cfg(feature = "research")]
-        println!("nietslov list\nnietslov run NAME [--output DIR]");
+        println!("nietslov examples [NAME]\nnietslov list\nnietslov run NAME [--output DIR]");
         println!("nietslov decode [ROWS] [--model MODEL] [--relations TABLES] [--live VALUES]\nnietslov manifest FILE|JSON|- [--budget N] [--include NAME|FILE.json]\nnietslov OPERATION JSON|-\nnietslov agent [--jsonl]");
         let spec = api::describe();
         let names = spec["operations"]

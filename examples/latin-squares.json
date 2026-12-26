@@ -1,0 +1,19 @@
+{
+  "title": "6 by 6 squares with every symbol once per row and column",
+  "source": "Counted by a separate program. Fisher and Yates found the same number.",
+  "manifest": {
+    "version": 1,
+    "given": {"I": "1..6"},
+    "unknowns": {"cell": {"type": "function", "from": ["I", "I"], "to": "1..6"}},
+    "constraints": [
+      {"forall": {"r": "I"}, "require": "all_different(c in I: cell(r,c))"},
+      {"forall": {"c": "I"}, "require": "all_different(r in I: cell(r,c))"}
+    ],
+    "goal": {"count": "cell"}
+  },
+  "expected": "812851200",
+  "changed": [
+    {"change": "the first cell is given", "add": ["cell(1,1)=1"], "expected": "135475200"},
+    {"change": "5 by 5", "set": {"I": "1..5", "cell": "1..5"}, "expected": "161280"}
+  ]
+}

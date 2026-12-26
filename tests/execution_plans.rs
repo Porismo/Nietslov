@@ -27,6 +27,7 @@ fn more_work_cannot_disable_a_proved_orbit_scan() {
             table_bytes: 4096,
             workers: std::num::NonZeroUsize::new(1),
             work,
+            ..Default::default()
         };
         let r = solve(problem, limits);
         assert_eq!(r.certificate.unwrap().answer, c.answer);
@@ -107,6 +108,7 @@ fn retaining_an_optimizer_respects_both_budgets_and_ties() {
                 work: r.work,
                 table_bytes: r.resources.unwrap().peak_table_bytes,
                 workers: None,
+                ..Default::default()
             };
             assert!(c.verify_with_resources(limits).unwrap());
             // Memory only saves work. Without it the answer is the same or

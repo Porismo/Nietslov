@@ -1,0 +1,13 @@
+{
+  "title": "Least weighted distance from a point to a line",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y; x+2*y=7; minimum (x-1)^2+3*(y-1)^2",
+  "expected": "48/7",
+  "changed": [
+    {
+      "change": "a line further away",
+      "problem": "Model real x,y; x+2*y=10; minimum (x-1)^2+3*(y-1)^2",
+      "expected": "21"
+    }
+  ]
+}

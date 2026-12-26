@@ -211,6 +211,22 @@ impl Compiler {
                 return Err(INDEX.into());
             }
         }
+        if let Some(x) = s.strip_prefix('-') {
+            return next(x)?.checked_neg().ok_or_else(|| INDEX.into());
+        }
+        let mut level = 0usize;
+        let power = s.find(|c| {
+            match c {
+                '(' => level += 1,
+                ')' => level = level.saturating_sub(1),
+                _ => {}
+            }
+            c == '^' && level == 0
+        });
+        if let Some(i) = power {
+            let k = s[i + 1..].trim().parse::<u32>().map_err(|_| INDEX)?;
+            return next(&s[..i])?.checked_pow(k).ok_or_else(|| INDEX.into());
+        }
         if let Some((id, body)) = s.split_once('(').filter(|(id, _)| !id.trim().is_empty()) {
             if let Some(body) = body.strip_suffix(')') {
                 let key = goal::parts(body, ',')?
@@ -227,15 +243,6 @@ impl Compiler {
         }
         if let Some(x) = s.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
             return next(x);
-        }
-        if let Some(x) = s.strip_prefix('-') {
-            return next(x)?.checked_neg().ok_or_else(|| INDEX.into());
-        }
-        if let Some((id, k)) = s.split_once('^') {
-            if let Some(x) = self.indices.get(id.trim()) {
-                let k = k.trim().parse::<u32>().map_err(|_| INDEX)?;
-                return x.checked_pow(k).ok_or_else(|| INDEX.into());
-            }
         }
         if let Some((id, body)) = s.strip_suffix(')').and_then(|s| s.split_once('(')) {
             if let Some(table) = self.arrangements.get(id.trim()) {
@@ -270,12 +277,31 @@ impl Compiler {
         if let Some(v) = self.domains.get(s) {
             return Ok(v.clone());
         }
+        let listed = s.trim().strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+        if let Some(list) = listed {
+            let items = goal::parts(list, ',')?.into_iter();
+            return values(
+                &items
+                    .map(|x| self.integer(x, 0))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+        }
         let (a, b) = s.split_once("..").ok_or(DOMAIN)?;
         let (a, b) = (self.integer(a, 0)?, self.integer(b, 0)?);
         if a > b {
             return Err(DOMAIN.into());
         }
         Ok(format!("{a}..{b}"))
+    }
+
+    /// The values of an index. A range that ends before it starts has none.
+    fn steps(&self, s: &str) -> Result<Vec<i64>> {
+        if let Some((a, b)) = s.split_once("..").filter(|_| !self.domains.contains_key(s)) {
+            if self.integer(a, 0)? > self.integer(b, 0)? {
+                return Ok(vec![]);
+            }
+        }
+        self.axis(s)
     }
 
     fn axis(&self, s: &str) -> Result<Vec<i64>> {
@@ -837,7 +863,7 @@ impl Compiler {
                 .strip_prefix("sum")
                 .and_then(|tail| call(tail).ok())
             {
-                if let Some(terms) = self.aggregate(body, 1)? {
+                if let Some(terms) = self.aggregate(body, 1)?.filter(|t| !t.is_empty()) {
                     let Some(pairs) = terms
                         .iter()
                         .map(|t| self.positive_ratio(t))
@@ -848,6 +874,10 @@ impl Compiler {
                     let mut names = vec![];
                     for (x, d) in pairs {
                         let u = self.fresh_name()?;
+                        // The conditions speak of the same quotient.
+                        for s in self.definitions.iter_mut().chain(&mut *facts) {
+                            *s = s.replace(&format!("({x}/{d})"), &u);
+                        }
                         facts.push(format!("{u}*{d}={x}"));
                         names.push(u);
                     }
@@ -864,7 +894,7 @@ impl Compiler {
         {
             let (body, rest) = call(tail)?;
             if rest.is_empty() {
-                if let Some(terms) = self.aggregate(body, 1)? {
+                if let Some(terms) = self.members(body, 1)? {
                     let u = self.fresh_name()?;
                     let op = if maximum { "<=" } else { ">=" };
                     // min(f_i) > 0 iff every f_i is positive.
@@ -1009,6 +1039,9 @@ impl Compiler {
         }
         if matches!(id, "sum" | "product") {
             if let Some(terms) = self.aggregate(body, depth)? {
+                if terms.is_empty() {
+                    return Ok(if id == "sum" { "0" } else { "1" }.into());
+                }
                 if let Some(total) = self.folded(id, &terms) {
                     return Ok(total);
                 }
@@ -1026,7 +1059,7 @@ impl Compiler {
             }
         }
         if matches!(id, "min" | "max") {
-            if let Some(terms) = self.aggregate(body, depth)? {
+            if let Some(terms) = self.members(body, depth)? {
                 return Ok(format!("{id}({})", terms.join(",")));
             }
         }
@@ -1250,11 +1283,11 @@ impl Compiler {
                 .ok_or_else(|| format!("undefined expression {id}{key:?}"))?;
             return Ok(v.clone());
         }
-        let v = self
-            .cells
-            .get(id)
-            .and_then(|f| f.get(key))
-            .ok_or_else(|| format!("undeclared coordinate {id}{key:?}"))?;
+        let v = self.cells.get(id).and_then(|f| f.get(key));
+        let v = v.ok_or_else(|| match key {
+            [] => format!("undeclared coordinate {id}"),
+            _ => format!("undeclared coordinate {id}{key:?}"),
+        })?;
         self.used.insert(v.clone());
         Ok(v.clone())
     }
@@ -1444,6 +1477,10 @@ impl Compiler {
                     return Err("unexpected predicate suffix".into());
                 }
                 let mut args = if let Some(values) = self.aggregate(body, depth + 1)? {
+                    // Fewer than two members are different and in order.
+                    if values.len() < 2 && kind != "not all_equal" {
+                        return Ok(vec![]);
+                    }
                     values
                 } else if let Some(cells) = self
                     .cells
@@ -1530,7 +1567,7 @@ impl Compiler {
             let (body, "") = call(tail)? else {
                 continue;
             };
-            if let Some(terms) = self.aggregate(body, depth + 1)? {
+            if let Some(terms) = self.members(body, depth + 1)? {
                 let bound = self.expr(other, 0)?;
                 self.charge(terms.len() * (bound.len() + 2))?;
                 return Ok(terms
@@ -1547,6 +1584,23 @@ impl Compiler {
             self.expr(a, 0)?,
             self.expr(b, 0)?
         )])
+    }
+
+    // Each assumption becomes one or more conditions that keep its name.
+    fn assumptions(&mut self, d: &Declaration) -> Result<Vec<String>> {
+        let mut parts = vec![];
+        for (number, a) in d.assume.iter().enumerate() {
+            if !goal::assume::valid_name(&a.name) {
+                return Err(format!(
+                    "assume[{number}]: a name has 1 to 256 characters without ; or :"
+                ));
+            }
+            let mut own = IndexSet::new();
+            self.each(&[], None, &a.statement, &mut own)
+                .map_err(|e| format!("assume[{number}]: {e}"))?;
+            parts.extend(own.iter().map(|f| goal::assume::spell(&a.name, f)));
+        }
+        Ok(parts)
     }
 
     fn each(
@@ -1578,10 +1632,16 @@ impl Compiler {
             terms.push(c.expr(term, depth)?);
             Ok(())
         })?;
-        if terms.is_empty() {
-            return Err("empty indexed expression".into());
-        }
         Ok(Some(terms))
+    }
+
+    /// The terms of a least or greatest value, which needs at least one.
+    fn members(&mut self, body: &str, depth: usize) -> Result<Option<Vec<String>>> {
+        let terms = self.aggregate(body, depth)?;
+        if terms.as_ref().is_some_and(Vec::is_empty) {
+            return Err("empty minimum or maximum".into());
+        }
+        Ok(terms)
     }
 
     /// Every choice of indices that passes the filter. A part of the filter
@@ -1625,7 +1685,7 @@ impl Compiler {
             }
             return Ok(());
         }
-        for i in self.axis(domain)? {
+        for i in self.steps(domain)? {
             self.indices.insert(id.to_string(), i);
             self.over_indices(rest, &tests[1..], apply)?;
             self.indices.shift_remove(*id);
@@ -1645,6 +1705,14 @@ pub(super) fn declaration(
         ..Compiler::default()
     };
     let text = lower(&mut c, d, coordinates)?;
+    // No form of the question may drop an assumption.
+    let kept = goal::assume::split(&text)?.1;
+    if d.assume
+        .iter()
+        .any(|a| kept.iter().all(|k| k.name != a.name))
+    {
+        return Err("assume needs unknowns and the goal of a model or a finite space".into());
+    }
     let used = c.tables.borrow().used();
     Ok((text, used))
 }
@@ -1815,6 +1883,7 @@ fn lower(
         }
     }
     let mut facts = tests.into_iter().collect::<Vec<_>>();
+    let assumed = c.assumptions(d)?;
     let alike = c.alike(d)?;
     if let Some(model) = c.ordered(d, &facts) {
         return Ok(model);
@@ -1868,6 +1937,7 @@ fn lower(
         };
         if !finite
             || alike.is_some()
+            || !assumed.is_empty()
             || facts.iter().any(|f| {
                 f.matches('=').count() != 1 || f.contains([',', '|', '&', '/'])
                     // Adjacent letters name functions, e.g. abs or sqrt,
@@ -1928,6 +1998,7 @@ fn lower(
         }
         Goal::Count(x)
             if !finite
+                && assumed.is_empty()
                 && named(x)
                 && (all("positive_integer") || all("natural"))
                 && (!integral || equations(c).is_ok()) =>
@@ -1939,14 +2010,17 @@ fn lower(
             };
             format!("Count {} over {domain} integers", equations(c)?)
         }
-        Goal::Image(s) if all("real") || all("rational") || c.matrix_image => {
+        Goal::Image(s)
+            if assumed.is_empty() && (all("real") || all("rational") || c.matrix_image) =>
+        {
             format!("Image {} given {}", c.expr(s, 0)?, equations(c)?)
         }
-        Goal::Solve(x) if named(x) && all("natural") => {
+        Goal::Solve(x) if assumed.is_empty() && named(x) && all("natural") => {
             format!("Solve {} over nonnegative integers", equations(c)?)
         }
         Goal::Solve(x)
-            if named(x)
+            if assumed.is_empty()
+                && named(x)
                 && all("integer")
                 && facts.len() == 1
                 && d.unknowns.len() == 1
@@ -1954,7 +2028,7 @@ fn lower(
         {
             format!("Solve {} over the integers", equations(c)?)
         }
-        Goal::Solve(x) if named(x) && all("real") => {
+        Goal::Solve(x) if assumed.is_empty() && named(x) && all("real") => {
             format!("Solve {} over the reals", equations(c)?)
         }
         goal if !rows.is_empty() => {
@@ -1985,6 +2059,7 @@ fn lower(
                 if !facts.is_empty() {
                     rows.push(format!("where {}", facts.join(" & ")))
                 }
+                rows.extend(assumed.iter().cloned());
                 rows.extend(alike);
                 "Space"
             } else {
@@ -2003,6 +2078,7 @@ fn lower(
                 }
                 rows.append(&mut c.definitions);
                 rows.extend(facts);
+                rows.extend(assumed.iter().cloned());
                 "Model"
             };
             rows.push(target);

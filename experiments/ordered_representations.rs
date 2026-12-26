@@ -1,7 +1,7 @@
 //! Independent controls for two ways of ordering an image. The engine
 //! receives only each original model, with the usual resource defaults.
 use crate::{
-    goal::{discover_with_resources, Answer, Resources},
+    goal::{discover_with_resources, Answer, Certificate, Resources},
     Rational, Result,
 };
 use serde_json::{json, Value};
@@ -36,14 +36,26 @@ pub fn study() -> Result<Value> {
     ] {
         let d = discover_with_resources(problem, Resources::default());
         let c = d.certificate.as_ref().ok_or("missing extremum")?;
-        if !matches!(&c.answer,Answer::Extremum{value,..} if *value==control) || !c.verify() {
+        let agrees = |c: &Certificate| {
+            matches!(&c.answer, Answer::Extremum { value, .. } | Answer::Bound { value, .. }
+                if *value == control)
+                && c.verify()
+        };
+        if !agrees(c) {
             return Err("independent extremum control disagrees".into());
         }
-        let short = discover_with_resources(problem, Resources::with_work(d.work - 1));
-        if short.certificate.is_some() || short.reason.as_deref() != Some("budget exhausted") {
-            return Err("accepted an incomplete proof".into());
-        }
-        cases.push(json!({"control":control,"one_less":short,"result":d}));
+        // Less work may find a shorter way. In the end one unit less than an
+        // answer used gives none.
+        let mut work = d.work;
+        let short = loop {
+            let d = discover_with_resources(problem, Resources::with_work(work - 1));
+            match &d.certificate {
+                Some(c) if agrees(c) && d.work < work => work = d.work,
+                None if d.reason.as_deref() == Some("budget exhausted") => break d,
+                _ => return Err("accepted an incomplete proof".into()),
+            }
+        };
+        cases.push(json!({"control":control,"least_work":work,"one_less":short,"result":d}));
     }
     // Equality would require ac = bd = 3/2 and ad = 0 simultaneously.
     let open = discover_with_resources(OPEN, Resources::default());

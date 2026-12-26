@@ -1,0 +1,21 @@
+{
+  "title": "3 by 3 tables of two colours, where the order of rows and columns, turning it over and the names of the colours do not matter",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 3, "k": 2, "N": "1..n", "K": "1..k"},
+    "unknowns": {"colour": {"type": "function", "from": ["N", "N"], "to": "K"}},
+    "alike": [
+      {"permute": {"p": "N"}, "map": {"colour(i,j)": "colour(p(i),j)"}},
+      {"permute": {"p": "N"}, "map": {"colour(i,j)": "colour(i,p(j))"}},
+      {"map": {"colour(i,j)": "colour(j,i)"}},
+      {"permute": {"p": "K"}, "map": {"colour(i,j)": "p(colour(i,j))"}}
+    ],
+    "goal": {"count": "colour"}
+  },
+  "expected": "13",
+  "changed": [
+    {"change": "three colours on 2 by 2", "set": {"n": 2, "k": 3}, "expected": "6"},
+    {"change": "three colours", "set": {"k": 3}, "expected": "84"}
+  ]
+}

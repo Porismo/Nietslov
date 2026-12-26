@@ -1,0 +1,13 @@
+{
+  "title": "Largest product of squared differences of four numbers",
+  "source": "Fekete points: the zeros of a Hermite polynomial.",
+  "problem": "Model real u,v,w,t; u+v+w+t=4; u^2+v^2+w^2+t^2=7; maximum (u-v)^2*(u-w)^2*(u-t)^2*(v-w)^2*(v-t)^2*(w-t)^2",
+  "expected": "27/4",
+  "changed": [
+    {
+      "change": "three numbers",
+      "problem": "Model real u,v,w; u+v+w=3; u^2+v^2+w^2=5; maximum (u-v)^2*(u-w)^2*(v-w)^2",
+      "expected": "4"
+    }
+  ]
+}

@@ -1,20 +1,23 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::{json, Value};
 
+#[path = "common/worked.rs"]
+mod worked;
+
 const EXAMPLES: &[&str] = &[
-    "quotient",
-    "quotient_power",
-    "tangent",
-    "discriminant",
-    "nested",
-    "absolute",
-    "matrix_difference",
-    "trace_power",
-    "pick_filter",
+    "sum-of-reciprocals",
+    "quotient-of-power-differences",
+    "edge-of-an-ellipse",
+    "least-product-of-three",
+    "function-applied-three-times",
+    "equation-between-absolute-values",
+    "determinant-of-a-matrix-polynomial",
+    "trace-of-a-seventh-power",
+    "sets-without-some-numbers",
 ];
 
 fn solve(q: &str) -> Certificate {
@@ -40,22 +43,23 @@ fn solve(q: &str) -> Certificate {
 
 #[test]
 fn exact_answers_and_tampered_witnesses() {
-    let spec = api::specification("construct").unwrap();
     for key in EXAMPLES {
-        let req = &spec[format!("{key}_example")];
+        let req = &worked::request(key);
         let c = solve(req["problem"].as_str().unwrap());
         assert_eq!(execute(req).unwrap()["certificate"], json!(c));
         let mut bad = json!(c);
         match *key {
-            "tangent" | "discriminant" => {
+            "edge-of-an-ellipse" | "least-product-of-three" => {
                 bad["answer"]["proof"]["squares"]["squares"] = json!([]);
             }
-            "quotient" => bad["projection"] = Value::Null,
-            "quotient_power" => bad["projection"]["quadratic"]["square"] = json!("11"),
-            "nested" => bad["answer"]["offsets"][1] = json!("4"),
-            "absolute" => bad["answer"]["branches"][1][0] = json!("1/2"),
-            "trace_power" => bad["answer"]["example"]["a"] = json!("7"),
-            "pick_filter" => bad["answer"]["count"] = json!("9"),
+            "sum-of-reciprocals" => bad["projection"] = Value::Null,
+            "quotient-of-power-differences" => {
+                bad["projection"]["quadratic"]["square"] = json!("11")
+            }
+            "function-applied-three-times" => bad["answer"]["offsets"][1] = json!("4"),
+            "equation-between-absolute-values" => bad["answer"]["branches"][1][0] = json!("1/2"),
+            "trace-of-a-seventh-power" => bad["answer"]["example"]["a"] = json!("7"),
+            "sets-without-some-numbers" => bad["answer"]["count"] = json!("9"),
             _ => bad["answer"]["value"] = json!("0"),
         }
         let tampered: Certificate = serde_json::from_value(bad).unwrap();
@@ -84,8 +88,7 @@ fn preserve_domains_and_observation() {
             "{problem}"
         );
     }
-    let spec = api::specification("construct").unwrap();
-    let trace = spec["trace_power_example"]["problem"].as_str().unwrap();
+    let trace = &*worked::question("trace-of-a-seventh-power");
     for changed in [
         trace.replace("real ", "positive "),
         trace.replacen("g,h,k]]", "g,h,h]]", 1),

@@ -29,7 +29,7 @@ pub(super) const MAX_DEGREE: usize = 64;
 const LENGTH: usize = 32;
 const TERMS: usize = 4096;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Projection {
     /// One multiplier per original residual and one for the equation t - target.

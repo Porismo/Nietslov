@@ -73,6 +73,23 @@ impl Rows {
         self.list.iter().all(one)
     }
 
+    /// Whether two unknowns can change places. One term without its image
+    /// already tells that they cannot.
+    fn swaps(&self, i: usize, j: usize, n: usize, left: &mut usize) -> Result<bool> {
+        let mut g: Permutation = (0..n).collect();
+        g.swap(i, j);
+        let (mut cost, mut same) = (0, true);
+        for (_, p) in self.list.iter().filter(|x| x.0 == 4) {
+            let mut terms = p.0.iter();
+            same &= terms.all(|(m, c)| {
+                cost += 1;
+                p.0.get(&moved(*m, &g)) == Some(c)
+            });
+        }
+        spend(left, cost + if same { self.terms } else { 0 })?;
+        Ok(same && self.keeps(&g))
+    }
+
     /// Refine a colouring until it is stable. Only equal colours can be
     /// exchanged by a permutation that keeps the colouring.
     fn refine(&self, mut colour: Vec<u64>, left: &mut usize) -> Result<Vec<u64>> {
@@ -168,6 +185,22 @@ impl Statement {
                 g.swap(pair[0], pair[1]);
                 rows.keeps(&g)
             })
+    }
+
+    /// The largest set of unknowns of which any two can change places.
+    pub(super) fn alike(&self, left: &mut usize) -> Result<Vec<usize>> {
+        let rows = Rows::new(self);
+        let mut sets: Vec<Vec<usize>> = vec![];
+        'next: for i in self.live() {
+            for set in &mut sets {
+                if rows.swaps(set[0], i, self.names.len(), left)? {
+                    set.push(i);
+                    continue 'next;
+                }
+            }
+            sets.push(vec![i]);
+        }
+        Ok(sets.into_iter().max_by_key(Vec::len).unwrap_or_default())
     }
 
     /// Permutations that generate all symmetries, or a large part of them.

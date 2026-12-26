@@ -1,0 +1,13 @@
+{
+  "title": "Least sum of the coordinates on a slice of an ellipsoid",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y,z; x^2+2*x*y+3*y^2+z^2=13; z=2; minimum x+y+z",
+  "expected": "-1",
+  "changed": [
+    {
+      "change": "a slice further out",
+      "problem": "Model real x,y,z; x^2+2*x*y+3*y^2+z^2=13; z=3; minimum x+y+z",
+      "expected": "1"
+    }
+  ]
+}

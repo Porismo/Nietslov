@@ -1,0 +1,22 @@
+{
+  "title": "Orders of six numbers without four that go up and down like 2 4 1 3",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 6, "N": "1..n"},
+    "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+    "constraints": [
+      {
+        "forall": {"a": "N", "b": "N", "c": "N", "d": "N"},
+        "where": "a<b & b<c & c<d",
+        "require": "p(c)>p(a) | p(a)>p(d) | p(d)>p(b)"
+      }
+    ],
+    "goal": {"count": "p"}
+  },
+  "expected": "512",
+  "changed": [
+    {"change": "five numbers", "set": {"n": 5}, "expected": "103"},
+    {"change": "the first number is the largest", "add": ["p(1)=n"], "expected": "103"}
+  ]
+}

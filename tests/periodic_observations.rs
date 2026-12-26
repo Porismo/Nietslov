@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(q: &str, expected: &str, work: usize) -> Certificate {
     let d = discover(q, work);
@@ -24,7 +27,7 @@ fn solved(q: &str, expected: &str, work: usize) -> Certificate {
 
 #[test]
 fn the_range_does_not_determine_the_work() {
-    let req = &api::specification("construct").unwrap()["periodic_example"];
+    let req = &worked::request("remainders-in-a-long-range");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap(), "44445", 36);
     assert_eq!(result["certificate"], json!(c));

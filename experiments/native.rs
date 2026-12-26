@@ -264,6 +264,8 @@ pub(crate) mod declarations;
 mod definition_closure;
 #[path = "determinant_bounds.rs"]
 mod determinant_bounds;
+#[path = "disguises.rs"]
+mod disguises;
 #[path = "edge_counts.rs"]
 mod edge_counts;
 #[path = "edge_partitions.rs"]
@@ -278,6 +280,8 @@ mod exact_covers;
 mod exact_observations;
 #[path = "exact_scalars.rs"]
 mod exact_scalars;
+#[path = "examples.rs"]
+mod examples;
 #[path = "execution_plans.rs"]
 mod execution_plans;
 #[path = "exploration.rs"]
@@ -412,6 +416,8 @@ mod reductions;
 mod relational_models;
 #[path = "renewal.rs"]
 mod renewal;
+#[path = "replaced_methods.rs"]
+mod replaced_methods;
 #[path = "resource_budgets.rs"]
 mod resource_budgets;
 #[path = "selection_bounds.rs"]
@@ -478,6 +484,8 @@ pub use equivalence::study as equivalence;
 pub use exact_covers::study as exact_covers;
 pub use exact_observations::study as exact_observations;
 pub use exact_scalars::study as exact_scalars;
+pub(crate) use examples::read as example;
+pub use examples::study as examples;
 pub use execution_plans::study as execution_plans;
 pub use exploration::exploration;
 pub use expression_closure::study as expression_closure;
@@ -545,6 +553,7 @@ pub use ratio_sums::study as ratio_sums;
 pub use reductions::study as reductions;
 pub use relational_models::study as relational_models;
 pub use renewal::renewal;
+pub use replaced_methods::study as replaced_methods;
 pub use resource_budgets::study as resource_budgets;
 pub use selection_bounds::study as selection_bounds;
 pub use sharp_bounds::study as sharp_bounds;

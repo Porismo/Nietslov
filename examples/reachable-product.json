@@ -1,0 +1,13 @@
+{
+  "title": "Least value when the product can reach its target",
+  "source": "Worked out by hand.",
+  "problem": "Model positive a,b,c; a+b+c=9; a*b+a*c+b*c=25; minimum (a*b*c-21)^2+a+b+c",
+  "expected": "9",
+  "changed": [
+    {
+      "change": "twice the sum added",
+      "problem": "Model positive a,b,c; a+b+c=9; a*b+a*c+b*c=25; minimum (a*b*c-21)^2+2*(a+b+c)",
+      "expected": "18"
+    }
+  ]
+}

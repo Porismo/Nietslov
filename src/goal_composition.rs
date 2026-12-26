@@ -4,7 +4,9 @@
 use super::{
     finite,
     input::{self, Expr},
-    projection, Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
+    projection,
+    rules::{may, Rule},
+    Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
 };
 use crate::Result;
 use num_traits::{ToPrimitive, Zero};
@@ -63,7 +65,7 @@ pub enum Plan {
 
 /// Entries are ordered by component, field and preceding values. The verifier
 /// derives the field, premises and exact number of children of every entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Composition {
     pub plan: Plan,
@@ -74,7 +76,7 @@ pub struct Composition {
 
 /// A polynomial question in declaration order. An absent projection
 /// requires replay of matching attained bounds for this exact question.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Reduction {
     pub terms: Vec<(Vec<usize>, String)>,
@@ -82,7 +84,7 @@ pub struct Reduction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<Projection>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Split {
     pub values: Vec<String>,
@@ -713,7 +715,7 @@ pub(super) fn discover(
     observation: Observation,
     left: &mut usize,
 ) -> Result<(Answer, Composition)> {
-    if observation.moments || observation.real_model() {
+    if (observation.moments || observation.real_model()) && may(Rule::PowerSums) {
         match moments::reduce(&observation, left, None, false) {
             Ok((answer, _)) => {
                 return Ok((

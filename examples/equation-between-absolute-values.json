@@ -1,0 +1,21 @@
+{
+  "title": "All real t with |t^2-6|=|t|",
+  "source": "Worked out by hand.",
+  "problem": "Solve abs(t^2-6)=abs(t) over the reals",
+  "expected": {
+    "kind": "quadratic_branches",
+    "variable": "t",
+    "branches": [["1/2", "25/4"], ["-1/2", "25/4"]]
+  },
+  "changed": [
+    {
+      "change": "12 instead of 6",
+      "problem": "Solve abs(t^2-12)=abs(t) over the reals",
+      "expected": {
+        "kind": "quadratic_branches",
+        "variable": "t",
+        "branches": [["1/2", "49/4"], ["-1/2", "49/4"]]
+      }
+    }
+  ]
+}

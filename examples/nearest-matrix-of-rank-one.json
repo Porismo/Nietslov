@@ -1,0 +1,13 @@
+{
+  "title": "Least squared distance from a matrix to one of rank 1",
+  "source": "Eckart and Young: the square of the smaller singular value.",
+  "problem": "Model real a,b,x,y; minimum (a*x-4)^2+(a*y+3)^2+(b*x-6)^2+(b*y-8)^2",
+  "expected": "25",
+  "changed": [
+    {
+      "change": "a diagonal matrix",
+      "problem": "Model real a,b,x,y; minimum (a*x-3)^2+(a*y)^2+(b*x)^2+(b*y-2)^2",
+      "expected": "4"
+    }
+  ]
+}

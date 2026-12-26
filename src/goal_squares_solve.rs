@@ -2,9 +2,9 @@
 use super::{
     guide::Guide,
     ideal::Ideal,
-    lend,
     number::{rational, Field},
-    point::{Dice, Finder, Region},
+    part,
+    point::{Dice, Finder, Region, Tie},
     polynomial::{float, simplest, Monomial, Poly},
     round::Certificate,
     scalar::{Extension, Rationals, Scalars},
@@ -12,7 +12,7 @@ use super::{
     steps::{Stage, Step},
     symmetry::Permutation,
     view::{layout, Reach, View},
-    Squares, Statement,
+    Squares, Statement, SPENT,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Zero};
@@ -62,7 +62,11 @@ impl Statement {
         back.objective = back.objective.scaled(&-Q::one());
         // The point that has the least value should have the largest one too.
         let point = low.point.clone().map(|x| (low.field.clone(), x));
-        let Some(high) = back.search(point, left)?.filter(|f| f.point.is_some()) else {
+        let climb = Climb {
+            point,
+            ..Climb::new(&back)
+        };
+        let Some(high) = back.search(climb, left)?.filter(|f| f.point.is_some()) else {
             return Ok(None);
         };
         let same = low.field.write(&low.value) == high.field.write(&high.value.scaled(&-Q::one()));
@@ -71,12 +75,20 @@ impl Statement {
 
     /// The least value, or else a proved bound without a point.
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
-        self.search(None, left)
+        self.search(Climb::new(self), left)
     }
 
-    fn search(&self, point: Option<(Field, Vec<Poly>)>, left: &mut usize) -> Result<Option<Found>> {
-        let mut climb = Climb::new(self);
-        climb.point = point;
+    /// The same, but a proof that nothing is below this value is enough.
+    pub fn above(&self, value: &Q, left: &mut usize) -> Result<Option<Found>> {
+        let enough = Some(value.clone());
+        let climb = Climb {
+            enough,
+            ..Climb::new(self)
+        };
+        self.search(climb, left)
+    }
+
+    fn search(&self, mut climb: Climb, left: &mut usize) -> Result<Option<Found>> {
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
         let mut samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
@@ -94,7 +106,7 @@ impl Statement {
         // Later steps may hide what makes unknowns alike, and solved rows hide
         // motions.
         let mut more: Vec<Stage> = vec![];
-        more.extend(stage.sorted(&stage.s.symmetries(left)?, left)?);
+        more.extend(stage.sorted(left)?);
         stage.slide(left)?;
         stage.turn(left)?;
         stage.settle(false, left)?;
@@ -132,6 +144,10 @@ pub(super) struct Climb<'a> {
     last: Vec<(Rc<View>, Reach, Samples)>,
     /// The best bound that is proved without a point.
     below: Option<(Q, Squares)>,
+    /// Whether a program needed more work than it had.
+    short: bool,
+    /// A bound that is good enough.
+    enough: Option<Q>,
 }
 
 /// How long to look for a point that meets a bound.
@@ -152,6 +168,8 @@ impl<'a> Climb<'a> {
             done: BTreeSet::new(),
             last: vec![],
             below: None,
+            short: false,
+            enough: None,
         }
     }
 
@@ -214,9 +232,10 @@ impl<'a> Climb<'a> {
                 };
                 // A program that needs more than half of the work leaves the
                 // rest to a longer look at the bounds before it.
-                let found = lend(left, 2, |left| {
-                    self.attempt(v, reach, Effort::Even, samples, left)
-                });
+                let mut own = part(*left, 2);
+                let mut spare = *left - own;
+                let found = self.attempt(v, reach, Effort::Even, samples, &mut spare, &mut own);
+                *left = own + spare;
                 match found {
                     Ok((Some(f), _)) => return Ok(Some(f)),
                     Ok((None, true)) => {
@@ -225,7 +244,10 @@ impl<'a> Climb<'a> {
                     }
                     Ok((None, false)) => {}
                     // The next ones are larger still.
-                    Err(_) => *done = true,
+                    Err(e) => {
+                        self.short |= e == SPENT;
+                        *done = true;
+                    }
                 }
             }
         }
@@ -237,29 +259,37 @@ impl<'a> Climb<'a> {
     fn finish(&mut self, left: &mut usize) -> Result<Option<Found>> {
         self.done.clear();
         while let Some((v, reach, samples)) = self.last.pop() {
-            match self.attempt(&v, reach, Effort::All, &samples, left) {
+            match self.attempt(&v, reach, Effort::All, &samples, &mut 0, left) {
                 Ok((Some(f), _)) => return Ok(Some(f)),
                 Ok(_) => {}
-                Err(_) => break,
+                Err(e) => {
+                    self.short |= e == SPENT;
+                    break;
+                }
             }
         }
-        Ok(self.below.take().map(|(value, proof)| Found {
+        let bound = self.below.take().map(|(value, proof)| Found {
             value: Poly::constant(value),
             field: Field::default(),
             point: None,
             proof,
-        }))
+        });
+        if bound.is_none() && self.short {
+            return Err(SPENT.into());
+        }
+        Ok(bound)
     }
 
     /// Any point is optimal if the equations fix the objective.
     fn constant(&mut self, stage: &Stage, left: &mut usize) -> Result<Option<Found>> {
         let value = stage.s.objective.get(Monomial::ONE);
+        let ties = Tie::all(&stage.s, &[], left)?;
         let mut hunt = Hunt {
             question: self.question,
             stage,
             finder: Finder::plain(&stage.s),
             bound: float(&value),
-            around: Region::even(stage.s.names.len()),
+            around: Region::even(stage.s.names.len(), ties),
             guide: None,
             tries: 20,
             known: vec![],
@@ -284,6 +314,7 @@ impl<'a> Climb<'a> {
         reach: Reach,
         effort: Effort,
         samples: &[Vec<f64>],
+        spare: &mut usize,
         left: &mut usize,
     ) -> Result<(Option<Found>, bool)> {
         let Reach { degree, power, .. } = reach;
@@ -318,6 +349,28 @@ impl<'a> Climb<'a> {
         }
         // Exact numbers are found best where all unknowns have size one.
         let fit = n.typical(&size);
+        let room = 1e-6 * n.bound.abs().max(1.0);
+        let enough = self.enough.clone().filter(|q| float(q) + room < n.bound);
+        if let Some(q) = enough.filter(|_| v.stage.squared.is_none()) {
+            let c = r.within(&Rationals, &q, &r.faces(), &n, &fit, left)?;
+            let value = Poly::constant(q);
+            let write = |c| v.write(&value, c, power, &ideal, left);
+            if let Some(proof) = c.map(write).transpose()?.flatten() {
+                let field = Field::default();
+                if self.question.proves(field.clone(), &value, &proof, left)? {
+                    let point = None;
+                    return Ok((
+                        Some(Found {
+                            value,
+                            field,
+                            point,
+                            proof,
+                        }),
+                        true,
+                    ));
+                }
+            }
+        }
         // A point whose value meets the bound shows that the bound is tight.
         let around = v.region(&n.moments, samples, &mut ideal, left)?;
         let mut hunt = Hunt {
@@ -372,6 +425,10 @@ impl<'a> Climb<'a> {
             }
             return Ok((None, true));
         };
+        // Only the proof is missing now. It may use half of the spare work too.
+        let more = *spare / 2;
+        *spare -= more;
+        *left += more;
         let value = field.value(&v.stage.s.objective, &x, left)?;
         let first = (&field, x.as_slice());
         let proof = if let Some(q) = rational(&value) {

@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, BoundProof, Certificate, Resources, DEFAULT_BUDGET},
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn prove(p: &str, value: &str, work: usize) -> Certificate {
     let d = discover(p, work);
@@ -16,7 +19,7 @@ fn prove(p: &str, value: &str, work: usize) -> Certificate {
 
 #[test]
 fn respect_original_coordinates_and_guards() {
-    let q = &api::specification("construct").unwrap()["distance_example"];
+    let q = &worked::request("four-points-far-apart-on-a-circle");
     let p = q["problem"].as_str().unwrap();
     let c = prove(p, "2", DEFAULT_BUDGET);
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);

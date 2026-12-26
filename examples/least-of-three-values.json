@@ -1,0 +1,13 @@
+{
+  "title": "Least value when the unknown has only three choices",
+  "source": "Worked out by hand.",
+  "problem": "Model real s,t; t=s^3+2*s; (t-4)*(t+1)*t=0; t!=0; minimum 2*t+3",
+  "expected": "1",
+  "changed": [
+    {
+      "change": "other choices",
+      "problem": "Model real s,t; t=s^3+2*s; (t-4)*(t-1)*t=0; t!=0; minimum 2*t+3",
+      "expected": "5"
+    }
+  ]
+}

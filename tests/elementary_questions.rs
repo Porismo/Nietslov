@@ -293,10 +293,6 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     let identities = [
         None,
         Some(Linear),
-        Some(Mediants),
-        Some(Support {
-            fourth_powers: false,
-        }),
         Some(Sublevel),
         Some(Critical),
         Some(Constant),

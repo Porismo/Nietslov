@@ -1,0 +1,13 @@
+{
+  "title": "Ways to choose five of twelve things",
+  "source": "12 over 5.",
+  "problem": "Space a,b,c,d,e,f,g,h,j,k,l,m in 0..1; where a+b+c+d+e+f+g+h+j+k+l+m=5; count",
+  "expected": "792",
+  "changed": [
+    {
+      "change": "the first thing is chosen",
+      "problem": "Space a,b,c,d,e,f,g,h,j,k,l,m in 0..1; where a+b+c+d+e+f+g+h+j+k+l+m=5 & a=1; count",
+      "expected": "330"
+    }
+  ]
+}

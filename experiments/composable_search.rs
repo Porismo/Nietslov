@@ -134,7 +134,7 @@ pub fn study() -> Result<Value> {
             .ok_or_else(|| format!("missing result for {problem}"))?;
         let actual = match &c.answer {
             Answer::Count { count } => count,
-            Answer::Extremum { value, .. } => value,
+            Answer::Extremum { value, .. } | Answer::Bound { value, .. } => value,
             _ => return Err("unexpected answer type".into()),
         };
         if actual != &control || !c.verify_with_resources(Resources::with_work(budget))? {
@@ -164,9 +164,16 @@ pub fn study() -> Result<Value> {
         let control = x * y.pow(n as i32 - 1) * crate::Int::from(n);
         exact(rectangular(n), control.to_string())?;
     }
+    // The first product counts twice, so its first factor vanishes and the
+    // other four numbers share the sum: 2*4*(1/2)*(3/2)^3.
+    exact(rectangular(5) + "+a0*b1*b2*b3*b4", "27/2".into())?;
     for n in [4, 5] {
         exact(diagonal(n), (2 * 4 * 9).to_string())?;
     }
+    exact(
+        diagonal(4).replace("maximum ", "maximum 1+"),
+        (1 + 2 * 4 * 9).to_string(),
+    )?;
     // A stopped search reports what it has ruled out. Such a bound is never
     // on the wrong side of the control, and one unit of work less than the
     // exact answer needs leaves at most a bound.
@@ -218,13 +225,8 @@ pub fn study() -> Result<Value> {
         return Err("no stopped search left a bound".into());
     }
     let mut open = vec![];
-    for problem in [
-        WIDE.to_owned(),
-        VARIABLE.to_owned(),
-        rectangular(5) + "+a0*b1*b2*b3*b4",
-        diagonal(4).replace("maximum ", "maximum 1+"),
-    ] {
-        let d = discover(&problem, budget);
+    for problem in [WIDE, VARIABLE] {
+        let d = discover(problem, budget);
         if d.certificate.is_some() {
             return Err("inconclusive control answered".into());
         }

@@ -1,0 +1,13 @@
+{
+  "title": "A product of squares found along a chain of equations",
+  "source": "Worked out by hand.",
+  "problem": "Model real u,v,w,z,r; u^2=2; u*v=3; v^2+w^2=11; w*z=5; z^2+r^2=19; find (u*w*r)^2",
+  "expected": "197",
+  "changed": [
+    {
+      "change": "the last sum is 20",
+      "problem": "Model real u,v,w,z,r; u^2=2; u*v=3; v^2+w^2=11; w*z=5; z^2+r^2=20; find (u*w*r)^2",
+      "expected": "210"
+    }
+  ]
+}

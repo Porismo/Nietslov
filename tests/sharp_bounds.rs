@@ -1,18 +1,19 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn certificates_bind_the_objective_and_attaining_assignment() {
-    let spec = api::specification("construct").unwrap();
     for key in [
-        "polar_example",
-        "separation_example",
-        "sum_of_squares_example",
+        "best-turn-of-a-frame",
+        "largest-discriminant",
+        "quartic-on-a-sphere",
     ] {
-        let q = spec[key]["problem"].as_str().unwrap();
+        let q = &*worked::question(key);
         let d = discover(q, DEFAULT_BUDGET);
         let c = d.certificate.unwrap();
         assert!(c.verify());

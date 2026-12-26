@@ -1,0 +1,13 @@
+{
+  "title": "Largest value when the first unknown has two choices",
+  "source": "Worked out by hand.",
+  "problem": "Model natural x,y; x*(x-3)=0; y=x^2+x; maximum y",
+  "expected": "12",
+  "changed": [
+    {
+      "change": "a third choice",
+      "problem": "Model natural x,y; x*(x-3)*(x-5)=0; y=x^2+x; maximum y",
+      "expected": "30"
+    }
+  ]
+}

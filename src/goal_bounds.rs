@@ -12,12 +12,8 @@ use crate::{
 use indexmap::IndexSet;
 use num_traits::{One, Signed, Zero};
 
-#[path = "goal_cardinality.rs"]
-mod cardinality;
 #[path = "goal_sections.rs"]
 mod sections;
-#[path = "goal_support.rs"]
-mod support;
 
 const LIMIT: &str = "bound projection limit";
 const INVALID: &str = "invalid observation bound";
@@ -385,13 +381,7 @@ impl Problem {
                         return Ok(a);
                     }
                 }
-                if let Some(answer) = cardinality::mediants(self, left)? {
-                    return Ok(answer);
-                }
-                if let Some(a) = cardinality::derive(self, left, None)? {
-                    return Ok(a);
-                }
-                support::derive(self, left)?.ok_or(e)
+                Err(e)
             }
             result => result,
         }
@@ -505,27 +495,17 @@ impl Problem {
         if matches!(a, Answer::NormalizedExtremum { .. }) {
             return sections::check(self, a, left);
         }
-        let Answer::Extremum {
-            identity: Some(id), ..
-        } = a
-        else {
-            return Frame::new(self, left)?.check(a, left);
-        };
-        let expected = match id {
-            BoundIdentity::Constant
-            | BoundIdentity::Critical
-            | BoundIdentity::Linear
-            | BoundIdentity::Sublevel => return Err(INVALID.into()),
-            BoundIdentity::Support { .. } => support::derive(self, left)?.ok_or(INVALID)?,
-            BoundIdentity::Mediants => cardinality::mediants(self, left)?.ok_or(INVALID)?,
-            BoundIdentity::CompleteProjection { .. } => {
-                cardinality::derive(self, left, Some(*id))?.ok_or(INVALID)?
+        // Each of the named proofs has its own check, and none is made here.
+        if matches!(
+            a,
+            Answer::Extremum {
+                identity: Some(_),
+                ..
             }
-        };
-        if &expected != a {
+        ) {
             return Err(INVALID.into());
         }
-        Ok(())
+        Frame::new(self, left)?.check(a, left)
     }
 
     pub(in crate::goal) fn determine_by_bounds(
@@ -643,21 +623,8 @@ impl Problem {
             let parameter = self.parameter(&mut left)?.ok_or(INVALID)?;
             return parameter.lean(self, a, &mut left);
         }
-        let Answer::Extremum { identity, .. } = a else {
+        if !matches!(a, Answer::Extremum { identity: None, .. }) || self.objective.is_some() {
             return Err(INVALID.into());
-        };
-        if self.objective.is_some() {
-            return Err(INVALID.into());
-        }
-        if matches!(
-            identity,
-            Some(
-                BoundIdentity::CompleteProjection { .. }
-                    | BoundIdentity::Mediants
-                    | BoundIdentity::Support { .. }
-            )
-        ) {
-            return Err("integer projection has no Lean export".into());
         }
         let (params, mut claim, intro) = self.bound_context();
         let (diff, steps) = self.bound_steps(a, left)?;

@@ -39,6 +39,7 @@ pub(super) fn discover(text: &str, budget: usize) -> Option<Discovery> {
                 depth: 0,
                 projection: None,
                 composition: None,
+                assumptions: vec![],
                 answer: Answer::PolynomialIdentity {
                     value: c.answer.value,
                     coefficients: c.answer.coefficients,

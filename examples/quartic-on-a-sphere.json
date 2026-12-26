@@ -1,0 +1,13 @@
+{
+  "title": "Least value of a quartic on a sphere",
+  "source": "The last two terms can both be zero.",
+  "problem": "Model real u,v,w; u^2+v^2+w^2=2; minimum 5*(u^2+v^2+w^2)^2+2*(u^2-v^2)^2+3*(v*w+u*w)^2",
+  "expected": "20",
+  "changed": [
+    {
+      "change": "a larger sphere",
+      "problem": "Model real u,v,w; u^2+v^2+w^2=3; minimum 5*(u^2+v^2+w^2)^2+2*(u^2-v^2)^2+3*(v*w+u*w)^2",
+      "expected": "45"
+    }
+  ]
+}

@@ -262,6 +262,7 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
         problem,
         crowd,
         product,
+        chosen: None,
     }))
 }
 

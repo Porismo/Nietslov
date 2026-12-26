@@ -1,0 +1,21 @@
+{
+  "title": "Fewest queens that see every square of an 11 by 11 board",
+  "source": "Known since 1862 for the usual board, later checked by computer for larger ones.",
+  "manifest": {
+    "version": 1,
+    "given": {"N": "1..11"},
+    "unknowns": {"queen": {"type": "function", "from": ["N", "N"], "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"r": "N", "c": "N"},
+        "require": "sum(a in N, b in N where (a-r)*(b-c)*(a-b-r+c)*(a+b-r-c)=0: queen(a,b))>=1"
+      }
+    ],
+    "goal": {"minimum": "sum(a in N, b in N: queen(a,b))"}
+  },
+  "expected": "5",
+  "changed": [
+    {"change": "8 by 8 board", "set": {"N": "1..8"}, "expected": "5"},
+    {"change": "9 by 9 board", "set": {"N": "1..9"}, "expected": "5"}
+  ]
+}

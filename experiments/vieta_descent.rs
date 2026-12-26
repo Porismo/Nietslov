@@ -1,4 +1,4 @@
-//! Compare bounded Vieta descent with direct enumeration of every tuple.
+//! Compare the search by the other root with direct enumeration of every tuple.
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     Result,
@@ -46,7 +46,7 @@ pub fn study() -> Result<Value> {
                     || !c.verify()
                     || discover(&problem, r.work - 1).certificate.is_some()
                 {
-                    return Err("unverified descent".into());
+                    return Err("unverified count".into());
                 }
                 cases.push(
                     json!({"problem":problem,"expected":control,"certificate":c,"work":r.work}),

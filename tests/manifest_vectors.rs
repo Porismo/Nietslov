@@ -66,7 +66,7 @@ fn filters_bind_only_inside_an_aggregate() {
         "norm2(X)",
         "dot(X(1),X(3),X(2))",
         "sum(a in I,a in I: norm2(X(a)))",
-        "sum(b in I where b<0: 1)",
+        "max(b in I where b<0: 1)",
         "sum(a in I: a)+a",
     ] {
         let m = family(json!({"maximum":e}));

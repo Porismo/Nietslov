@@ -1,0 +1,13 @@
+{
+  "title": "Two perpendicular unit vectors that point best against two given ones",
+  "source": "The largest trace of a turned matrix is the sum of its singular values.",
+  "problem": "Model real p,r,q,s; p*r+q*s=0; p^2+q^2=1; s^2+r^2=1; minimum -2*p+5*q-4*r+2*s",
+  "expected": "-9",
+  "changed": [
+    {
+      "change": "given vectors along the axes",
+      "problem": "Model real p,r,q,s; p*r+q*s=0; p^2+q^2=1; s^2+r^2=1; minimum 3*p+4*s",
+      "expected": "-7"
+    }
+  ]
+}

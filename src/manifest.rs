@@ -67,6 +67,11 @@ pub struct Declaration {
     /// Count choices once if these changes turn them into each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alike: Vec<Change>,
+    /// Statements taken as true without proof, such as published theorems,
+    /// each with its source as the name. They work like constraints, and the
+    /// answer and its certificate list them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assume: Vec<goal::Assumption>,
     pub goal: Goal,
 }
 
@@ -432,6 +437,7 @@ const COMPILING: goal::Resources = goal::Resources {
     work: 1 << 26,
     table_bytes: 1 << 28,
     workers: None,
+    without: goal::Rules::NONE,
 };
 
 // Out of budget is no fault of the declaration, wherever it happens in it.

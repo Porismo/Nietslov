@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(q: &str, expected: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
@@ -73,8 +76,7 @@ fn a_bound_needs_an_admissible_original_witness() {
 
 #[test]
 fn replay_checks_the_original_objective_point_and_dual_identity() {
-    let spec = api::specification("construct").unwrap();
-    let req = &spec["bound_example"];
+    let req = &worked::request("best-mix-of-two-products");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap(), "39");
     assert_eq!(result["certificate"], json!(c));

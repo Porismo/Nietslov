@@ -925,31 +925,26 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 // Bound the tree before allocating a typed copy. Even a
                 // maximal 9 x 512 multipliers with nine exponents per
                 // term fits in this envelope, including all witnesses.
-                fn admit(v: &V, left: &mut usize, depth: usize, problem: bool) -> Result<()> {
+                fn admit(v: &V, left: &mut usize, depth: usize) -> Result<()> {
                     if depth > 12 {
                         return Err("projection depth limit".into());
                     }
-                    *left = left.checked_sub(1).ok_or("projection size limit")?;
+                    // A long text counts as several short ones.
+                    let size = 1 + v.as_str().map_or(0, |s| s.len() / 64);
+                    *left = left.checked_sub(size).ok_or("projection size limit")?;
                     match v {
                         V::Object(map) => {
                             for (k, val) in map {
                                 if k.len() > 64 {
                                     return Err("projection key limit".into());
                                 }
-                                admit(val, left, depth + 1, depth == 0 && k == "problem")?;
+                                admit(val, left, depth + 1)?;
                             }
                         }
                         V::Array(xs) => {
                             for val in xs {
-                                admit(val, left, depth + 1, false)?;
+                                admit(val, left, depth + 1)?;
                             }
-                        }
-                        V::String(s)
-                            if s.len() > 1024
-                                && !(problem
-                                    && (crate::goal::image_input(s) || crate::goal::fits(s))) =>
-                        {
-                            return Err("projection string limit".into())
                         }
                         _ => {}
                     }
@@ -958,7 +953,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 // Compositions contain several bounded identities. Replay also
                 // charges all multiplier terms to one shared work budget.
                 let mut left = if composed { 262144 } else { 65536 };
-                admit(raw, &mut left, 0, false)?;
+                admit(raw, &mut left, 0)?;
             }
             let limits = optional(args, "budget", goal_resources)?;
             let (c, bound, limits) = if wrapped {
@@ -1000,6 +995,9 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 };
             let mut verdict =
                 json!({"problem":c.problem,"answer":c.answer,"verifier":verifier,"valid":valid});
+            if !c.assumptions.is_empty() {
+                verdict["assumptions"] = json!(c.assumptions);
+            }
             if wrapped {
                 verdict["manifest"] = args["certificate"]["manifest"].clone();
                 verdict["binding"] = json!(if args.get("manifest").is_some() {

@@ -1,9 +1,12 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(q: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
@@ -19,7 +22,7 @@ fn solved(q: &str) -> Certificate {
 
 #[test]
 fn signs_and_shifts_are_preserved() {
-    let req = &api::specification("construct").unwrap()["product_example"];
+    let req = &worked::request("factor-both-sides");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap());
     assert_eq!(json!(c), result["certificate"]);

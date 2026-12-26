@@ -1,0 +1,13 @@
+{
+  "title": "Points with whole coordinates on 2i^2+3j^2=50",
+  "source": "Counted one by one.",
+  "problem": "Count 2*i^2+3*j^2=50 over nonnegative integers",
+  "expected": "2",
+  "changed": [
+    {
+      "change": "a larger ellipse",
+      "problem": "Count 2*i^2+3*j^2=77 over nonnegative integers",
+      "expected": "2"
+    }
+  ]
+}

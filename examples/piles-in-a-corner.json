@@ -1,0 +1,24 @@
+{
+  "title": "Piles of seven cubes in the corner of a room",
+  "source": "Plane partitions, counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 7, "N": "1..n"},
+    "unknowns": {"height": {"type": "function", "from": ["N", "N"], "to": "0..n"}},
+    "constraints": [
+      {"forall": {"a": "N", "b": "N"}, "where": "a<n", "require": "height(a,b)>=height(a+1,b)"},
+      {"forall": {"a": "N", "b": "N"}, "where": "b<n", "require": "height(a,b)>=height(a,b+1)"},
+      "sum(a in N, b in N: height(a,b))=n"
+    ],
+    "goal": {"count": "height"}
+  },
+  "expected": "86",
+  "changed": [
+    {"change": "nine cubes", "set": {"n": 9}, "expected": "282"},
+    {
+      "change": "no pile higher than two",
+      "add": [{"forall": {"a": "N", "b": "N"}, "require": "height(a,b)<=2"}],
+      "expected": "45"
+    }
+  ]
+}

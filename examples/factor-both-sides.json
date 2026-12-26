@@ -1,0 +1,13 @@
+{
+  "title": "Whole solutions of an equation with one product",
+  "source": "(x-3)*(y+2)=3.",
+  "problem": "Count x*y+2*x=3*y+9 over nonnegative integers",
+  "expected": "1",
+  "changed": [
+    {
+      "change": "another constant",
+      "problem": "Count x*y+2*x=3*y+18 over nonnegative integers",
+      "expected": "5"
+    }
+  ]
+}

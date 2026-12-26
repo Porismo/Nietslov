@@ -1,13 +1,14 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn the_count_is_bound_to_the_complete_input_and_budget() {
-    let spec = api::specification("construct").unwrap();
-    let q = spec["partial_sums_example"]["problem"].as_str().unwrap();
+    let q = &*worked::question("five-of-twelve");
     let d = discover(q, DEFAULT_BUDGET);
     let mut c = d.certificate.unwrap();
     assert_eq!(c.problem, q);

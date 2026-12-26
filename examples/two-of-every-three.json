@@ -1,0 +1,13 @@
+{
+  "title": "Largest choice with at most two from each of five groups",
+  "source": "Two from each group.",
+  "problem": "Space v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14 in 0..1; where v0+v1+v2<=2 & v3+v4+v5<=2 & v6+v7+v8<=2 & v9+v10+v11<=2 & v12+v13+v14<=2; maximum v0+v1+v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14",
+  "expected": "10",
+  "changed": [
+    {
+      "change": "at most one from the first group",
+      "problem": "Space v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14 in 0..1; where v0+v1+v2<=1 & v3+v4+v5<=2 & v6+v7+v8<=2 & v9+v10+v11<=2 & v12+v13+v14<=2; maximum v0+v1+v2+v3+v4+v5+v6+v7+v8+v9+v10+v11+v12+v13+v14",
+      "expected": "9"
+    }
+  ]
+}

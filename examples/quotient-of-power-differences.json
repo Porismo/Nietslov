@@ -1,0 +1,13 @@
+{
+  "title": "A quotient of differences of powers from u+1/u",
+  "source": "Worked out by hand.",
+  "problem": "Determine (u^5-1/u^5)/(u-1/u) given u+1/u=4 over the reals",
+  "expected": "209",
+  "changed": [
+    {
+      "change": "fourth powers and another sum",
+      "problem": "Determine (u^4-1/u^4)/(u-1/u) given u+1/u=3 over the reals",
+      "expected": "21"
+    }
+  ]
+}

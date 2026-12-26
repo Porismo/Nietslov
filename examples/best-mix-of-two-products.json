@@ -1,0 +1,13 @@
+{
+  "title": "Largest profit under two linear limits",
+  "source": "Worked out by hand.",
+  "problem": "Model real u,v; u>=0; v>=0; 2*u+v<=17; u+3*v<=21; maximum 4*u+3*v",
+  "expected": "39",
+  "changed": [
+    {
+      "change": "equal profits",
+      "problem": "Model real u,v; u>=0; v>=0; 2*u+v<=17; u+3*v<=21; maximum u+v",
+      "expected": "11"
+    }
+  ]
+}

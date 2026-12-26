@@ -1,12 +1,12 @@
 //! The signs that a question forces on its values directly. A divisor counts
 //! only if it is nowhere zero, even where it would cancel.
-use super::{Domain, Graph, Id, Node};
+use super::{cheapest, Domain, Graph, Id, Node};
 use crate::{
-    goal::squares::{Ring, Statement},
-    Rational as Q,
+    goal::squares::{Ring, Statement, Terms},
+    Rational as Q, Result,
 };
 use num_traits::{One, Signed, Zero};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Which signs a value may have.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +107,51 @@ fn rows<P: Ring>(s: &Statement<P>) -> Rows<P> {
     out
 }
 
+/// The constant and the coefficients of a linear value in the first n unknowns.
+fn line(p: &impl Terms, n: usize) -> Option<BTreeMap<usize, Q>> {
+    let one = |(m, c): (_, &Q)| match Vec::from_iter(m)[..] {
+        [] => Some((0, c.clone())),
+        [(i, 1)] if i < n => Some((i + 1, c.clone())),
+        _ => None,
+    };
+    p.terms().map(one).collect()
+}
+
+/// Whether linear rows keep a linear value on one side of zero: a multiple of
+/// it is a sum of multiples of rows, of which one is more than zero. Rows about
+/// a quotient do not count, they need its divisor first.
+fn aside<P: Ring>(p: &P, s: &Statement<P>, n: usize, left: &mut usize) -> Result<bool> {
+    let Some(p) = line(p, n) else {
+        return Ok(false);
+    };
+    let turned = |p: &BTreeMap<usize, Q>| p.iter().map(|(k, c)| (*k, -c)).collect();
+    let mut parts = vec![(BTreeMap::from([(0, Q::one())]), true)];
+    for (q, strict) in s.least.iter().zip(&s.strict) {
+        parts.extend(line(q, n).map(|q| (q, *strict)));
+    }
+    for q in s.equal.iter().filter_map(|q| line(q, n)) {
+        parts.extend([(turned(&q), false), (q, false)]);
+    }
+    let keys: BTreeSet<usize> = parts.iter().flat_map(|x| x.0.keys().copied()).collect();
+    if p.keys().any(|k| !keys.contains(k)) {
+        return Ok(false);
+    }
+    for side in [turned(&p), p] {
+        let at = |m: &BTreeMap<usize, Q>, k: usize| m.get(&k).cloned().unwrap_or_else(Q::zero);
+        let row = |k: &usize| {
+            let all = parts.iter().map(|x| &x.0).chain([&side]);
+            all.map(|m| at(m, *k)).chain([Q::zero()]).collect()
+        };
+        let mut rows: Vec<Vec<Q>> = keys.iter().map(row).collect();
+        let more = parts.iter().map(|x| Q::from_integer(u8::from(x.1).into()));
+        rows.push(more.chain([Q::zero(), Q::one()]).collect());
+        if cheapest(rows, vec![Q::zero(); parts.len() + 2], left)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Graph {
     /// Whether no value among these is ever zero. `values` holds their
     /// polynomials and those of all parts.
@@ -115,11 +160,29 @@ impl Graph {
         ids: &[Id],
         values: &[Option<P>],
         s: &Statement<P>,
-    ) -> bool {
+        left: &mut usize,
+    ) -> Result<bool> {
         let rows = rows(s);
         let mut known = HashMap::new();
-        ids.iter()
-            .all(|i| !self.sign(*i, values, &rows, &mut known).zero)
+        let mut open = ids.to_vec();
+        while let Some(i) = open.pop() {
+            if !self.sign(i, values, &rows, &mut known).zero {
+                continue;
+            }
+            match &self.nodes[i] {
+                Node::Binary('*', a, b) => open.extend([*a, *b]),
+                Node::Power(a, _) => open.push(*a),
+                _ => {
+                    let Some(p) = &values[i] else {
+                        return Ok(false);
+                    };
+                    if !aside(p, s, self.domains.len(), left)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn sign<P: Ring>(
@@ -191,6 +254,16 @@ mod tests {
             ("positive x,y", "x/(x-y)", false),
             ("real x; x=3", "1/(x-3)", false),
             ("real x; x=3", "1/(x-4)", true),
+            ("positive a,b,c; a+b+c=1", "a/(1-a)", true),
+            ("positive a,b,c; a+b+c=1", "a/((1-a)*(b-1)^2)", true),
+            ("nonnegative a,b; a+b=1", "a/(1-a)", false),
+            ("nonnegative a,b; a+b=1", "a/(2-a)", true),
+            ("real x,y; x+y=3; x-y=1", "1/(x-2)", false),
+            ("real x,y; x+y=3; x-y=1", "1/(x-3)", true),
+            ("real x,y; x>=y+1; y>=2", "1/(x-2)", true),
+            ("real x,y; x>=y+1; y>=2", "1/(x-3)", false),
+            // The conditions need the quotient themselves.
+            ("real x; 1/x+x>=1; 1/x<=0", "x", false),
         ] {
             let q = format!("Model {rows}; minimum {target}");
             let p = crate::goal::input::algebra(&q).unwrap();

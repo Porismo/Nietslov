@@ -5,7 +5,7 @@ use super::{
     guide::Guide,
     number::Field,
     numeric::{cholesky, spectrum},
-    polynomial::{float, simplest, Poly, Sum, Terms},
+    polynomial::{float, simplest, Monomial, Poly, Sum, Terms},
     spend, Statement,
 };
 use crate::{Int, Rational as Q, Result};
@@ -909,38 +909,102 @@ pub(super) fn shorten(b: &mut [Vec<Int>], left: &mut usize) -> Result<()> {
     Ok(())
 }
 
+/// An unknown that an equation gives in terms of the others.
+pub(super) struct Tie {
+    unknown: usize,
+    by: Sum,
+    rest: Sum,
+}
+
+impl Tie {
+    /// Equations for the open unknowns and for all that the question does not
+    /// name, such as the inverse of a divisor. A program may leave such an
+    /// unknown without a limit, and then its moments mean nothing.
+    pub fn all(s: &Statement, open: &[usize], left: &mut usize) -> Result<Vec<Self>> {
+        let own = |i: &usize| s.names[*i].starts_with('~') || open.contains(i);
+        let mut open: Vec<usize> = s.live().into_iter().filter(own).collect();
+        let mut out = vec![];
+        loop {
+            spend(left, open.len() * s.equal.len())?;
+            let fits = |p: &&Poly, i: usize| {
+                p.uses(i)
+                    && p.0.keys().all(|m| m.get(i) < 2)
+                    && open.iter().all(|j| *j == i || !p.uses(*j))
+            };
+            let next = |(k, i): (usize, &usize)| {
+                let p = s.equal.iter().find(|p| fits(p, *i))?;
+                Some((k, p))
+            };
+            let Some((k, p)) = open.iter().enumerate().find_map(next) else {
+                return Ok(out);
+            };
+            let unknown = open.remove(k);
+            let (mut by, mut rest) = (Poly::default(), Poly::default());
+            let one = Monomial::power(unknown, 1);
+            for (m, c) in &p.0 {
+                match m.get(unknown) {
+                    0 => rest.add(*m, -c),
+                    _ => by.add(m.over(one), c.clone()),
+                }
+            }
+            let (by, rest) = (Sum::of(&by), Sum::of(&rest));
+            out.push(Self { unknown, by, rest });
+        }
+    }
+}
+
 /// Where optimal points may lie: their middle, the spread of each unknown
 /// alone, and the axes along which they spread jointly.
 pub(super) struct Region {
     middle: Vec<f64>,
     spread: Vec<f64>,
     axes: Vec<Vec<f64>>,
+    ties: Vec<Tie>,
 }
 
 impl Region {
     /// `joint` holds the second moments around the middle.
-    pub fn new(middle: Vec<f64>, joint: &[f64]) -> Self {
+    pub fn new(middle: Vec<f64>, mut joint: Vec<f64>, ties: Vec<Tie>) -> Self {
         let n = middle.len();
-        let all = spectrum(joint, n);
+        for t in &ties {
+            for k in 0..n {
+                joint[t.unknown * n + k] = 0.0;
+                joint[k * n + t.unknown] = 0.0;
+            }
+        }
+        let all = spectrum(&joint, n);
         let top = all.last().map_or(0.0, |x| x.0);
         let axes = all
             .into_iter()
             .filter(|(w, _)| *w > 1e-6 * top && *w > 1e-12);
-        Self {
+        let mut region = Self {
             spread: (0..n).map(|i| joint[i * n + i].max(0.0).sqrt()).collect(),
             axes: axes
                 .map(|(w, v)| v.iter().map(|x| x * w.sqrt()).collect())
                 .collect(),
             middle,
-        }
+            ties,
+        };
+        region.middle = region.tied(region.middle.clone());
+        region
     }
     /// The same range for each of n unknowns.
-    pub fn even(n: usize) -> Self {
+    pub fn even(n: usize, ties: Vec<Tie>) -> Self {
         Self {
             middle: vec![0.0; n],
             spread: vec![1.0; n],
             axes: vec![],
+            ties,
         }
+    }
+    fn tied(&self, mut x: Vec<f64>) -> Vec<f64> {
+        for t in &self.ties {
+            let v = t.rest.at(&x) / t.by.at(&x);
+            if v.abs() < 1e6 {
+                x[t.unknown] = v;
+            }
+        }
+        x
     }
     /// Typical sizes of the unknowns.
     pub fn size(&self) -> Vec<f64> {
@@ -950,8 +1014,8 @@ impl Region {
     /// Each unknown on its own.
     pub fn apart(&self, by: f64, dice: &mut Dice) -> Vec<f64> {
         let all = self.middle.iter().zip(&self.spread);
-        all.map(|(m, d)| m + by * (d + 0.02) * dice.normal())
-            .collect()
+        let one = |(m, d): (&f64, &f64)| m + by * (d + 0.02) * dice.normal();
+        self.tied(all.map(one).collect())
     }
     /// All unknowns together. This meets a pair of opposite points and a
     /// circle of points exactly.
@@ -962,13 +1026,13 @@ impl Region {
         for (v, z) in self.axes.iter().zip(z) {
             x.iter_mut().zip(v).for_each(|(x, v)| *x += by * z * v);
         }
-        x
+        self.tied(x)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::polynomial::Monomial, *};
+    use super::*;
     fn digits(field: &mut Field, text: &str) -> Int {
         let p = field.read(text).unwrap();
         field.digits(&p, BITS).unwrap()

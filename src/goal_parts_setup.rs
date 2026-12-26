@@ -867,8 +867,10 @@ impl Question {
 
     /// Every open unknown can add a level of nesting.
     fn within<T: Send>(&self, work: impl FnOnce() -> Option<T> + Send) -> Option<T> {
+        let helper = crate::goal::rules::helper();
         std::thread::scope(|scope| {
             let thread = std::thread::Builder::new().stack_size(1 << 28);
+            let work = move || helper.run(work);
             thread.spawn_scoped(scope, work).ok()?.join().ok()?
         })
     }

@@ -1,0 +1,13 @@
+{
+  "title": "All values of x*y+z when three equations share their squares",
+  "source": "Worked out by hand.",
+  "problem": "Image x*y+z given 2*x^2+3*y^2+5*z^2=130; 4*x^2+6*y^2+10*z^2+x-y=260; 6*x^2+9*y^2+15*z^2+x-z=394",
+  "expected": ["-4", "26"],
+  "changed": [
+    {
+      "change": "other right sides",
+      "problem": "Image x*y+z given 2*x^2+3*y^2+5*z^2=50; 4*x^2+6*y^2+10*z^2+x-y=100; 6*x^2+9*y^2+15*z^2+x-z=152",
+      "expected": ["-2", "10"]
+    }
+  ]
+}

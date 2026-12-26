@@ -1,0 +1,13 @@
+{
+  "title": "Least value of a form in the products of two pairs",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b,c,d; a*c+b*d=3; minimum 2*(a^2*c^2+b^2*d^2)+a^2*d^2+b^2*c^2",
+  "expected": "27/2",
+  "changed": [
+    {
+      "change": "the products add up to 4",
+      "problem": "Model real a,b,c,d; a*c+b*d=4; minimum 2*(a^2*c^2+b^2*d^2)+a^2*d^2+b^2*c^2",
+      "expected": "24"
+    }
+  ]
+}

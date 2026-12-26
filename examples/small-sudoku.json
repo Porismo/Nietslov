@@ -1,0 +1,26 @@
+{
+  "title": "4 by 4 squares with every number once per row, column and quarter",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"N": "1..4", "H": "0..1"},
+    "unknowns": {"cell": {"type": "function", "from": ["N", "N"], "to": "1..4"}},
+    "constraints": [
+      {"forall": {"r": "N"}, "require": "all_different(c in N: cell(r,c))"},
+      {"forall": {"c": "N"}, "require": "all_different(r in N: cell(r,c))"},
+      {
+        "forall": {"a": "H", "b": "H"},
+        "require": "all_different(i in 1..2, j in 1..2: cell(2*a+i,2*b+j))"
+      }
+    ],
+    "goal": {"count": "cell"}
+  },
+  "expected": "288",
+  "changed": [
+    {
+      "change": "the first row is given",
+      "add": [{"forall": {"c": "N"}, "require": "cell(1,c)=c"}],
+      "expected": "12"
+    }
+  ]
+}

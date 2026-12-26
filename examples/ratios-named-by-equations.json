@@ -1,0 +1,13 @@
+{
+  "title": "Least weighted sum of three ratios that are given by equations",
+  "source": "Worked out by hand.",
+  "problem": "Model positive r,s,t,a,b,c; 2*r*(c+b)=a; s*(c+a)=b; 3*c=(b+a)*t; minimum 6*r+3*s+t",
+  "expected": "9/2",
+  "changed": [
+    {
+      "change": "as fractions, with other weights",
+      "problem": "Model positive a,b,c; minimum a/(b+c)+b/(a+c)+(9/4)*c/(a+b)",
+      "expected": "15/8"
+    }
+  ]
+}

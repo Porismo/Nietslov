@@ -1,0 +1,13 @@
+{
+  "title": "Trace of M^5 from the traces of the first three powers",
+  "source": "The eigenvalues are -1, 2 and 3. Newton's identities give the same.",
+  "problem": "Model real a,b,c,d,e,f,g,h,k; trace([[a,b,c],[d,e,f],[g,h,k]]^3)=34; trace([[a,b,c],[d,e,f],[g,h,k]])=4; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; find trace([[a,b,c],[d,e,f],[g,h,k]]^5)",
+  "expected": "274",
+  "changed": [
+    {
+      "change": "eigenvalues 1, 2, 3",
+      "problem": "Model real a,b,c,d,e,f,g,h,k; trace([[a,b,c],[d,e,f],[g,h,k]]^3)=36; trace([[a,b,c],[d,e,f],[g,h,k]])=6; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; find trace([[a,b,c],[d,e,f],[g,h,k]]^5)",
+      "expected": "276"
+    }
+  ]
+}

@@ -6,8 +6,9 @@ use super::{
     spend,
 };
 use crate::{Int, Rational as Q, Result};
+use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 const BAD: &str = "invalid number";
 const ROOTS: usize = 16;
@@ -278,6 +279,9 @@ impl Field {
             if done {
                 return Some(Poly::constant(outside));
             }
+            if let Some(p) = self.product_of_roots(&inside) {
+                return Some(p.scaled(&outside));
+            }
         }
         if self.sign(&inside)? != Ordering::Greater {
             return None;
@@ -289,6 +293,31 @@ impl Field {
         let polynomial = vec![inside.scaled(&-Q::one()), Poly::default(), one()];
         let i = self.adjoin(text, polynomial, &Q::zero(), &upper)?;
         Some(Poly::term(Monomial::power(i, 1), outside))
+    }
+
+    /// The integer whose square root this root is.
+    fn radicand(&self, i: usize) -> Option<Int> {
+        let inside = self.roots[i].text.strip_prefix("sqrt(")?;
+        inside.strip_suffix(')')?.parse().ok()
+    }
+
+    /// The square root of an integer in terms of earlier ones: sqrt(6) is
+    /// sqrt(2) * sqrt(3). A root of its own would hide that they are equal.
+    fn product_of_roots(&self, inside: &Poly) -> Option<Poly> {
+        let d = rational(inside)?.to_integer();
+        let known: Vec<(usize, Int)> = (0..self.roots.len())
+            .filter_map(|i| Some((i, self.radicand(i)?)))
+            .take(10)
+            .collect();
+        (1usize..1 << known.len()).find_map(|set| {
+            let used = || (0..known.len()).filter(|k| set >> k & 1 == 1);
+            let by = used().fold(Int::one(), |by, k| by * &known[k].1);
+            let root = (&d * &by).sqrt();
+            let m = used().fold(Monomial::ONE, |m, k| {
+                m.times(Monomial::power(known[k].0, 1))
+            });
+            (&root * &root == &d * &by).then(|| Poly::term(m, Q::new(root, by)))
+        })
     }
 
     /// The only root of a monic polynomial between two bounds.
@@ -346,18 +375,35 @@ impl Field {
         Some(self.roots.len() - 1)
     }
 
-    /// A rational number, or a rational number plus multiples of roots.
+    /// A rational number, or a rational number plus multiples of roots. Square
+    /// roots of integers become one, so equal numbers made from them have the
+    /// same text.
     pub fn write(&self, p: &Poly) -> String {
-        let mut out = p.get(Monomial::ONE).to_string();
-        for (m, c) in p.0.iter().filter(|x| x.0.degree() > 0) {
-            out += &format!(" + {c}");
+        let mut terms = BTreeMap::<(usize, String), Q>::new();
+        for (m, c) in &p.0 {
+            let (mut inside, mut by, mut names) = (Int::one(), c.clone(), vec![]);
             for (i, k) in m.powers() {
-                out += "*";
-                out += &self.roots[i].text;
-                if k > 1 {
-                    out += &format!("^{k}");
+                match self.radicand(i).filter(|_| k == 1) {
+                    Some(d) => {
+                        let common = inside.gcd(&d);
+                        inside = inside / &common * (d / &common);
+                        by *= Q::from_integer(common);
+                    }
+                    None if k == 1 => names.push(format!("*{}", self.roots[i].text)),
+                    None => names.push(format!("*{}^{k}", self.roots[i].text)),
                 }
             }
+            if !inside.is_one() {
+                names.push(format!("*sqrt({inside})"));
+            }
+            names.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+            let name = names.concat();
+            *terms.entry((name.len(), name)).or_default() += by;
+        }
+        let constant = terms.remove(&(0, String::new())).unwrap_or_default();
+        let mut out = constant.to_string();
+        for ((_, name), c) in terms.iter().filter(|t| !t.1.is_zero()) {
+            out += &format!(" + {c}{name}");
         }
         out
     }
@@ -571,6 +617,31 @@ mod tests {
             Some("0 + 2/5*sqrt(3)".into())
         );
         assert!(f.sqrt(&Poly::constant(q(-1, 2))).is_none());
+    }
+    #[test]
+    fn equal_sums_of_roots_have_one_text() {
+        let root = |f: &mut Field, n: i64| f.sqrt(&Poly::constant(q(n, 1))).unwrap();
+        let mut texts = std::collections::BTreeSet::new();
+        for order in [[2, 3, 6], [6, 2, 3], [3, 6, 2], [6, 3, 2]] {
+            let mut f = Field::default();
+            let r = order.map(|n| root(&mut f, n));
+            assert_eq!(f.len(), 2);
+            let mut sum = Poly::constant(q(1, 1));
+            for (r, n) in r.iter().zip(order) {
+                sum.combine(r, &q(1, n));
+            }
+            let text = f.write(&sum);
+            let mut g = Field::default();
+            let again = g.read(&text).unwrap();
+            assert_eq!(g.write(&again), text);
+            texts.insert(text);
+        }
+        let one = "1 + 1/2*sqrt(2) + 1/3*sqrt(3) + 1/6*sqrt(6)";
+        assert_eq!(texts.into_iter().collect::<Vec<_>>(), [one]);
+        let mut f = Field::default();
+        let (a, b) = (root(&mut f, 10), root(&mut f, 15));
+        assert_eq!(f.write(&f.times(&a, &b)), "0 + 5*sqrt(6)");
+        assert_eq!(root(&mut f, 24), f.times(&a, &b).scaled(&q(2, 5)));
     }
     #[test]
     fn cubic_root_and_refusals() {

@@ -1,0 +1,13 @@
+{
+  "title": "Largest product when weighted products of pairs have a given sum",
+  "source": "The mean of three terms is at least the third root of their product.",
+  "problem": "Model positive a,b,c; 2*a*b+5*b*c+4*c*a=30; minimum 7-2*(a*b*c)^2",
+  "expected": "-43",
+  "changed": [
+    {
+      "change": "twice the sum",
+      "problem": "Model positive a,b,c; 2*a*b+5*b*c+4*c*a=60; minimum 7-2*(a*b*c)^2",
+      "expected": "-393"
+    }
+  ]
+}

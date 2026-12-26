@@ -67,6 +67,7 @@ fn replay_charges_transitions_and_memory_only_saves_them() {
         table_bytes: d.resources.unwrap().peak_table_bytes,
         work: d.work,
         workers: None,
+        ..Default::default()
     };
     assert!(c.verify_with_resources(budget).unwrap());
     let short = Resources {

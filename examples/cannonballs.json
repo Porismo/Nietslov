@@ -1,0 +1,13 @@
+{
+  "title": "Square piles of cannonballs that can be laid out as a square",
+  "source": "Watson: only 1 and 4900.",
+  "problem": "Model natural x,y; 4*(2*x)*(2*x+1)*(4*x+1)=6*y^2; maximum x+y",
+  "expected": "152",
+  "changed": [
+    {
+      "change": "twice the height added",
+      "problem": "Model natural x,y; 4*(2*x)*(2*x+1)*(4*x+1)=6*y^2; maximum 2*x+y",
+      "expected": "164"
+    }
+  ]
+}

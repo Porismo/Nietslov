@@ -1,0 +1,22 @@
+{
+  "title": "Largest set of numbers up to 30 without three evenly spaced",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 30, "N": "1..n"},
+    "unknowns": {"pick": {"type": "function", "from": "N", "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "N", "d": "N"},
+        "where": "a+2*d<=n",
+        "require": "pick(a)+pick(a+d)+pick(a+2*d)<=2"
+      }
+    ],
+    "goal": {"maximum": "sum(a in N: pick(a))"}
+  },
+  "expected": "12",
+  "changed": [
+    {"change": "1 and 2 not both", "add": ["pick(1)+pick(2)<=1"], "expected": "12"},
+    {"change": "numbers up to 20", "set": {"n": 20}, "expected": "9"}
+  ]
+}

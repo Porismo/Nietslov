@@ -13,7 +13,7 @@ use super::{
     Statement, WIDTH,
 };
 use crate::{Rational as Q, Result};
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{Hash, Hasher},
@@ -30,13 +30,16 @@ pub(super) struct Kind {
 }
 
 /// A row over many elements, as a sum of terms with one or two of them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Mean {
     pub equal: bool,
-    constant: Poly,
+    /// The row holds for every single element of this kind: its own part and
+    /// the sum of the parts that it has with all others.
+    pub each: Option<usize>,
+    pub constant: Poly,
     /// By kind, in the numbers of its first element.
-    single: Vec<Poly>,
-    double: BTreeMap<(usize, usize), Poly>,
+    pub single: Vec<Poly>,
+    pub double: BTreeMap<(usize, usize), Poly>,
 }
 
 impl Mean {
@@ -215,6 +218,20 @@ impl Crowd {
     }
 }
 
+impl Wide {
+    /// The same row for every way to scale it and for every order of its
+    /// unknowns. Only an equation may change sign, and the objective stays.
+    fn levelled(&self, tag: u8) -> Self {
+        let size: Q = self.0.values().map(Q::abs).sum();
+        if tag > 3 || size.is_zero() {
+            return self.clone();
+        }
+        let turned = matches!(tag, 0 | 3) && self.0.values().sum::<Q>().is_negative();
+        let by = if turned { -size.recip() } else { size.recip() };
+        Self(self.0.iter().map(|(m, v)| (m.clone(), v * &by)).collect())
+    }
+}
+
 impl Statement<Wide> {
     /// Find the elements that each number belongs to: those that all of its
     /// rows share. In a long sum every term counts as a row.
@@ -282,7 +299,12 @@ impl Statement<Wide> {
                 .flat_map(|x| home[&x.0].iter().copied())
                 .collect::<BTreeSet<_>>()
         };
-        for (k, p) in self.all().enumerate() {
+        let rows: Vec<Wide> = self
+            .all()
+            .enumerate()
+            .map(|(k, p)| p.levelled(tag(k)))
+            .collect();
+        for (k, p) in rows.iter().enumerate() {
             let own: BTreeSet<usize> = p.0.keys().flat_map(elements).collect();
             if own.len() < 3 && tag(k) < 4 {
                 items.push((tag(k), p.0.iter().collect(), own));
@@ -540,12 +562,7 @@ impl Whole {
                 k.sort_unstable();
                 parts.get(&k).unwrap_or(&empty)
             };
-            let mut out = Mean {
-                equal: false,
-                constant: Poly::default(),
-                single: vec![],
-                double: BTreeMap::new(),
-            };
+            let mut out = Mean::default();
             let Some(c) = narrow(part(vec![])) else {
                 return Ok(None);
             };
@@ -771,6 +788,40 @@ impl Crowd {
         Ok(out)
     }
 
+    /// The same crowd with one more row: the objective is at most `value`.
+    /// A lower bound there holds everywhere, as the objective is larger
+    /// elsewhere. A row of shared numbers holds for each pair, any other
+    /// one on average.
+    pub fn aimed(&self, value: &Q) -> Self {
+        let row = Poly::constant(value.clone()).minus(&self.s.objective);
+        let mut out = Self {
+            dimension: self.dimension,
+            kinds: self.kinds.clone(),
+            s: self.s.clone(),
+            globals: self.globals.clone(),
+            dots: self.dots.clone(),
+            means: self.means.clone(),
+            whole: None,
+        };
+        let own = |m: &Monomial| m.powers().all(|x| self.globals.contains(&x.0));
+        if self.pairs(0, 0) == 0 {
+            return out;
+        }
+        if row.0.keys().all(own) {
+            out.s.least.push(row);
+            out.s.strict.push(false);
+        } else {
+            let pairs = Self::number(self.pairs(0, 0)) / Self::number(2);
+            out.means.push(Mean {
+                constant: Poly::constant(value.clone()),
+                single: vec![Poly::default(); self.kinds.len()],
+                double: BTreeMap::from([((0, 0), self.s.objective.scaled(&-pairs.recip()))]),
+                ..Mean::default()
+            });
+        }
+        out
+    }
+
     /// Whether a polynomial in such a pair is a declared row or a squared
     /// length.
     pub fn nonnegative(s: &Statement, p: &Poly) -> bool {
@@ -778,7 +829,7 @@ impl Crowd {
         p.0.is_empty() || s.least.iter().any(same) || square(p, [0, 1, 2])
     }
 
-    fn number(n: usize) -> Q {
+    pub fn number(n: usize) -> Q {
         Q::from_integer(n.into())
     }
 
@@ -976,7 +1027,7 @@ impl Crowd {
     }
 
     /// From the first element of a kind to the second.
-    fn other(&self, a: usize, p: &Poly) -> Poly {
+    pub fn other(&self, a: usize, p: &Poly) -> Poly {
         let k = &self.kinds[a];
         let to = |i: usize| {
             let own = k.own[0].iter().position(|x| *x == i).map(|at| k.own[1][at]);
@@ -1082,6 +1133,13 @@ impl Crowd {
     /// A row over all elements times a polynomial in the first one of a kind,
     /// or times shared numbers if some of its terms have two elements.
     pub fn mean(&self, m: &Mean, a: usize, by: &Poly) -> Option<Poly> {
+        if m.each.is_some() {
+            let mut sum = m.single[a].clone();
+            for (&(b, c), p) in m.double.iter().filter(|x| x.0 .0 == a) {
+                sum.combine(p, &Self::number(self.pairs(b, c) / self.kinds[a].size));
+            }
+            return (m.each == Some(a)).then(|| sum.times(by));
+        }
         if !m.double.is_empty() {
             let shared =
                 by.0.keys()
@@ -1101,6 +1159,35 @@ impl Crowd {
             }
         }
         Some(sum.times(by))
+    }
+
+    /// The unknowns of polynomials that may multiply a row.
+    fn partner(&self, m: &Mean, a: usize) -> Option<Vec<usize>> {
+        match m.each {
+            Some(b) => (a == b).then(|| self.alone(a)),
+            None if m.double.is_empty() => Some(self.alone(a)),
+            None => (a == 0).then(|| self.globals.clone()),
+        }
+    }
+
+    /// Changes of sign that also keep the rows over all elements.
+    fn signs(&self, s: &Statement) -> Vec<u64> {
+        let mut all = s.clone();
+        for m in &self.means {
+            let mut p = m.constant.clone();
+            for q in m.single.iter().chain(m.double.values()) {
+                // Only the signs count, so no two terms may cancel.
+                q.0.keys().for_each(|k| drop(p.0.insert(*k, Q::one())));
+            }
+            let other = (0..self.kinds.len()).fold(p.clone(), |p, a| self.other(a, &p));
+            let to = if m.equal {
+                &mut all.equal
+            } else {
+                &mut all.least
+            };
+            to.extend([p, other]);
+        }
+        super::search::sign_changes(&all, &s.live())
     }
 
     fn reach(&self, m: &Mean) -> u32 {
@@ -1134,14 +1221,9 @@ impl Crowd {
                 continue;
             };
             for a in 0..self.kinds.len() {
-                let mut own = if m.double.is_empty() {
-                    self.alone(a)
-                } else {
-                    self.globals.clone()
+                let Some(mut own) = self.partner(m, a) else {
+                    continue;
                 };
-                if a > 0 && !m.double.is_empty() {
-                    break;
-                }
                 own.extend(self.named(s));
                 let Some(all) = ideal.standard(&own, room, 400) else {
                     return Ok(None);
@@ -1176,16 +1258,28 @@ impl Crowd {
         Ok(Some((ideal, averages)))
     }
 
-    pub fn relax(&self, degree: u32, level: usize, left: &mut usize) -> Result<Option<Relaxation>> {
+    /// The program of this size. If `tuples` are given, the numbers of all
+    /// elements together are a mixture of these.
+    pub fn relax(
+        &self,
+        degree: u32,
+        level: usize,
+        tuples: &[Vec<f64>],
+        left: &mut usize,
+    ) -> Result<Option<Relaxation>> {
         let Some((mut ideal, _)) = self.rules(&self.s, degree, left)? else {
             return Ok(None);
         };
-        let Some(tables) = self.tables(&self.s, &ideal, degree, left)? else {
+        let Some(mut tables) = self.tables(&self.s, &mut ideal, degree, left)? else {
             return Ok(None);
         };
+        if !tuples.is_empty() {
+            tables.extend(self.mixture(&mut ideal, degree, tuples, left)?);
+        }
         Relaxation::new(
             &self.s,
             &self.cliques(),
+            &self.signs(&self.s),
             tables,
             &mut ideal,
             degree,
@@ -1198,13 +1292,12 @@ impl Crowd {
     fn tables(
         &self,
         s: &Statement,
-        ideal: &Ideal,
+        ideal: &mut Ideal,
         degree: u32,
         left: &mut usize,
     ) -> Result<Option<Vec<Block>>> {
-        let live = s.live();
-        let signs = super::search::sign_changes(s, &live);
-        let odd = |m: Monomial, g: &u32| (m.signs() & g).count_ones() & 1 == 1;
+        let signs = self.signs(s);
+        let odd = |m: Monomial, g: &u64| (m.signs() & g).count_ones() & 1 == 1;
         let mut out = vec![];
         let mut add = |zone: u32,
                        mean: Option<usize>,
@@ -1279,6 +1372,19 @@ impl Crowd {
                         .map(|m| (a, m)),
                 );
             }
+            // A sum that the rows fix says nothing new.
+            let one = Poly::constant(Q::one());
+            let mut open = vec![];
+            for (a, m) in labels {
+                let p = Poly::term(m, Q::one());
+                let first = if zone > 0 { &p } else { &one };
+                let sum = ideal.reduce(&self.entry(zone, (a, first), (a, &p)), left)?;
+                if m == Monomial::ONE && zone == 0 || sum.degree() > 0 || zone > 0 && !sum.is_zero()
+                {
+                    open.push((a, m));
+                }
+            }
+            let labels = open;
             if zone > 0 || labels.iter().any(|l| l.1 != Monomial::ONE) {
                 add(zone, None, labels, left)?;
             }
@@ -1288,14 +1394,9 @@ impl Crowd {
                 continue;
             };
             for a in 0..self.kinds.len() {
-                let own = if m.double.is_empty() {
-                    self.alone(a)
-                } else {
-                    self.globals.clone()
+                let Some(own) = self.partner(m, a) else {
+                    continue;
                 };
-                if a > 0 && !m.double.is_empty() {
-                    break;
-                }
                 let Some(all) = ideal.standard(&own, room / 2, 300) else {
                     return Ok(None);
                 };

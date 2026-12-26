@@ -1,0 +1,13 @@
+{
+  "title": "Mean of the larger of two digits whose sum leaves 1 after division by 3",
+  "source": "Counted one by one.",
+  "problem": "Space x,y in 0..3; where mod(x+y,3)=1; expectation max(x,y)",
+  "expected": "2",
+  "changed": [
+    {
+      "change": "the sum is divisible by 3",
+      "problem": "Space x,y in 0..3; where mod(x+y,3)=0; expectation max(x,y)",
+      "expected": "13/6"
+    }
+  ]
+}

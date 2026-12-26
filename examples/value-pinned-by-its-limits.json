@@ -1,0 +1,13 @@
+{
+  "title": "An unknown that its limits leave no choice",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y,z; x+y=10; x>=5; y>=5; x*z=20; find z",
+  "expected": "4",
+  "changed": [
+    {
+      "change": "another product",
+      "problem": "Model real x,y,z; x+y=10; x>=5; y>=5; x*z=30; find z",
+      "expected": "6"
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 use super::{
     ideal::Ideal,
     number::Field,
-    point::{Finder, Region},
+    point::{Finder, Region, Tie},
     polynomial::{float, simplest, Monomial, Poly},
     round::{Certificate, Piece},
     search::Relaxation,
@@ -234,7 +234,8 @@ impl View {
                     joint[i * n + k] = mean(&|x| (x[i] - middle[i]) * (x[k] - middle[k]));
                 }
             }
-            return Ok(Region::new(middle, &joint));
+            let ties = Tie::all(&self.stage.s, &[], left)?;
+            return Ok(Region::new(middle, joint, ties));
         };
         // The equations may have replaced a product by other ones.
         let mut of = |m: Monomial, left: &mut usize| -> Result<Option<f64>> {
@@ -244,9 +245,11 @@ impl View {
                 .map(|(m, c)| Some(float(c) * moments.get(m)?))
                 .sum())
         };
-        let mut own = vec![];
+        let (mut own, mut open) = (vec![], vec![]);
         for i in 0..n {
-            own.push(of(Monomial::power(i, 1), left)?.unwrap_or(0.0));
+            let v = of(Monomial::power(i, 1), left)?;
+            open.extend(v.is_none().then_some(i));
+            own.push(v.unwrap_or(0.0));
         }
         for i in 0..n {
             for k in 0..=i {
@@ -257,7 +260,8 @@ impl View {
             }
         }
         let middle = own.iter().zip(centre).map(|(m, c)| m + float(c)).collect();
-        Ok(Region::new(middle, &joint))
+        let ties = Tie::all(&self.stage.s, &open, left)?;
+        Ok(Region::new(middle, joint, ties))
     }
 
     /// Whether a point satisfies the equations.
@@ -368,6 +372,7 @@ impl View {
         Relaxation::new(
             &self.s,
             &self.groups,
+            &super::search::sign_changes(&self.s, &self.s.live()),
             vec![],
             ideal,
             degree,

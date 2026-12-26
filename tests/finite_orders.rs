@@ -1,7 +1,7 @@
-use nietslov::{
-    api,
-    goal::{discover, Answer},
-};
+use nietslov::goal::{discover, Answer};
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn check(p: &str, x: i64) {
     let d = discover(p, 2_000_000);
@@ -21,10 +21,7 @@ fn check(p: &str, x: i64) {
 
 #[test]
 fn no_inferred_transitivity_when_a_forbidden_corner_is_missing() {
-    let q = api::specification("construct").unwrap()["finite_order_example"]["problem"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let q = worked::question("least-cost-of-an-order");
     check(&q, 0);
     check(&q.replace("x02+x23-x03>=0", "x01+x12-x02>=0"), -1);
     check(

@@ -1,0 +1,13 @@
+{
+  "title": "Least sum of two squares of products of signs",
+  "source": "An odd number of signs cannot add up to zero.",
+  "problem": "Space a,b,c,d,e,f,g,h,j in [-1,1]; minimum (a*b+c*d+e*f)^2+(g*h+j)^2",
+  "expected": "1",
+  "changed": [
+    {
+      "change": "an even number of products",
+      "problem": "Space a,b,c,d,g,h,j in [-1,1]; minimum (a*b+c*d)^2+(g*h+j)^2",
+      "expected": "0"
+    }
+  ]
+}

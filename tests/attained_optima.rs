@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Certificate, DEFAULT_BUDGET},
 };
 use serde_json::{json, Value};
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solve(p: &str) -> Value {
     let c = discover(p, DEFAULT_BUDGET)
@@ -15,19 +18,18 @@ fn solve(p: &str) -> Value {
 
 #[test]
 fn public_results_bind_both_the_value_and_the_witness() {
-    let spec = api::specification("construct").unwrap();
     for key in [
-        "simplex",
-        "quadratic_cost",
-        "balance",
-        "finite_image",
-        "conic_slice",
-        "products",
-        "ordered_draw",
-        "pick_residue",
-        "fixed_coordinates",
+        "game-with-four-moves",
+        "nearest-point-on-a-line",
+        "product-from-weighted-pairs",
+        "least-of-three-values",
+        "pair-products-from-two-sums",
+        "squares-linked-by-products",
+        "range-of-an-ordered-draw",
+        "five-numbers-with-a-given-remainder",
+        "determinant-from-linear-equations",
     ] {
-        let req = &spec[format!("{key}_example")];
+        let req = &worked::request(key);
         let problem = req["problem"].as_str().unwrap();
         let mut c = solve(problem);
         assert!(discover(problem, 0).certificate.is_none());

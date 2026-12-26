@@ -62,6 +62,20 @@ with a reproducible experiment in the same pull request.**
 - Never dispatch on a study name in the solver, hard-code a result or use
   recorded evidence as a substitute for running the computation.
 
+## Examples instead of special cases
+
+- A question that Nietslov should answer goes into [`examples/`](examples) as
+  one file with the question, its known answer, where that answer comes from
+  and at least one changed version. Never write code that recognises a question.
+- [`nietslov run examples`](experiments/examples.rs) asks every version as it
+  is and in disguise, with other names, another order and one more condition
+  that changes nothing. An answer that changes or disappears fails the check.
+- If no rule answers an example yet, say why under `open`. It stays in the
+  study, and no code is written for it alone.
+- To answer it, add or sharpen a general rule. At least one other example has
+  to gain, and none may be lost. The study also asks the examples with each
+  rule switched off. A rule that fewer than two examples need fails the check.
+
 ## Experiments
 
 - Keep Math in Steps as an external evaluation set. Never derive engine

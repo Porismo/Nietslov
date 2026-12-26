@@ -97,6 +97,16 @@ impl Session {
                 };
                 crate::research::run(name, output)
             }
+            #[cfg(feature = "research")]
+            "examples" => match &args["name"] {
+                Value::Null => crate::experiments::example(None),
+                name => crate::experiments::example(Some(name.as_str().ok_or("expected a name")?)),
+            },
+            "rules" => {
+                let rules = crate::goal::RULES.iter();
+                let rules = rules.map(|(_, name, about)| json!({"name": name, "does": about}));
+                Ok(json!({"rules": rules.collect::<Vec<_>>()}))
+            }
             "library" if args["name"].is_null() => Ok(crate::library::catalog()),
             "library" => {
                 let name = args["name"].as_str().ok_or("expected a library name")?;
@@ -111,7 +121,7 @@ impl Session {
 #[cfg(not(feature = "research"))]
 fn standalone_keeps_the_schema_and_excludes_all_studies() {
     assert!(specification("manifest").unwrap()["schema"].is_object());
-    for name in ["list", "run", "reduce", "successor_sweep"] {
+    for name in ["list", "run", "examples", "reduce", "successor_sweep"] {
         let refused = execute(&json!({"operation":name})).unwrap_err();
         assert_eq!(refused, format!("unknown operation {name}, use describe"));
     }

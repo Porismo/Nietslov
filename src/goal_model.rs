@@ -187,7 +187,7 @@ pub(super) fn read_expr(
     Ok(e)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Test {
     Positive,
     Nonnegative,
@@ -263,7 +263,7 @@ impl Problem {
                 }
             }
         }
-        Some(s)
+        Some(s.trimmed())
     }
 }
 
@@ -307,6 +307,32 @@ impl Guard {
     pub(super) fn compile(&mut self, n: usize) -> Result<()> {
         (self.terms, self.den) = self.expr.compile(n)?;
         Ok(())
+    }
+
+    /// Whether the condition holds at every point.
+    fn idle(&self) -> bool {
+        let terms = |sign: i32| -> Vec<squares::rows::Term> {
+            let powers = |m: &[usize]| {
+                let used = m.iter().enumerate().filter(|x| *x.1 > 0);
+                used.map(|(i, k)| (i, *k as u32)).collect()
+            };
+            let number = |c: &Int| Q::new(c * sign, self.den.clone());
+            self.terms
+                .iter()
+                .map(|(m, c)| (powers(m), number(c)))
+                .collect()
+        };
+        let holds = squares::rows::holds;
+        match self.test {
+            Test::Positive => holds(&terms(1), true),
+            Test::Nonnegative => holds(&terms(1), false),
+            Test::Nonzero => holds(&terms(1), true) || holds(&terms(-1), true),
+            Test::Integer => false,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.test == other.test && self.den == other.den && self.terms == other.terms
     }
 
     pub(in crate::goal) fn cancellable(&self) -> Option<&Terms> {
@@ -979,6 +1005,12 @@ impl<'a> Model<'a> {
                 return Err(DOMAIN.into());
             }
         }
+        let mut guards: Vec<Guard> = vec![];
+        for g in self.guards {
+            if n == 0 || !(g.idle() || guards.iter().any(|h| h.same(&g))) {
+                guards.push(g);
+            }
+        }
         Ok(Problem {
             task,
             real_coordinates: n != 0 && self.reals == n,
@@ -989,7 +1021,7 @@ impl<'a> Model<'a> {
             target,
             objective: None,
             checks: self.checks,
-            guards: self.guards,
+            guards,
             interpretation: None,
             clauses: vec![],
             unit: None,

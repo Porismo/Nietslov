@@ -1,0 +1,20 @@
+{
+  "title": "Ways to connect some of five points without a ring",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 5, "P": "1..n"},
+    "unknowns": {"edge": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": ["loop_free((a in P, b in P where a<b: a-b if edge(a,b)=1))"],
+    "goal": {"count": "edge"}
+  },
+  "expected": "291",
+  "changed": [
+    {"change": "four points", "set": {"n": 4}, "expected": "38"},
+    {
+      "change": "exactly three lines",
+      "add": ["sum(a in P, b in P where a<b: edge(a,b))=3"],
+      "expected": "110"
+    }
+  ]
+}

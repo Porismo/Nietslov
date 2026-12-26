@@ -2,20 +2,20 @@
 //! or the equations themselves imply one. Never infer a bound from samples.
 use super::{
     input::{binary, Expr},
+    rules::{may, Rule},
     Answer, Goal, Problem, Trial, Q,
 };
 use crate::{grid, polynomial::Terms, Int, Nat, Result};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde::Serialize;
 use serde_json::{json, Value};
-#[path = "goal_unit_fractions.rs"]
-mod fractions;
-#[path = "goal_reciprocals.rs"]
-mod reciprocals;
 #[path = "goal_quadratic_slice.rs"]
 mod slice;
+#[path = "goal_fraction_sums.rs"]
+mod sums;
 
 pub(super) const NO_BOUND: &str = "no certified finite bound";
+pub(super) const UNEXPORTED: &str = "no Lean export for a count of fraction sums";
 
 #[derive(Clone, Copy)]
 pub(super) enum Domain {
@@ -40,10 +40,7 @@ fn positive_fraction(e: &Expr) -> Result<(Expr, Expr)> {
     match e {
         Expr::Number(q) if q.is_integer() => Ok((e.clone(), one())),
         Expr::Variable(_) => Ok((binary('+', e.clone(), one()), one())),
-        Expr::Apply('/', a, b)
-            if matches!(&**b, Expr::Variable(_))
-                || matches!(&**b,Expr::Number(q) if q.is_integer() && q.is_positive()) =>
-        {
+        Expr::Apply('/', a, b) if positive_atoms(b) => {
             let (n, d) = positive_fraction(a)?;
             Ok((n, mul(d, positive_fraction(b)?.0)))
         }
@@ -62,6 +59,17 @@ fn positive_fraction(e: &Expr) -> Result<(Expr, Expr)> {
             Ok((Expr::Power(Box::new(n), *k), Expr::Power(Box::new(d), *k)))
         }
         _ => Err("expected integer arithmetic and positive atomic divisors".into()),
+    }
+}
+
+// Powers and products of unknowns and positive whole numbers.
+fn positive_atoms(e: &Expr) -> bool {
+    match e {
+        Expr::Variable(_) => true,
+        Expr::Number(q) => q.is_integer() && q.is_positive(),
+        Expr::Power(x, _) => positive_atoms(x),
+        Expr::Apply('*', a, b) => positive_atoms(a) && positive_atoms(b),
+        _ => false,
     }
 }
 
@@ -258,9 +266,14 @@ pub(super) fn constrained(
 }
 
 pub(super) fn unexported_sum(p: &Problem) -> bool {
-    matches!(p.finite, Some(Domain::Inferred))
-        && p.vars.len() != 3
-        && fractions::parameters(p).is_some()
+    p.finite.is_some_and(|d| fraction_sum(p, d).is_some())
+}
+
+// A sum of fractions without a box that the rows prove. A proved box is
+// listed instead, which Lean can check.
+fn fraction_sum(p: &Problem, domain: Domain) -> Option<sums::Sum> {
+    let inferred = matches!(domain, Domain::Inferred) && domain.bounds(p).is_err();
+    sums::Sum::read(p).filter(|_| inferred && may(Rule::FractionSums))
 }
 
 pub(super) fn solve(
@@ -275,13 +288,8 @@ pub(super) fn solve(
     if let Some(f) = slice::prepare(p, domain).filter(|f| f.coupled(*left)) {
         return f.count(p, left, trials);
     }
-    if let Some((m, n)) = fractions::parameters(p) {
-        if p.vars.len() == 3 {
-            return fractions::count(m, n, left);
-        }
-        if matches!(domain, Domain::Inferred) {
-            return reciprocals::count(p.vars.len(), m as u64, n as u64, left, usage);
-        }
+    if let Some(s) = fraction_sum(p, domain) {
+        return s.count(left, usage);
     }
     let n = p.original.len();
     let (bounds, score, graph) = constrained(p, domain, left, trials)?;
@@ -510,13 +518,8 @@ pub(super) fn proof(p: &Problem, domain: Domain, answer: &Answer) -> Result<Stri
     if let (Some(f), Answer::Count { count }) = (slice::prepare(p, domain), answer) {
         return Ok(f.proof(p, count));
     }
-    if let (Some((m, n)), Answer::Count { count }) = (fractions::parameters(p), answer) {
-        if p.vars.len() == 3 {
-            return Ok(fractions::proof(p, m, n, count));
-        }
-        if matches!(domain, Domain::Inferred) {
-            return Err("no Lean export for the reciprocal partition".into());
-        }
+    if fraction_sum(p, domain).is_some() {
+        return Err(UNEXPORTED.into());
     }
     let bounds = domain.bounds(p)?;
     let vars: Vec<_> = (0..bounds.len()).map(|i| format!("v{i}")).collect();

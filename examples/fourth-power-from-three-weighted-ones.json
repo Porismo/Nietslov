@@ -1,0 +1,14 @@
+{
+  "title": "Least fourth power that is 16x^4+26y^4+31z^4",
+  "source": "Counted one by one.",
+  "budget": 65536,
+  "problem": "Model natural x,y,z,t; x>0; y>0; z>0; 16*x^4+26*y^4+31*z^4=t^4; minimum t",
+  "expected": "58",
+  "changed": [
+    {
+      "change": "a larger one",
+      "problem": "Model natural x,y,z,t; x>0; y>0; z>0; t>58; 16*x^4+26*y^4+31*z^4=t^4; minimum t",
+      "expected": "116"
+    }
+  ]
+}

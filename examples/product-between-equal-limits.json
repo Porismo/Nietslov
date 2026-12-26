@@ -1,0 +1,13 @@
+{
+  "title": "Least value when two limits fix a product",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y,z; x*y>=3; x*y<=3; z>=-1; z<=2; minimum x^2*y^2+z",
+  "expected": "8",
+  "changed": [
+    {
+      "change": "other limits",
+      "problem": "Model real x,y,z; x*y>=2; x*y<=2; z>=-3; z<=2; minimum x^2*y^2+z",
+      "expected": "1"
+    }
+  ]
+}
