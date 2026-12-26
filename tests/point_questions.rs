@@ -175,6 +175,23 @@ fn rows_over_all_points_bind_the_search() {
     };
     assert_eq!(value, "28");
     assert!(c.verify());
+    // A row that holds for all numbers changes nothing, and neither does
+    // one coordinate that the points can turn to.
+    for (row, holds) in [
+        ("2*p1x2^4+1/3>0", true),
+        ("p2x1=0", true),
+        ("p2x1=-1", true),
+        ("p2x1=3/2", false),
+    ] {
+        let q = q.replacen("; ", &format!("; {row}; "), 1);
+        let d = discover(&q, WORK).certificate;
+        let value = d.as_ref().map(|c| &c.answer).and_then(|a| match a {
+            Answer::Bound { value, .. } => Some(value.as_str()),
+            _ => None,
+        });
+        assert_eq!(value == Some("28"), holds, "{row}");
+        assert!(d.is_none_or(|c| c.verify()), "{row}");
+    }
 }
 
 #[test]
@@ -246,5 +263,36 @@ fn averages_need_positive_tables_of_small_degree() {
         table(u64::from(u32::MAX), one, json!([["1/2"]])),
     ] {
         assert!(!verifies(&bad), "{bad}");
+    }
+}
+
+/// The least distance of n points in d dimensions at squared length r,
+/// with every pair written out.
+fn apart(n: usize, d: usize, r: usize) -> String {
+    let v = |i: usize, j: usize| format!("u{i}v{j}");
+    let sum = |f: &dyn Fn(usize) -> String| (0..d).map(f).collect::<Vec<_>>().join("+");
+    let names: Vec<String> = (0..n).flat_map(|i| (0..d).map(move |j| v(i, j))).collect();
+    let mut p = format!("Model real t,{}", names.join(","));
+    for i in 0..n {
+        p += &format!("; {}={r}", sum(&|j| format!("{}^2", v(i, j))));
+        for k in 0..i {
+            p += &format!("; t<={}", sum(&|j| format!("({}-{})^2", v(i, j), v(k, j))));
+        }
+    }
+    format!("{p}; maximum t")
+}
+
+#[test]
+fn one_strict_pair_keeps_the_value_if_a_pair_is_farther() {
+    // A hexagon has pairs farther apart than its sides, a triangle does not.
+    for (n, d, value) in [(6, 2, Some("3")), (6, 3, Some("8")), (3, 2, None)] {
+        let q = apart(n, d, d + 1).replacen("t<=", "t<", 1);
+        let c = discover(&q, WORK).certificate;
+        let got = c.as_ref().map(|c| &c.answer).and_then(|a| match a {
+            Answer::Bound { value, .. } => Some(value.as_str()),
+            _ => None,
+        });
+        assert_eq!(got, value, "{q}");
+        assert!(c.is_none_or(|c| c.verify()), "{q}");
     }
 }

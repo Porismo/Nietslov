@@ -1,0 +1,32 @@
+{
+  "title": "Orders of eighteen numbers in which no three neighbours rise",
+  "source": "Counted a second time by the rank of the last number.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 18, "N": "1..n"},
+    "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+    "constraints": [{"forall": {"a": "N"}, "where": "a+2<=n", "require": "p(a)>p(a+1) | p(a+1)>p(a+2)"}],
+    "goal": {"count": "p"}
+  },
+  "expected": "317288088082405",
+  "changed": [
+    {"change": "fourteen numbers", "set": {"n": 14}, "expected": "9236662346"},
+    {
+      "change": "no four neighbours rise",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 16, "N": "1..n"},
+        "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+        "constraints": [
+          {
+            "forall": {"a": "N"},
+            "where": "a+3<=n",
+            "require": "p(a)>p(a+1) | p(a+1)>p(a+2) | p(a+2)>p(a+3)"
+          }
+        ],
+        "goal": {"count": "p"}
+      },
+      "expected": "12793889924553"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "title": "Least number that is a sum of two cubes in three ways",
+  "source": "Leech 1957: 167^3+436^3=228^3+423^3=255^3+414^3.",
+  "budget": 65536,
+  "problem": "Model natural a,b,c,d,e,f,n; a>0; b>a; c>a; d>c; e>c; f>e; a^3+b^3=n; c^3+d^3=n; e^3+f^3=n; minimum n",
+  "expected": "87539319",
+  "changed": [
+    {
+      "change": "in two ways",
+      "problem": "Model natural a,b,c,d,n; a>0; b>a; c>a; d>c; a^3+b^3=n; c^3+d^3=n; minimum n",
+      "expected": "1729"
+    }
+  ]
+}

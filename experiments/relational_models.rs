@@ -40,7 +40,7 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model point A=0,0; point B=1,2; point C=2,2; real u; point D=u,4; perpendicular(A,B,C,D); find u",Some("-2")),
     ("Model point P=2,5; point Q; point R; reflectY(P,1,Q); translate(Q,2,7,R); find R.x*R.y",Some("16")),
     ("Model point A=0,0; point B=0,0; point C=4,5; parallel(A,B,A,C); find C.x",None),
-    ("Model point A=0,0; point B=1,1; real d; distance(A,B,d); find d",None),
+    ("Model point A=0,0; point B=1,1; real d; distance(A,B,d); find d",Some("0 + 1*sqrt(2)")),
     ("Model rel observation(a,b,c)=a*b=c&a>0; real x; observation(x,x,25); find x",Some("5")),
     ("Model rel shear(A,k,B)=B.x=A.x+k*A.y&B.y=A.y; point U=3,7; point V=17,7; real k; shear(U,k,V); find k",Some("2")),
     ("Model rel link(a,b,t)=a+2*b=t; positive x,y; link(x,y,13); link(y,x,14); find x-y",Some("1")),
@@ -75,7 +75,8 @@ fn test(q: &str, expected: Option<&str>, prove: bool) -> Result<Value> {
 pub fn study() -> Result<Value> {
     let cases = CASES
         .iter()
-        .map(|(q, v)| test(q, *v, true))
+        // A value with a root has no Lean export.
+        .map(|(q, v)| test(q, *v, v.is_none_or(|v| !v.contains("sqrt"))))
         .collect::<Result<Vec<_>>>()?;
     let mut generated = 0;
     for r in 1..=6 {

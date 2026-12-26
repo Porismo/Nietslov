@@ -29,6 +29,8 @@ type Row = (Id, &'static str, Id);
 const FIRST: i128 = 7;
 /// The most values of one unknown that a finite question lists.
 const WIDEST: i128 = 1 << 16;
+/// A box is listed row by row at once if that takes at most so many choices.
+const QUICK: i128 = 1 << 14;
 const ROUNDS: usize = 64;
 /// So many products that have to be zero split one question at most.
 const SPLITS: usize = 8;
@@ -79,7 +81,7 @@ impl Graph {
             return Ok(Some(Answer::Empty));
         };
         if self.bounded(&all) {
-            return self.finite(p, nodes, &rows, &all, left, usage).map(Some);
+            return self.searched(p, nodes, &rows, &all, left, usage).map(Some);
         }
         if let Some((a, b)) = zero_product(nodes, &all).filter(|_| splits > 0) {
             let zero = nodes.insert_full(Node::Num(0)).0;
@@ -110,7 +112,7 @@ impl Graph {
                     stuck = Some(reach);
                     break;
                 }
-                Ok(Some(s)) => match self.finite(p, nodes, &capped, &s, left, usage) {
+                Ok(Some(s)) => match self.searched(p, nodes, &capped, &s, left, usage) {
                     Ok(a @ Answer::Extremum { .. }) => return Ok(Some(a)),
                     Ok(_) => {}
                     Err(e) => return Err(stopped(e, max, cap, past, usage)),
@@ -143,7 +145,7 @@ impl Graph {
                         break;
                     }
                     if let a @ Answer::Extremum { .. } =
-                        self.finite(p, nodes, &fixed, &s, left, usage)?
+                        self.searched(p, nodes, &fixed, &s, left, usage)?
                     {
                         return Ok(Some(a));
                     }
@@ -165,16 +167,12 @@ impl Graph {
             }
         }
         match stuck {
-            Some(stuck) if may(Rule::Join) => self.joined(
-                p,
-                nodes,
-                &rows,
-                side,
-                (searched, stuck, past),
-                splits,
-                left,
-                usage,
-            ),
+            Some(stuck) if may(Rule::Join) => {
+                let from = (searched, stuck, past);
+                metered(left, |left| {
+                    self.joined(p, nodes, &rows, side, from, splits, left, usage)
+                })
+            }
             _ => Ok(None),
         }
     }
@@ -211,10 +209,7 @@ impl Graph {
                         reach = finer;
                         continue;
                     }
-                    // The join counts single steps.
-                    join::Planned::Ready(plan) => {
-                        metered(left, |left| self.join(p, nodes, &plan, left, usage))
-                    }
+                    join::Planned::Ready(plan) => self.join(p, nodes, &plan, left, usage),
                 },
                 Ok(None) => Ok(Some(Answer::Empty)),
                 Err(e) => Err(e),
@@ -287,7 +282,38 @@ impl Graph {
             .collect()
     }
 
-    /// The best value in a box, or Empty.
+    /// The best value in a box, or Empty. An unknown that a row gives, such as
+    /// n in n = a^4 + b^4, need not be listed, so a short list of the others
+    /// goes first.
+    fn searched(
+        &self,
+        p: &Problem,
+        nodes: &IndexSet<Node>,
+        rows: &[Row],
+        span: &[Span],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Result<Answer> {
+        if may(Rule::Join) {
+            let plan = match self.plan(nodes, rows, span) {
+                join::Planned::Ready(plan) if plan.size() <= QUICK => Some(plan),
+                _ => None,
+            };
+            if let Some(plan) = plan {
+                // It usually takes a third of this, whatever is left.
+                let mut own = (2 + plan.size() as usize / 32).min(*left);
+                *left -= own;
+                let found = metered(&mut own, |own| self.join(p, nodes, &plan, own, usage));
+                *left += own;
+                if let Ok(Some(a)) = found {
+                    return Ok(a);
+                }
+            }
+        }
+        self.finite(p, nodes, rows, span, left, usage)
+    }
+
+    /// The same as one finite question.
     fn finite(
         &self,
         p: &Problem,

@@ -1,0 +1,22 @@
+{
+  "title": "Largest size of AB-BA for two 4 by 4 matrices of size one, from a stated bound",
+  "source": "Boettcher and Wenzel: the squares of the entries of AB-BA add up to at most twice the product of those of A and B.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 4, "N": "1..n"},
+    "unknowns": {
+      "a": {"type": "function", "from": ["N", "N"], "to": "real"},
+      "b": {"type": "function", "from": ["N", "N"], "to": "real"}
+    },
+    "constraints": ["sum(i in N, j in N: a(i,j)^2)=1", "sum(i in N, j in N: b(i,j)^2)=1"],
+    "goal": {"maximum": "sum(i in N, j in N: (sum(k in N: a(i,k)*b(k,j)-b(i,k)*a(k,j)))^2)"},
+    "assume": [
+      {
+        "name": "norm of a commutator",
+        "statement": "sum(i in N, j in N: (sum(k in N: a(i,k)*b(k,j)-b(i,k)*a(k,j)))^2)<=2*sum(i in N, j in N: a(i,j)^2)*sum(i in N, j in N: b(i,j)^2)"
+      }
+    ]
+  },
+  "expected": "2",
+  "changed": [{"change": "3 by 3 matrices", "set": {"n": 3}, "expected": "2"}]
+}

@@ -4,19 +4,15 @@
 use super::{bits, Con, Mask, Op, Solver, State, Step, Weight, GONE};
 use std::cmp::Reverse;
 
-/// The rule to pick the next set that adds conditions some cheapest choice
-/// meets.
-pub(super) const SHARE: u8 = 2;
-pub(super) const LINE: u8 = 3;
-/// The rules in turn, each with a limit on the cost or without one.
-pub(super) const TURNS: [(u8, bool); 6] = [
-    (0, false),
-    (LINE, true),
-    (SHARE, true),
-    (0, true),
-    (1, false),
-    (1, true),
-];
+/// Settle one set after the other, the tightest first.
+pub(super) const CASES: u8 = 0;
+/// The same with conditions added that some cheapest choice meets.
+pub(super) const SHARE: u8 = 1;
+/// Go along one order of the unknowns.
+pub(super) const LINE: u8 = 2;
+/// They take turns, each with a limit on the cost or without one.
+pub(super) const TURNS: [(u8, bool); 4] =
+    [(CASES, false), (LINE, true), (SHARE, true), (CASES, true)];
 const EVENT: u64 = 1;
 const ONE: u64 = 2;
 const FEW: u64 = 3;
@@ -24,6 +20,7 @@ const ROW: u64 = 4;
 const TABLE: u64 = 7;
 const WAY: u64 = 8;
 const FORM: u64 = 9;
+const AID: u64 = 10;
 const POINT: u64 = 16;
 const JOIN: u64 = 17;
 const PAIR: u64 = 18;
@@ -139,12 +136,7 @@ impl Net {
 
     /// The events of the set to branch on, as unknown and positions. If there
     /// are any, a set of unknowns to settle first.
-    pub(super) fn choose(
-        &self,
-        rank: &[u32],
-        way: u8,
-        first: impl Fn(u32) -> bool,
-    ) -> Vec<(u32, Mask)> {
+    pub(super) fn choose(&self, rank: &[u32], first: impl Fn(u32) -> bool) -> Vec<(u32, Mask)> {
         let mut looks = vec![];
         let mut score = |(node, events): &&(u32, Vec<u32>)| {
             let load: u64 = events
@@ -168,16 +160,11 @@ impl Net {
             looks.dedup();
             let n = events.len() as u64;
             let heft = (events.iter()).fold(0i64, |h, &e| h.saturating_add(self.heft[e as usize]));
-            let heft = heft / n as i64;
-            // Way 0 takes the tightest set, way 1 the heaviest, so that all
-            // branches settle the same labels in the same order.
-            let lead = if way == 1 { heft } else { 0 };
             (
                 !events.iter().all(|&e| first(self.event[e as usize].0)),
-                Reverse(lead),
                 looks.len(),
                 Reverse(load / n),
-                Reverse(heft),
+                Reverse(heft / n as i64),
                 seat,
             )
         };
@@ -375,9 +362,9 @@ impl<W: Weight> Solver<'_, W> {
                         continue;
                     };
                     let unit = s.rhs == 1 && s.terms.iter().all(|t| t.1.iter().all(|x| x.1 < 2));
-                    if r.implied {
+                    if r.implied && !r.apart {
                         // The drawing is complete without it.
-                    } else if unit && r.op != Op::Differ {
+                    } else if unit && !r.implied && r.op != Op::Differ {
                         let mut events = vec![];
                         for (v, xs) in &s.terms {
                             events
@@ -385,7 +372,8 @@ impl<W: Weight> Solver<'_, W> {
                         }
                         net.only(events, r.op == Op::Equal);
                     } else {
-                        let c = net.point(&[ROW + r.op as u64, s.rhs as u64]);
+                        let kind = if r.implied { AID } else { ROW };
+                        let c = net.point(&[kind + r.op as u64, s.rhs as u64]);
                         for (v, xs) in &s.terms {
                             for &(p, x) in xs.iter().filter(|x| x.1 != 0) {
                                 net.line(c, spot(at(*v), p), WORTH | small(x));

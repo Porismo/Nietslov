@@ -4,7 +4,7 @@ use super::{ends, name::mix, Con, List, Solver, State, Weight, GONE};
 
 /// Conditions on more unknowns than this pass on a sum, not their unknowns.
 const WIDE: usize = 12;
-/// So many bits a sweep may have to remember at a time.
+/// So many bits such an order may have to remember at a time.
 const NARROW: u32 = 24;
 
 fn log(n: u64) -> u32 {
@@ -170,22 +170,6 @@ impl Settled {
 }
 
 impl<W: Weight> Solver<'_, W> {
-    /// The rank of every unknown in the sweep. Empty if a sweep would have
-    /// to remember too much.
-    pub(super) fn sweep(&self, st: &State<W>) -> Vec<u32> {
-        let Some((order, width, all)) = self.near(st) else {
-            return vec![];
-        };
-        if width > NARROW || 3 * width > all {
-            return vec![];
-        }
-        let mut rank = vec![GONE; self.place.len()];
-        for (r, i) in order.into_iter().enumerate() {
-            rank[st.vars[i as usize] as usize] = r as u32;
-        }
-        rank
-    }
-
     /// The orders for settling all choices alike: one that leaves few
     /// conditions open at a time, one that goes by the parts that the
     /// unknowns play. The likely better one comes first.
@@ -288,8 +272,8 @@ impl<W: Weight> Solver<'_, W> {
         }
     }
 
-    /// The best sweep, its width and that of all unknowns together.
-    fn near(&self, st: &State<W>) -> Option<(Vec<u32>, u32, u32)> {
+    /// The best order from one end to the other, and its width.
+    fn near(&self, st: &State<W>) -> Option<(Vec<u32>, u32)> {
         let n = st.vars.len();
         let at = |v: u32| self.place[v as usize];
         let mut near = Near {
@@ -339,13 +323,11 @@ impl<W: Weight> Solver<'_, W> {
             w.dedup();
             w.retain(|&u| u as usize != v);
         }
-        let all: u32 = near.bits.iter().sum();
         let slim = (0..n).min_by_key(|&v| (near.with[v].len(), v)).unwrap();
         let end = near.far(slim);
-        let (order, width) = [0, slim, end, near.far(end)]
+        [0, slim, end, near.far(end)]
             .into_iter()
             .map(|s| near.from(s))
-            .min_by_key(|o| o.1)?;
-        Some((order, width, all))
+            .min_by_key(|o| o.1)
     }
 }

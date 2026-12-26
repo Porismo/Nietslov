@@ -4,7 +4,13 @@ use super::{
     small, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Rc, Result, Row, Solver,
     State, Step, Table, Total, Weight,
 };
-use crate::{goal::ResourceUsage, Nat};
+use crate::{
+    goal::{
+        rules::{may, Rule},
+        ResourceUsage,
+    },
+    Nat,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Unknowns that take one of `sizes[i]` positions, and conditions on them.
@@ -826,7 +832,9 @@ impl Question {
         }
         let mut rows = std::mem::take(&mut s.rows);
         groups(&mut rows, &mut cons, &s.sizes);
-        super::thin::thin(&mut rows, &cons);
+        if rows.len() > 1 && may(Rule::ShortRows) {
+            super::thin::thin(&mut rows, &cons);
+        }
         cons.extend(rows.into_iter().map(|r| Con::Row(Rc::new(r))));
         cons.append(&mut s.funs);
         let count = s.sizes.len();
@@ -909,7 +917,7 @@ impl Question {
                         if let Some(w) = &mut s.whole {
                             w.dom[of] &= d.mask(128, p);
                         }
-                        if p + 1 == all || s.turns(next.clone(), Some(v + 1))?.0.is_some() {
+                        if p + 1 == all || s.start(next.clone(), Some(v + 1))?.0.is_some() {
                             state = next;
                             whole = s.whole.take();
                             at[i] = p;

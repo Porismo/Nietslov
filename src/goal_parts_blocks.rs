@@ -10,6 +10,7 @@ use super::{
     plan::{find, groups, join, Block, Labels, Path, Walk, KIND, LABELS, NO, PLACES},
     Mask, Nat, Rc, Result, Solver, State, Weight, GONE,
 };
+use crate::goal::rules::{may, Rule};
 use num_traits::{One, Zero};
 
 /// Trades that are looked for, and that are made of those.
@@ -123,7 +124,8 @@ impl Blocks {
         cap: usize,
         toil: &mut usize,
     ) -> (Option<Self>, bool) {
-        let Some(mut ask) = Labels::new(p, |v| place[v as usize] as usize) else {
+        let ask = Labels::new(p, |v| place[v as usize] as usize);
+        let Some(mut ask) = ask.filter(|_| may(Rule::Blocks)) else {
             return (None, false);
         };
         let mut best = u64::MAX;

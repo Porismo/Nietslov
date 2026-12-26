@@ -5,8 +5,10 @@
 Run `nietslov run examples --output answers` outside the checkout with the
 standard installation. The [study](examples.rs) asks every question in
 [`examples`](../examples). Each file holds one question, its known answer,
-where that answer comes from and at least one changed version. The engine has
-no code of its own for any of them.
+where that answer comes from and at least one changed version. A change is a
+`problem` or `manifest` of its own, or it adds conditions to the declaration
+with `add` and gives other values or ranges with `set`. The engine has no code
+of its own for any of them.
 
 `nietslov examples` lists them. Give a name to read one and to ask it:
 
@@ -1415,14 +1417,15 @@ proof, so the study checks that its export is refused. The study tests power sum
 roots, signed quadratic forms, interpolation, rational systems, symmetric
 extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following
-release answered eleven. Nine controls remain unresolved, including a
-pole, a sign ambiguity, an impossible sign condition and an unbounded
-integer axis. An unanswered
+release answered eleven. Now it is twelve, because `Solve` also leaves out
+the factors that have no real root. Eight controls remain unresolved,
+including a pole, a sign ambiguity, an impossible sign condition and an
+unbounded integer axis. An unanswered
 control makes no claim about whether its solution set is empty.
 The reported time covers discovery only.
 
 The last four questions test cancellation before substitution. They add
-three complete images and one ambiguous value request, for 14 answers
+three complete images and one ambiguous value request, for 15 answers
 in 24 cases. For the first added case put Q = 2x² + 3y² + 5z². The
 equations Q = 130, 2Q + x − y = 260 and 3Q + x − z = 394 force
 x = y = z + 4. Substituting x = t + 2 leaves 10t² = 90, so the two

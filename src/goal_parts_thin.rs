@@ -1,6 +1,6 @@
 //! Combine equations until each has few terms. Labels that are all used up
 //! have a known sum, which is one more equation.
-use super::{gcd, map::Map, Con, List, Op, Row, BOUND};
+use super::{add, gcd, map::Map, Con, List, Op, Row, BOUND};
 use std::collections::BTreeMap;
 
 /// Unknowns, each read in one way: weights from zero without a common
@@ -95,11 +95,12 @@ impl Equation {
         // Of the two signs, the one that makes most weights positive.
         let sum: i64 = self.terms.values().sum();
         let sign = if sum < 0 { -1 } else { 1 };
-        let term = |(&t, k): (&u32, &i64)| {
+        // An unknown that is read in two ways has one list again.
+        let mut terms = vec![];
+        for (&t, k) in &self.terms {
             let (v, b) = &names.all[t as usize];
-            (*v, b.iter().map(|x| sign * k * x).collect())
-        };
-        let terms = self.terms.iter().map(term).collect();
+            add(&mut terms, *v, b.iter().map(|x| sign * k * x).collect());
+        }
         Row::new(Op::Equal, implied, sign * self.rhs, terms)
     }
 }
@@ -108,29 +109,39 @@ impl Equation {
 #[derive(Default)]
 struct Echelon(Vec<(u32, Equation)>);
 impl Echelon {
-    /// False: it follows from the others, or its numbers are too large.
-    fn insert(&mut self, mut e: Equation) -> bool {
+    fn of<'a>(equations: impl IntoIterator<Item = &'a Equation>) -> Self {
+        let mut all = Self::default();
+        for e in equations {
+            all.insert(e);
+        }
+        all
+    }
+
+    /// What an equation says beyond these. None: its numbers are too large.
+    fn rest(&self, e: &Equation) -> Option<Equation> {
+        let mut e = e.clone();
         for (t, b) in &self.0 {
             if e.terms.contains_key(t) {
-                match e.less(b, *t) {
-                    Some(new) => e = new,
-                    None => return false,
-                }
+                e = e.less(b, *t)?;
             }
         }
-        let Some((&t, _)) = e.terms.first_key_value() else {
-            return false;
-        };
-        for (_, b) in &mut self.0 {
-            if b.terms.contains_key(&t) {
-                match b.less(&e, t) {
-                    Some(new) => *b = new,
-                    None => return false,
-                }
-            }
-        }
+        Some(e)
+    }
+
+    /// Some: it names an unknown that these leave open, and is one of them
+    /// now. None also if its numbers are too large.
+    fn insert(&mut self, e: &Equation) -> Option<()> {
+        let e = self.rest(e)?;
+        let (&t, _) = e.terms.first_key_value()?;
+        let others: Vec<_> = (self.0.iter())
+            .map(|(u, b)| match b.terms.contains_key(&t) {
+                true => Some((*u, b.less(&e, t)?)),
+                false => Some((*u, b.clone())),
+            })
+            .collect::<Option<_>>()?;
+        self.0 = others;
         self.0.push((t, e));
-        true
+        Some(())
     }
 }
 
@@ -174,25 +185,22 @@ pub(super) fn thin(rows: &mut Vec<Row>, cons: &[Con]) {
         return;
     }
     let mut names = Names::default();
-    let (equal, rest): (Vec<Row>, Vec<Row>) = std::mem::take(rows)
-        .into_iter()
-        .partition(|r| r.op == Op::Equal);
-    *rows = rest;
-    let first: Vec<Equation> = equal.iter().map(|r| Equation::new(r, &mut names)).collect();
+    let equal = rows.iter().filter(|r| r.op == Op::Equal);
+    let first: Vec<Equation> = equal.map(|r| Equation::new(r, &mut names)).collect();
     let known = sums(&first, cons, &mut names);
-    let mut solved = Echelon::default();
-    for e in first.iter().chain(&known) {
-        solved.insert(e.clone());
+    let solved = Echelon::of(first.iter().chain(&known));
+    let clash = |e: &Equation| e.terms.is_empty() && e.rhs != 0;
+    let all = first.iter().chain(&known);
+    if let Some(e) = all.filter_map(|e| solved.rest(e)).find(clash) {
+        rows.push(e.row(&names, false));
+        return;
     }
-    let mut pool: Vec<Equation> = vec![];
-    for e in first
-        .iter()
-        .chain(&known)
-        .cloned()
-        .chain(solved.0.into_iter().map(|s| s.1))
-    {
-        if !e.terms.is_empty() && !pool.contains(&e) {
-            pool.push(e);
+    let longest = first.iter().map(|e| e.terms.len()).max().unwrap_or(0);
+    let mut pool: Vec<Found> = vec![];
+    let new = solved.0.iter().map(|s| (&s.1, longest));
+    for (e, from) in (first.iter().chain(&known).map(|e| (e, e.terms.len()))).chain(new) {
+        if !e.terms.is_empty() && !pool.iter().any(|f| f.e == *e) {
+            pool.push(Found { e: e.clone(), from });
         }
     }
     // Short equations give shorter ones, until none is new.
@@ -200,14 +208,17 @@ pub(super) fn thin(rows: &mut Vec<Row>, cons: &[Con]) {
     let mut tried = 0;
     while tried < pool.len() && pool.len() < POOL {
         let long = basis.iter().map(|e| e.terms.len()).max().unwrap_or(0);
-        let mut new = vec![];
-        for e in &pool[..tried] {
+        let mut new: Vec<Found> = vec![];
+        for f in &pool[..tried] {
             let one = &pool[tried];
-            for t in e.terms.keys().filter(|t| one.terms.contains_key(t)) {
-                let Some(e) = e.less(one, *t) else { continue };
+            for t in f.e.terms.keys().filter(|t| one.e.terms.contains_key(t)) {
+                let Some(e) = f.e.less(&one.e, *t) else {
+                    continue;
+                };
                 let n = e.terms.len();
-                if n > 0 && n <= long && !pool.contains(&e) && !new.contains(&e) {
-                    new.push(e);
+                if n > 0 && n <= long && !pool.iter().chain(&new).any(|f| f.e == e) {
+                    let from = f.from.max(one.from);
+                    new.push(Found { e, from });
                 }
             }
         }
@@ -216,43 +227,99 @@ pub(super) fn thin(rows: &mut Vec<Row>, cons: &[Con]) {
         if tried == pool.len() || pool.len() >= POOL {
             let better = shortest(&mut pool);
             let size = |b: &[Equation]| b.iter().map(|e| e.terms.len()).sum::<usize>();
-            if size(&better) < size(&basis) {
+            if better.len() == basis.len() && size(&better) < size(&basis) {
                 basis = better;
-                pool.truncate(POOL / 2);
+                // The basis stays, however long its equations are.
+                let mut room = (POOL / 2).saturating_sub(basis.len());
+                pool.retain(|f| {
+                    let own = basis.contains(&f.e);
+                    let keep = own || room > 0;
+                    room -= usize::from(keep && !own);
+                    keep
+                });
                 tried = 0;
             }
         }
     }
-    let impossible = first
-        .iter()
-        .chain(&known)
-        .find(|e| e.terms.is_empty() && e.rhs != 0);
-    if let Some(e) = impossible {
-        rows.push(e.row(&names, false));
+    let Some(kept) = keep(&first, &known, &pool) else {
+        return;
+    };
+    // The new equations follow from the given ones. They may take their place
+    // only if the given ones follow from them as well.
+    let now = Echelon::of(kept.iter().chain(&known));
+    let follows = |e: &Equation| {
+        now.rest(e)
+            .is_some_and(|r| r.terms.is_empty() && r.rhs == 0)
+    };
+    if !first.iter().all(follows) {
+        return;
     }
-    let least = basis.iter().map(|e| e.terms.len()).min().unwrap_or(0);
-    let spare = pool
-        .iter()
-        .filter(|e| e.terms.len() <= least && !basis.contains(e));
-    let spare: Vec<&Equation> = spare.take(2 * basis.len()).collect();
-    // What the labels alone imply need not be said again.
-    rows.extend(
-        (basis.iter())
-            .filter(|e| !known.contains(e))
-            .map(|e| e.row(&names, false)),
-    );
+    rows.retain(|r| r.op != Op::Equal);
+    let least = kept.iter().map(|e| e.terms.len()).min().unwrap_or(0);
+    let spare = pool.iter().map(|f| &f.e);
+    let spare = spare.filter(|e| e.terms.len() <= least && !kept.contains(e));
+    let spare: Vec<&Equation> = spare.take(2 * kept.len()).collect();
+    rows.extend(kept.iter().map(|e| e.row(&names, false)));
     rows.extend(spare.into_iter().map(|e| e.row(&names, true)));
+}
+
+/// The equations to go on with. A given one goes if shorter ones say it, or if
+/// they turn it into another given one. New ones have to be much shorter than
+/// those they come from. Where a given one falls into two of them, both count
+/// as given, so that equations alike stay alike. None: a number gets too large.
+fn keep(first: &[Equation], known: &[Equation], pool: &[Found]) -> Option<Vec<Equation>> {
+    let new = pool.iter().filter(|f| 3 * f.e.terms.len() <= 2 * f.from);
+    let new: Vec<_> = (new.map(|f| &f.e))
+        .filter(|e| !e.terms.is_empty() && !first.contains(e))
+        .collect();
+    let half = |e: &Equation, g: &Equation| {
+        let t = e.terms.keys().find(|t| g.terms.contains_key(t));
+        let rest = t.and_then(|t| g.less(e, *t));
+        rest.is_some_and(|r| {
+            e.terms.len().max(r.terms.len()) < g.terms.len() && new.iter().any(|n| **n == r)
+        })
+    };
+    let given = |e: &Equation| first.iter().any(|g| half(e, g));
+    let mut all: Vec<(&Equation, bool)> = first.iter().map(|e| (e, true)).collect();
+    all.extend(new.iter().map(|e| (*e, given(e))));
+    all.retain(|(e, _)| !e.terms.is_empty());
+    all.sort_by_key(|(e, given)| (e.terms.len(), !given));
+    let mut kept: Vec<Equation> = vec![];
+    // What the labels alone imply need not be said again.
+    let mut said = Echelon::of(known);
+    for alike in all.chunk_by(|a, b| a.0.terms.len() == b.0.terms.len()) {
+        let shorter = Echelon(said.0.clone());
+        let mut rests = vec![];
+        for (e, given) in alike {
+            if *given {
+                let rest = shorter.rest(e)?;
+                if rest.terms.is_empty() || rests.contains(&rest) {
+                    continue;
+                }
+                rests.push(rest);
+                said.insert(e);
+            } else if said.insert(e).is_none() {
+                continue;
+            }
+            kept.push((*e).clone());
+        }
+    }
+    Some(kept)
 }
 
 /// More equations than this are not worth the search for shorter ones.
 const POOL: usize = 96;
 
+/// An equation, and how long the longest one is that it comes from.
+struct Found {
+    e: Equation,
+    from: usize,
+}
+
 /// The shortest equations that still say everything.
-fn shortest(pool: &mut [Equation]) -> Vec<Equation> {
-    pool.sort_by_key(|e| e.terms.len());
+fn shortest(pool: &mut [Found]) -> Vec<Equation> {
+    pool.sort_by_key(|f| f.e.terms.len());
     let mut free = Echelon::default();
-    pool.iter()
-        .filter(|e| free.insert((*e).clone()))
-        .cloned()
-        .collect()
+    let own = pool.iter().filter(|f| free.insert(&f.e).is_some());
+    own.map(|f| f.e.clone()).collect()
 }

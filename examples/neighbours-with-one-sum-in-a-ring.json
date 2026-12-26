@@ -1,0 +1,19 @@
+{
+  "title": "Rings of sixty digits in which any fourteen neighbours have the sum 63",
+  "source": "The digits repeat after two places, because 2 divides both 14 and 60 and no larger number does; two digits with the sum 9 are left.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 60, "k": 14, "amount": 63, "N": "0..n-1"},
+    "unknowns": {"x": {"type": "function", "from": "N", "to": "0..9"}},
+    "constraints": [{"forall": {"i": "N"}, "require": "sum(j in 0..k-1: x(mod(i+j,n)))=amount"}],
+    "goal": {"count": "x"}
+  },
+  "expected": "10",
+  "changed": [
+    {
+      "change": "fifteen neighbours in a ring of a hundred",
+      "set": {"n": 100, "k": 15, "amount": 60},
+      "expected": "5631"
+    }
+  ]
+}

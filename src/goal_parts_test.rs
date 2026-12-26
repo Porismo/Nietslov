@@ -3,7 +3,7 @@ use super::{
     super::{
         form::{compact, Form, Look},
         links::Link,
-        name::LINE,
+        name::{CASES, LINE},
         setup::Question,
         Cost, Total,
     },
@@ -300,7 +300,7 @@ fn every_rule_gives_what_a_list_has() {
         let kind = turn % 5;
         let q = d.question(kind);
         let (all, least) = listed(&q);
-        for way in [None, Some(0), Some(1), Some(LINE)] {
+        for way in [None, Some(CASES), Some(LINE)] {
             let count = by::<Nat>(&q, way, &mut d, &mut stops);
             let total = by::<Total>(&q, way, &mut d, &mut stops);
             let cost = by::<Cost>(&q, way, &mut d, &mut stops);
@@ -328,4 +328,102 @@ fn every_rule_gives_what_a_list_has() {
         used.iter().all(|&n| n > 90) && stops.iter().all(|&n| n > 100),
         "{used:?} {stops:?}"
     );
+}
+
+/// Together with the labels, the sum of one group says what the other adds up
+/// to. That is news to a part without the first group, if it has no solution.
+#[test]
+fn groups_of_labels_have_the_sums_a_recurrence_has() {
+    let (mut d, mut stops) = (Dice(11), [0; 2]);
+    for (n, k) in [(8, 3), (12, 6), (13, 5), (20, 10)] {
+        // The choices of c labels below n that add up to s.
+        let top = n * (n - 1) / 2;
+        let mut some = vec![vec![0u64; top + 1]; k + 1];
+        some[0][0] = 1;
+        for label in 0..n {
+            for c in (0..k).rev() {
+                for s in 0..=top - label {
+                    some[c + 1][s + label] += some[c][s];
+                }
+            }
+        }
+        let read = |v: usize| Step::Read(v as u32, (0..n as i64).collect());
+        let sum = |of: std::ops::Range<usize>, rhs: usize| {
+            let mut steps: Vec<Step> = of.clone().map(read).collect();
+            steps.push(Step::Sum(0, (0..of.len() as u32).map(|i| (1, i)).collect()));
+            Form::new(Op::Equal, rhs as i64, compact(steps, of.len() as u32))
+        };
+        for t in (0..=top).filter(|t| n < 20 || *t == top / 2) {
+            let q = Question {
+                sizes: vec![n; n],
+                target: vec![read(0)],
+                forms: vec![sum(0..k, t), sum(k..n, top - t)],
+                distinct: vec![(0..n).map(|v| vec![read(v)]).collect()],
+                ..Question::default()
+            };
+            let orders = (1..=k).chain(1..=n - k).map(Nat::from).product::<Nat>();
+            for way in [None, Some(CASES)] {
+                let count = by::<Nat>(&q, way, &mut d, &mut stops).unwrap();
+                assert_eq!(count, &orders * some[k][t], "{n} {k} {t} {way:?}");
+            }
+        }
+    }
+}
+
+/// Long chains of equations are combined again and again. Nearly all of them
+/// hold for one hidden choice, and some contradict the others.
+#[test]
+fn many_equations_have_the_solutions_a_list_has() {
+    let (mut d, mut none, mut stops) = (Dice(7), 0, [0; 2]);
+    for turn in 0..600 {
+        let size = 2 + d.roll(3);
+        let n = [13, 8, 6][size - 2];
+        let hidden: Vec<usize> = (0..n).map(|_| d.roll(size)).collect();
+        let (shape, wide, clash) = (d.roll(3), 2 + d.roll(n - 2), d.roll(5) == 0);
+        let count = [n - wide + 1, n, 2 + d.roll(n)][shape];
+        let rows: Vec<(Vec<(usize, i64)>, i64)> = (0..count)
+            .map(|i| {
+                let terms: Vec<(usize, i64)> = if shape < 2 {
+                    (i..i + wide).map(|v| (v % n, 1)).collect()
+                } else {
+                    let count = 1 + d.roll(5);
+                    let of = d.some(n, count);
+                    of.into_iter()
+                        .map(|v| (v, [1, 1, -1, 2, -4][d.roll(5)]))
+                        .collect()
+                };
+                let sum: i64 = terms.iter().map(|&(v, k)| k * hidden[v] as i64).sum();
+                (terms, sum + i64::from(clash && d.roll(3) == 0))
+            })
+            .collect();
+        let mut q = Question {
+            sizes: vec![size; n],
+            target: d.steps(&vec![size; n]),
+            ..Question::default()
+        };
+        for (terms, rhs) in &rows {
+            let read = |t: &(usize, i64)| Step::Read(t.0 as u32, (0..size as i64).collect());
+            let mut steps: Vec<Step> = terms.iter().map(read).collect();
+            let sum = terms.iter().zip(0..).map(|(t, i)| (t.1, i)).collect();
+            steps.push(Step::Sum(0, sum));
+            let last = steps.len() as u32 - 1;
+            q.forms
+                .push(Form::new(Op::Equal, *rhs, compact(steps, last)));
+        }
+        let holds = |k: usize| {
+            let at = |v: usize| (k / size.pow(v as u32) % size) as i64;
+            (rows.iter()).all(|(ts, rhs)| ts.iter().map(|&(v, k)| k * at(v)).sum::<i64>() == *rhs)
+        };
+        let listed = Nat::from((0..size.pow(n as u32)).filter(|&k| holds(k)).count());
+        none += usize::from(listed == Nat::from(0u8));
+        for way in [None, Some(CASES), Some(LINE)] {
+            let count = by::<Nat>(&q, way, &mut d, &mut stops);
+            let right = count.as_ref().is_none_or(|c| *c == listed);
+            assert!(
+                right,
+                "{turn} {way:?} {count:?} not {listed} {size} {rows:?}"
+            );
+        }
+    }
+    assert!(none > 20, "{none}");
 }

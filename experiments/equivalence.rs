@@ -132,15 +132,14 @@ fn follow_up(cases: &mut Vec<Value>) -> Result<()> {
     for d in (2..=24).filter(|d| !(2..=4).any(|x| x * x == *d)) {
         for problem in [
             format!("Model real x; x^2={d}; find x^4"),
+            format!("Model positive x; x^2={d}; find x^4"),
             format!("Theory x:real; x^2={d}; find x^4"),
             format!("Determine x^4 given x^2={d} over the reals"),
         ] {
             check(cases, &problem, Some((d * d).to_string()))?;
         }
-        // No integer witness. Ordered irrational witnesses remain unsupported.
-        for kind in ["integer", "positive"] {
-            check(cases, &format!("Model {kind} x; x^2={d}; find x^4"), None)?;
-        }
+        // No integer witness.
+        check(cases, &format!("Model integer x; x^2={d}; find x^4"), None)?;
     }
 
     for i in 1..=20 {

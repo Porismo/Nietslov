@@ -1023,11 +1023,7 @@ fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discover
         let mut partial = None;
         let found = real(problem, inner, &mut partial, &mut left);
         result.work += share - left;
-        let short = found
-            .as_ref()
-            .err()
-            .filter(|e| *e == squares::SPENT)
-            .cloned();
+        let short = found.as_ref().is_err_and(|e| e == squares::SPENT);
         if let Ok(Some(c)) = found {
             result.settle(c);
         } else if result.certificate.is_none() && budget - result.work > first {
@@ -1046,7 +1042,10 @@ fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discover
         }
         if result.certificate.is_none() {
             result.partial = result.partial.or(partial);
-            result.reason = short.or(result.reason);
+            // A method that lacks work uses up all that it has.
+            if short || result.work == budget {
+                result.reason = Some(squares::SPENT.into());
+            }
         }
     }
     usage.limits.work = budget;
