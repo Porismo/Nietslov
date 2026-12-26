@@ -74,14 +74,19 @@ fn long_sums_keep_their_final_term_and_the_lowering_budget() {
     let s = format!("{base}{}-y^2", "(1/3)*x*y+".repeat(60));
     let p = format!("{base}{}(-1)*y^2", "(1/3)*x*y+".repeat(60));
     // Both have an irrational maximum. A dropped tail would return 10.
-    for q in [
-        s,
-        p,
-        format!("{base}{}0", "x*y+".repeat(600)),
-        format!("{base}{}unknown", "x*y+".repeat(60)),
+    let long = format!("{base}{}0", "x*y+".repeat(600));
+    for (q, expected) in [
+        (&s, "-1/2 + 1/2*sqrt(401)"),
+        (&p, "-1/2 + 1/2*sqrt(401)"),
+        (&long, "300"),
     ] {
-        assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none());
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        assert!(c.verify());
+        assert!(matches!(c.answer,Answer::Bound{value,..} if value==expected));
+        assert!(discover(q, 64).certificate.is_none());
     }
+    let q = format!("{base}{}unknown", "x*y+".repeat(60));
+    assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none());
     let q = format!("{base}{}(2/3)*x*y", "(1/3)*x*y+".repeat(60));
     let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
     assert!(c.verify());

@@ -402,12 +402,10 @@ impl<'a> Finder<'a> {
             let z = &z[..s.names.len()];
             // The coordinates may need more roots than the value.
             let mut field = Field::default();
-            spend(left, 1 << 14)?;
-            recognise(&mut field, &precise(&s.objective, z));
+            recognise(&mut field, &precise(&s.objective, z), left)?;
             let mut out = vec![];
             for v in z {
-                spend(left, 1 << 14)?;
-                match recognise(&mut field, v) {
+                match recognise(&mut field, v, left)? {
                     Some(p) => out.push(p),
                     None => break,
                 }
@@ -528,7 +526,7 @@ fn refine(system: &System, z: &[f64], left: &mut usize) -> Result<Option<Vec<Int
     let price = terms.map(|m| m.degree() as usize + 1).sum::<usize>() + n * j.len();
     let mut before = u64::MAX;
     for _ in 0..80 {
-        spend(left, price)?;
+        spend(left, long(price, BITS))?;
         let r = system.precise(&z);
         let miss = r.iter().map(Int::bits).max().unwrap_or(0);
         if miss < 40 {
@@ -545,21 +543,27 @@ fn refine(system: &System, z: &[f64], left: &mut usize) -> Result<Option<Vec<Int
     Ok(None)
 }
 
+/// The price of some operations on numbers of this many bits.
+fn long(count: usize, bits: u64) -> usize {
+    let limbs = bits as usize / 64 + 1;
+    count * (1 + limbs * limbs / 16)
+}
+
 /// Read a number with BITS binary digits as an exact one.
-fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
+fn recognise(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly>> {
     if v.bits() < BITS / 2 {
-        return Some(Poly::default());
+        return Ok(Some(Poly::default()));
     }
-    let near = |field: &Field, p: &Poly| Some((field.digits(p, BITS)? - v).bits() < BITS / 2);
-    if let Some(p) = quadratic(field, v) {
-        return Some(p);
+    let near = |field: &Field, p: &Poly| field.digits(p, BITS).is_some_and(|d| (d - v).bits() < BITS / 2);
+    if let Some(p) = quadratic(field, v, left)? {
+        return Ok(Some(p));
     }
     // A square root of such a number.
-    if let Some(y) = quadratic(field, &((v * v) >> BITS)) {
-        let root = field.sqrt(&y)?;
+    if let Some(y) = quadratic(field, &((v * v) >> BITS), left)? {
+        let Some(root) = field.sqrt(&y) else { return Ok(None) };
         for p in [root.clone(), root.scaled(&-Q::one())] {
-            if near(field, &p)? {
-                return Some(p);
+            if near(field, &p) {
+                return Ok(Some(p));
             }
         }
     }
@@ -570,8 +574,8 @@ fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
         if powers.len() < 4 {
             continue;
         }
-        let Some(c) = relation(&powers) else { continue };
-        let top = c.iter().rposition(|c| !c.is_zero())?;
+        let Some(c) = relation(&powers, left)? else { continue };
+        let Some(top) = c.iter().rposition(|c| !c.is_zero()) else { return Ok(None) };
         let list = c[..=top].iter().map(|k| Poly::constant(Q::new(k.clone(), c[top].clone())));
         let list: Vec<Poly> = list.collect();
         let x = Q::new(v.clone(), Int::one() << BITS);
@@ -579,18 +583,19 @@ fn recognise(field: &mut Field, v: &Int) -> Option<Poly> {
             let unit = Q::new(Int::one(), Int::one() << digits);
             let low = (&x / &unit).floor() * &unit;
             if let Some(p) = field.root(list.clone(), low.clone(), low + unit) {
-                return Some(p);
+                return Ok(Some(p));
             }
         }
-        return None;
+        return Ok(None);
     }
-    None
+    Ok(None)
 }
 
 /// A number of the field, or the root of a quadratic equation over it.
-fn quadratic(field: &mut Field, v: &Int) -> Option<Poly> {
+fn quadratic(field: &mut Field, v: &Int, left: &mut usize) -> Result<Option<Poly>> {
     let basis = field.basis();
-    let known: Vec<Int> = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<_>>()?;
+    let known = basis.iter().map(|m| field.digits(m, BITS)).collect::<Option<Vec<Int>>>();
+    let Some(known) = known else { return Ok(None) };
     let combine = |c: &[Int], by: &Int| {
         let mut p = Poly::default();
         for (m, c) in basis.iter().zip(c) {
@@ -599,31 +604,33 @@ fn quadratic(field: &mut Field, v: &Int) -> Option<Poly> {
         p
     };
     let list: Vec<Int> = [v].into_iter().chain(&known).cloned().collect();
-    if let Some(c) = relation(&list).filter(|c| !c[0].is_zero()) {
-        return Some(combine(&c[1..], &-&c[0]));
+    if let Some(c) = relation(&list, left)?.filter(|c| !c[0].is_zero()) {
+        return Ok(Some(combine(&c[1..], &-&c[0])));
     }
     if known.len() > 8 {
-        return None;
+        return Ok(None);
     }
     let mut list = vec![(v * v) >> BITS];
     list.extend(known.iter().map(|k| (k * v) >> BITS));
     list.extend(known.iter().cloned());
-    let c = relation(&list).filter(|c| !c[0].is_zero())?;
+    let Some(c) = relation(&list, left)?.filter(|c| !c[0].is_zero()) else {
+        return Ok(None);
+    };
     let half = combine(&c[1..=known.len()], &(&c[0] * Int::from(-2)));
     let rest = combine(&c[known.len() + 1..], &-&c[0]);
     let mut inside = field.times(&half, &half);
     inside.combine(&rest, &Q::one());
-    let root = field.sqrt(&inside)?;
-    [Q::one(), -Q::one()].into_iter().find_map(|sign| {
+    let Some(root) = field.sqrt(&inside) else { return Ok(None) };
+    Ok([Q::one(), -Q::one()].into_iter().find_map(|sign| {
         let mut p = half.clone();
         p.combine(&root, &sign);
         ((field.digits(&p, BITS)? - v).bits() < BITS / 2).then_some(p)
-    })
+    }))
 }
 
 /// A short integer combination of the numbers that vanishes. The digits come
 /// in a few at a time, so the reduced rows stay small.
-fn relation(list: &[Int]) -> Option<Vec<Int>> {
+fn relation(list: &[Int], left: &mut usize) -> Result<Option<Vec<Int>>> {
     let n = list.len();
     let mut rows: Vec<Vec<Int>> = (0..n)
         .map(|i| (0..n).map(|j| Int::from(u8::from(i == j))).collect())
@@ -635,22 +642,27 @@ fn relation(list: &[Int]) -> Option<Vec<Int>> {
             let sum: Int = row.iter().zip(list).map(|(c, x)| c * x).sum();
             row.push(sum >> (BITS - digits));
         }
-        reduce(&mut rows);
+        shorten(&mut rows, left)?;
         rows.iter_mut().for_each(|r| r.truncate(n));
-        let bits = rows[0].iter().map(Int::bits).max()?;
+        let bits = rows[0].iter().map(Int::bits).max().unwrap_or(0);
         // By chance the entries would share all digits between them.
         if bits * n as u64 > BITS / 3 || digits + 48 > BITS {
-            return None;
+            return Ok(None);
         }
         let miss: Int = rows[0].iter().zip(list).map(|(c, x)| c * x).sum();
         if miss.bits() < bits + 40 {
-            return Some(rows.swap_remove(0));
+            return Ok(Some(rows.swap_remove(0)));
         }
     }
 }
 
-/// Reduce the rows of a lattice basis with exact integers.
+/// The same without a limit.
 pub(super) fn reduce(b: &mut [Vec<Int>]) {
+    let _ = shorten(b, &mut { usize::MAX });
+}
+
+/// Reduce the rows of a lattice basis with exact integers.
+pub(super) fn shorten(b: &mut [Vec<Int>], left: &mut usize) -> Result<()> {
     let n = b.len();
     let dot = |a: &[Int], b: &[Int]| a.iter().zip(b).map(|(x, y)| x * y).sum::<Int>();
     // d holds the leading minors, l the scaled projections.
@@ -675,10 +687,13 @@ pub(super) fn reduce(b: &mut [Vec<Int>]) {
         if k > seen {
             seen = k;
             project(b, &mut d, &mut l, k);
+            spend(left, long(k * k * 2 + k * b[k].len(), d[k].bits()))?;
         }
+        spend(left, long(2 * k + 4 * (seen - k) + 4, d[k].bits()))?;
         for j in (0..k).rev() {
             let twice = &l[k][j] * Int::from(2);
             if twice.abs() > d[j + 1] {
+                spend(left, long(j + 3, d[j + 1].bits()) + b[k].len())?;
                 let q = num_integer::Integer::div_floor(&(twice + &d[j + 1]), &(&d[j + 1] * Int::from(2)));
                 let (head, tail) = b.split_at_mut(k);
                 tail[0].iter_mut().zip(&head[j]).for_each(|(x, y)| *x -= &q * y);
@@ -709,6 +724,7 @@ pub(super) fn reduce(b: &mut [Vec<Int>]) {
             k += 1;
         }
     }
+    Ok(())
 }
 
 /// Where optimal points may lie: their middle, the spread of each unknown

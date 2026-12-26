@@ -1,6 +1,6 @@
 //! Coordinates for one relaxation. A shift brings the points near zero, and
-//! merged monomials lower the degree. Neither changes what is proved, so a
-//! certificate is written in the coordinates of its stage.
+//! merged monomials lower the degree. A certificate is written after the
+//! shift, but without merged monomials.
 use super::{
     ideal::Ideal,
     number::Field,
@@ -8,12 +8,13 @@ use super::{
     polynomial::{float, simplest, Monomial, Poly},
     round::{Certificate, Piece},
     search::Relaxation,
-    steps::Stage,
+    steps::{Stage, Step},
     symmetry::{orbit, Permutation},
     SquareBlock, Squares, Statement,
 };
 use crate::{Rational as Q, Result};
 use num_traits::{One, Zero};
+use std::collections::BTreeMap;
 
 /// The size of one relaxation.
 #[derive(Clone, Copy)]
@@ -57,11 +58,7 @@ impl View {
         centre.resize(stage.s.names.len(), Q::zero());
         let mut s = stage.s.clone();
         for (i, c) in centre.iter().enumerate().filter(|c| !c.1.is_zero()) {
-            let mut by = Poly::unknown(i);
-            by.add(Monomial::ONE, c.clone());
-            for p in s.rows_mut() {
-                *p = p.substitute(i, &by, left)?;
-            }
+            s.shift(i, c, left)?;
         }
         Ok(Self {
             stage,
@@ -153,32 +150,36 @@ impl View {
         })
     }
 
-    /// Back to the coordinates of the stage.
+    /// Without merged monomials.
     fn outward(&self, p: &Poly, left: &mut usize) -> Result<Poly> {
-        match &self.map {
-            Map::Shift(centre) => {
-                let mut p = p.clone();
-                for (i, c) in centre.iter().enumerate().filter(|c| !c.1.is_zero()) {
-                    let mut by = Poly::unknown(i);
-                    by.add(Monomial::ONE, -c);
-                    p = p.substitute(i, &by, left)?;
+        let Map::Merge(base, _) = &self.map else {
+            return Ok(p.clone());
+        };
+        let mut out = Poly::default();
+        for (m, c) in &p.0 {
+            let mut q = Poly::constant(c.clone());
+            for (j, k) in m.powers() {
+                for _ in 0..k {
+                    q = q.product(&Poly::term(base[j], Q::one()), left)?;
                 }
-                Ok(p)
             }
-            Map::Merge(base, _) => {
-                let mut out = Poly::default();
-                for (m, c) in &p.0 {
-                    let mut q = Poly::constant(c.clone());
-                    for (j, k) in m.powers() {
-                        for _ in 0..k {
-                            q = q.product(&Poly::term(base[j], Q::one()), left)?;
-                        }
-                    }
-                    out.combine(&q, &Q::one());
-                }
-                Ok(out)
+            out.combine(&q, &Q::one());
+        }
+        Ok(out)
+    }
+
+    /// The steps before the identity.
+    fn steps(&self) -> Vec<Step> {
+        let mut steps = self.stage.steps.clone();
+        if let Map::Shift(centre) = &self.map {
+            let names = self.stage.s.names.iter().cloned();
+            let all = names.zip(centre).filter(|x| !x.1.is_zero());
+            let from: BTreeMap<_, _> = all.map(|(n, c)| (n, c.to_string())).collect();
+            if !from.is_empty() {
+                steps.push(Step::Shift { from });
             }
         }
+        steps
     }
 
     /// A point of the stage in these coordinates.
@@ -201,7 +202,7 @@ impl View {
     /// Where optimal points may lie, in the coordinates of the stage.
     pub fn region(
         &self,
-        moments: &std::collections::BTreeMap<Monomial, f64>,
+        moments: &BTreeMap<Monomial, f64>,
         samples: &[Vec<f64>],
         ideal: &mut Ideal,
         left: &mut usize,
@@ -354,7 +355,7 @@ impl View {
         }
         Ok(Some(Squares {
             hidden: vec![],
-            steps: self.stage.steps.clone(),
+            steps: self.steps(),
             power,
             squares,
             equations,

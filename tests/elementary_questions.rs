@@ -746,7 +746,7 @@ fn long_sums_agree_with_adding_the_terms() {
 // One question for each kind of answer that the general methods find, with
 // parts of its Lean source and changes that make the claim false or break
 // the proof.
-const EXPORTED: [(&str, &[(&str, &str)]); 9] = [
+const EXPORTED: [(&str, &[(&str, &str)]); 11] = [
     (
         "Model positive x; minimum 4*x+9/x",
         &[
@@ -782,6 +782,26 @@ const EXPORTED: [(&str, &[(&str, &str)]); 9] = [
             "0 ≤ (1 : K) - ((v0 - v1) ^ 2)",
             "0 ≤ (0 : K) - ((v0 - v1) ^ 2)",
         )],
+    ),
+    (
+        // A square already. Its points are irrational.
+        "Model real x; minimum (x^2-2)^2",
+        &[
+            ("(2 : K)) ^ 2) = (0:K)", "(2 : K)) ^ 2) = (1:K)"),
+            ("(1482911/1048576:K)", "(1482909/1048576:K)"),
+            ("⟨((-1:K)*z0), ?_⟩", "⟨((-2:K)*z0), ?_⟩"),
+        ],
+    ),
+    (
+        // Only two irrational points meet the conditions.
+        "Model real a,b; b=a^2-2; a=b^2-2; a!=b; maximum (a-b)^2",
+        &[
+            (
+                "0 ≤ ((5:K) - ((v0 - v1) ^ 2))",
+                "0 ≤ ((4:K) - ((v0 - v1) ^ 2))",
+            ),
+            ("((v0 - v1) ^ 2) = (5:K)", "((v0 - v1) ^ 2) = (6:K)"),
+        ],
     ),
     (
         "Model integer x,y; x^2+3*y^2=28; count",
@@ -849,15 +869,15 @@ fn the_new_answers_have_lean_sources() {
 #[test]
 fn answers_beyond_the_lean_exports_name_what_is_missing() {
     for (problem, reason) in [
-        // The difference from the value vanishes to a higher order.
+        // The slope is 280*(x^2-2)^3*(x-1), so the difference from the
+        // irrational value vanishes to a higher order.
         (
-            "Model real x; minimum (x^2-2)^2",
+            "Model real x; minimum 35*x^8-40*x^7-280*x^6+336*x^5+840*x^4-1120*x^3-1120*x^2+2240*x",
             "turning point has no Lean export",
         ),
-        // Only two irrational points meet the conditions.
         (
-            "Model real a,b; b=a^2-2; a=b^2-2; a!=b; maximum (a-b)^2",
-            "turning point has no Lean export",
+            "Model real x,y; x^2+y^2=1; maximum x+y^3",
+            "an irrational best value has no Lean export",
         ),
         (
             "Model integer x,y; x^2+y^2=20000; count",

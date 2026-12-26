@@ -80,7 +80,6 @@ fn reject_unsupported_directions_and_unattained_limits() {
     for problem in [
         "Model real a,b,c,d; a*c+b*d=3; minimum (a*c)^2+(b*d)^2+a^2*d^2",
         "Model real a,b,c,d; a*c+b*d=3; minimum 2*(a*c)^2+2*(b*d)^2+a^2*d^2-3*b^2*c^2",
-        "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4-10*(a*b^3-a^3*b)",
         "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; a>=3; minimum a^4+b^4+c^4+d^4+e^4",
     ] {
         assert!(
@@ -88,6 +87,14 @@ fn reject_unsupported_directions_and_unattained_limits() {
             "{problem}"
         );
     }
+    // Not a sum of pair terms. With c=d=e the rest is a form in two unknowns
+    // whose least value is irrational.
+    let form = "Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4-10*(a*b^3-a^3*b)";
+    let c = discover(form, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    assert!(
+        matches!(&c.answer, Answer::Bound { value, .. } if value == "147/4 + -49/4*sqrt(101)")
+    );
 }
 
 #[test]

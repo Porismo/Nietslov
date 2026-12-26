@@ -35,6 +35,9 @@ impl Graph {
                     if sum.len() + minor.len() > LENGTH {
                         return None;
                     }
+                    if sum.is_empty() {
+                        sum.push('0');
+                    }
                     *sum += &format!(" {} {} * ({minor})", if plus { '+' } else { '-' }, get(i)?);
                     Some(())
                 })

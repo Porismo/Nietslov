@@ -157,7 +157,11 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
             return Ok(None);
         };
         let fixed = p.task == Goal::Determine;
-        let found = if fixed { s.determine(left)? } else { s.solve(left)? };
+        let mut found = if fixed { s.determine(left)? } else { s.solve(left)? };
+        let mut other = None;
+        if fixed && found.is_none() {
+            (found, other) = s.between(left)?.unzip();
+        }
         let Some(f) = found else { return Ok(None) };
         let Some(x) = f.point else { return Ok(None) };
         let value = f.field.write(&f.value.scaled(&sign(p.task)));
@@ -166,7 +170,7 @@ pub(in crate::goal) fn discover(text: &str, left: &mut usize) -> Result<Option<C
         proof.hidden = x[p.vars.len()..].iter().map(|x| f.field.write(x)).collect();
         let (answer, projection) = if fixed {
             let proof = Projection {
-                identity: Some(proof),
+                identity: [*proof].into_iter().chain(other).collect(),
                 ..Projection::default()
             };
             (Answer::Determined { value, example }, Some(proof))
@@ -261,10 +265,11 @@ pub(super) fn check(
     value: &str,
     example: &BTreeMap<String, String>,
     points: &[super::PointTable],
-    proof: &Squares,
+    proofs: &[Squares],
     limits: Option<Resources>,
 ) -> Result<Problem> {
     let mut left = limits.map_or(REPLAY, |l| l.work);
+    let (proof, other) = proofs.split_first().ok_or(BAD)?;
     metered(&mut left, |left| {
         if proof.averages.is_some() {
             let q = many(text, left)?.ok_or(BAD)?;
@@ -273,6 +278,7 @@ pub(super) fn check(
             let found = q.crowd.attains(&mut field, example, &proof.hidden, points, left)?;
             let (average, alike) = found.ok_or(BAD)?;
             let valid = q.problem.task != Goal::Determine
+                && other.is_empty()
                 && (alike || q.product.is_none())
                 && q.value(&average) == Some(value)
                 && q.crowd.proves(field, &average, proof, left)?;
@@ -281,7 +287,7 @@ pub(super) fn check(
         if !points.is_empty() {
             return Err(BAD.into());
         }
-        let (p, s) = read(text, left)?.ok_or(BAD)?;
+        let (p, mut s) = read(text, left)?.ok_or(BAD)?;
         let mut field = Field::default();
         let mut x = vec![];
         for n in &p.vars {
@@ -292,13 +298,21 @@ pub(super) fn check(
         }
         let value = field.read(value)?.scaled(&sign(p.task));
         // An identity without squares bounds the expression on both sides.
-        let one_value = p.task != Goal::Determine || proof.squares.is_empty();
-        let valid = example.len() == p.vars.len()
+        let enough = match other {
+            [] => p.task != Goal::Determine || proof.squares.is_empty(),
+            [_] => p.task == Goal::Determine,
+            _ => false,
+        };
+        let mut valid = enough
+            && example.len() == p.vars.len()
             && x.len() == s.names.len()
-            && one_value
             && s.attained(&field, &x, left)?
             && field.value(&s.objective, &x, left)? == value
-            && s.proves(field, &value, proof, left)?;
+            && s.proves(field.clone(), &value, proof, left)?;
+        if let (true, [other]) = (valid, other) {
+            s.objective = s.objective.scaled(&-Q::one());
+            valid = s.proves(field, &value.scaled(&-Q::one()), other, left)?;
+        }
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
 }
@@ -351,6 +365,16 @@ impl Statement {
             .chain(&mut self.least)
             .chain(&mut self.apart)
             .chain([&mut self.objective])
+    }
+
+    /// Measure an unknown from another origin.
+    fn shift(&mut self, i: usize, from: &Q, left: &mut usize) -> Result<()> {
+        let mut by = Poly::unknown(i);
+        by.add(Monomial::ONE, from.clone());
+        for p in self.rows_mut() {
+            *p = p.substitute(i, &by, left)?;
+        }
+        Ok(())
     }
 
     /// Unknowns that some row mentions.

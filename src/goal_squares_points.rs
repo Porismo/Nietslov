@@ -13,6 +13,7 @@ use crate::{goal::parts, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 
 const SYNTAX: &str = "invalid question about points";
+const POLE: &str = "no row keeps a divisor from zero";
 const COUNT: usize = 1024;
 const DIMENSION: usize = 64;
 
@@ -198,7 +199,9 @@ pub(super) fn read(text: &str, left: &mut usize) -> Result<Option<Many>> {
     let model = format!("Model real {}; {}; {op} {objective}", pair.unknowns.join(","), pair.rows.join("; "));
     let problem = input::algebra(&model)?;
     let Some(input::Space::Factored(g)) = &problem.space else { return Err(SYNTAX.into()) };
-    let Some(mut s) = g.statement::<Poly>(&problem, left)? else { return Ok(None) };
+    let Some(mut s) = g.statement::<Poly>(&problem, left)? else {
+        return Err(if model.contains('/') { POLE } else { SYNTAX }.into());
+    };
     let marks: Vec<usize> = (0..pair.marks.len()).map(|k| 3 + usize::from(pair.shared) + k).collect();
     if !alike(&s) || !marks.iter().all(|m| rewarded(&s.objective, *m)) {
         return Ok(None);

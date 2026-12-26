@@ -57,7 +57,13 @@ fn the_global_identity_and_witness_are_both_required() {
 fn a_negative_cubic_remainder_blocks_a_false_edge_bound() {
     // All edges peak at 1/4. The barycenter achieves 1/3.
     let p = "Model nonnegative a,b,c; a+b+c=1; maximum a*b+b*c+c*a";
-    assert!(discover(p, DEFAULT_BUDGET).certificate.is_none());
+    let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    let Answer::Bound { value, example, .. } = &c.answer else {
+        panic!()
+    };
+    assert_eq!(value, "1/3");
+    assert!(example.values().all(|x| x == "1/3"));
 }
 
 #[test]

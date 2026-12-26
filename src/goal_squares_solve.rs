@@ -12,7 +12,7 @@ use super::{
     Squares, Statement,
 };
 use crate::{Rational as Q, Result};
-use num_traits::Zero;
+use num_traits::{One, Zero};
 use std::{collections::BTreeSet, rc::Rc};
 
 /// A proved value. Without a point it is only a bound.
@@ -34,8 +34,32 @@ impl Statement {
         climb.constant(&stage, left)
     }
 
+    /// The least and the largest value of the objective, if they agree.
+    pub fn between(&self, left: &mut usize) -> Result<Option<(Found, Squares)>> {
+        // Points with different values show at once that they do not.
+        let samples = Finder::new(self).samples(&mut Dice::new(1), left)?;
+        let values: Vec<f64> = samples.iter().map(|x| self.objective.at(x)).collect();
+        let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        if high < low || high - low > 1e-6 * low.abs().max(1.0) {
+            return Ok(None);
+        }
+        let Some(low) = self.solve(left)? else { return Ok(None) };
+        let mut back = self.clone();
+        back.objective = back.objective.scaled(&-Q::one());
+        // The point that has the least value should have the largest one too.
+        let point = low.point.clone().map(|x| (low.field.clone(), x));
+        let Some(high) = back.search(point, left)? else { return Ok(None) };
+        let same = low.field.write(&low.value) == high.field.write(&high.value.scaled(&-Q::one()));
+        Ok(same.then_some((low, high.proof)))
+    }
+
     pub fn solve(&self, left: &mut usize) -> Result<Option<Found>> {
+        self.search(None, left)
+    }
+
+    fn search(&self, point: Option<(Field, Vec<Poly>)>, left: &mut usize) -> Result<Option<Found>> {
         let mut climb = Climb::new(self, self.symmetries(left)?);
+        climb.point = point;
         let mut stage = Stage::new(self.clone(), Field::default());
         stage.settle(true, left)?;
         let groups = cliques(&stage.s);
@@ -62,6 +86,8 @@ impl Statement {
 /// The search for one question.
 struct Climb<'a> {
     question: &'a Statement,
+    /// A point that may be optimal.
+    point: Option<(Field, Vec<Poly>)>,
     /// Permutations that keep the question.
     group: Vec<Permutation>,
     dice: Dice,
@@ -83,6 +109,7 @@ impl<'a> Climb<'a> {
     fn new(question: &'a Statement, group: Vec<Permutation>) -> Self {
         Self {
             question,
+            point: None,
             group,
             dice: Dice::new(1),
             done: BTreeSet::new(),
@@ -105,7 +132,13 @@ impl<'a> Climb<'a> {
         }
         views.push(View::shifted(stage.clone(), groups.clone(), vec![], plain, left)?);
         if !centre.iter().all(Q::is_zero) {
-            views.push(View::shifted(stage.clone(), groups, centre, inner, left)?);
+            let next = View::shifted(stage.clone(), groups, centre, inner, left)?;
+            // An origin that removes terms is the better one.
+            let terms = |v: &View| v.s.rows().map(|p| p.0.len()).sum::<usize>();
+            if views.last().is_some_and(|v| terms(&next) < terms(v)) {
+                views.pop();
+            }
+            views.push(next);
         }
         let views: Vec<(Rc<View>, Vec<Reach>)> = views.into_iter().map(|v| (v.reaches(), Rc::new(v))).map(|(r, v)| (v, r)).collect();
         let samples = Rc::new(samples);
@@ -218,7 +251,18 @@ impl<'a> Climb<'a> {
             again: 0,
         };
         let share = if effort == Effort::All { usize::MAX } else { before - *left };
-        let Some((field, x, point)) = hunt.first(share, &mut self.dice, left)? else {
+        let mut found = None;
+        if let Some((field, x)) = &self.point {
+            let s = &v.stage.s;
+            if s.names.len() == x.len() && s.attained(field, x, left)? {
+                hunt.note(field, x);
+                found = Some((field.clone(), x.clone(), x.clone()));
+            }
+        }
+        if found.is_none() {
+            found = hunt.first(share, &mut self.dice, left)?;
+        }
+        let Some((field, x, point)) = found else {
             trace!("  point None after {} tries {:?}", hunt.tries, start.elapsed());
             return Ok((None, true));
         };

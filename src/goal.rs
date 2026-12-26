@@ -839,7 +839,17 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let first = budget.min(DEFAULT_BUDGET - DEFAULT_BUDGET / 4);
     usage.limits.work = first;
     let mut result = other_methods(problem, usage);
-    if result.certificate.is_none() {
+    // A turning point with a rational value may have a plainer proof, one
+    // that Lean can check.
+    let plain = |c: &Certificate| match &c.answer {
+        Answer::AlgebraicExtremum { value, .. } => value.polynomial.len() != 2,
+        Answer::Extremum {
+            identity: Some(BoundIdentity::Critical),
+            ..
+        } => c.lean_source().is_ok(),
+        _ => true,
+    };
+    if !result.certificate.as_ref().is_some_and(plain) {
         let rest = budget - result.work;
         let share = if rest > 4 * first { rest / 2 } else { rest };
         let mut left = share;
@@ -849,7 +859,7 @@ fn automatic(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result.reason = None;
             result.partial = None;
             result.certificate = Some(c);
-        } else if budget - result.work > first {
+        } else if result.certificate.is_none() && budget - result.work > first {
             usage.limits.work = budget - result.work;
             let spent = result.work;
             result = other_methods(problem, usage);
@@ -1436,7 +1446,7 @@ type Squared<'a> = (
     &'a str,
     &'a BTreeMap<String, String>,
     &'a [PointTable],
-    &'a squares::Squares,
+    &'a [squares::Squares],
 );
 
 impl Certificate {
@@ -1517,8 +1527,8 @@ impl Certificate {
                     proof: BoundProof::Squares(proof),
                 },
                 None,
-            ) => Some((value, example, points, proof)),
-            (Answer::Determined { value, example }, Some(proof)) if proof.identity.is_some() => {
+            ) => Some((value, example, points, std::slice::from_ref(&**proof))),
+            (Answer::Determined { value, example }, Some(proof)) if !proof.identity.is_empty() => {
                 let proof = proof.sole().ok_or("invalid identity")?;
                 Some((value, example, &[], proof))
             }

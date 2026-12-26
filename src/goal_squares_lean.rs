@@ -26,6 +26,7 @@ use std::{
 const VALUE: &str = "def value {K : Type} [Lean.Grind.Field K] (p : List K) (x : K) : K := p.foldr (fun c s => c + x * s) 0\n";
 const ROOTS: &str = " (roots : ∀ (p : List K) (a b : K), a ≤ b → value p a ≤ 0 → 0 ≤ value p b → ∃ z : K, a ≤ z ∧ z ≤ b ∧ value p z = 0)";
 const RING: &str = "grind (ringSteps := 500000)";
+const IDENTITY: &str = "grobner (ringSteps := 5000000)";
 
 fn refused(what: &str) -> String {
     format!("{what} has no Lean export")
@@ -33,8 +34,14 @@ fn refused(what: &str) -> String {
 
 fn text(p: &Poly, names: &[String]) -> String {
     let term = |(m, c): (&Monomial, &Q)| {
-        let powers = m.powers().map(|(i, k)| format!("*{}^{k}", names[i]));
-        format!("({c}:K){}", powers.collect::<String>())
+        let mut out = format!("({c}:K)");
+        for (i, k) in m.powers() {
+            out += &format!("*{}", names[i]);
+            if k > 1 {
+                out += &format!("^{k}");
+            }
+        }
+        out
     };
     let terms: Vec<_> = p.0.iter().map(term).collect();
     match &terms[..] {
@@ -43,27 +50,32 @@ fn text(p: &Poly, names: &[String]) -> String {
     }
 }
 
-/// Multiples of squares with the same sum as a positive semidefinite form.
-fn split(basis: &[Poly], gram: &[Vec<Poly>]) -> Result<Vec<(Q, Poly)>> {
-    let row = |r: &Vec<Poly>| r.iter().map(rational).collect::<Option<Vec<_>>>();
-    let mut a: Vec<_> = gram.iter().map(row).collect::<Option<_>>().ok_or(BAD)?;
+/// Multiples of squares of linear forms, with the same sum as a positive
+/// semidefinite matrix.
+fn split(mut a: Vec<Vec<Q>>) -> Vec<(Q, Vec<Q>)> {
     let mut out = vec![];
     for k in 0..a.len() {
         if a[k][k].is_zero() {
             continue;
         }
         let top = a[k].clone();
-        let mut form = Poly::default();
-        for j in k..a.len() {
-            form.combine(&basis[j], &(&top[j] / &top[k]));
-            for i in k + 1..a.len() {
+        for i in k + 1..a.len() {
+            for j in k + 1..a.len() {
                 let v = &top[i] * &top[j] / &top[k];
                 a[i][j] -= v;
             }
         }
-        out.push((top[k].clone(), form));
+        let row: Vec<Q> = (0..a.len()).map(|j| if j < k { Q::zero() } else { &top[j] / &top[k] }).collect();
+        let by = common(&row);
+        out.push((&top[k] / &by / &by, row.iter().map(|v| v * &by).collect()));
     }
-    Ok(out)
+    out
+}
+
+/// The least number that makes all of them whole.
+fn common<'a>(all: impl IntoIterator<Item = &'a Q>) -> Q {
+    let lcm = all.into_iter().fold(crate::Int::one(), |n, q| num_integer::Integer::lcm(&n, q.denom()));
+    Q::from_integer(lcm)
 }
 
 /// A multiple of a value that is not negative, or of one that is zero.
@@ -92,6 +104,9 @@ enum Source {
 struct Writer {
     first: Statement,
     stage: Stage,
+    /// All names, first those of the question, and the one that each unknown
+    /// has now.
+    bound: Vec<String>,
     names: Vec<String>,
     /// The rows of the question. The equations start at `zero`.
     claims: Vec<String>,
@@ -104,6 +119,7 @@ struct Writer {
     lemmas: String,
     script: String,
     known: BTreeMap<String, String>,
+    blocks: usize,
 }
 
 impl Writer {
@@ -113,7 +129,7 @@ impl Writer {
             return name.clone();
         }
         let name = format!("f{}", self.known.len());
-        let (all, solved) = (self.names.join(" "), 0..solved);
+        let (all, solved) = (self.bound.join(" "), 0..solved);
         let mut binders = if all.is_empty() { String::new() } else { format!("({all} : K)") };
         for k in solved.clone() {
             binders += &format!(" (s{k} : {})", self.solved[k]);
@@ -122,7 +138,7 @@ impl Writer {
             binders += &format!(" (h{k} : {claim})");
         }
         let subst: String = solved.clone().map(|k| format!("subst s{k}; ")).collect();
-        self.lemmas += &format!("private theorem {name}_ {ORDERED} {binders} : {claim} := by {subst}{}\n", if claim.contains('≤') { RING } else { "grobner (ringSteps := 5000000)" });
+        self.lemmas += &format!("private theorem {name}_ {ORDERED} {binders} : {claim} := by {subst}{}\n", if claim.contains('≤') { RING } else { IDENTITY });
         let using: String = solved.map(|k| format!(" s{k}")).chain(given.iter().map(|g| format!(" {}", g.0))).collect();
         self.script += &format!("    have {name} := {name}_ {all}{using}\n");
         self.known.insert(claim.into(), name.clone());
@@ -138,13 +154,13 @@ impl Writer {
 
     fn least(&mut self, i: usize) -> Result<(String, String)> {
         let (row, _) = whole(self.first.least.get(i).ok_or(BAD)?);
-        let claim = format!("0 ≤ {}", text(&row, &self.names));
+        let claim = format!("0 ≤ {}", text(&row, &self.bound));
         let given = self.given(i);
         Ok((self.fact(&claim, &[given], 0), claim))
     }
 
     fn zero(&mut self, i: usize) -> (String, String) {
-        let claim = format!("{} = 0", text(&whole(&self.first.equal[i]).0, &self.names));
+        let claim = format!("{} = 0", text(&whole(&self.first.equal[i]).0, &self.bound));
         let given = self.given(self.zero + i);
         (self.fact(&claim, &[given], 0), claim)
     }
@@ -186,9 +202,97 @@ impl Writer {
                 self.solved.push(claim);
             }
             Step::Express { .. } => self.stage.apply(step.clone(), left)?,
+            Step::Shift { from } => {
+                for (n, c) in from {
+                    let i = self.stage.s.names.iter().position(|m| m == n).ok_or(BAD)?;
+                    let (old, new, k) = (self.names[i].clone(), format!("w{i}"), self.solved.len());
+                    self.script += &format!("    obtain ⟨{new}, s{k}⟩ : ∃ w : K, {old} = w + ({c}:K) := ⟨{old} - ({c}:K), by grind⟩\n");
+                    self.solved.push(format!("{old} = {new} + ({c}:K)"));
+                    self.names[i] = new.clone();
+                    self.bound.push(new);
+                }
+                self.stage.apply(step.clone(), left)?;
+            }
             _ => return Err(refused("a bound with a change of coordinates")),
         }
         Ok(())
+    }
+
+    /// Squares times rows. That the matrix is positive is a fact about its
+    /// numbers, so the lemma has an unknown for each polynomial b and one for
+    /// each row r of the matrix times all b.
+    fn block(&mut self, basis: &[Poly], gram: &[Vec<Poly>], factors: &[(String, String, Q)]) -> Result<Option<Term>> {
+        let live: Vec<usize> = (0..basis.len()).filter(|&i| !gram[i][i].is_zero()).collect();
+        if live.is_empty() {
+            return Ok(None);
+        }
+        let forms: Vec<(Poly, Q)> = live.iter().map(|&i| whole(&basis[i])).collect();
+        let mut a = vec![];
+        for (&i, (_, u)) in live.iter().zip(&forms) {
+            let entry = |(&j, (_, v)): (&usize, &(Poly, Q))| Some(rational(&gram[i][j])? * u * v);
+            let row = live.iter().zip(&forms).map(entry).collect::<Option<Vec<_>>>();
+            a.push(row.ok_or(BAD)?);
+        }
+        let mut by = common(a.iter().flatten());
+        a.iter_mut().flatten().for_each(|v| *v *= &by);
+        let line = |row: &[Q]| {
+            let all = row.iter().enumerate().filter(|x| !x.1.is_zero());
+            let all: Vec<_> = all.map(|(j, c)| format!("({c}:K)*b{j}")).collect();
+            all.join("+")
+        };
+        let n = a.len();
+        let (mut given, mut rows, mut subst) = (String::new(), vec![], String::new());
+        let (mut plain, mut open, mut value) = (vec![], vec![], vec![]);
+        for (i, row) in a.iter().enumerate() {
+            let mut sum = Poly::default();
+            row.iter().zip(&forms).for_each(|(c, f)| sum.combine(&f.0, c));
+            let (own, sum) = (text(&forms[i].0, &self.names), text(&sum, &self.names));
+            let all = row.iter().zip(&forms).filter(|x| !x.0.is_zero());
+            let all: Vec<_> = all.map(|(c, f)| format!("({c}:K)*{}", text(&f.0, &self.names))).collect();
+            rows.push(self.fact(&format!("{} = {sum}", all.join("+")), &[], 0));
+            given += &format!(" (h{i} : {} = r{i})", line(row));
+            subst += &format!("subst h{i}; ");
+            plain.push(format!("b{i}*({})", line(row)));
+            open.push(format!("b{i}*r{i}"));
+            value.push((own, sum));
+        }
+        let squares = split(a);
+        let all = common(squares.iter().map(|x| &x.0));
+        let (mut total, mut fact) = (String::from("(0:K)"), String::from("start_"));
+        for (c, row) in &squares {
+            total += &format!(" + ({}:K)*(({})^2)", c * &all, line(row));
+            fact = format!("(more_ _ _ _ {fact} (by grind) (Lean.Grind.OrderedRing.sq_nonneg))");
+        }
+        let name = format!("g{}", self.blocks);
+        self.blocks += 1;
+        let list = |c: char| (0..n).map(|i| format!(" {c}{i}")).collect::<String>();
+        self.lemmas += &format!(
+            "private theorem {name}_ {ORDERED} ({}{} : K){given} : 0 ≤ {} := by
+  {subst}have e : ({all}:K)*({}) = {total} := by {IDENTITY}
+  exact part_ ({all}:K) _ (by grind) (by rw [e]; exact {fact})\n",
+            list('b'),
+            list('r'),
+            open.join(" + "),
+            plain.join(" + "),
+        );
+        let polynomials = value.iter().map(|v| format!(" {}", v.0)).chain(value.iter().map(|v| format!(" {}", v.1)));
+        let polynomials: String = polynomials.collect();
+        let rows: String = rows.iter().map(|r| format!(" {r}")).collect();
+        self.script += &format!("    have {name} := {name}_{polynomials}{rows}\n");
+        let value: Vec<_> = value.iter().map(|(b, r)| format!("{b}*{r}")).collect();
+        let (mut value, mut fact) = (format!("({})", value.join(" + ")), name);
+        by = by.recip();
+        for (row, name, unit) in factors {
+            by *= unit;
+            value = format!("({value}*{row})");
+            fact = format!("(Lean.Grind.OrderedRing.mul_nonneg {fact} {name})");
+        }
+        Ok(Some(Term {
+            by,
+            factor: None,
+            value,
+            fact,
+        }))
     }
 
     /// What this step takes away from the objective is zero.
@@ -271,9 +375,12 @@ pub(in crate::goal) fn lean(
     question: &str,
     value: &str,
     known: &BTreeMap<String, String>,
-    proof: &Squares,
+    proofs: &[Squares],
     left: &mut usize,
 ) -> Result<String> {
+    let [proof] = proofs else {
+        return Err(refused("a value between two bounds"));
+    };
     if proof.averages.is_some() {
         return Err(refused("a bound on averages"));
     }
@@ -322,12 +429,14 @@ pub(in crate::goal) fn lean(
         sources: (0..s.equal.len()).map(Source::Row).collect(),
         stage: Stage::new(s, Field::default()),
         names: names.clone(),
+        bound: names.clone(),
         claims,
         zero,
         solved: vec![],
         lemmas: String::new(),
         script: String::new(),
         known: BTreeMap::new(),
+        blocks: 0,
     };
     let mut sum = vec![];
     let last = proof.steps.iter().rposition(|s| !matches!(s, Step::Express { .. }));
@@ -344,24 +453,12 @@ pub(in crate::goal) fn lean(
         let names = w.stage.s.names.clone();
         let basis = block.basis.iter().map(|b| Poly::read(b, &names)).collect::<Result<Vec<_>>>()?;
         let gram = symmetric(&block.gram, basis.len(), &names)?;
-        let factors = block.rows.iter().map(|r| w.row(*r)).collect::<Result<Vec<_>>>()?;
-        for (mut by, form) in split(&basis, &gram)? {
-            let (form, unit) = whole(&form);
-            by *= &unit * &unit;
-            let form = text(&form, &w.names);
-            let mut value = format!("({form}^2)");
-            let mut fact = format!("(Lean.Grind.OrderedRing.sq_nonneg (a := {form}))");
-            for (row, name, unit) in &factors {
-                by *= unit;
-                value = format!("({value}*{row})");
-                fact = format!("(Lean.Grind.OrderedRing.mul_nonneg {fact} {name})");
-            }
-            sum.push(Term {
-                by,
-                factor: None,
-                value,
-                fact,
-            });
+        let mut factors = vec![];
+        for r in &block.rows {
+            factors.push(w.row(*r)?);
+        }
+        if let Some(term) = w.block(&basis, &gram, &factors)? {
+            sum.push(term);
         }
     }
     for (i, by) in &proof.equations {
@@ -375,11 +472,11 @@ pub(in crate::goal) fn lean(
         });
     }
     // Every partial sum is zero or not negative.
-    let common = sum.iter().fold(crate::Int::one(), |n, t| num_integer::Integer::lcm(&n, t.by.denom()));
+    let common = common(sum.iter().map(|t| &t.by));
     let is = if fixed { "=" } else { "≤" };
     let (mut total, mut fact) = (String::from("(0:K)"), String::from("start_"));
     for (k, t) in sum.iter().enumerate() {
-        let by = &t.by * Q::from_integer(common.clone());
+        let by = &t.by * &common;
         if let Some(factor) = &t.factor {
             total += &format!(" + (({by}:K)*{factor})*{}", t.value);
             fact = format!("(same_ _ _ _ {fact} {})", t.fact);

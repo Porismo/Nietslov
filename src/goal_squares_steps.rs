@@ -40,6 +40,8 @@ pub enum Step {
         powers: BTreeMap<String, i32>,
         sum: Vec<String>,
     },
+    /// These unknowns are measured from here. No step follows this one.
+    Shift { from: BTreeMap<String, String> },
 }
 
 /// Velocities of the unknowns, each a sum of multiples of unknowns.
@@ -96,6 +98,9 @@ impl Stage {
     }
 
     pub fn apply(&mut self, step: Step, left: &mut usize) -> Result<()> {
+        if matches!(self.steps.last(), Some(Step::Shift { .. })) {
+            return Err(BAD.into());
+        }
         match &step {
             Step::Opposite { first, second } => {
                 let row = |i: &usize| self.s.least.get(*i).ok_or(BAD);
@@ -208,6 +213,16 @@ impl Stage {
                     return Err(BAD.into());
                 }
                 self.equation(p, left)?;
+            }
+            Step::Shift { from } => {
+                for (n, c) in from {
+                    let i = self.unknown(n)?;
+                    // A matrix uses the value of an unknown for a root.
+                    if self.named.values().any(|k| *k == i) {
+                        return Err(BAD.into());
+                    }
+                    self.s.shift(i, &number(c)?, left)?;
+                }
             }
         }
         self.steps.push(step);

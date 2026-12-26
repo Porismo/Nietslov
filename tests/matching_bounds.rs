@@ -51,9 +51,10 @@ fn no_answer_from_one_bound_or_a_vacuous_identity() {
         let old = discover_direct(q, DEFAULT_BUDGET);
         let new = discover(q, DEFAULT_BUDGET);
         assert_eq!(old.certificate.is_some(), !q.contains("!="));
+        assert_eq!(old.reason, new.reason);
         assert_eq!(
-            serde_json::to_value(old).unwrap(),
-            serde_json::to_value(new).unwrap()
+            serde_json::to_value(old.certificate).unwrap(),
+            serde_json::to_value(new.certificate).unwrap()
         );
     }
 }

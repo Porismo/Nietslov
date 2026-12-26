@@ -39,7 +39,6 @@ fn refusal(certificate: &Value) -> String {
 fn every_closed_measure_says_it_has_no_export() {
     let examples = api::specification("manifest").unwrap();
     let mut requests = [
-        "spherical_example",
         "volume_example",
         "cyclic_example",
         "order_example",
@@ -51,16 +50,10 @@ fn every_closed_measure_says_it_has_no_export() {
     ]
     .map(|name| examples[name].clone())
     .to_vec();
-    // Two more kinds have no worked example.
+    // One more kind has no worked example.
     requests.push(
         json!({"operation":"manifest","manifest":{"version":1,"goal":{"measure":{
         "domain":{"vertex_sets":{"grid":[2,2]}},"probability":{"connected_sides":["west","east"]}}}}}),
-    );
-    requests.push(
-        json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
-        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
-        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"}],
-        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}}),
     );
     for request in requests {
         let c = solved(&request);
@@ -71,6 +64,23 @@ fn every_closed_measure_says_it_has_no_export() {
         assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
         assert_eq!(refusal(&c), expected, "{request}");
     }
+}
+
+#[test]
+fn a_bound_on_averages_says_it_has_no_export() {
+    let request = json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
+        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
+        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"},
+            {"forall":{"a":"J","b":"J"},"where":"b>a","require":"distance2(w(a),w(b))>0"}],
+        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}});
+    let c = solved(&request);
+    assert_eq!(c["proof"]["answer"]["value"], "12");
+    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
+    assert_eq!(execute(&native).unwrap()["valid"], true);
+    let expected = "a bound on averages has no Lean export";
+    let source = json!({"operation":"lean_source","certificate":c});
+    assert_eq!(execute(&source).unwrap_err(), expected);
+    assert_eq!(refusal(&c), expected);
 }
 
 #[test]

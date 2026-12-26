@@ -16,7 +16,16 @@ fn solved(q: &str, expected: &str) -> Certificate {
     assert!(c.verify());
     assert_eq!(c.problem, q);
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
-    assert!(discover(q, d.work - 1).certificate.is_none());
+    // Less work may still find a shorter way to the same value.
+    for work in [d.work - 1, d.work / 2] {
+        let less = discover(q, work);
+        assert!(less.work <= work);
+        if let Some(other) = less.certificate {
+            assert!(other.verify());
+            assert_eq!(json!(other.answer)["value"], expected);
+        }
+    }
+    assert!(discover(q, 0).certificate.is_none());
     c
 }
 

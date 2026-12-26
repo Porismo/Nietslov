@@ -48,9 +48,10 @@ pub struct Projection {
     /// Complete, ordered coordinate cover before testing the image conditions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preimages: Option<Vec<String>>,
-    /// Instead of all the above, the target written with the equations.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<Box<super::Squares>>,
+    /// Instead of all the above, the target written with the equations, or
+    /// two proofs that the value is the least one and the largest one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity: Vec<super::Squares>,
 }
 
 impl Problem {
@@ -733,15 +734,15 @@ pub(super) fn number(s: &str) -> Result<Q> {
 }
 
 impl Projection {
-    /// The identity, if the proof is nothing else.
-    pub(super) fn sole(&self) -> Option<&super::Squares> {
+    /// The identities, if the proof is nothing else.
+    pub(super) fn sole(&self) -> Option<&[super::Squares]> {
         let rest = self.multipliers.is_empty()
             && self.powers.is_empty()
             && self.excluded.is_empty()
             && self.positive_factor.is_empty()
             && self.quadratic.is_none()
             && self.preimages.is_none();
-        self.identity.as_deref().filter(|_| rest)
+        rest.then_some(&self.identity[..])
     }
     fn factors<'a>(
         &'a self,
@@ -768,7 +769,7 @@ impl Projection {
     // Multiply the original generators by the supplied polynomials.
     // The result must be exactly the monic product, with no residual.
     pub(super) fn check(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<()> {
-        if self.identity.is_some() {
+        if !self.identity.is_empty() {
             return Err(UNKNOWN.into());
         }
         if p.guarded_image() {
