@@ -995,6 +995,9 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 };
             let mut verdict =
                 json!({"problem":c.problem,"answer":c.answer,"verifier":verifier,"valid":valid});
+            if !c.assumptions.is_empty() {
+                verdict["assumptions"] = json!(c.assumptions);
+            }
             if wrapped {
                 verdict["manifest"] = args["certificate"]["manifest"].clone();
                 verdict["binding"] = json!(if args.get("manifest").is_some() {

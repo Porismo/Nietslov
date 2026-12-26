@@ -7,6 +7,9 @@ use num_traits::Zero;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[path = "goal_assume.rs"]
+pub(crate) mod assume;
+pub use assume::Assumption;
 #[path = "goal_calculus.rs"]
 mod calculus;
 #[path = "goal_composition.rs"]
@@ -91,27 +94,8 @@ pub enum Goal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProjectionBound {
-    SignChanges,
-    Quartic,
-    DiophantineTriple,
-    SquareSum,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum BoundIdentity {
     Linear,
-    Mediants,
-    Support {
-        fourth_powers: bool,
-    },
-    CompleteProjection {
-        rule: ProjectionBound,
-        axis: usize,
-        first: u64,
-        second: Option<u64>,
-    },
     Sublevel,
     Critical,
     Constant,
@@ -347,6 +331,9 @@ pub struct Certificate {
     pub projection: Option<Projection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composition: Option<Composition>,
+    /// What the problem assumes. Replay demands the same list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<Assumption>,
 }
 
 #[derive(Debug, Serialize)]
@@ -415,6 +402,12 @@ pub struct Discovery {
     pub root_search: Option<RootSearch>,
     pub reason: Option<String>,
     pub certificate: Option<Certificate>,
+    /// The answer depends on these statements, which are not proved here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<Assumption>,
+    /// Set when nothing satisfies the conditions only with the assumptions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl Discovery {
@@ -804,17 +797,59 @@ impl Problem {
 /// an intermediate equation. Work counts matrix entries, index states,
 /// addressed points, division attempts, or one normalization.
 pub fn discover(problem: &str, budget: usize) -> Discovery {
-    automatic(
-        problem,
-        &mut ResourceUsage::new(Resources::with_work(budget)),
-    )
+    assumed(problem, budget, |text, work| {
+        automatic(text, &mut ResourceUsage::new(Resources::with_work(work)))
+    })
 }
 
 pub fn discover_with_resources(problem: &str, limits: Resources) -> Discovery {
-    let mut usage = ResourceUsage::new(limits);
-    let (mut result, rules) = rules::search(limits.without, || automatic(problem, &mut usage));
-    usage.rules = rules;
-    result.resources = Some(usage);
+    assumed(problem, limits.work, |text, work| {
+        let mut usage = ResourceUsage::new(Resources { work, ..limits });
+        let (mut result, rules) = rules::search(limits.without, || automatic(text, &mut usage));
+        usage.rules = rules;
+        result.resources = Some(usage);
+        result
+    })
+}
+
+const ONLY_ASSUMED: &str = "nothing satisfies the conditions together with the assumptions";
+
+// Search with each assumption as an ordinary condition, then give the
+// question back its own text and list what it assumed. An empty answer is
+// sought once more without the assumptions, to say if they caused it.
+fn assumed(problem: &str, budget: usize, run: impl Fn(&str, usize) -> Discovery) -> Discovery {
+    let (plain, list) = match assume::split(problem) {
+        Ok(split) => split,
+        Err(e) => {
+            return Discovery {
+                reason: Some(e),
+                ..Discovery::default()
+            }
+        }
+    };
+    if list.is_empty() {
+        return run(problem, budget);
+    }
+    let mut result = run(&plain, budget);
+    if let Some(c) = &mut result.certificate {
+        c.problem = problem.into();
+        c.assumptions = list.clone();
+        if c.answer.is_empty() {
+            let alone = (result.work < budget)
+                .then(|| run(&assume::without(problem), budget - result.work));
+            result.work += alone.as_ref().map_or(0, |d| d.work);
+            if !alone
+                .and_then(|d| d.certificate)
+                .is_some_and(|c| c.answer.is_empty())
+            {
+                result.warning = Some(ONLY_ASSUMED.into());
+            }
+        }
+    }
+    if let Some(b) = &mut result.partial {
+        b.problem = problem.into();
+    }
+    result.assumptions = list;
     result
 }
 
@@ -1065,6 +1100,7 @@ fn turning_point(problem: &str, result: &mut Discovery, budget: usize) {
                 answer,
                 projection: None,
                 composition: None,
+                assumptions: vec![],
             });
         }
         // An interrupted attempt does not hide the limit that stopped an
@@ -1088,15 +1124,23 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         && result.work < budget
         && problem.trim_start().starts_with("Model ")
     {
+        // Whole numbers can be searched in both directions.
+        let whole = |p: &&Problem| p.natural_domain() || !p.real_coordinates;
         let alternative = (parsed.as_ref().ok())
-            .filter(|p| p.space.is_none() && p.objective.is_none() && p.task == Goal::Minimum)
+            .filter(|p| p.space.is_none() && p.objective.is_none())
+            .filter(|p| p.task == Goal::Minimum || p.task == Goal::Maximum && whole(p))
             .and_then(|_| input::sublevel(problem).ok());
         if let Some(p) = alternative.filter(|_| may(Rule::Sublevel)) {
+            let minimum = p.task == Goal::Minimum
+                || matches!(&p.space, Some(input::Space::Factored(g)) if g.closed(p.task));
             let mut next = direct_search(problem, &mut Ok(p), budget - result.work, usage);
             next.work += result.work;
             result.trials.append(&mut next.trials);
-            next.trials = result.trials;
-            return next;
+            if minimum {
+                next.trials = result.trials;
+                return next;
+            }
+            result.work = next.work;
         }
     }
     // Constancy plus an example proves both extrema. Only this stronger
@@ -1157,6 +1201,7 @@ fn search_all(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result.reason = None;
             result.certificate = Some(Certificate {
                 schema: SCHEMA.into(),
+                assumptions: vec![],
                 problem: problem.into(),
                 depth: 0,
                 answer,
@@ -1237,6 +1282,7 @@ fn search(
             result.reason = None;
             result.certificate = Some(Certificate {
                 schema: SCHEMA.into(),
+                assumptions: vec![],
                 problem: problem.into(),
                 depth: 0,
                 answer,
@@ -1253,23 +1299,26 @@ fn search(
 
 /// Run the original solver without searching for intermediate observations.
 pub fn discover_direct(problem: &str, budget: usize) -> Discovery {
-    let mut usage = ResourceUsage::new(Resources::with_work(budget));
-    if let Some(result) = identities::discover(problem, budget) {
-        return result;
-    }
-    direct_search(problem, &mut input::parse(problem), budget, &mut usage)
+    assumed(problem, budget, |text, work| {
+        let mut usage = ResourceUsage::new(Resources::with_work(work));
+        if let Some(result) = identities::discover(text, work) {
+            return result;
+        }
+        direct_search(text, &mut input::parse(text), work, &mut usage)
+    })
 }
 
 pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Discovery {
-    let mut usage = ResourceUsage::new(limits);
-    let (mut result, rules) = rules::search(limits.without, || {
-        identities::discover(problem, limits.work).unwrap_or_else(|| {
-            direct_search(problem, &mut input::parse(problem), limits.work, &mut usage)
-        })
-    });
-    usage.rules = rules;
-    result.resources = Some(usage);
-    result
+    assumed(problem, limits.work, |text, work| {
+        let mut usage = ResourceUsage::new(Resources { work, ..limits });
+        let (mut result, rules) = rules::search(limits.without, || {
+            identities::discover(text, work)
+                .unwrap_or_else(|| direct_search(text, &mut input::parse(text), work, &mut usage))
+        });
+        usage.rules = rules;
+        result.resources = Some(usage);
+        result
+    })
 }
 
 fn direct_search(
@@ -1307,6 +1356,7 @@ fn direct_search(
             Ok(answer) => {
                 result.certificate = Some(Certificate {
                     schema: SCHEMA.into(),
+                    assumptions: vec![],
                     composition: (p.task == Goal::Observables).then_some(Composition {
                         reductions: vec![],
                         plan: CompositionPlan::Observables,
@@ -1345,6 +1395,7 @@ fn direct_search(
                 result.certificate = Some(Certificate {
                     schema: SCHEMA.to_string(),
                     composition: None,
+                    assumptions: vec![],
                     projection: None,
                     problem: problem.to_string(),
                     depth,
@@ -1406,6 +1457,7 @@ fn direct_search(
             result.work = initial - left;
             result.certificate = Some(Certificate {
                 schema: SCHEMA.into(),
+                assumptions: vec![],
                 problem: problem.into(),
                 depth: 0,
                 answer,
@@ -1444,6 +1496,7 @@ fn direct_search(
                     depth: 0,
                     answer,
                     composition: None,
+                    assumptions: vec![],
                     projection: proof,
                 })
             }
@@ -1463,6 +1516,7 @@ fn direct_search(
             result.reason = None;
             result.certificate = Some(Certificate {
                 schema: SCHEMA.into(),
+                assumptions: vec![],
                 problem: problem.into(),
                 depth: 0,
                 answer,
@@ -1595,6 +1649,19 @@ type Squared<'a> = (
     &'a [squares::Squares],
 );
 
+impl Answer {
+    /// Whether nothing satisfies the conditions.
+    fn is_empty(&self) -> bool {
+        match self {
+            Answer::Empty => true,
+            Answer::Count { count } => count == "0",
+            Answer::Image { values, .. } | Answer::IntegerRoots { values, .. } => values.is_empty(),
+            Answer::Points { points, .. } => points.is_empty(),
+            _ => false,
+        }
+    }
+}
+
 impl Certificate {
     /// An answer to a question as it was asked.
     fn direct(problem: &str, answer: Answer) -> Self {
@@ -1605,7 +1672,22 @@ impl Certificate {
             answer,
             projection: None,
             composition: None,
+            assumptions: vec![],
         }
+    }
+
+    // The list must be the one that the problem states. The proof itself is
+    // about the problem with every statement as an ordinary condition.
+    fn unassumed(&self) -> Result<Option<Self>> {
+        let (plain, list) = assume::split(&self.problem)?;
+        if list != self.assumptions {
+            return Err("the assumptions differ from the problem".into());
+        }
+        Ok((!list.is_empty()).then(|| Self {
+            problem: plain.into_owned(),
+            assumptions: vec![],
+            ..self.clone()
+        }))
     }
 
     fn composed(&self, proof: &Composition, emit: bool, work: usize) -> Result<String> {
@@ -1721,6 +1803,12 @@ impl Certificate {
             }
         ) {
             input::sublevel(&self.problem)?
+        } else if let Some(p) = matches!(self.answer, Answer::Empty)
+            .then(|| input::sublevel(&self.problem).ok())
+            .flatten()
+        {
+            // Discovery reads a box without points the same way.
+            p
         } else {
             input::parse(&self.problem)?
         };
@@ -1805,10 +1893,10 @@ impl Certificate {
             g.check_example(&p, &self.answer)?;
         }
         if export && finite::unexported_sum(&p) {
-            return Err("no Lean export for the reciprocal partition".into());
+            return Err(finite::UNEXPORTED.into());
         }
         // Avoid replaying an expensive enumeration that cannot be exported.
-        if let Some(s @ input::Space::Descent(_)) = p.space.as_ref().filter(|_| export) {
+        if let Some(s @ input::Space::Steps(_)) = p.space.as_ref().filter(|_| export) {
             s.proof(&self.problem, &p, &self.answer, 0)?;
         }
         let mut usage = ResourceUsage::new(limits);
@@ -1832,6 +1920,9 @@ impl Certificate {
     }
 
     fn replay(&self, limits: Option<Resources>) -> Result<()> {
+        if let Some(plain) = self.unassumed()? {
+            return plain.replay(limits);
+        }
         if let Some(c) = self.polynomial_identity()? {
             return c.check_budget(limits.unwrap_or_default().work);
         }
@@ -1867,6 +1958,17 @@ impl Certificate {
     }
 
     fn export(&self, limits: Option<Resources>) -> Result<String> {
+        // Each assumption is a hypothesis of the theorem. Name them too.
+        if let Some(plain) = self.unassumed()? {
+            let source = plain.export(limits)?;
+            // A comment ends at the line, so keep each on one line.
+            let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            let named = self.assumptions.iter().map(|a| {
+                let (name, statement) = (line(&a.name), line(&a.statement));
+                format!("-- Assumed, not proved here: {name}: {statement}\n")
+            });
+            return Ok(named.collect::<String>() + &source);
+        }
         let work = limits.unwrap_or_default().work;
         if let Some(c) = self.polynomial_identity()? {
             return c.lean_with_budget(work);

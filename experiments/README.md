@@ -466,13 +466,16 @@ nietslov run integer-support --output support
 ```
 
 The [study](integer_support.rs) compares bounds before and after
-changing coordinates. A finite square scan checks 36 scaled sums
+changing coordinates. The 36 square sums
+[assume](../docs/reference.md#whole-numbers-and-published-theorems) Watson's
+result, and the 24 sums of fourth powers Fermat's descent. The 24
+questions with a zero product need no assumption. A finite square scan checks 36 scaled sums
 on a short interval. It provides no information outside that interval.
 The engine must independently check two positive witnesses in the
 larger coordinate before taking exact preimages. The other 48
 controls exercise exclusions by signs or by fourth powers. All
 answers require attainment and all interrupted searches abstain.
-See [the named mathematical inputs](../docs/reference.md#which-coordinates-can-be-positive)
+See [published theorems as assumptions](../docs/reference.md#whole-numbers-and-published-theorems)
 for the scope of native replay.
 
 Release comparison against `222d741` with default limits. Timings
@@ -489,6 +492,12 @@ All 594 certificates replayed. Verification rejected all 594 altered
 values. Other controls remove a necessary positivity assumption,
 change the coefficient powers, exclude the witness or omit one
 of the intermediate roots.
+
+With the published statements as assumptions and the general search, all
+84 answers are the same. Work rose from 35,352 to 52,783 units in total,
+and the largest question from 560 to 933. Each of the 60 assumed questions
+is refused without its statement, and a certificate whose list of
+assumptions is cleared fails to replay.
 
 ## Does each projected root lift through the entire polynomial?
 
@@ -549,6 +558,19 @@ endpoints by variable name recovered the others. All previously
 answered counts were unchanged. Native replay rejected all 330
 altered counts.
 
+The search for ∑ xᵢ² = k ∏ xᵢ alone has since given way to the general
+rule of [the other root](../docs/reference.md#positive-integer-ranges-and-the-other-root):
+every unknown squared, the other value of one unknown leads to another
+solution, cut parts of the box hold the solutions with no step down.
+On the 90 direct controls it answers all 90 with the same counts, using
+83,202 work units instead of 10,527, and the study takes 1.35 s instead
+of 0.9 s (median of three release runs, startup included). Saved
+changed questions gain two answers that the narrow search refused,
+a² + b² + c² = 3abc + 1 (none up to a million) and a² + b² + 2c² = 4abc
+(121 up to a million). Up to 1,500 nine equations, with and without the
+filters `a<=b & b!=c`, matched a count that solves the quadratic in c
+for every pair a, b.
+
 ## Can adjacent fractions bound an unbounded integer search?
 
 ```sh
@@ -580,6 +602,12 @@ continued fraction steps closed all eight. A separate 2,500-request
 check found 190 solutions within the first 500 second coordinates.
 All 190 minima matched. A finite scan supplies no exclusion beyond
 that interval.
+
+The fraction search has since given way to the general
+[growing search](../docs/reference.md#factored-search), which bounds the
+value and lets the rows bound each unknown. It answers all 64 questions
+with the same values and examples. Discovery work rose from 22,032 to
+50,865 units in total, and the largest single question from 376 to 2,291.
 
 ## Can remaining requirements determine the count?
 
@@ -649,8 +677,8 @@ The [study](complete_projections.rs) varies polynomial roots, quartic
 coefficients and scaled simultaneous squares. Its five families use
 12 parameters each. All 60 results matched the independent objectives
 and replayed within 256 work units. One unit below each discovery cost
-every search stopped without a certificate. See the [projection rules
-and theorem assumptions](../docs/reference.md#proving-an-integer-projection-is-complete).
+every search stopped without a certificate. See [published theorems as
+assumptions](../docs/reference.md#whole-numbers-and-published-theorems).
 
 After warmup, five alternating release batches compared the same
 default-budget requests against `57e9c5a`. Times include startup while
@@ -666,6 +694,17 @@ and lifts the survivors after simpler bounds failed.
 The tests also reject duplicate roots, a feasible but suboptimal
 witness, changed hypotheses, and a single hit when two are needed.
 The separate 3,567-request regression archive was byte-identical.
+
+The engine now knows none of these theorems. Each quartic and quadruple
+question [assumes](../docs/reference.md#whole-numbers-and-published-theorems)
+the published statement about its equation, with the source as its name:
+Akhtari for N x⁴ = (N−1) y² + 1, Dujella for the quadruple and Togbé and
+Yuan for the last two families. The polynomial roots need no assumption:
+the growing search splits the product that has to be zero. All 60 answers
+are the same and replay with their own work. Discovery work rose from
+33,998 to 44,768 units in total. Each of the 48 assumed questions is
+refused without its statement, and a certificate with the statement
+dropped or renamed fails to replay.
 
 ## Can positive ratios reveal a bound after scaling and permutation?
 
@@ -1327,7 +1366,9 @@ Run `nietslov run certified-reductions --output reductions` with Lean
 `nietslov verify --verifier lean - < reductions/certificate0.json`.
 The [experiment](certified_reductions.rs) asks 24 independent questions
 through the public solver. It compares exact results and checks every
-answer natively and in Lean. The study tests power sums with repeated
+answer natively, and all but one in Lean. The count of 1/u + 1/v + 1/w = 1
+now comes from the general count of fraction sums, which writes no Lean
+proof, so the study checks that its export is refused. The study tests power sums with repeated
 roots, signed quadratic forms, interpolation, rational systems, symmetric
 extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following
@@ -2764,8 +2805,9 @@ and weights of the constraint, and the number of coordinates. It checks
 nine attained bounds natively and in Lean. In two of them the best edge is
 not the answer. On the unit simplex xy + yz + zx reaches 1/4 on an edge, but
 the center gives 1/3. With x ≤ 1/3 the best value of 4xy + 2xz falls from 1 to
-8/9. Without the sign of z the values grow without a bound, and over whole
-numbers the real bound is not attained. Both of these stay open. Replay with
+8/9. Without the sign of z the values grow without a bound, and this stays
+open. Over whole numbers only the three unit points are left. The growing
+search finds their best value, 0, which an independent list checks. Replay with
 `nietslov verify --verifier lean - < simplex/certificate0.json`.
 
 ## Can equal-sum partitions count draws without replacement?
@@ -2862,6 +2904,13 @@ certificates. Each one-unit-short run and each zero-table run must stay
 open without excluding the true minimum. This study needs no Lean
 installation. Sublevel certificates currently have native replay only.
 
+The residue windows have since given way to the general
+[growing search](../docs/reference.md#factored-search). It finds all ten
+minima with 20,113 work units instead of 23,914, the largest question
+taking 5,941 instead of 6,389. It keeps no table, so a run without table
+bytes now finds the same minimum. One unit short of the work still stays
+open without excluding the true minimum.
+
 ## Can search limits change independently?
 
 Run `nietslov run resource-budgets --output limits`. The
@@ -2871,11 +2920,14 @@ is computed independently and successful results undergo native replay.
 | Resource varied | Control | Observation on a 64-bit host |
 | --- | --- | --- |
 | Work | Maximum four-digit base-12 number | The answer 20,735 takes two units. One unit gives the bound 20,735 without an answer. |
-| Table bytes | Enumerate positive triples of cubes through the first cube sum | 1,151 bytes abstain. At 1,152 bytes the minimum is 6. |
+| Table bytes | Enumerate positive triples of cubes through the first cube sum | With the 392 bytes a full run remembers, 391, 196 or none, the minimum is 6 in 1,465 units. |
 | Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 19 units. |
 
 The storage threshold is measured again on each platform. The experiment also
 records the excluded range and the first table entry that did not fit.
+Before the [growing search](../docs/reference.md#factored-search) replaced
+the sums retained in a table, 1,151 bytes abstained and 1,152 bytes gave
+the minimum 6 in 1,411 units.
 
 ## Can ordering the values or the coordinates prove an exact extremum?
 
@@ -3020,6 +3072,14 @@ units retained identical answers and certificates. All replayed.
 The 104 available Lean sources matched byte for byte. No case needed
 more work or table space. Labeled diameter 5 now fits default work.
 Labeled diameter 6 still needs 22,932 units.
+
+The study also asks for the least greatest edge of a tetrahedron with whole
+edges, face areas and volume. A join of whole triangles on shared edges
+found 117 with 6,373,705 work units. That join is gone, and the general
+search leaves the question open: its own equation fixes the volume, but
+the range of the volume is too wide to list. The study checks the
+tetrahedron with edges 51, 52, 53, 80, 84 and 117 independently and that
+the engine claims no other diameter.
 
 ### Counting modulo finite actions
 

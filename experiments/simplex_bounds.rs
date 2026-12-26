@@ -1,9 +1,12 @@
 //! Where is a quadratic greatest on a simplex: on an edge or inside?
-use crate::Result;
-use serde_json::Value;
+use crate::{
+    goal::{discover, Answer, DEFAULT_BUDGET},
+    Result,
+};
+use serde_json::{json, Value};
 
 pub fn study() -> Result<Value> {
-    super::certified_reductions::check(&[
+    let mut report = super::certified_reductions::check(&[
         (
             "Model nonnegative x,y,z; x+y+z=1; maximum 4*x*y+2*x*z",
             Some("1"),
@@ -41,11 +44,27 @@ pub fn study() -> Result<Value> {
             "Model nonnegative x,y,z; x+y+z=1; x<=1/3; maximum 4*x*y+2*x*z",
             Some("8/9"),
         ),
-        // Missing sign and integer restriction.
+        // Missing sign.
         (
             "Model real x,y,z; x+y+z=1; x>=0; y>=0; maximum 4*x*y+2*x*z",
             None,
         ),
-        ("Model natural x,y,z; x+y+z=1; maximum 4*x*y+2*x*z", None),
-    ])
+    ])?;
+    // Over whole numbers the face candidate does not apply. The only points
+    // are the unit vectors, and the general search finds the best of them.
+    let problem = "Model natural x,y,z; x+y+z=1; maximum 4*x*y+2*x*z";
+    let best = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        .map(|[x, y, z]| 4 * x * y + 2 * x * z)
+        .into_iter()
+        .max();
+    let d = discover(problem, DEFAULT_BUDGET);
+    let c = d.certificate.as_ref().ok_or("missing whole maximum")?;
+    if c.problem != problem
+        || !matches!(&c.answer, Answer::Extremum {value, ..} if Some(value) == best.map(|b| b.to_string()).as_ref())
+        || !c.verify()
+    {
+        return Err("unverified whole maximum".into());
+    }
+    report["whole"] = json!({"problem":problem,"certificate":c,"work":d.work});
+    Ok(report)
 }

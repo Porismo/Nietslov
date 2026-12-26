@@ -15,7 +15,7 @@ pub struct Resources {
     /// capacity, variable-size rational payloads, worker scratch space and
     /// other process memory.
     pub table_bytes: usize,
-    /// Upper bound for parallel reciprocal counting. None selects automatically.
+    /// Upper bound for parallel counts of fraction sums. None selects automatically.
     pub workers: Option<NonZeroUsize>,
     /// Rules that the search may not use. A replay needs none of them.
     #[serde(skip_serializing_if = "Rules::is_empty")]

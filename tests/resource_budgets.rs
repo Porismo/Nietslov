@@ -43,11 +43,13 @@ fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
 #[test]
 fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
     let spec = api::specification("construct").unwrap();
-    // A join has to keep its table. The search over finite lists only
-    // remembers what it could find again.
+    // A descent has to keep the solutions it has seen. The growing search
+    // and the search over finite lists only remember what they could find
+    // again.
     for (name, needed) in [
-        ("factored_example", true),
-        ("extended_budget_example", true),
+        ("other_root_example", true),
+        ("factored_example", false),
+        ("extended_budget_example", false),
         ("resource_example", false),
         ("partial_sums_example", false),
         ("balanced_draws_example", false),
@@ -95,18 +97,40 @@ fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
 }
 
 #[test]
-fn decoding_keeps_the_first_colliding_prefix_and_unequal_lower_bounds() {
-    let q = "Model natural a,b,c,d; a>1; b>0; c>0; a^3+b^3+c^3=d^3; minimum d";
-    let c = discover(q, 16384).certificate.unwrap();
-    assert!(c.verify());
-    let Answer::Extremum { example, value, .. } = c.answer else {
-        panic!()
-    };
-    assert_eq!(value, "6");
-    assert_eq!(
-        [&example["a"], &example["b"], &example["c"]].map(String::as_str),
-        ["4", "5", "3"]
-    );
+fn the_example_keeps_unequal_lower_bounds_at_every_table_size() {
+    let cube = |x: u64| x.pow(3);
+    for (least, expected) in [(2, 6), (6, 9)] {
+        let q = format!(
+            "Model natural a,b,c,d; a>{}; b>0; c>0; a^3+b^3+c^3=d^3; minimum d",
+            least - 1
+        );
+        // Independent enumeration of the least sum of three positive cubes
+        // that is a cube, with the first coordinate at least `least`.
+        let control = (1..30u64).find(|&d| {
+            (least..d)
+                .any(|a| (1..d).any(|b| (1..d).any(|c| cube(a) + cube(b) + cube(c) == cube(d))))
+        });
+        assert_eq!(control, Some(expected));
+        let mut found = vec![];
+        for table_bytes in [32 * 1024 * 1024, 0] {
+            let limits = Resources {
+                table_bytes,
+                ..Resources::with_work(16384)
+            };
+            let proof = discover_with_resources(&q, limits).certificate.unwrap();
+            assert!(proof.verify_with_resources(limits).unwrap());
+            let Answer::Extremum { example, value, .. } = &proof.answer else {
+                panic!()
+            };
+            assert_eq!(value, &expected.to_string());
+            let [a, b, c, d] = ["a", "b", "c", "d"].map(|k| example[k].parse::<u64>().unwrap());
+            assert!(a >= least && b > 0 && c > 0);
+            assert_eq!((cube(a) + cube(b) + cube(c), d), (cube(d), expected));
+            found.push(proof.answer.clone());
+        }
+        // The same first example whether or not parts are remembered.
+        assert_eq!(found[0], found[1]);
+    }
 }
 
 #[test]

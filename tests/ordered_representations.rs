@@ -37,9 +37,23 @@ fn same_image_different_roles_and_constraints() {
     );
     let q = "Model natural a,b,c,d; a>0; a<=b; a<c; c<=d; a^2+b^2=c^2+d^2; b>7; minimum a^2+b^2";
     solved(q, "65");
-    assert!(discover(&q.replace("b>7", "b<7"), DEFAULT_BUDGET)
+    // Below 7 no sum of two squares has a second form with these orders.
+    let c = discover(&q.replace("b>7", "b<7"), DEFAULT_BUDGET)
         .certificate
-        .is_none());
+        .unwrap();
+    assert_eq!(c.answer, Answer::Empty);
+    assert!(c.verify());
+    // 50 = 1 + 49 = 25 + 25 is a point once b may be 7.
+    let mut bad = c.clone();
+    bad.problem = bad.problem.replace("b<7", "b<8");
+    assert!(!bad.verify());
+    let mut forms = std::collections::HashMap::<u32, Vec<(u32, u32)>>::new();
+    for b in 1..7 {
+        for a in 1..=b {
+            forms.entry(a * a + b * b).or_default().push((a, b));
+        }
+    }
+    assert!(forms.values().all(|f| f.len() == 1));
     solved("Model natural a,b,c,d,e,f; a>0; a<=b; a<c; c<=d; c<e; e<=f; a^2+b^2=c^2+d^2; e^2+f^2=c^2+d^2; minimum a^2+b^2","325");
 }
 
@@ -50,18 +64,21 @@ fn storage_is_reused_and_interrupted_search_never_claims_minimality() {
         .unwrap();
     let mut limits = Resources::default();
     let d = discover_with_resources(q, limits);
-    assert_eq!(d.factorization.unwrap().shared_images, Some(2));
-    limits.table_bytes = d.resources.unwrap().peak_table_bytes;
+    assert_eq!(d.factorization.unwrap().variables, 4);
+    // The search keeps tables only where they fit and finds the same.
+    limits.table_bytes = 0;
     limits.work = d.work;
     let c = discover_with_resources(q, limits).certificate.unwrap();
+    assert_eq!(json!(&c), json!(d.certificate.as_ref().unwrap()));
     assert!(c.verify_with_resources(limits).unwrap());
-    limits.table_bytes -= 1;
+    limits.work -= 1;
     let short = discover_with_resources(q, limits);
     assert!(short.certificate.is_none());
-    assert_eq!(short.reason.as_deref(), Some("table budget exhausted"));
+    assert_eq!(short.reason.as_deref(), Some("budget exhausted"));
     assert_eq!(
-        c.verify_with_resources(limits).unwrap_err(),
-        "table budget exhausted"
+        c.verify_with_resources(Resources::with_work(1))
+            .unwrap_err(),
+        "budget exhausted"
     );
 }
 

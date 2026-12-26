@@ -32,14 +32,13 @@ fn interruption_and_valid_but_nonminimal_scaling_cannot_certify() {
     let mut proof =
         json!({"operation":"verify","certificate":r["certificate"],"budget":request["budget"]});
     assert_eq!(execute(&proof).unwrap()["valid"], true);
-    for (key, n, reason) in [
-        ("work", 1, "budget exhausted"),
-        ("table_bytes", 0, "table budget exhausted"),
-    ] {
-        let mut short = proof.clone();
-        short["budget"][key] = json!(n);
-        assert_eq!(execute(&short).unwrap_err(), reason);
-    }
+    let mut short = proof.clone();
+    short["budget"]["work"] = json!(1);
+    assert_eq!(execute(&short).unwrap_err(), "budget exhausted");
+    // The growing search keeps no table here, so only work limits it.
+    short = proof.clone();
+    short["budget"]["table_bytes"] = json!(0);
+    assert_eq!(execute(&short).unwrap()["valid"], true);
     let a = &mut proof["certificate"]["answer"];
     a["value"] = json!("116");
     for v in a["example"].as_object_mut().unwrap().values_mut() {

@@ -3,7 +3,7 @@
 use super::space;
 use crate::{
     goal::{
-        discover, input,
+        assume, discover, input,
         squares::{self, Squares},
         Answer, Goal, Problem,
     },
@@ -86,9 +86,12 @@ impl Bound {
                 Direction::Lower => Goal::Minimum,
                 Direction::Upper => Goal::Maximum,
             };
-            return squares::bounds(&self.problem, task, &self.value, proof, work);
+            let (plain, _) = assume::split(&self.problem)?;
+            return squares::bounds(&plain, task, &self.value, proof, work);
         }
-        let sense = input::parse(&self.problem)
+        // The sense comes from the conditions, assumed or not.
+        let sense = assume::split(&self.problem)
+            .and_then(|(plain, _)| input::parse(&plain))
             .ok()
             .as_ref()
             .and_then(Direction::of);
