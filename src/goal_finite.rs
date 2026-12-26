@@ -2,6 +2,7 @@
 //! or the equations themselves imply one. Never infer a bound from samples.
 use super::{
     input::{binary, Expr},
+    rules::{may, Rule},
     Answer, Goal, Problem, Trial, Q,
 };
 use crate::{grid, polynomial::Terms, Int, Nat, Result};
@@ -272,7 +273,7 @@ pub(super) fn unexported_sum(p: &Problem) -> bool {
 // listed instead, which Lean can check.
 fn fraction_sum(p: &Problem, domain: Domain) -> Option<sums::Sum> {
     let inferred = matches!(domain, Domain::Inferred) && domain.bounds(p).is_err();
-    sums::Sum::read(p).filter(|_| inferred)
+    sums::Sum::read(p).filter(|_| inferred && may(Rule::FractionSums))
 }
 
 pub(super) fn solve(

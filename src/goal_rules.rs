@@ -32,7 +32,9 @@ rules! {
     Powers "powers" "Balance a sum of powers against the powers in its rows.";
     Inner "inner" "Ask about one inner expression first, then about the rest.";
     TurningPoint "turning-point" "Compare the values where every derivative is zero.";
-    Sublevel "sublevel" "Search all whole numbers that do better than a known point.";
+    Sublevel "sublevel" "Bound the best value over whole numbers more and more loosely until a point meets the bound.";
+    OtherRoot "other-root" "Step from one whole solution to the next by the other root of one unknown.";
+    FractionSums "fraction-sums" "Take the terms of a sum of fractions that reach the average, then ask about the others.";
     Bounds "bounds" "Fix a value between equal lower and upper bounds.";
     Observables "observables" "Express the target by the expressions that the rows fix.";
     Reductions "reductions" "Replace the target step by step by expressions with a known value.";

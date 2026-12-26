@@ -3,6 +3,7 @@
 use super::{model, space, Expr, Goal, Problem, ReadMode, LIMIT, SYNTAX};
 use crate::{
     goal::{
+        rules::{may, Rule},
         squares::{self, Ring, Statement, Terms},
         Answer, ResourceUsage, Trial,
     },
@@ -518,8 +519,10 @@ impl Graph {
         if let Some(a) = self.linear_answer(p, left, usage)? {
             return Ok(a);
         }
-        if let Some(a) = self.boxed(p, left, usage)? {
-            return Ok(a);
+        if may(Rule::Sublevel) {
+            if let Some(a) = self.boxed(p, left, usage)? {
+                return Ok(a);
+            }
         }
         Err(if self.domains.iter().all(|d| *d == Domain::Natural) {
             "no bounded integer factorization"

@@ -5,7 +5,10 @@ use super::{model, theory, Expr, Goal, Problem, ReadMode, Reader, LIMIT};
 #[path = "goal_other_root.rs"]
 mod roots;
 use crate::{
-    goal::{Answer, ResourceUsage, Trial},
+    goal::{
+        rules::{may, Rule},
+        Answer, ResourceUsage, Trial,
+    },
     Rational as Q, Result,
 };
 use num_traits::Zero;
@@ -370,9 +373,8 @@ pub(super) fn read(body: &str) -> Result<Problem> {
             .map(|name| names.iter().position(|v| v == name).map(|i| domains[i]))
             .collect::<Option<Vec<_>>>()
             .ok_or(LIMIT)?;
-        p.space = Some(Plan::Steps(
-            roots::Steps::compile(&p, &ranges, filters).ok_or(LIMIT)?,
-        ));
+        let steps = may(Rule::OtherRoot).then(|| roots::Steps::compile(&p, &ranges, filters));
+        p.space = Some(Plan::Steps(steps.flatten().ok_or(LIMIT)?));
         p.task = Goal::Measure;
         return Ok(p);
     }
