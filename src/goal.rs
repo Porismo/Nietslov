@@ -1357,12 +1357,21 @@ fn direct_search(
         return result;
     }
     // Lean checks sums of squares, but no other proof about real numbers in
-    // this form. So a short search for one comes first.
-    if matches!(&p.space, Some(input::Space::Factored(g)) if !g.finite_axes()) {
-        let share = SHORT.min(left);
-        let mut own = share;
-        let found = squares::plain(problem, &mut own);
-        left -= share - own;
+    // this form. So a short search for one comes first. No other method is
+    // better at a linear program, so that search gets all the work it takes.
+    if let Some(input::Space::Factored(g)) = p.space.as_ref() {
+        let mut found = Ok(None);
+        if !g.finite_axes() {
+            if g.linear() {
+                found = squares::program(problem, &mut left);
+            }
+            if !matches!(found, Ok(Some(_))) {
+                let share = SHORT.min(left);
+                let mut own = share;
+                found = squares::plain(problem, &mut own);
+                left -= share - own;
+            }
+        }
         result.work = initial - left;
         if let Ok(Some(c)) = found {
             result.certificate = Some(c);
@@ -1632,6 +1641,16 @@ type Squared<'a> = (
 );
 
 impl Answer {
+    /// The best value and a point that reaches it, whatever proves them.
+    pub fn best(&self) -> Option<(&str, &BTreeMap<String, String>)> {
+        match self {
+            Answer::Extremum { value, example, .. } | Answer::Bound { value, example, .. } => {
+                Some((value, example))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether nothing satisfies the conditions.
     fn is_empty(&self) -> bool {
         match self {

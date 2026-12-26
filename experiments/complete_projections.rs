@@ -1,7 +1,7 @@
 //! Does a published statement about an equation, given as an assumption,
 //! let the general search prove a best value?
 use crate::{
-    goal::{discover, Answer, Assumption, Certificate, Resources, DEFAULT_BUDGET},
+    goal::{discover, Assumption, Certificate, Resources, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
@@ -72,7 +72,7 @@ pub fn study() -> Result<Value> {
                 .collect();
             if c.problem != problem
                 || c.assumptions != listed
-                || !matches!(&c.answer, Answer::Extremum {value, ..} if value == &expected.to_string())
+                || c.answer.best().map(|b| b.0) != Some(expected.to_string().as_str())
                 || !c.verify_with_resources(Resources::with_work(result.work))?
                 || c.verify_with_resources(Resources::with_work(0))
                     .unwrap_or(false)

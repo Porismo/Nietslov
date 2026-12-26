@@ -1,7 +1,7 @@
 //! Bounds in an intermediate coordinate and exclusions of positive supports,
 //! with the published statements about the equations as assumptions.
 use crate::{
-    goal::{discover, Answer, Assumption, Certificate, DEFAULT_BUDGET},
+    goal::{discover, Assumption, Certificate, DEFAULT_BUDGET},
     Result,
 };
 use serde_json::{json, Value};
@@ -81,7 +81,7 @@ pub fn study() -> Result<Value> {
                     statement: statement.clone(),
                 })
                 .collect();
-            if !matches!(&c.answer,Answer::Extremum{value,..} if value==&expected.to_string())
+            if c.answer.best().map(|b| b.0) != Some(expected.to_string().as_str())
                 || c.problem != problem
                 || c.assumptions != listed
                 || !c.verify()

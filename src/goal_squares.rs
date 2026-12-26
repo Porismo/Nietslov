@@ -290,6 +290,18 @@ pub(in crate::goal) fn small(text: &str) -> bool {
     input::algebra(text.trim()).is_ok_and(|p| p.vars.len() <= SMALL)
 }
 
+/// The best value of a linear program over the reals, which is always a sum
+/// of rows.
+pub(in crate::goal) fn program(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+    if !may(Rule::Rows) {
+        return Ok(None);
+    }
+    metered(left, |left| {
+        let found = added(text, left)?.filter(|(_, f)| f.point.is_some());
+        Ok(found.and_then(|(p, f)| certificate(text, &p, f, None)))
+    })
+}
+
 /// A short search for a proof that Lean may check, by rows or by squares.
 pub(in crate::goal) fn plain(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {

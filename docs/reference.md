@@ -3518,7 +3518,8 @@ Equal mass at 4 and 5 gives 41/2. Every integer site satisfies
 `i² ≥ 9i − 20`, so the same number is a lower bound.
 
 If the objective and all rows are affine, one linear program gives the value,
-a point that reaches it and the weight of every row. The search walks from
+a point that reaches it and the weight of every row. It runs first and may use
+the whole budget. The search walks from
 corner to corner in floating point. Then it solves the last corner in whole
 numbers and checks that no other one is better. If that check fails, a second
 walk takes every step exactly. The answer is a `bound` whose squares are the
@@ -3588,9 +3589,9 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 **Search.** Three attempts share the work.
 
 1. Given rows may add up to the bound with constant weights once the equations
-   have rewritten the products. An exact linear program finds the weights. The
-   model may have any number of unknowns. So a published inequality that is
-   given as a row is used as it stands.
+   have rewritten the products. An exact linear program finds the weights, for
+   models of any size. So a published inequality that is given as a row is used
+   as it stands.
 2. Programs of growing degree look for the squares in floating point. Exact
    points that reach the numerical bound then tell where every square is zero.
    That leaves a problem with an interior, which can be rounded. Symmetries,
