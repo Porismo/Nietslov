@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     goal::{
-        parts::{Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND},
+        parts::{reach, value, Form, Link, Links, List, Look, Op, Question, Step, BASE, BOUND},
         Answer, ResourceUsage,
     },
     Int, Rational as Q, Result,
@@ -33,6 +33,8 @@ enum Part {
     Binary(char, Id, Id),
     Power(Id, u32),
     Look(Vec<Id>, Arc<Look>),
+    /// Row by row.
+    Det(Vec<Id>),
 }
 
 /// What is known about a node before any choice.
@@ -247,6 +249,22 @@ impl<'a> Reader<'a> {
                     Some((u, n)) => one(u, (0..n).map(at).collect()),
                 }
             }
+            Part::Det(ids) => {
+                let cells: Vec<(i64, i64)> = ids.iter().map(|&i| ends(&v[i])).collect();
+                let n = ids.len().isqrt();
+                // No minor is larger than the product of these.
+                let line =
+                    |r: &[(i64, i64)]| -> i64 { r.iter().map(|c| c.0.abs().max(c.1.abs())).sum() };
+                (cells.chunks(n)).try_fold(1i64, |p, r| {
+                    p.checked_mul(line(r).max(1)).filter(|p| *p < BOUND)
+                })?;
+                if cells.iter().all(|c| c.0 == c.1) {
+                    Value::Known(value(n, cells.iter().map(|c| c.0.into()).collect()))
+                } else {
+                    let (lo, hi) = reach(&cells);
+                    Value::Many(lo, hi)
+                }
+            }
         })
     }
 
@@ -289,7 +307,8 @@ impl<'a> Reader<'a> {
             Node::Det(ids) => {
                 let (ids, all) = self.level(ids)?;
                 let rows = ids.len().isqrt() as u32;
-                (self.expand(&ids)?, all.checked_pow(rows)?)
+                self.products(&ids)?;
+                (self.put(Part::Det(ids))?, all.checked_pow(rows)?)
             }
             Node::Call(name, ids) => {
                 let args: Vec<_> = ids.iter().map(|&i| self.place[i]).collect();
@@ -322,22 +341,19 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Cofactors of the last rows first, each shared by all that need it.
-    fn expand(&mut self, ids: &[Id]) -> Option<Id> {
-        let n = ids.len().isqrt();
-        let mut minors = vec![self.put(Part::Num(1))?];
-        for mask in 1usize..1 << n {
+    /// How many products spell out a determinant. None: too many.
+    fn products(&self, ids: &[Id]) -> Option<usize> {
+        let n = Some(ids.len().isqrt()).filter(|n| *n <= 20)?;
+        let open = |k: usize| !matches!(self.values[ids[k]], Value::Known(0));
+        let mut minors = vec![true];
+        (1usize..1 << n).try_fold(0, |all, mask| {
             let row = n - mask.count_ones() as usize;
-            let mut value = self.put(Part::Num(0))?;
-            for (k, j) in (0..n).filter(|j| mask >> j & 1 == 1).enumerate() {
-                let minor = minors[mask ^ 1 << j];
-                let term = self.put(Part::Binary('*', ids[row * n + j], minor))?;
-                let op = if k % 2 == 0 { '+' } else { '-' };
-                value = self.put(Part::Binary(op, value, term))?;
-            }
-            minors.push(value);
-        }
-        minors.pop()
+            let near = (0..n).filter(|j| mask >> j & 1 == 1);
+            let used = near.filter(|&j| open(row * n + j) && minors[mask ^ 1 << j]);
+            let used = used.count();
+            minors.push(used > 0);
+            Some(all + used).filter(|&n| n <= ENTRIES)
+        })
     }
 
     /// Any other function of a few numbers, as a list of its values.
@@ -595,7 +611,9 @@ impl<'a> Reader<'a> {
                         Part::Var(_) | Part::Num(_) => {}
                         Part::Power(a, _) => need(*a),
                         Part::Binary(_, a, b) => [*a, *b].into_iter().for_each(need),
-                        Part::Look(args, _) => args.iter().copied().for_each(need),
+                        Part::Look(args, _) | Part::Det(args) => {
+                            args.iter().copied().for_each(need)
+                        }
                     }
                 }
             }
@@ -635,6 +653,7 @@ impl<'a> Reader<'a> {
                         Part::Look(args, look) => {
                             Step::Look(args.iter().map(|&a| arg(a)).collect(), look.clone())
                         }
+                        Part::Det(ids) => Step::Det(ids.iter().map(|&a| arg(a)).collect()),
                         Part::Binary(op, a, b) => {
                             let (a, b) = (arg(*a), arg(*b));
                             match op {

@@ -12,6 +12,8 @@ use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 #[path = "goal_parts_bound.rs"]
 mod bound;
+#[path = "goal_parts_det.rs"]
+mod det;
 #[path = "goal_parts_form.rs"]
 mod form;
 #[path = "goal_parts_links.rs"]
@@ -24,6 +26,7 @@ mod order;
 mod setup;
 #[path = "goal_parts_thin.rs"]
 mod thin;
+pub(super) use det::{reach, value};
 pub(super) use form::{Form, Look, Step};
 pub(super) use links::{Link, Links};
 pub(super) use setup::{Question, BASE};
@@ -1685,9 +1688,24 @@ impl<'a, W: Weight> Solver<'a, W> {
         parts
     }
 
-    fn part(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
+    fn part(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
         for (i, &v) in st.vars.iter().enumerate() {
             self.place[v as usize] = i as u32;
+        }
+        let det = |c: &Con| matches!(c, Con::Form(f) if f.steps.iter().any(Step::is_det));
+        if W::LEAST && st.cons.iter().any(det) {
+            if let Some(w) = self.spread(&st, cap)? {
+                return Ok(w);
+            }
+            for c in &mut st.cons {
+                if let Con::Form(f) = c {
+                    let get = |v: u32| st.dom[self.place[v as usize] as usize];
+                    let steps = form::known(&f.steps, get, true);
+                    let steps = steps.unwrap_or_else(|n| vec![Step::Sum(n, vec![])]);
+                    *f = Rc::new(Form::new(f.op, f.rhs, steps));
+                }
+            }
+            return self.solve(st, cap, None);
         }
         let net = self.net(&st);
         // Naming a small part costs more than solving it.

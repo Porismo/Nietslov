@@ -1,6 +1,6 @@
 //! A condition on an exact integer expression. Whatever becomes known is
 //! put in, and an expression of one unknown becomes a list of its values.
-use super::{add, bits, first, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row};
+use super::{add, bits, det, first, single, Con, Field, List, Mask, Op, Out, Pair, Rc, Row};
 use num_integer::Integer;
 use std::sync::Arc;
 
@@ -17,6 +17,8 @@ pub(crate) enum Step {
     Rest(u32, u32),
     /// Any other function, given by its values.
     Look(Vec<u32>, Arc<Look>),
+    /// The determinant of a square of steps, row by row.
+    Det(Vec<u32>),
 }
 /// A function of a few numbers. Each argument has a sorted list of values,
 /// the last one counts fastest.
@@ -99,6 +101,10 @@ impl Form {
                     apply(s, r(a), r(b))
                 }
                 Step::Look(args, l) => l.at(args.iter().map(r)),
+                Step::Det(ids) => {
+                    let cells = ids.iter().map(|i| r(i).into()).collect();
+                    det::value(ids.len().isqrt(), cells)
+                }
             };
             regs.push(v);
         }
@@ -134,6 +140,7 @@ impl Form {
                     )
                 }
                 Step::Look(_, l) => l.ends,
+                Step::Det(ids) => det::reach(&ids.iter().map(r).collect::<Vec<_>>()),
             };
             at.push(v);
         }
@@ -219,38 +226,9 @@ impl Form {
 
     /// Put in what is known. The result reads open unknowns only.
     fn fold(&self, f: &Field) -> Result<Form, i64> {
-        let mut out: Vec<Step> = vec![];
-        let mut vals: Vec<Val> = Vec::with_capacity(self.steps.len());
-        for s in &self.steps {
-            let v = match s {
-                Step::Read(v, xs) => {
-                    let m = f.get(*v);
-                    let x = xs[first(m)];
-                    if single(m) || bits(m).all(|p| xs[p] == x) {
-                        Val::Num(x)
-                    } else {
-                        Val::One(*v, xs.clone())
-                    }
-                }
-                Step::Sum(c, ts) => sum(*c, ts, &vals, &mut out, |v| f.get(v)),
-                Step::Power(a, _) => binary(s, vals[*a as usize].clone(), Val::Num(0), &mut out),
-                Step::Times(a, b) | Step::Most(a, b) | Step::Fewest(a, b) | Step::Rest(a, b) => {
-                    let (a, b) = (vals[*a as usize].clone(), vals[*b as usize].clone());
-                    binary(s, a, b, &mut out)
-                }
-                Step::Look(args, l) => {
-                    look(l, args.iter().map(|&a| vals[a as usize].clone()), &mut out)
-                }
-            };
-            vals.push(v);
-        }
-        let last = match vals.pop().unwrap() {
-            Val::Num(n) => return Err(n),
-            v => emit(v, &mut out),
-        };
-        Ok(Form::new(self.op, self.rhs, compact(out, last)))
+        let steps = known(&self.steps, |v| f.get(v), false)?;
+        Ok(Form::new(self.op, self.rhs, steps))
     }
-
     /// Terms of the sum on the left, if every one reads one unknown only.
     pub(super) fn linear(&self) -> Option<Row> {
         let row = |rhs, terms| Some(Row::new(self.op, false, rhs, terms));
@@ -376,6 +354,117 @@ impl Form {
             }
         }
     }
+}
+
+/// The steps with everything known put in, or the number that they come to.
+/// If need be, determinants become sums of products.
+pub(super) fn known(
+    steps: &[Step],
+    get: impl Fn(u32) -> Mask,
+    spell: bool,
+) -> Result<Vec<Step>, i64> {
+    let mut out: Vec<Step> = vec![];
+    let mut vals: Vec<Val> = Vec::with_capacity(steps.len());
+    for s in steps {
+        let v = match s {
+            Step::Read(v, xs) => {
+                let m = get(*v);
+                let x = xs[first(m)];
+                if single(m) || bits(m).all(|p| xs[p] == x) {
+                    Val::Num(x)
+                } else {
+                    Val::One(*v, xs.clone())
+                }
+            }
+            Step::Sum(c, ts) => sum(*c, ts, &vals, &mut out, &get),
+            Step::Power(a, _) => binary(s, vals[*a as usize].clone(), Val::Num(0), &mut out),
+            Step::Times(a, b) | Step::Most(a, b) | Step::Fewest(a, b) | Step::Rest(a, b) => {
+                let (a, b) = (vals[*a as usize].clone(), vals[*b as usize].clone());
+                binary(s, a, b, &mut out)
+            }
+            Step::Look(args, l) => {
+                look(l, args.iter().map(|&a| vals[a as usize].clone()), &mut out)
+            }
+            Step::Det(ids) => {
+                let cells: Vec<Val> = ids.iter().map(|&a| vals[a as usize].clone()).collect();
+                if spell {
+                    minors(&cells, &mut out, &get)
+                } else {
+                    filled(cells, &mut out, &get)
+                }
+            }
+        };
+        vals.push(v);
+    }
+    let last = match vals.pop().unwrap() {
+        Val::Num(n) => return Err(n),
+        v => emit(v, &mut out),
+    };
+    Ok(compact(out, last))
+}
+
+/// A determinant as sums of products: minors of the last rows first, each
+/// shared by all that need it.
+fn minors(cells: &[Val], out: &mut Vec<Step>, get: impl Fn(u32) -> Mask) -> Val {
+    let n = cells.len().isqrt();
+    let mut minors = vec![Val::Num(1)];
+    for mask in 1usize..1 << n {
+        let row = n - mask.count_ones() as usize;
+        let (mut vals, mut terms) = (vec![], vec![]);
+        for (k, j) in (0..n).filter(|j| mask >> j & 1 == 1).enumerate() {
+            let (a, b) = (cells[row * n + j].clone(), minors[mask ^ 1 << j].clone());
+            if matches!(a, Val::Num(0)) || matches!(b, Val::Num(0)) {
+                continue;
+            }
+            terms.push((if k % 2 == 0 { 1 } else { -1 }, vals.len() as u32));
+            vals.push(binary(&Step::Times(0, 0), a, b, out));
+        }
+        minors.push(sum(0, &terms, &vals, out, &get));
+    }
+    minors.pop().unwrap()
+}
+
+/// A determinant with some cells known.
+fn filled(cells: Vec<Val>, out: &mut Vec<Step>, get: impl Fn(u32) -> Mask) -> Val {
+    let n = cells.len().isqrt();
+    let known = |k: usize| match cells[k] {
+        Val::Num(x) => Some(x),
+        _ => None,
+    };
+    let zero = |at: &dyn Fn(usize) -> usize| (0..n).all(|j| known(at(j)) == Some(0));
+    if (0..n).any(|i| zero(&|j| i * n + j) || zero(&|j| j * n + i)) {
+        return Val::Num(0);
+    }
+    let open: Vec<usize> = (0..n * n).filter(|&k| known(k).is_none()).collect();
+    let Some(&at) = open.first() else {
+        let cells = (0..n * n).map(|k| known(k).unwrap().into());
+        return Val::Num(det::value(n, cells.collect()));
+    };
+    // It is a sum over the cells of any one line.
+    let row = open.iter().all(|k| k / n == at / n);
+    if row || open.iter().all(|k| k % n == at % n) {
+        let place = |i: usize, j: usize| if row { i * n + j } else { j * n + i };
+        let line = if row { at / n } else { at % n };
+        let by = det::cofactors(n, line, |i, j| known(place(i, j)).unwrap());
+        let ts: Vec<(i64, u32)> = by.into_iter().zip(0..).collect();
+        let cells: Vec<Val> = (0..n).map(|j| cells[place(line, j)].clone()).collect();
+        return sum(0, &ts, &cells, out, get);
+    }
+    let mut seen: Vec<(i64, u32)> = vec![];
+    let ids = cells.into_iter().map(|v| {
+        let Val::Num(x) = v else {
+            return emit(v, out);
+        };
+        let old = seen.iter().find(|s| s.0 == x).map(|s| s.1);
+        old.unwrap_or_else(|| {
+            let i = emit(v, out);
+            seen.push((x, i));
+            i
+        })
+    });
+    let ids = ids.collect();
+    out.push(Step::Det(ids));
+    Val::Many(out.len() as u32 - 1)
 }
 
 /// Whole numbers x with x*y between lo and hi for some y between c and d,
@@ -603,6 +692,9 @@ pub(super) fn compact(steps: Vec<Step>, last: u32) -> Vec<Step> {
 }
 
 impl Step {
+    pub(super) fn is_det(&self) -> bool {
+        matches!(self, Step::Det(_))
+    }
     /// The same step on other places.
     fn moved(&self, at: impl Fn(u32) -> u32) -> Step {
         match self {
@@ -614,6 +706,7 @@ impl Step {
             &Step::Fewest(a, b) => Step::Fewest(at(a), at(b)),
             &Step::Rest(a, b) => Step::Rest(at(a), at(b)),
             Step::Look(args, l) => Step::Look(args.iter().map(|&a| at(a)).collect(), l.clone()),
+            Step::Det(ids) => Step::Det(ids.iter().map(|&a| at(a)).collect()),
         }
     }
     pub(super) fn args(&self, mut see: impl FnMut(u32)) {
@@ -625,7 +718,7 @@ impl Step {
                 see(*a);
                 see(*b);
             }
-            Step::Look(args, _) => args.iter().for_each(|&a| see(a)),
+            Step::Look(args, _) | Step::Det(args) => args.iter().for_each(|&a| see(a)),
         }
     }
 }

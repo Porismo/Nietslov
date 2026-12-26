@@ -28,7 +28,7 @@ const END: u64 = 7 << 56;
 fn small(x: i64) -> u64 {
     x as u64 & ((1 << 56) - 1)
 }
-fn mix(a: u64, b: u64) -> u64 {
+pub(super) fn mix(a: u64, b: u64) -> u64 {
     let mut x = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23);
     x = (x ^ (x >> 32)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
     x = (x ^ (x >> 32)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
@@ -229,7 +229,7 @@ impl Net {
 }
 
 /// Seven bits at a time, so that small numbers stay short.
-fn put(out: &mut Vec<u8>, mut x: u64) {
+pub(super) fn put(out: &mut Vec<u8>, mut x: u64) {
     while x > 127 {
         out.push(x as u8 | 128);
         x >>= 7;
@@ -410,6 +410,7 @@ impl<W: Weight> Solver<'_, W> {
                             Step::Fewest(..) => [FORM + 5, 0],
                             Step::Rest(..) => [FORM + 6, 0],
                             Step::Look(_, l) => [FORM + 7, u64::from(l.id)],
+                            Step::Det(..) => unreachable!(),
                         };
                         let c = net.point(&[word[0], word[1], head[0], head[1]]);
                         spots.push(c);

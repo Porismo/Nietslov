@@ -99,8 +99,10 @@ impl Setup {
 
     /// Read step `i` off a single unknown, if need be a new one.
     fn read(&mut self, steps: &[Step], i: u32) -> Option<(u32, List)> {
-        if let Step::Read(v, xs) = &steps[i as usize] {
-            return Some((*v, xs[..self.sizes[*v as usize]].into()));
+        match &steps[i as usize] {
+            Step::Read(v, xs) => return Some((*v, xs[..self.sizes[*v as usize]].into())),
+            Step::Det(_) => return None,
+            _ => {}
         }
         let form = Form::new(Op::Equal, 0, super::form::compact(steps.to_vec(), i));
         let scope = form.scope.clone();
@@ -610,6 +612,10 @@ impl Question {
                         .into_iter()
                         .chain(args.iter().map(|&a| ids[a as usize]))
                         .collect(),
+                    Step::Det(args) => [12]
+                        .into_iter()
+                        .chain(args.iter().map(|&a| ids[a as usize]))
+                        .collect(),
                 };
                 ids.push(name(key));
             }
@@ -696,6 +702,51 @@ impl Question {
         Some((state, count, base, digits))
     }
 
+    /// Determinants as sums of products.
+    fn spelled_out(&self, steps: &[Step]) -> Vec<Step> {
+        if !steps.iter().any(Step::is_det) {
+            return steps.to_vec();
+        }
+        let all = |v: u32| Mask::MAX >> (128 - self.sizes[v as usize]);
+        super::form::known(steps, all, true).unwrap_or_else(|n| vec![Step::Sum(n, vec![])])
+    }
+
+    /// Is a term of the target a determinant whose cells nothing else reads?
+    fn apart(&self) -> bool {
+        let of = |i: u32| match &self.target[i as usize] {
+            Step::Det(ids) => Some(ids),
+            _ => None,
+        };
+        let last = self.target.len() as u32;
+        let ids = match self.target.last() {
+            Some(Step::Sum(_, ts)) => ts.iter().find_map(|t| of(t.1)),
+            Some(_) => of(last - 1),
+            None => None,
+        };
+        let Some(ids) = ids else {
+            return false;
+        };
+        let mut uses = vec![0; self.sizes.len()];
+        let mut see = |steps: &[Step]| {
+            for s in steps {
+                if let Step::Read(v, _) = s {
+                    uses[*v as usize] += 1;
+                }
+            }
+        };
+        see(&self.target);
+        self.forms.iter().for_each(|f| see(&f.steps));
+        self.distinct.iter().flatten().for_each(|s| see(s));
+        for p in self.links.iter().flat_map(|l| &l.pairs) {
+            uses[p.by as usize] += 2;
+        }
+        ids.iter().all(|&i| match &self.target[i as usize] {
+            Step::Read(v, _) => uses[*v as usize] == 1,
+            Step::Sum(_, ts) => ts.is_empty(),
+            _ => false,
+        })
+    }
+
     fn plain<W: Weight>(&self) -> Option<(State<W>, usize, W)> {
         let mut s = Setup {
             sizes: self.sizes.clone(),
@@ -709,17 +760,24 @@ impl Question {
             .iter()
             .map(|l| Con::Links(Rc::new(l.clone())))
             .collect();
+        let spelled = |steps: &[Step]| self.spelled_out(steps);
         for f in &self.forms {
-            cons.extend(s.condition(f));
+            cons.extend(s.condition(&Form::new(f.op, f.rhs, spelled(&f.steps))));
         }
         for all in &self.distinct {
-            cons.extend(s.differ(all));
+            let all: Vec<_> = all.iter().map(|steps| spelled(steps)).collect();
+            cons.extend(s.differ(&all));
         }
+        let target = if W::LEAST && self.apart() {
+            self.target.clone()
+        } else {
+            spelled(&self.target)
+        };
         let mut base = 0;
         let mut worth: BTreeMap<u32, Vec<i64>> = BTreeMap::new();
-        if W::PRICED && !self.target.is_empty() {
-            let last = self.target.len() as u32 - 1;
-            let ts = match &self.target[last as usize] {
+        if W::PRICED && !target.is_empty() {
+            let last = target.len() as u32 - 1;
+            let ts = match &target[last as usize] {
                 Step::Sum(c, ts) => {
                     base = *c;
                     ts.clone()
@@ -727,7 +785,7 @@ impl Question {
                 _ => vec![(1, last)],
             };
             for (k, j) in ts {
-                let (c, terms) = s.digits(&self.target, j);
+                let (c, terms) = s.digits(&target, j);
                 base += k * c;
                 for (v, xs) in terms {
                     let w = worth.entry(v).or_insert_with(|| vec![0; xs.len()]);
