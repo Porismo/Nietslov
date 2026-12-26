@@ -4122,6 +4122,15 @@ and the identity says that −v is a sum of squares and tables for one more
 point, all chosen, without the rows over all points. Points with room to spare
 are moved to directions with rational coordinates.
 
+**Rows that set one point apart.** A row that every real number meets, such
+as `x^2+1>0`, is left out before the points are read. A row that fixes one
+unknown at a number, such as `b4=1` or `x0=0`, is first left out too: the
+bound still holds without it, and the example must meet it. A fixed mark must
+have its value; among equal weights the fixed marks are chosen first. The
+points may turn about the origin, so one coordinate of one point may take any
+value that the length of the point allows. If that reading fails, the
+question is read with all its rows. Replay tries the same two readings.
+
 ### Composing exact searches and one-sided deductions
 
 ```sh
