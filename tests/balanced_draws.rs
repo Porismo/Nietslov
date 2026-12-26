@@ -45,7 +45,7 @@ fn counts_position_bijections_and_rejects_tampering() {
     }
     // The other two rows leave exactly the same sum for the third.
     check(&example().replace("b+e+h=t", "b+e+h>=t"), 8);
-    c.problem = example().into();
+    c.problem = example();
     c.answer = Answer::Count { count: "9".into() };
     assert!(!c.verify());
 }
