@@ -1180,6 +1180,7 @@ impl Graph {
                 match domain {
                     Domain::Finite(values) => values.contains(&i64::try_from(v).ok()?).then_some(v),
                     Domain::Long(a, b) => ((*a).into()..=(*b).into()).contains(&v).then_some(v),
+                    Domain::Integer => Some(v),
                     _ => (v >= 0).then_some(v),
                 }
             })
