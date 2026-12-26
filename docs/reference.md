@@ -1159,7 +1159,7 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | Field | Default | Scope |
 | --- | --- | --- |
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
-| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), retained sum and join entries, ordered row heads and matching pairs, and affine program cells |
+| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), solutions a descent has seen, remembered counts of fraction sums, ordered row heads and matching pairs, and affine program cells |
 | `workers` | automatic | Positive upper bound on parallel workers for counts of fraction sums, also limited by available CPUs and jobs |
 
 The numeric form sets work alone and preserves the existing response shape.
@@ -1720,8 +1720,8 @@ A `sublevel` certificate
 contains an attaining assignment. Native verification checks the original
 equations and inequalities and repeats the search. An empty answer of such a
 search repeats the search of its box. There is no Lean export.
-Work charges each tuple evaluation and join visit, including the first dense
-attempt. The default budget is 16,384.
+Work charges every node and row in each round that narrows the ranges, each
+listed choice and the first dense attempt. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.

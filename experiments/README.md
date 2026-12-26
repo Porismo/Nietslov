@@ -2902,11 +2902,14 @@ is computed independently and successful results undergo native replay.
 | Resource varied | Control | Observation on a 64-bit host |
 | --- | --- | --- |
 | Work | Maximum four-digit base-12 number | The answer 20,735 takes two units. One unit gives the bound 20,735 without an answer. |
-| Table bytes | Enumerate positive triples of cubes through the first cube sum | 1,151 bytes abstain. At 1,152 bytes the minimum is 6. |
+| Table bytes | Enumerate positive triples of cubes through the first cube sum | With the 392 bytes a full run remembers, 391, 196 or none, the minimum is 6 in 1,465 units. |
 | Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 19 units. |
 
 The storage threshold is measured again on each platform. The experiment also
 records the excluded range and the first table entry that did not fit.
+Before the [growing search](../docs/reference.md#factored-search) replaced
+the sums retained in a table, 1,151 bytes abstained and 1,152 bytes gave
+the minimum 6 in 1,411 units.
 
 ## Can ordering the values or the coordinates prove an exact extremum?
 

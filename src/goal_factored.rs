@@ -661,19 +661,6 @@ pub(in crate::goal) fn read(s: &str) -> Result<Problem> {
 pub(super) const OVERFLOW: &str = "integer evaluation limit";
 const EXHAUSTED: &str = "budget exhausted";
 
-// A topological program. All intermediates are exact or the whole trial
-// abstains, including when overflow occurs on an otherwise discarded row.
-fn evaluate<'a>(
-    nodes: impl IntoIterator<Item = &'a Node>,
-    x: &[i128],
-    out: &mut [i128],
-) -> Result<()> {
-    for (i, node) in nodes.into_iter().enumerate() {
-        out[i] = node.value(x, out)?;
-    }
-    Ok(())
-}
-
 impl Node {
     fn args(&self, mut see: impl FnMut(Id)) {
         match self {
@@ -782,11 +769,6 @@ fn minors<T: Default>(
         minors.push(value);
     }
     minors.pop()
-}
-
-fn extremum(p: &Problem, value: i128, x: &[i128]) -> Answer {
-    let identity = Some(crate::goal::BoundIdentity::Sublevel);
-    assignment(p, value.to_string(), x, identity)
 }
 
 fn assignment(
