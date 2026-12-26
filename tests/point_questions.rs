@@ -296,3 +296,32 @@ fn one_strict_pair_keeps_the_value_if_a_pair_is_farther() {
         assert!(c.is_none_or(|c| c.verify()), "{q}");
     }
 }
+
+#[test]
+fn rows_of_a_pair_push_the_search() {
+    // No dot product is positive: the axes with both signs. The goal alone
+    // finds other points, and those break the row.
+    let row = "all i<j: dot(v(i),v(j))<=0";
+    for (count, dimension, goal, expected) in [
+        (6, 3, "minimum sum(i<j: dot(v(i),v(j))^2)", 3),
+        (8, 4, "minimum sum(i<j: dot(v(i),v(j)))", -4),
+        (6, 3, "maximum sum(i<j: indicator(dot(v(i),v(j))=0))", 12),
+        (20, 10, "maximum sum(i<j: indicator(dot(v(i),v(j))=0))", 180),
+    ] {
+        let problem = sphere(count, dimension, &format!("{row}; {goal}"));
+        let d = discover(&problem, WORK);
+        let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));
+        let Answer::Bound { value, .. } = &c.answer else {
+            panic!("{problem}: {:?}", c.answer)
+        };
+        assert_eq!(*value, expected.to_string(), "{problem}");
+        assert!(c.verify(), "{problem}");
+        // Neither another value nor a row that the axes break holds.
+        let mut v = serde_json::to_value(&c).unwrap();
+        v["answer"]["value"] = (expected + 1).to_string().into();
+        assert!(!verifies(&v), "{problem}");
+        let mut strict = c.clone();
+        strict.problem = problem.replace("<=0", "<0");
+        assert!(!strict.verify(), "{problem}");
+    }
+}

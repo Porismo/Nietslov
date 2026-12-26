@@ -3707,8 +3707,11 @@ and proves that the goal less the value is at least zero.
 
 **Example.** `points[0].products` is the matrix of dot products in declared
 order. Replay checks that it is positive semidefinite with the rank that the
-dimension allows, checks all rows and evaluates the goal. Many bounds are known
-to be sharp only for arrangements with much symmetry. The search for them can
+dimension allows, checks all rows and evaluates the goal. The goal pulls the
+points of the search. If none of the points it finds meets the rows of a pair,
+as when no dot product may be positive, those rows push too, harder and harder,
+where they break. Many bounds are known to be sharp only for arrangements with
+much symmetry. The search for them can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
 
