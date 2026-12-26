@@ -551,18 +551,7 @@ impl<'a> Seeker<'a> {
         left: &mut usize,
         fits: &mut dyn FnMut(&Placed, &mut usize) -> Result<bool>,
     ) -> Result<Option<Placed>> {
-        // The same lowest value again and again will not change.
-        while self.tries < TRIES {
-            let same = self
-                .found
-                .iter()
-                .filter(|x| near(x.total, self.low()))
-                .count();
-            if self.tries >= 12 && same >= 6 {
-                break;
-            }
-            self.search(left)?;
-        }
+        self.until(f64::NEG_INFINITY, left)?;
         let low = self.low();
         let list: Vec<usize> = (0..self.found.len())
             .filter(|k| near(self.found[*k].total, low))
@@ -631,6 +620,24 @@ impl<'a> Seeker<'a> {
             p.settle(&pull, 3000, left)?;
         }
         self.measure(&p, pull)
+    }
+
+    /// Search until the lowest value is below `stop` or no longer changes.
+    /// Whether it is below.
+    pub fn until(&mut self, stop: f64, left: &mut usize) -> Result<bool> {
+        // The same lowest value again and again will not change.
+        while self.tries < TRIES && self.low() >= stop {
+            let same = self
+                .found
+                .iter()
+                .filter(|x| near(x.total, self.low()))
+                .count();
+            if self.tries >= 12 && same >= 6 {
+                break;
+            }
+            self.search(left)?;
+        }
+        Ok(self.low() < stop)
     }
 
     /// Points near the lowest found ones whose directions have rational
@@ -1031,5 +1038,34 @@ impl Crowd {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rational_directions_lie_on_the_sphere_near_the_point() {
+        for p in [
+            [3.0, -4.0, 12.0],
+            [0.3, 0.1, -0.9],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -2.0],
+            [1e-9, 2e-9, 1.0],
+        ] {
+            let size = dot(&p, &p).sqrt();
+            for bits in [4, 10, 20, 40] {
+                let u = on_sphere(&p, bits).unwrap();
+                assert_eq!(u.iter().map(|x| x * x).sum::<Q>(), Q::one(), "{p:?}");
+                let miss = (u.iter().zip(&p))
+                    .map(|(a, b)| (float(a) - b / size).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!(miss <= 4.0 / f64::from(bits).exp2(), "{p:?} {bits}: {miss}");
+            }
+        }
+        assert!(on_sphere(&[0.0, 0.0], 8).is_none());
+        assert!(on_sphere(&[f64::NAN, 1.0], 8).is_none());
     }
 }

@@ -238,19 +238,25 @@ impl Choice {
         let (Some((_, radius)), Some(mut seeker)) = (sub.sphere(), Seeker::new(&sub, false)) else {
             return Ok(Placing::Lost);
         };
-        let mut placed = seeker.best(left, &mut |p, left| sub.fits(p, left))?;
-        let low = seeker.low();
+        let room = 1e-6 * radius;
+        let mut placed = None;
         // Points with room to spare may as well have rational directions.
-        for bits in [6, 10, 16, 24, 32] {
-            if placed.is_some() || low > -1e-6 * radius {
-                break;
+        if seeker.until(-room, left)? {
+            for bits in [6, 10, 16, 24, 32] {
+                let near = seeker.rounded(bits, left)?;
+                let fine = |(p, v): &(Placed, Poly)| p.field.sign(v) != Some(Ordering::Greater);
+                placed = near.filter(fine).map(|p| p.0);
+                if placed.is_some() {
+                    break;
+                }
             }
-            let near = seeker.rounded(bits, left)?;
-            let fine = |(p, v): &(Placed, Poly)| p.field.sign(v) != Some(Ordering::Greater);
-            placed = near.filter(fine).map(|p| p.0);
+        }
+        // Others are read as they are.
+        if placed.is_none() && seeker.low() <= room {
+            placed = seeker.best(left, &mut |p, left| sub.fits(p, left))?;
         }
         let Some(p) = placed else {
-            let broken = low > 1e-6 * radius;
+            let broken = seeker.low() > room;
             return Ok(if broken {
                 Placing::Broken
             } else {
