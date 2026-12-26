@@ -223,7 +223,7 @@ for scope, expansion limits and verification.
 
 ## Declaration controls
 
-The [input files](declarations/) contain 1,043 mathematical controls. The
+The [input files](declarations/) contain 1,048 mathematical controls. The
 file name gives the installed study name. For example, run the following
 from outside the checkout.
 
@@ -244,8 +244,12 @@ Eight bounds rest on published inequalities, which their declarations
 state as a condition: Shapiro's inequality for five cyclic sums with seven
 to eleven quotients, and the inequality of Böttcher and Wenzel for three
 commutators. The engine then has to find the point that attains the bound.
-Integer simplices and finite moments keep their additional independent
-checks.
+Five declared scalars divide in several free coordinates by expressions that
+no row keeps from zero directly. Linear rows, a row about a product or a sum of
+squares have to show it. The expected values come from the inequality of the
+means and from the derivative in x + y. The engine before sums of squares
+answered none of the five. Integer simplices and finite moments keep their
+additional independent checks.
 
 These fixtures retain the mathematics and controls from the
 [earlier experiments](https://github.com/Porismo/Nietslov/tree/78a843bcba9e8cf79a52507853cb0e1bdc10d530/experiments).
@@ -1326,8 +1330,7 @@ and checks the exact answers against the roots used to generate them.
 On (x − 13)(x² + 2) = 0 the index finds 13. After exact division the
 residual degree is two. The solver withholds the list. The other three
 misses are a multivariate polynomial, the zero polynomial and an equation
-with irrational roots. The latter is now solved by the square preimage
-extension below. Inspect `roots/result.json` or run
+with irrational roots. The study below solves the latter. Inspect `roots/result.json` or run
 `(cd roots && lean Proof2.lean)` to check the repeated root case separately.
 
 The median release time per ten requests through `agent --jsonl` rose
@@ -1341,14 +1344,14 @@ Run `nietslov run inverse-images --output inverse` with Lean 4.37.1 on PATH.
 The [experiment](inverse_images.rs) asks 20 questions, including eight
 controls that must remain unanswered. It checks every answer natively
 and in Lean. Run `nietslov verify --verifier lean - < inverse/certificate0.json`
-to verify the first independently. For a square preimage the experiment
-records the expected center followed by the positive squared distances.
+to verify the first independently. For an equation the experiment records
+the expected real solutions in order, written with square roots.
 
 The first request gives only a polynomial definition and a composition.
-The solver recovers (w+2)² and proves both signs for each of 4 and 10.
+The solver finds the four solutions 0, −4 and −2 ± √10.
 An independent control generates 63 expanded quartics from seven centers
 and nine pairs of squared distances. It submits only coefficients and
-checks the exact center, both branches and their multiplicities.
+checks all four solutions.
 The other cases test positive denominators, constrained real witnesses,
 matrix powers and rejection of missing or conflicting domains.
 

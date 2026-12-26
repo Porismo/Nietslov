@@ -26,26 +26,55 @@ fn solved(q: &str) -> Certificate {
     c
 }
 
+/// The solutions in square roots, each with its multiplicity.
+fn roots(c: &Certificate) -> serde_json::Value {
+    let answer = json!(c.answer);
+    assert_eq!(answer["kind"], "real_roots");
+    let roots = answer["roots"].as_array().unwrap().iter();
+    json!(roots
+        .map(|r| json!([r["value"]["closed"], r["multiplicity"]]))
+        .collect::<Vec<_>>())
+}
+
 #[test]
 fn product_proves_both_signs_and_multiplicities() {
-    let c = solved("Solve 3u^2=7");
     assert_eq!(
-        json!(c.answer),
-        json!({"kind":"square_preimages","variable":"u","center":"0","squares":[["7/3",1]]})
+        roots(&solved("Solve 3u^2=7")),
+        json!([["-sqrt(21)/3", 1], ["sqrt(21)/3", 1]])
     );
-    let repeated = solved("Solve ((x+1)^2-3)^2=0");
-    assert_eq!(json!(repeated.answer)["squares"], json!([["3", 2]]));
+    assert_eq!(
+        roots(&solved("Solve ((x+1)^2-3)^2=0")),
+        json!([["-1-sqrt(3)", 2], ["-1+sqrt(3)", 2]])
+    );
     let c = solved("Let h(v)=v^2-6. Solve h(h(t))=3 for t");
-    assert_eq!(json!(c.answer)["squares"], json!([["3", 1], ["9", 1]]));
+    assert_eq!(
+        roots(&c),
+        json!([["-3", 1], ["-sqrt(3)", 1], ["sqrt(3)", 1], ["3", 1]])
+    );
+    let own = &json!(c)["answer"]["roots"];
+    let changed = |change: &dyn Fn(&mut Vec<serde_json::Value>)| {
+        let mut roots = own.as_array().unwrap().clone();
+        change(&mut roots);
+        json!(roots)
+    };
     for (field, v) in [
         ("variable", json!("r")),
-        ("center", json!("2")),
-        ("squares", json!([["3", 1]])),
-        ("squares", json!([["9", 1], ["3", 1]])),
-        ("squares", json!([["3", 1], ["3", 1]])),
-        ("squares", json!([["3", usize::MAX]])),
-        ("squares", json!([["9/0", 1]])),
-        ("squares", json!([["-3", 1], ["9", 1]])),
+        ("roots", json!([])),
+        ("roots", changed(&|r| drop(r.pop()))),
+        ("roots", changed(&|r| r.swap(0, 3))),
+        ("roots", changed(&|r| r.push(r[3].clone()))),
+        ("roots", changed(&|r| r[0]["multiplicity"] = json!(2))),
+        ("roots", changed(&|r| r[0]["multiplicity"] = json!(null))),
+        (
+            "roots",
+            changed(&|r| r[1]["value"]["closed"] = json!("-sqrt(5)")),
+        ),
+        ("roots", changed(&|r| r[1]["value"]["lower"] = json!("-2"))),
+        ("roots", changed(&|r| r[1]["value"]["upper"] = json!("1/0"))),
+        (
+            "roots",
+            changed(&|r| r[1]["value"]["polynomial"] = json!(["-5", "0", "1"])),
+        ),
     ] {
         let mut bad = json!(c);
         bad["answer"][field] = v;

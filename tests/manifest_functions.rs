@@ -35,7 +35,7 @@ fn polynomial_calls_have_scope_degree_and_order() {
 fn observed_and_defined_functions_have_different_roles() {
     let question = json!({"version":1,"given":{"f":{"parameter":"x","formula":"x^2-5"}},"unknowns":{"t":"real"},"constraints":["f(f(t))=0"],"goal":{"solve":"t"}});
     let r = execute(&json!({"operation":"manifest","manifest":question})).unwrap();
-    assert_eq!(r["answer"]["kind"], "nested_preimages");
+    assert_eq!(r["answer"]["kind"], "real_roots");
     let mut changed = r["certificate"].clone();
     changed["manifest"]["given"]["f"]["formula"] = json!("x^2+5");
     assert_eq!(

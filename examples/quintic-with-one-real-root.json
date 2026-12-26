@@ -1,0 +1,22 @@
+{
+  "title": "The real root of x^5=x+1",
+  "source": "Worked out by hand. The polynomial has turning points at x^4=1/5 and is negative at both.",
+  "problem": "Solve x^5=x+1 over the reals",
+  "expected": [{"polynomial": ["-1", "-1", "0", "0", "0", "1"]}],
+  "changed": [
+    {
+      "change": "x^3=3x-1, which has three",
+      "problem": "Solve x^3=3*x-1 over the reals",
+      "expected": [
+        {"polynomial": ["1", "-3", "0", "1"]},
+        {"polynomial": ["1", "-3", "0", "1"]},
+        {"polynomial": ["1", "-3", "0", "1"]}
+      ]
+    },
+    {
+      "change": "the one of the three above 1",
+      "problem": "Solve x^3=3*x-1; x>1 over the reals",
+      "expected": [{"polynomial": ["1", "-3", "0", "1"]}]
+    }
+  ]
+}

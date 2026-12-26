@@ -114,6 +114,18 @@ pub struct AlgebraicNumber {
     pub lower: String,
     pub upper: String,
 }
+
+/// A real solution of an equation in one unknown.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealRoot {
+    pub value: AlgebraicNumber,
+    /// How often it is a root, if the equation has no condition beside it and
+    /// is a polynomial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplicity: Option<usize>,
+}
+
 /// Coordinate k of point i is the unknown `coordinates[k][i]`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -235,38 +247,24 @@ pub enum Answer {
         points: Vec<Vec<u32>>,
     },
     /// Distinct integer solutions. Factors also retain nonintegral roots
-    /// so that a verifier can establish completeness without a search.
+    /// so that a verifier can establish completeness without a search. The
+    /// coefficients in `rest`, from the constant upwards, belong to a factor
+    /// that no integer makes zero.
     IntegerRoots {
         variable: String,
         values: Vec<String>,
         factors: Vec<LinearFactor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rest: Option<Vec<String>>,
     },
     Roots {
         variable: String,
         roots: Vec<(String, usize)>,
     },
-    /// Both signs of center ± sqrt(d) for each positive d, with multiplicity per sign.
-    SquarePreimages {
+    /// Every real solution in increasing order.
+    RealRoots {
         variable: String,
-        center: String,
-        squares: Vec<(String, usize)>,
-    },
-    /// Union of center ± sqrt(square), one pair per real quadratic branch.
-    QuadraticBranches {
-        variable: String,
-        branches: Vec<(String, String)>,
-    },
-    /// Start at zero and apply y ↦ ±sqrt(offset + y) in order, then add center.
-    NestedPreimages {
-        variable: String,
-        center: String,
-        offsets: Vec<String>,
-    },
-    /// Each (a,d) gives center ± √(a ± √d), both signs independent.
-    RadicalPairs {
-        variable: String,
-        center: String,
-        pairs: Vec<(String, String)>,
+        roots: Vec<RealRoot>,
     },
     Factors {
         variable: String,
@@ -1505,10 +1503,13 @@ fn direct_search(
         return result;
     }
     // Integer coordinates allow a finite search where elimination fails.
-    let settled = if p.task == Goal::Impossible {
-        p.settle(&mut left)
-    } else {
-        Ok(None)
+    let settled = match p.task {
+        Goal::Impossible => p.settle(&mut left),
+        // Several equations in one unknown have the real roots that they share.
+        Goal::Solutions if p.vars.len() == 1 && p.real_coordinates => {
+            input::equation::solve(p, &mut left).map(|answer| Some((answer, None)))
+        }
+        _ => Ok(None),
     };
     result.work = initial - left;
     match settled {
@@ -1861,7 +1862,7 @@ impl Certificate {
             }
             return Ok(p);
         }
-        if roots::applies(&p) {
+        if roots::applies(&p) || matches!(self.answer, Answer::RealRoots { .. }) {
             if self.depth != 0 || !roots::verify(&p, &self.answer, limit)? {
                 return Err("invalid product".into());
             }
@@ -2021,12 +2022,7 @@ impl Certificate {
             Answer::PolynomialIdentity { .. } => {
                 return Err("unexpected polynomial identity".into())
             }
-            Answer::QuadraticBranches { .. }
-            | Answer::NestedPreimages { .. }
-            | Answer::RadicalPairs { .. } => return roots::branch_proof(&p, &self.answer),
-            Answer::SquarePreimages {
-                center, squares, ..
-            } => return roots::square_proof(&p, center, squares),
+            Answer::RealRoots { .. } => return input::equation::lean(&p, &mut { work }),
             Answer::Extremum { .. }
             | Answer::Bound { .. }
             | Answer::AlgebraicExtremum { .. }
@@ -2040,8 +2036,11 @@ impl Certificate {
                 ..
             } => return sum::proof(&p, coefficients, value.as_deref()),
             Answer::IntegerRoots {
-                values, factors, ..
-            } => return roots::integer_proof(&p, values, factors),
+                values,
+                factors,
+                rest,
+                ..
+            } => return roots::integer_proof(&p, values, factors, rest.is_some(), &mut { work }),
             Answer::Roots { roots, .. } | Answer::Eigenvalues { roots } => roots
                 .iter()
                 .map(|(r, _)| format!("v0 = ({r} : K)"))

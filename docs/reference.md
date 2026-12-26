@@ -542,10 +542,11 @@ The `integer_roots` answer has `variable: x` and `values: ["-3","3"]`.
 Values are distinct, sorted decimal integers. The accompanying linear
 factors retain multiplicity and nonintegral roots for replay. This route
 accepts one polynomial equation in a single letter with integer sums,
-products and powers of degree 1 through 12. It requires a complete split
-over the rationals. A remaining factor gives `unknown`, even when some
-roots were found. For example, `2*x=3` has a certified empty list while
-`x^2=2` remains unresolved by this route.
+products and powers of degree 1 through 64. If irrational or complex
+roots are left, `rest` holds the coefficients of the remaining factor
+from the constant upwards. No integer makes it zero, because it keeps one
+sign between the integers around its real roots. So `2*x=3` and `x^2=2`
+both have a certified empty list, and `(x-1)*(x^2-2)=0` has the value 1.
 
 ```yaml
 version: 1
@@ -1105,7 +1106,7 @@ comparison with composition disabled.
 | --- | --- |
 | Evaluate, Compute, Calculate or Find | An exact rational value for a closed expression |
 | Expand or Simplify | Polynomial coefficients with their exponent vectors in first variable order, or a scalar |
-| Solve | A unique assignment, a complete set of rational roots or square preimages with multiplicities, all assignments or the empty set |
+| Solve | A unique assignment, the complete set of rational or real roots, all assignments or the empty set |
 | Factor | A scalar and primitive linear factors with multiplicities |
 | Sum *expression* for i=A..B | A polynomial in the upper endpoint, the empty-range result and a value when B is numeric |
 | Determine *expression* given *equations* | One value shared by all solutions and an example establishing existence |
@@ -1181,6 +1182,9 @@ Storage accounts for entry sizes, retained row data and integer magnitudes.
 Successive minimum search boxes reuse the allowance. Process RSS also
 includes allocator overhead, spare capacity, worker scratch space and other
 memory outside these indexes. Use an OS limit for a hard RSS boundary.
+[Sums of squares](#bounds-by-sums-of-squares) do not draw on `table_bytes`.
+Their own limits on monomials and rows bound the memory. The largest searches
+measured took 110 MB.
 
 A question about real polynomials is searched in rounds, the first with
 16,384 units and each later one with eight times as many. A larger budget
@@ -2427,47 +2431,49 @@ a·x and |a·x| is at most a plus the largest absolute nonleading coefficient.
 `root_search` records this scale and radius, index states, candidates and
 remaining degree. The index accepts degrees through 12 and a radius under
 2⁶⁴. Work counts states, addressed candidates and exact division attempts.
-If a factor remains, `Solve` also tests whether a shift makes the polynomial
-even. Its two highest coefficients determine the only possible center.
-All odd coefficients must vanish after translation. The polynomial in the
-squared distance must split completely into positive rational roots.
-An unresolved factor still gives `unknown`. Native verification of
-rational roots uses exact division without
+Native verification of rational roots uses exact division without
 repeating the search. Lean checks the product identity, and for `Solve`
 also the equivalence between the equation and the stated solution set.
+`Factor` needs rational roots throughout. Any other factor gives the
+reason `unresolved factor`.
+
+### Real solutions
 
 ```sh
+nietslov construct '{"problem":"Solve x^5=x+1 over the reals"}'
 nietslov construct '{"problem":"Let g(z)=(z+2)^2-9. Solve g(g(w))=0 for w"}'
+nietslov construct '{"problem":"Solve abs(x-1)+abs(x-4)=5 over the reals"}'
+nietslov construct '{"problem":"Solve 1/x+1/(x+1)=1; x>0 over the reals"}'
 ```
 
-The optional `for w` must name the only variable of the equation. For
-`kind: square_preimages`, each pair [d,m] in `squares` denotes both
-center − √d and center + √d with multiplicity m per sign. The example
-returns center −2 and pairs [4,1] and [10,1]. Native replay multiplies the
-quadratic factors back in the original coordinate. Lean proves the exact
-factorization and both directions of the solution claim over any
-characteristic-zero field with square roots of nonnegative rationals,
-including the reals and the complex numbers.
+`Solve` finds every real solution in one unknown, whether or not it is
+rational. The equation may use `abs`, `min`, `max` and quotients that
+contain the unknown. More equations and comparisons can stand beside it.
+Each absolute value, minimum or maximum can go several ways, and every
+choice leaves polynomials with conditions on their signs. A condition can
+only change at a real root of its polynomial. The solver isolates all
+these roots between rationals, decides every sign there and keeps the
+roots that meet all conditions. A quotient has no value where its divisor
+is zero, so such a point is no solution even if the divisor cancels.
 
-`Solve abs(t^2-6)=abs(t) over the reals` returns `quadratic_branches`.
-Each [center,square] in `branches` contributes both center ± √square
-to the union. Both the sum and difference must be quadratic with real
-roots. A repeated value denotes one member of the solution set.
+The answer has `kind: real_roots`, the `variable` and its solutions in
+increasing order in `roots`. An empty list says that there are none. Each
+`value` is the only root of its `polynomial`, with coefficients from the
+constant upwards, between the rationals `lower` and `upper`. `closed`
+writes it with numbers and square roots where that is possible, such as
+`-2+sqrt(10)`. One polynomial equation alone also has the `multiplicity`
+of each root. The optional `for w` must name the only unknown.
 
-`Solve x^4-10*x^2+22=0` returns `nested_preimages`. Start at zero.
-For each entry d in `offsets`, replace every current value y by
-both signs of √(d + y). Finally add `center`. The offsets [3,5]
-give ±√(5 ± √3). The solver recovers monic quadratic layers from the
-coefficients, checks the complete product, and requires nondecreasing
-offsets at least two so all branches stay real. The current degree
-limit permits two or three layers. Both representations describe sets
-without multiplicities.
+Without a domain the complex numbers count as well, so all roots have to
+be real. Solutions that fill an interval give the reason `infinitely many
+solutions`. A declaration asks the same with one `real`, `positive` or
+`nonnegative` unknown and the goal `solve`.
 
-For a degree-eight polynomial in a shifted variable, `radical_pairs`
-describes two quadratic factors in the squared coordinate. Each [a,d]
-in `pairs` contributes `center ± √(a ± √d)` with independent signs.
-The engine uses a cubic resolvent to find the factors. Verification
-multiplies them back and checks a > 0 and 0 < d < a² for each pair.
+Native replay repeats the calculation from the original statement. Lean
+proves for every ordered field that a value meets all conditions exactly
+if it is one of the solutions. It takes the irrational ones as roots of
+their polynomials between the stated rationals, where a change of sign
+shows that the real numbers have them.
 
 ### Integer domains
 
@@ -3638,11 +3644,9 @@ nietslov run cubic-moments --output cubics
 
 This is the general method for `minimum` and `maximum` over real unknowns.
 The objective and the rows may use products, powers, `det`, divisors that no
-allowed point makes zero, and a largest value as the whole objective. Signs
-of the parts, a row about the same expression or a sum of linear rows must
-show that a divisor is not zero, as `a+b+c=1` does for `1-a` with positive
-unknowns. Unknowns with at most eight values, such as `b^2=b`, may take part.
-The certificate is one identity between polynomials. For a minimum it reads
+allowed point makes zero, and a largest value as the whole objective.
+Unknowns with at most eight values, such as `b^2=b`, may take part. The
+certificate is one identity between polynomials. For a minimum it reads
 
     objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
@@ -3660,6 +3664,7 @@ proposes numbers, exact arithmetic decides.
 | `steps` | Changes of the question before the identity, see below. |
 | `power` | The identity is multiplied by this power of one plus all squares. |
 | `hidden` | Values of the example for unknowns that stand for inverses of divisors or for a largest value. |
+| `divisors` | The least value of a divisor, or its largest if that is negative, with its own `proof`. Only for divisors that need it, see below. |
 | `averages` | Present for [points as a whole](#points-as-a-whole). |
 
 Rows count from zero, equations and inequalities apart, conditions of the
@@ -3697,6 +3702,12 @@ circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
    program are tried.
 3. Models with many alike unknowns are treated like
    [points as a whole](#points-as-a-whole).
+
+**Divisors.** Often the signs of the unknowns or the rows show directly that a
+divisor is never zero. With positive unknowns `a+b+c=1` does so for `1-a`, and
+`x*y>0` for `x`. Any other divisor needs a positive least value or a negative
+largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
+`x^2+y^2=1`, `2-x`.
 
 **Irrational values.** The value and the example are exact numbers. They read
 `1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³

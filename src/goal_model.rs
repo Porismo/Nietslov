@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 pub(super) mod bounds;
 #[path = "goal_critical.rs"]
 mod critical;
+#[path = "goal_equation.rs"]
+pub(in crate::goal) mod equation;
 #[path = "goal_feasible.rs"]
 mod feasible;
 #[path = "goal_integers.rs"]

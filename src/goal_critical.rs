@@ -163,6 +163,18 @@ impl<'a> Cuts<'a> {
     }
 }
 
+/// The numbers that meet the conditions, if there are finitely many.
+pub(super) fn points(rules: &[(Poly, Rule)], left: &mut usize) -> Result<Vec<Real>> {
+    let polys = rules.iter().map(|(p, _)| p.as_slice()).collect();
+    let line = Cuts::new(polys, left)?;
+    let gaps = 0..=line.cuts.len();
+    if gaps.into_iter().any(|k| line.admits(rules, k, false)) {
+        return Err("infinitely many solutions".into());
+    }
+    let cuts = (0..line.cuts.len()).filter(|k| line.admits(rules, *k, true));
+    Ok(cuts.map(|k| line.cuts[k].0.clone()).collect())
+}
+
 impl Quotient {
     fn admits(&self, x: &Q) -> bool {
         let mut rules = self.rules.iter();

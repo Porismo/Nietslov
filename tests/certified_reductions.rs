@@ -57,7 +57,7 @@ fn check_reductions_against_the_input() {
             "four-numbers-from-power-sums" => bad["answer"]["example"]["a"] = json!("0"),
             "fourth-powers-from-three-products" => bad["composition"]["plan"] = json!("moments"),
             "reachable-product" => bad["answer"]["example"]["b"] = json!("3"),
-            "nested-square-roots" => bad["answer"]["pairs"][1][1] = json!("0"),
+            "nested-square-roots" => bad["answer"]["roots"][1]["multiplicity"] = json!(2),
             "equations-whose-squares-cancel" => bad["answer"]["values"][0] = json!("99"),
             "two-circles" => bad["projection"]["quadratic"]["square"] = json!("1"),
             "points-on-an-ellipse" => bad["answer"]["count"] = json!("0"),

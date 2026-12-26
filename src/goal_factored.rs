@@ -898,14 +898,26 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
-    /// The question as polynomials over the reals, if it is one. An unknown
-    /// stands for the inverse of a divisor that is nowhere zero, and one for a
-    /// largest value that has to be small.
+    /// The question as polynomials over the reals, if it is one and no divisor
+    /// needs a proof that it is never zero.
     pub(in crate::goal) fn statement<P: Ring + Terms>(
         &self,
         p: &Problem,
         left: &mut usize,
     ) -> Result<Option<Statement<P>>> {
+        let s = self.draft(p, left)?;
+        Ok(s.filter(|s| s.open.is_empty()))
+    }
+
+    /// The question where such divisors are listed. An unknown stands for the
+    /// inverse of a divisor, and one for a largest value that has to be small.
+    pub(in crate::goal) fn draft<P: Ring + Terms>(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+    ) -> Result<Option<Statement<P>>> {
+        use crate::Rational as Q;
+        use num_traits::One;
         let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
         if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
             return Ok(None);
@@ -1048,8 +1060,8 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        let whole = self.nowhere_zero(&divisors, &done, &s, left)?;
-        Ok(whole.then(|| s.trimmed()))
+        let open = self.uncertain(&divisors, &done, &s, left)?;
+        Ok(open.map(|open| Statement { open, ..s }.trimmed()))
     }
 }
 
@@ -1180,6 +1192,7 @@ impl Graph {
                 match domain {
                     Domain::Finite(values) => values.contains(&i64::try_from(v).ok()?).then_some(v),
                     Domain::Long(a, b) => ((*a).into()..=(*b).into()).contains(&v).then_some(v),
+                    Domain::Integer => Some(v),
                     _ => (v >= 0).then_some(v),
                 }
             })

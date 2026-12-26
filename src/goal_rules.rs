@@ -41,8 +41,7 @@ rules! {
     Relations "relations" "Divide by factors that are never zero before anything is eliminated.";
     SquareForms "square-forms" "Solve for the squares of linear forms, then try their signs.";
     Products "products" "Solve for products of unknowns, then for the unknowns.";
-    Branches "branches" "Take both roots of nested squares.";
-    QuarticPairs "quartic-pairs" "Split a quartic in a square into two quadratic factors.";
+    RealRoots "real-roots" "Cut the line at the real roots of all conditions on one unknown.";
     PowerSums "power-sums" "Recover a set of numbers from its first power sums.";
     Composition "composition" "Ask about the parts of an expression, then combine the answers.";
 }

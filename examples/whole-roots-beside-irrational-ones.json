@@ -1,0 +1,18 @@
+{
+  "title": "Whole solutions of an equation that has irrational ones too",
+  "source": "Read off from the factors (x-1)*(x+4)*(x^2-2).",
+  "problem": "Solve x^4+3*x^3-6*x^2-6*x+8=0 over the integers",
+  "expected": ["-4", "1"],
+  "changed": [
+    {
+      "change": "none, although there is one modulo every prime",
+      "problem": "Solve (x^2-2)*(x^2-3)*(x^2-6)=0 over the integers",
+      "expected": []
+    },
+    {
+      "change": "beside complex solutions",
+      "problem": "Solve x^3-4*x^2-4*x-5=0 over the integers",
+      "expected": ["5"]
+    }
+  ]
+}

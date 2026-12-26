@@ -253,7 +253,8 @@ impl Statement<Wide> {
 
     /// Expand an identity without steps.
     pub fn proves(&self, value: &Q, proof: &Squares, left: &mut usize) -> Result<bool> {
-        if !proof.steps.is_empty() || proof.power > 0 || proof.averages.is_some() {
+        let more = proof.averages.is_some() || !proof.divisors.is_empty();
+        if more || !proof.steps.is_empty() || proof.power > 0 {
             return Ok(false);
         }
         let polynomial = |s: &str| -> Result<Wide> {

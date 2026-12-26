@@ -68,6 +68,13 @@ pub fn depth() -> Result<Value> {
     Ok(json!({"cases":cases}))
 }
 
+/// Real solutions as one text, in square roots.
+fn written(roots: &[crate::goal::RealRoot]) -> String {
+    let closed = roots.iter().map(|r| r.value.closed.as_deref());
+    let texts: Vec<_> = closed.map(|s| s.unwrap_or("?")).collect();
+    texts.join(",")
+}
+
 fn sample<T>(repeats: u32, mut f: impl FnMut() -> Result<T>) -> Result<Value> {
     black_box(f()?);
     let mut samples = Vec::new();

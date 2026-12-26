@@ -1,5 +1,5 @@
 //! Can a solver change coordinates without losing the input domain?
-use super::sample;
+use super::{sample, written};
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
@@ -9,8 +9,8 @@ use crate::{
 use serde_json::{json, Value};
 
 const CASES:&[(&str,Option<&str>)]=&[
-    ("Let g(z)=(z+2)^2-9. Solve g(g(w))=0 for w",Some("-2:4,10")),
-    ("Solve 3u^2=7",Some("0:7/3")),
+    ("Let g(z)=(z+2)^2-9. Solve g(g(w))=0 for w",Some("-2-sqrt(10),-4,0,-2+sqrt(10)")),
+    ("Solve 3u^2=7",Some("-sqrt(21)/3,sqrt(21)/3")),
     ("Determine x^2+y^2 given x+y=6; xy=7 over the reals",Some("22")),
     ("Determine r^4 given r^2=11 over the reals",Some("121")),
     ("Model point X; point L=0,0; point R=6,0; nonnegative s; X.y=2; distance(X,L,s); distance(X,R,s); find X.x+X.y",Some("5")),
@@ -36,16 +36,7 @@ fn value(a: &Answer) -> Result<String> {
         Answer::Determined { value, .. }
         | Answer::Value { value }
         | Answer::Count { count: value } => Ok(value.clone()),
-        Answer::SquarePreimages {
-            center, squares, ..
-        } if squares.iter().all(|(_, m)| *m == 1) => Ok(format!(
-            "{center}:{}",
-            squares
-                .iter()
-                .map(|(d, _)| d.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        )),
+        Answer::RealRoots { roots, .. } => Ok(written(roots)),
         _ => Err("unexpected result type".into()),
     }
 }
@@ -86,9 +77,14 @@ pub fn study() -> Result<Value> {
                     2 * c * s - 4 * c.pow(3),
                     c.pow(4) - s * c * c + a * b
                 );
+                let center = if c == 0 { String::new() } else { c.to_string() };
+                let plus = if c == 0 { "" } else { "+" };
+                let expected = format!(
+                    "{center}-sqrt({b}),{center}-sqrt({a}),{center}{plus}sqrt({a}),{center}{plus}sqrt({b})"
+                );
                 let d = discover(&q, DEFAULT_BUDGET);
                 let cert = d.certificate.ok_or_else(|| format!("missed {q}"))?;
-                if !cert.verify() || value(&cert.answer)? != format!("{c}:{a},{b}") {
+                if !cert.verify() || value(&cert.answer)? != expected {
                     return Err(format!("wrong branches for {q}"));
                 }
                 generated += 1;

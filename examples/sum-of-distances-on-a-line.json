@@ -1,0 +1,23 @@
+{
+  "title": "All points whose distances from 1 and 4 add up to 5",
+  "source": "Worked out by hand.",
+  "problem": "Solve abs(x-1)+abs(x-4)=5 over the reals",
+  "expected": ["0", "5"],
+  "changed": [
+    {
+      "change": "a longer sum",
+      "problem": "Solve abs(x-1)+abs(x-4)=7 over the reals",
+      "expected": ["-1", "6"]
+    },
+    {
+      "change": "a sum below the distance of the two",
+      "problem": "Solve abs(x-1)+abs(x-4)=2 over the reals",
+      "expected": []
+    },
+    {
+      "change": "three points",
+      "problem": "Solve abs(x)+abs(x-2)+abs(x-5)=8 over the reals",
+      "expected": ["-1/3", "5"]
+    }
+  ]
+}

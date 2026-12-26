@@ -56,8 +56,13 @@ fn exact_answers_and_tampered_witnesses() {
             "quotient-of-power-differences" => {
                 bad["projection"]["quadratic"]["square"] = json!("11")
             }
-            "function-applied-three-times" => bad["answer"]["offsets"][1] = json!("4"),
-            "equation-between-absolute-values" => bad["answer"]["branches"][1][0] = json!("1/2"),
+            "function-applied-three-times" => {
+                bad["answer"]["roots"][1]["multiplicity"] = json!(2);
+            }
+            "equation-between-absolute-values" => {
+                bad["answer"]["roots"][1]["value"] =
+                    json!(c)["answer"]["roots"][0]["value"].clone();
+            }
             "trace-of-a-seventh-power" => bad["answer"]["example"]["a"] = json!("7"),
             "sets-without-some-numbers" => bad["answer"]["count"] = json!("9"),
             _ => bad["answer"]["value"] = json!("0"),
@@ -76,7 +81,6 @@ fn preserve_domains_and_observation() {
         "Determine 1/(1/u) given u=0 over the reals",
         "Determine 1/u given u^2=9 over the reals",
         "Solve abs(u^2-8)=abs(u) over the complex numbers",
-        "Solve abs(u^2+8)=abs(u) over the reals",
         "Solve abs(u^2-8)=abs(v) over the reals",
         "Model real p,q; p^2-q^2=1; minimum p",
         "Model real p,q; p^2+q^2=1; q>0; maximum p",
@@ -111,10 +115,11 @@ fn preserve_domains_and_observation() {
         json!([["-2", 1], ["2", 1]])
     );
     assert_eq!(json!(solve("Evaluate det([[1]]^2)").answer)["value"], "1");
-    assert_eq!(
-        json!(solve("Solve x^4-10*x^2+22=0").answer)["offsets"],
-        json!(["3", "5"])
-    );
+    let roots = json!(solve("Solve x^4-10*x^2+22=0").answer)["roots"].clone();
+    assert_eq!(roots[3]["value"]["closed"], "sqrt(5+sqrt(3))");
+    // No difference of the two sides vanishes.
+    let none = solve("Solve abs(u^2+8)=abs(u) over the reals");
+    assert_eq!(json!(none.answer)["roots"], json!([]));
 }
 
 #[test]
