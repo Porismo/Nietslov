@@ -1,0 +1,13 @@
+{
+  "title": "Largest squared volume of five points on the unit sphere in four dimensions",
+  "source": "The regular simplex. Its squared volume is 5^5/(4^4*(4!)^2).",
+  "problem": "Model real p00,p01,p02,p03,p10,p11,p12,p13,p20,p21,p22,p23,p30,p31,p32,p33,p40,p41,p42,p43; p00^2+p01^2+p02^2+p03^2=1; p10^2+p11^2+p12^2+p13^2=1; p20^2+p21^2+p22^2+p23^2=1; p30^2+p31^2+p32^2+p33^2=1; p40^2+p41^2+p42^2+p43^2=1; maximum det([[p00-p40,p01-p41,p02-p42,p03-p43],[p10-p40,p11-p41,p12-p42,p13-p43],[p20-p40,p21-p41,p22-p42,p23-p43],[p30-p40,p31-p41,p32-p42,p33-p43]])^2/576",
+  "expected": "3125/147456",
+  "changed": [
+    {
+      "change": "a sphere with squared radius 2",
+      "problem": "Model real p00,p01,p02,p03,p10,p11,p12,p13,p20,p21,p22,p23,p30,p31,p32,p33,p40,p41,p42,p43; p00^2+p01^2+p02^2+p03^2=2; p10^2+p11^2+p12^2+p13^2=2; p20^2+p21^2+p22^2+p23^2=2; p30^2+p31^2+p32^2+p33^2=2; p40^2+p41^2+p42^2+p43^2=2; maximum det([[p00-p40,p01-p41,p02-p42,p03-p43],[p10-p40,p11-p41,p12-p42,p13-p43],[p20-p40,p21-p41,p22-p42,p23-p43],[p30-p40,p31-p41,p32-p42,p33-p43]])^2/576",
+      "expected": "3125/9216"
+    }
+  ]
+}

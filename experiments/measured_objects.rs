@@ -1,7 +1,9 @@
 //! The same definitions must work in either direction and in different units.
 use crate::{
     goal::{discover, DEFAULT_BUDGET},
-    lean, Result,
+    lean,
+    library::complete,
+    Result,
 };
 use serde_json::{json, Value};
 
@@ -74,7 +76,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("Model positive x; x^3=1/8; find x", "1/2", ""),
     ("Theory type Port(x:positive,y:real)=y=x*x; A,B:Port; A.x=B.y; A.y=16; find B.x", "2", ""),
     ("Model positive x; (x-4)*(x^2+2*x+8)=0; find x", "4", ""),
-    ("Model real x; (x-4)*(x^2+2*x+8)=0; find x", "", ""),
+    ("Model real x; (x-4)*(x^2+2*x+8)=0; find x", "4", ""),
     ("Model nonnegative x; x^2*(x^2+2)=0; find x", "0", ""),
     ("Model positive x; x^6=64; find x", "2", ""),
     ("Model positive x; (x-1)*(x^2-2)=0; find x", "", ""),
@@ -94,11 +96,12 @@ const CASES: &[(&str, &str, &str)] = &[
 pub fn study() -> Result<Value> {
     let mut cases = Vec::new();
     for &(problem, expected, unit) in CASES {
+        let problem = &complete(problem)?;
         let d = discover(problem, DEFAULT_BUDGET);
         match &d.certificate {
             Some(cert)
                 if !expected.is_empty()
-                    && cert.problem == problem
+                    && cert.problem == *problem
                     && json!(cert.answer)["value"] == expected
                     && d.unit.as_deref().unwrap_or_default() == unit
                     && cert.verify()

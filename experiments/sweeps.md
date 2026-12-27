@@ -65,7 +65,7 @@ to 17 probes. This counts queries, with no extra charge for longer words.
 
 ### Where the fourteen-site savings went
 
-The [successor counter](../src/successors.rs) covers 14¹⁴ possible
+The [successor counter](tools/successors.rs) covers 14¹⁴ possible
 wirings by counting 2,931,372,103,465,148 distinct reachability behaviors.
 In each component, reachability determines the cycle members and the
 trees feeding the cycle. It loses the order around the cycle and the

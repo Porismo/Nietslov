@@ -5,6 +5,9 @@ use nietslov::{
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 const ABS: &str = "Determine abs(x+y) given x^2+y^2=65; x*y=28";
 const LINK: &str = concat!(
     "Determine (x+y)^3*(u+v)^3 given x^2+y^2=5; x*y=2; z^2+w^2=25; z*w=12; ",
@@ -172,8 +175,7 @@ fn replay_binds_every_case_to_its_parent_and_to_the_final_claim() {
 
 #[test]
 fn public_contract_and_replay_limits() {
-    let request =
-        nietslov::api::describe()["operations"]["construct"]["composition_example"].clone();
+    let request = worked::request("absolute-value-of-a-sum");
     assert_eq!(request["problem"], ABS);
     let result = execute(&request).unwrap();
     let mut control = request;

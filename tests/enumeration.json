@@ -1,0 +1,200 @@
+{
+  "normal_curve": {
+    "tables": {
+      "I": {"indices": ["a", "b"], "rules": [
+        {"where": "a=b", "value": 1},
+        {"value": 0}
+      ]},
+      "K": {"indices": ["d", "n2", "n3", "n4", "x", "y", "z"], "rules": [
+        {"where": "x>4|y>4|z>4", "value": 0},
+        {"value": "L(d,I(x,1)+I(y,1)+I(z,1),n2+I(x,2)+I(y,2)+I(z,2),n3+I(x,3)+I(y,3)+I(z,3),n4+I(x,4)+I(y,4)+I(z,4))"}
+      ]},
+      "L": {"indices": ["d", "t", "n2", "n3", "n4"], "rules": [
+        {"where": "d<1|n2<0|n3<0|n4<0", "value": 0},
+        {"where": "1*n2+2*n3+3*n4!=5*d+1", "value": 0},
+        {"value": "d^t*N(d,n2,n3,n4)"}
+      ]},
+      "Z": {"indices": ["d", "n2", "n3", "n4", "x", "b", "c"], "rules": [
+        {"value": "sum(e in 1..d-1,m2 in 0..n2,m3 in 0..n3,m4 in 0..n4,u in 1..3: choose(n2,m2)*choose(n3,m3)*choose(n4,m4)*(K(e,m2,m3,m4,x,b,u)*K(d-e,n2-m2,n3-m3,n4-m4,1,c,4-u)-K(e,m2,m3,m4,x,1,u)*K(d-e,n2-m2,n3-m3,n4-m4,b,c,4-u)))"}
+      ]},
+      "A": {"indices": ["d", "n2", "n3", "n4", "x", "b", "c"], "rules": [
+        {"value": "K(d,n2,n3,n4,x+b,1,c)+K(d,n2,n3,n4,x,b,c+1)-K(d,n2,n3,n4,x,1,b+c)+Z(d,n2,n3,n4,x,b,c)"}
+      ]},
+      "N": {"indices": ["d", "n2", "n3", "n4"], "rules": [
+        {"where": "d=1&n2=0&n3=0&n4=2", "value": 1},
+        {"where": "n2>=1&n4>=2", "value": "A(d,n2-1,n3,n4-2,1,4,4)"},
+        {"where": "n2>=1&n3>=1&n4>=1", "value": "A(d,n2-1,n3-1,n4-1,1,3,4)"},
+        {"where": "n2>=2&n4>=1", "value": "A(d,n2-2,n3,n4-1,1,2,4)"},
+        {"where": "n2>=1&n3>=2", "value": "A(d,n2-1,n3-2,n4,1,3,3)"},
+        {"where": "n2>=2&n3>=1", "value": "A(d,n2-2,n3-1,n4,1,2,3)"},
+        {"where": "n2>=3", "value": "A(d,n2-3,n3,n4,1,2,2)"},
+        {"where": "n3>=1&n4>=2", "value": "A(d,n2,n3-1,n4-2,2,4,4)"},
+        {"where": "n3>=2&n4>=1", "value": "A(d,n2,n3-2,n4-1,2,3,4)"},
+        {"where": "n3>=3", "value": "A(d,n2,n3-3,n4,2,3,3)"},
+        {"where": "n4>=3", "value": "A(d,n2,n3,n4-3,3,4,4)"}
+      ]}
+    },
+    "goal": {"evaluate": "N(4,0,0,7)"}
+  },
+  "lines_in_five_space": {
+    "tables": {
+      "I": {"indices": ["a", "b"], "rules": [
+        {"where": "a=b", "value": 1},
+        {"value": 0}
+      ]},
+      "K": {"indices": ["d", "n2", "n3", "n4", "n5", "x", "y", "z"], "rules": [
+        {"where": "x>5|y>5|z>5", "value": 0},
+        {"value": "L(d,I(x,1)+I(y,1)+I(z,1),n2+I(x,2)+I(y,2)+I(z,2),n3+I(x,3)+I(y,3)+I(z,3),n4+I(x,4)+I(y,4)+I(z,4),n5+I(x,5)+I(y,5)+I(z,5))"}
+      ]},
+      "L": {"indices": ["d", "t", "n2", "n3", "n4", "n5"], "rules": [
+        {"where": "d<1|n2<0|n3<0|n4<0|n5<0", "value": 0},
+        {"where": "1*n2+2*n3+3*n4+4*n5!=6*d+2", "value": 0},
+        {"value": "d^t*N(d,n2,n3,n4,n5)"}
+      ]},
+      "Z": {"indices": ["d", "n2", "n3", "n4", "n5", "x", "b", "c"], "rules": [
+        {"value": "sum(e in 1..d-1,m2 in 0..n2,m3 in 0..n3,m4 in 0..n4,m5 in 0..n5,u in 1..4: choose(n2,m2)*choose(n3,m3)*choose(n4,m4)*choose(n5,m5)*(K(e,m2,m3,m4,m5,x,b,u)*K(d-e,n2-m2,n3-m3,n4-m4,n5-m5,1,c,5-u)-K(e,m2,m3,m4,m5,x,1,u)*K(d-e,n2-m2,n3-m3,n4-m4,n5-m5,b,c,5-u)))"}
+      ]},
+      "A": {"indices": ["d", "n2", "n3", "n4", "n5", "x", "b", "c"], "rules": [
+        {"value": "K(d,n2,n3,n4,n5,x+b,1,c)+K(d,n2,n3,n4,n5,x,b,c+1)-K(d,n2,n3,n4,n5,x,1,b+c)+Z(d,n2,n3,n4,n5,x,b,c)"}
+      ]},
+      "N": {"indices": ["d", "n2", "n3", "n4", "n5"], "rules": [
+        {"where": "d=1&n2=0&n3=0&n4=0&n5=2", "value": 1},
+        {"where": "n2>=1&n5>=2", "value": "A(d,n2-1,n3,n4,n5-2,1,5,5)"},
+        {"where": "n2>=1&n4>=1&n5>=1", "value": "A(d,n2-1,n3,n4-1,n5-1,1,4,5)"},
+        {"where": "n2>=1&n3>=1&n5>=1", "value": "A(d,n2-1,n3-1,n4,n5-1,1,3,5)"},
+        {"where": "n2>=2&n5>=1", "value": "A(d,n2-2,n3,n4,n5-1,1,2,5)"},
+        {"where": "n2>=1&n4>=2", "value": "A(d,n2-1,n3,n4-2,n5,1,4,4)"},
+        {"where": "n2>=1&n3>=1&n4>=1", "value": "A(d,n2-1,n3-1,n4-1,n5,1,3,4)"},
+        {"where": "n2>=2&n4>=1", "value": "A(d,n2-2,n3,n4-1,n5,1,2,4)"},
+        {"where": "n2>=1&n3>=2", "value": "A(d,n2-1,n3-2,n4,n5,1,3,3)"},
+        {"where": "n2>=2&n3>=1", "value": "A(d,n2-2,n3-1,n4,n5,1,2,3)"},
+        {"where": "n2>=3", "value": "A(d,n2-3,n3,n4,n5,1,2,2)"},
+        {"where": "n3>=1&n5>=2", "value": "A(d,n2,n3-1,n4,n5-2,2,5,5)"},
+        {"where": "n3>=1&n4>=1&n5>=1", "value": "A(d,n2,n3-1,n4-1,n5-1,2,4,5)"},
+        {"where": "n3>=2&n5>=1", "value": "A(d,n2,n3-2,n4,n5-1,2,3,5)"},
+        {"where": "n3>=1&n4>=2", "value": "A(d,n2,n3-1,n4-2,n5,2,4,4)"},
+        {"where": "n3>=2&n4>=1", "value": "A(d,n2,n3-2,n4-1,n5,2,3,4)"},
+        {"where": "n3>=3", "value": "A(d,n2,n3-3,n4,n5,2,3,3)"},
+        {"where": "n4>=1&n5>=2", "value": "A(d,n2,n3,n4-1,n5-2,3,5,5)"},
+        {"where": "n4>=2&n5>=1", "value": "A(d,n2,n3,n4-2,n5-1,3,4,5)"},
+        {"where": "n4>=3", "value": "A(d,n2,n3,n4-3,n5,3,4,4)"},
+        {"where": "n5>=3", "value": "A(d,n2,n3,n4,n5-3,4,5,5)"}
+      ]}
+    },
+    "goal": {"evaluate": "N(1,8,0,0,0)"}
+  },
+  "two_cubics": {
+    "tables": {
+      "f": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "n*f(n-1)"}
+      ]},
+      "H": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 0},
+        {"value": "H(n-1)+1/n"}
+      ]},
+      "a": {"indices": ["n"], "rules": [
+        {"value": "f(3*n)*f(3*n)/f(n)^6"}
+      ]},
+      "b": {"indices": ["n"], "rules": [
+        {"value": "a(n)*(3*(H(3*n)-H(n))+3*(H(3*n)-H(n)))"}
+      ]},
+      "g": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 0},
+        {"value": "b(n)-sum(k in 1..n-1: a(k)*g(n-k))"}
+      ]},
+      "t": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "n*g(n)"}
+      ]},
+      "a2": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: a(k)*a(n-k))"}
+      ]},
+      "t2": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: t(k)*t(n-k))"}
+      ]},
+      "t3": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: t2(k)*t(n-k))"}
+      ]},
+      "w0": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: a2(k)*t3(n-k))"}
+      ]},
+      "w": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "w0(n)-3^3*3^3*w0(n-1)"}
+      ]},
+      "r": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "-sum(k in 1..n: w(k)*r(n-k))"}
+      ]},
+      "P": {"indices": ["m", "j"], "rules": [
+        {"where": "j=0", "value": 1},
+        {"value": "m*sum(k in 1..j: k*g(k)*P(m,j-k))/j"}
+      ]},
+      "c": {"indices": ["n"], "rules": [
+        {"value": "3*3*r(n)-sum(m in 1..n-1: c(m)*P(m,n-m))"}
+      ]},
+      "G": {"indices": ["n"], "rules": [
+        {"value": "(c(n)-sum(d in 1..n-1 where n%d=0: d^3*G(d)))/n^3"}
+      ]}
+    },
+    "goal": {"evaluate": "G(1)"}
+  },
+  "two_cubics_in_a_hyperplane": {
+    "tables": {
+      "f": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "n*f(n-1)"}
+      ]},
+      "H": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 0},
+        {"value": "H(n-1)+1/n"}
+      ]},
+      "a": {"indices": ["n"], "rules": [
+        {"value": "f(3*n)*f(1*n)*f(3*n)/f(n)^7"}
+      ]},
+      "b": {"indices": ["n"], "rules": [
+        {"value": "a(n)*(3*(H(3*n)-H(n))+1*(H(1*n)-H(n))+3*(H(3*n)-H(n)))"}
+      ]},
+      "g": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 0},
+        {"value": "b(n)-sum(k in 1..n-1: a(k)*g(n-k))"}
+      ]},
+      "t": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "n*g(n)"}
+      ]},
+      "a2": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: a(k)*a(n-k))"}
+      ]},
+      "t2": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: t(k)*t(n-k))"}
+      ]},
+      "t3": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: t2(k)*t(n-k))"}
+      ]},
+      "w0": {"indices": ["n"], "rules": [
+        {"value": "sum(k in 0..n: a2(k)*t3(n-k))"}
+      ]},
+      "w": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "w0(n)-3^3*1^1*3^3*w0(n-1)"}
+      ]},
+      "r": {"indices": ["n"], "rules": [
+        {"where": "n=0", "value": 1},
+        {"value": "-sum(k in 1..n: w(k)*r(n-k))"}
+      ]},
+      "P": {"indices": ["m", "j"], "rules": [
+        {"where": "j=0", "value": 1},
+        {"value": "m*sum(k in 1..j: k*g(k)*P(m,j-k))/j"}
+      ]},
+      "c": {"indices": ["n"], "rules": [
+        {"value": "3*1*3*r(n)-sum(m in 1..n-1: c(m)*P(m,n-m))"}
+      ]},
+      "G": {"indices": ["n"], "rules": [
+        {"value": "(c(n)-sum(d in 1..n-1 where n%d=0: d^3*G(d)))/n^3"}
+      ]}
+    },
+    "goal": {"evaluate": "G(1)"}
+  }
+}

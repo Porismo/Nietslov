@@ -1,0 +1,23 @@
+{
+  "title": "All real t with |t^2-6|=|t|",
+  "source": "Worked out by hand.",
+  "problem": "Solve abs(t^2-6)=abs(t) over the reals",
+  "expected": ["-3", "-2", "2", "3"],
+  "changed": [
+    {
+      "change": "12 instead of 6",
+      "problem": "Solve abs(t^2-12)=abs(t) over the reals",
+      "expected": ["-4", "-3", "3", "4"]
+    },
+    {
+      "change": "7 instead of 6",
+      "problem": "Solve abs(t^2-7)=abs(t) over the reals",
+      "expected": ["(-1-sqrt(29))/2", "(1-sqrt(29))/2", "(-1+sqrt(29))/2", "(1+sqrt(29))/2"]
+    },
+    {
+      "change": "a sum instead of a difference",
+      "problem": "Solve abs(t^2+6)=abs(t) over the reals",
+      "expected": []
+    }
+  ]
+}

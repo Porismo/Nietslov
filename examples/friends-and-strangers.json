@@ -1,0 +1,27 @@
+{
+  "title": "Ways to colour all lines between five points with two colours without a triangle of one colour",
+  "source": "Counted one by one. Ramsey: six points have none.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 5, "P": "1..n"},
+    "unknowns": {"red": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "P", "b": "P", "c": "P"},
+        "where": "a<b & b<c",
+        "require": "red(a,b)+red(a,c)+red(b,c)>=1"
+      },
+      {
+        "forall": {"a": "P", "b": "P", "c": "P"},
+        "where": "a<b & b<c",
+        "require": "red(a,b)+red(a,c)+red(b,c)<=2"
+      }
+    ],
+    "goal": {"count": "red"}
+  },
+  "expected": "12",
+  "changed": [
+    {"change": "six points", "set": {"n": 6}, "expected": "0"},
+    {"change": "four points", "set": {"n": 4}, "expected": "18"}
+  ]
+}

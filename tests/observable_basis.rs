@@ -1,6 +1,6 @@
 use nietslov::{
     api, execute,
-    goal::{discover, discover_direct, Answer, CompositionPlan, DEFAULT_BUDGET},
+    goal::{discover, discover_direct, Answer, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
@@ -89,27 +89,22 @@ fn reduce_polynomials_only_after_previous_search_is_inconclusive() {
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
         assert!(matches!(&c.answer, Answer::Determined{value:v,..} if v==value));
-        assert_eq!(
-            c.composition.as_ref().unwrap().plan,
-            CompositionPlan::Observables
-        );
         assert!(c.verify());
     }
-    let old = discover("Model real x,y; x+y=10; x>=5; y>=5; find x", DEFAULT_BUDGET);
-    assert_eq!(
-        old.certificate.unwrap().composition.unwrap().plan,
-        CompositionPlan::Bounds
-    );
     for q in [BASIS, PRODUCT] {
         let d = discover(q, DEFAULT_BUDGET);
         assert_eq!(
             discover(q, d.work).certificate.unwrap().answer,
             d.certificate.unwrap().answer
         );
-        for b in [0, d.work - 1] {
-            let r = discover(q, b);
-            assert!(r.certificate.is_none() && r.work <= b);
-            assert_eq!(r.reason.as_deref(), Some("budget exhausted"));
+        assert!(discover(q, 0).certificate.is_none());
+        // A shorter proof may fit, but never one of another value.
+        let r = discover(q, d.work - 1);
+        assert!(r.work < d.work);
+        match r.certificate.map(|c| (c.verify(), c.answer)) {
+            Some((valid, Answer::Determined { value, .. })) => assert!(valid && value == "18"),
+            Some(_) => panic!("{q}"),
+            None => assert_eq!(r.reason.as_deref(), Some("budget exhausted")),
         }
     }
 }

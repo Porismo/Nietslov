@@ -1,5 +1,56 @@
 # Learning from observations
 
+## Worked examples
+
+Run `nietslov run examples --output answers` outside the checkout with the
+standard installation. The [study](examples.rs) asks every question in
+[`examples`](../examples). Each file holds one question, its known answer,
+where that answer comes from and at least one changed version. A change is a
+`problem` or `manifest` of its own, or it adds conditions to the declaration
+with `add` and gives other values or ranges with `set`. The engine has no code
+of its own for any of them.
+
+`nietslov examples` lists them. Give a name to read one and to ask it:
+
+```sh
+nietslov examples two-equal-cards | jq .request | nietslov agent
+```
+
+Every version is asked as it is written and in three
+[disguises](disguises.rs). A disguise gives the unknowns other names and other
+places, puts the conditions in another order and adds one condition that
+changes nothing: one that holds for every number, one of the others again, or
+a weaker one. The answer has to stay the same, and every certificate has to
+replay.
+
+A question that no rule answers yet says why under `open`. It stays in the
+study. Once a rule answers it, the study fails until the mark is gone.
+
+Then the study asks each version again without every single
+[rule](../docs/reference.md#the-rules-of-the-search) that its search used. The
+report lists under `rules` which examples lose an answer that way. A rule that
+fewer than two examples need fails the study: it would be a rule for one
+question.
+
+## Methods that general rules replaced
+
+Run `nietslov run replaced-methods --output answers`. Until revision `4c90d09`
+the engine had many methods that each recognised one kind of question. The
+tests and studies of this repository asked 21,048 different questions then,
+and 847 of them got their answer from such a method only. The
+[study](replaced_methods.rs) asks all [847](declarations/replaced-methods.jsonl)
+of the general rules, compares each answer with the old one and replays each
+certificate.
+
+Some questions used words that are gone, such as the name of a graph or a
+curve. They are asked in plain declarations now. Some old methods relied on a
+published theorem that no certificate proved or named. The question now states
+that theorem as an assumption, and the certificate repeats it. The report
+counts both kinds and lists every question that stays open, with the reason.
+
+All 847 keep their answer: 438 in the same words, 294 in other words and 115
+with a stated theorem. Of these, 21 need more than the default budget.
+
 ## Shared integer impossibility declarations
 
 Run `nietslov run impossible-manifests --output results` anywhere with the
@@ -177,7 +228,7 @@ for scope, expansion limits and verification.
 
 ## Declaration controls
 
-The [input files](declarations/) contain 1,043 mathematical controls. The
+The [input files](declarations/) contain 1,048 mathematical controls. The
 file name gives the installed study name. For example, run the following
 from outside the checkout.
 
@@ -194,8 +245,16 @@ same input and checks the zero-budget stop. Six controls in indexed sums
 allow an unknown result. A wrong answer fails even on those controls. Six
 others, on polynomial curves, stayed open until the search compared
 [turning points](#can-ordinary-questions-be-settled-without-a-special-method).
-Integer simplices and finite moments keep their additional independent
-checks.
+Eight bounds rest on published inequalities, which their declarations
+state as a condition: Shapiro's inequality for five cyclic sums with seven
+to eleven quotients, and the inequality of Böttcher and Wenzel for three
+commutators. The engine then has to find the point that attains the bound.
+Five declared scalars divide in several free coordinates by expressions that
+no row keeps from zero directly. Linear rows, a row about a product or a sum of
+squares have to show it. The expected values come from the inequality of the
+means and from the derivative in x + y. The engine before sums of squares
+answered none of the five. Integer simplices and finite moments keep their
+additional independent checks.
 
 These fixtures retain the mathematics and controls from the
 [earlier experiments](https://github.com/Porismo/Nietslov/tree/78a843bcba9e8cf79a52507853cb0e1bdc10d530/experiments).
@@ -209,27 +268,93 @@ and replay are measured here.
 nietslov run active-sphere --output selections
 ```
 
-No external dependencies. Twelve configurations vary the radius, number
-of sites, separation and dimension. Control cardinalities use the site
-count, simplexes, signed axes, the circle bound and the published
+No external dependencies. In twelve questions each point on a sphere has a
+yes/no unknown and a weight, and chosen points keep a distance. Radius,
+dimension, distance and the number of points vary. The controls are known
+numbers of points that fit: simplices, signed axes, pairs of opposite points
+and directions 60 degrees apart, 6 in the plane, 12 in space and 24 in
+dimension four. The weights go up by one from point to point, so the answer
+is the sum of the largest weights that fit.
+
+The numbers 12 and 24 are published theorems for
 [three](https://arxiv.org/abs/math/0410324) and
-[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensional
-kissing theorems. Rewards increase by one across sites. The study checks
-the sum of the largest feasible rewards, native replay, alteration and
-interruption. The theorem-backed cases test reduction and construction.
+[four](https://annals.math.princeton.edu/2008/168-1/p01) dimensions. The
+engine knows no such number. The two questions that need one state it with
+[`assume`](../docs/reference.md#assumptions), and the study checks that both
+stay open without it. Every certificate must replay within the work used for
+discovery, and a changed value must be refused. With one unit of work neither
+the search nor the check succeeds. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
-Release medians over six alternating pairs against `ca4ff9a`. Additional controls randomize
-weights, radii, names, order and sides of comparisons. Independent exact
-radical arithmetic checks every norm, pair constraint and weighted reward.
+## Can one method answer finite questions of every kind?
 
-| Workload at default work | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 0 → 12 / 12 | 0.0085 → 0.0110 |
-| Varied controls | 0 → 90 / 90 | 0.0422 → 0.0649 |
+```sh
+nietslov run finite-questions --output finite
+```
 
-The additional proofs cost time. All returned answers replayed. Native
-verification rejected all 90 changed answers. Both releases left 50
-damaged configurations unanswered.
+No external dependencies. [The study](finite_questions.rs) asks 182 questions
+of 23 kinds. Small ones are checked by a list of all choices and large
+ones by a calculation made for their kind. Each question is asked again with
+other names, in another order and with a condition that is always true, and
+the small ones with one value fixed. Every answer must replay with exactly
+its own work. One unit less must stop, and a changed answer must fail.
+
+| Kind | Questions | Most choices | Calculation for large ones | Answer | Work |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Colors of a ring | 8 | 10⁵⁰ | (k − 1)ⁿ + k − 1 for even n | 488736… (47 digits) | 10 |
+| Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 5 |
+| Products of a set | 8 | 10¹⁸ | (n + 1)! | 507580… (84 digits) | 3 |
+| Products of neighbours | 8 | 10¹⁰ | The average of all pairs | 770 | 4,274 |
+| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 4,114 |
+| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 704 |
+| Trees inside a board | 6 | 10³ | List only | 192 | 100 |
+| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 792 |
+| Two joined points | 8 | 10¹² | (3/4)ⁿ for n steps with two sides each | 3486784401/1099511627776 | 3 |
+| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 10,110 |
+| The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 6 |
+| The total of dice | 8 | 10³¹ | Count by total | a fraction | 4,244 |
+| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 162 |
+| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 5 |
+| The largest determinant | 6 | 10⁴ | List only | 16 | 5 |
+| Partial orders | 8 | 10⁶ | List only | 4,231 | 505 |
+| Squares with equal sums | 6 | 10⁵ | List only | 8 | 18 |
+| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,662 |
+| Rings of beads | 6 | 10⁷ | Average over the turns | 1,398,500 | 25 |
+| Arrays of different labels | 9 | 10⁷⁷ | Fill cell by cell, a published number for 9 by 9 | 6,670,903,752,021,072,936,960 | 40,096 |
+| Orders without a pattern | 8 | 10⁶ | Insert the largest number | 591,950 | 4,276 |
+| Orders without a mean between | 8 | 10⁸ | Place number by number | 6,128 | 4,415 |
+| Maps by a rule | 9 | 10³ | List only | 196 | 2 |
+
+On 4c90d09 about thirty solvers each recognised one kind of finite question.
+Together they answered 112 of these 182 questions, 43 of 75 as stated,
+39 of 66 in another order and 30 of 41 with a fixed value. In their place
+[one method](../docs/reference.md#how-finite-questions-are-answered) knows no
+kind. It splits a question into parts and remembers each part by its shape.
+It answers all 182.
+
+It visits far fewer cases, but each one costs more. The studies of the removed
+solvers ask the same questions as before, and they take longer. The table gives
+processor seconds for a whole study, with startup, replay and altered answers,
+on an Apple M1 Max that had other work as well.
+
+| Study | Before | Now |
+| --- | ---: | ---: |
+| cycle-seams | 1.2 | 31.3 |
+| exact-covers | 0.3 | 18.8 |
+| affine-caps | 1.4 | 16.0 |
+| sum-streams | 0.1 | 8.0 |
+| binary-selections | 0.1 | 6.6 |
+| determinant-bounds | 1.2 | 2.6 |
+| edge-counts | 0.1 | 1.7 |
+| order-relations | 0.1 | 1.6 |
+| conditional-choices | 0.6 | 1.2 |
+| rank-gaps | 0.0 | 1.2 |
+| cyclic-words | 0.0 | 1.0 |
+| block-arrays | 0.0 | 0.9 |
+| finite-orders | 0.1 | 0.6 |
+| finite-frontiers | 0.1 | 0.4 |
+| latin-rectangles | 0.0 | 0.2 |
+| orbit-intervals | 0.1 | 0.2 |
 
 ## Can transitivity recover a labeled order?
 
@@ -237,28 +362,16 @@ damaged configurations unanswered.
 nietslov run order-relations --output orders
 ```
 
-No external dependencies. For three through seven labels, independently
-enumerate triangular zero-one matrices, reject failures of transitivity
-and count the compatible permutations of each surviving matrix. This
-restores the labels for both partial and total orders. Check native
-replay, changes to the count and interruption one work unit short.
+No external dependencies. For three through seven labels, the
+[study](order_relations.rs) independently enumerates triangular zero-one
+matrices, rejects failures of transitivity and counts the compatible
+permutations of each surviving matrix. This restores the labels for both
+partial and total orders. Check native replay, changes to the count and
+interruption one work unit short.
 
-Release medians over six alternating pairs against `62d8e3a`, including
-startup. Additional controls reorder variables and clauses, exchange
-linear and product forms, and include repeated comparisons. Direct
-assignment of reciprocal pairs supplies their reference counts.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study, default | 5 → 10 / 10 | 0.0525 → 0.0057 |
-| Rearrangements, default | 106 → 108 / 108 | 0.1287 → 0.0143 |
-| Rearrangements, 256 KiB and ten million work units | 88 → 108 / 108 | 0.0597 → 0.0147 |
-
-Both releases abstained on all 50 damaged inputs at default work.
-For eight through twelve labels all 22 further counts matched factorials
-and [Brinkmann and McKay, Table 2](https://users.cecs.anu.edu.au/~bdm/papers/posets.pdf#page=11)
-and replayed at 100 billion work units. The published counts served only
-as external controls.
+The question only lists its conditions, one for each pair and one for each
+triple of labels. The 6,129,859 partial orders of seven labels take 6,690
+units, which fits the default work.
 
 ## Can inequalities reveal complete rows and columns?
 
@@ -266,30 +379,13 @@ as external controls.
 nietslov run latin-rectangles --output rectangles
 ```
 
-No external dependencies. For widths three through five, assign symbols
-cell by cell and count every completed row prefix. For two rows of widths
-six through nine, use inclusion-exclusion on fixed points of the second
-permutation. Check native replay, altered counts and interruption.
-The matching recurrence for full decompositions is described in
-[McKay and Wanless, Theorem 1(3)](https://arxiv.org/pdf/0909.2101#page=3).
-
-Release medians over six alternating pairs against `8c46d08`, including
-startup. The study uses ten million work units. Other controls shuffle
-names, orientations, alphabet offsets and repeated comparisons.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 2 → 13 / 13 | 0.0067 → 0.0087 |
-| Rearrangements, default | 32 → 144 / 144 | 0.0465 → 0.0495 |
-| Rearrangements, 64 KiB and ten million work units | 16 → 128 / 144 | 0.0159 → 0.0171 |
-
-The extra counts cost time. Sixteen cases still hit the small table
-limit. Neither release answered any of 60 damaged grids. A separate
-three-row control used inclusion-exclusion for the last permutation,
-grouping second permutations by cycle lengths. At ten million work units
-the candidate answered 15 of 20 and at one billion all 20, up from zero.
-All returned counts matched. A regression test separates two residual
-graphs with equal distance profiles but different numbers of matchings.
+No external dependencies. For widths three through five, the
+[study](latin_rectangles.rs) assigns symbols cell by cell and counts every
+completed row prefix. For two rows of widths six through nine, it uses
+inclusion-exclusion on fixed points of the second permutation. Check native
+replay, altered counts and interruption. The declaration only says which
+cells differ. The engine reads off the rows and columns in which every
+symbol occurs.
 
 ## Can distance constraints recover a cycle through all binary words?
 
@@ -297,26 +393,11 @@ graphs with equal distance profiles but different numbers of matchings.
 nietslov run cyclic-words --output words
 ```
 
-No external dependencies. For lengths two through four, pin zero to
-all or some initial bits of the first word, including the empty subset.
-A direct walk from every allowed start supplies an independent count.
-It neither orders the axes nor prunes forced moves. The study checks
-native replay, a changed count and work exhaustion.
-
-Single release batches against `d76498a` with process startup. Additional
-controls shuffle variables, factors, comparisons, pinned positions and
-values. All returned counts matched the independent enumeration.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study, default | 7 → 12 / 12 | 0.455 → 0.009 |
-| Rearrangements, default | 41 → 96 / 96 | 1.073 → 0.039 |
-| Rearrangements, 64 KiB and ten million work units | 17 → 89 / 96 | 0.065 → 0.037 |
-
-Seven small cases still hit the table limit. Both releases abstained
-on 50 altered inputs, including disconnected cycles, missing inequalities
-and inconsistent coordinate pairings. A separate conflicting pair of
-bit assignments retained its existing count of zero.
+No external dependencies. For lengths two through four, the
+[study](cyclic_words.rs) pins zero to all or some initial bits of the first
+word, including the empty subset. A direct walk from every allowed start
+supplies an independent count. It neither orders the axes nor prunes forced
+moves. The study checks native replay, a changed count and work exhaustion.
 
 ## Can implications count functions under composition constraints?
 
@@ -332,24 +413,9 @@ maps, only the identity commutes with every other one. This supplies
 a separate count. Every result must replay and reject both a changed
 count and a replay one work unit below completion.
 
-Single release batches against `0d9ff36`, including startup. The
-first sixteen study inputs use 64 KiB and ten million work units.
-The last uses standard table space and one billion work units.
-Additional controls vary the selectors, omit individual entries and
-swap factors. Full assignments supply their reference counts.
-
-| Workload | Answered | Seconds |
-|---|---:|---:|
-| Installed study | 8 → 17 / 17 | 0.010 → 0.118 |
-| Additional controls, 64 KiB | 135 → 210 / 210 | 0.044 → 0.047 |
-| Additional controls, 16 KiB | 84 → 209 / 210 | 0.031 → 0.036 |
-
-The new answers take more time. One 16 KiB case still exceeded
-the table limit. Applying propagation first lost 53 earlier results
-at default work. Preserving small frontiers recovered all 53. On the
-same 234 default requests both releases answered 230 and charged the
-same work. A separate 3,663 previous responses were byte-identical.
-All additional counts matched, replayed and rejected alterations.
+Here each value of a function has its own switch. A manifest can write the
+same identities directly, as in `f(g(i))=g(f(i))`. See
+[entries chosen by an unknown](../docs/reference.md#entries-chosen-by-an-unknown).
 
 ## Can forbidden triples reveal independent affine geometries?
 
@@ -361,25 +427,30 @@ The [study](affine_caps.rs) combines independent components with free
 choices. Direct subset search supplies the comparison through dimension
 three. For dimension four the control is Pellegrino's published maximum,
 as reported in [Partitions of AG(4,3) into maximal caps](https://www.sciencedirect.com/science/article/pii/S0012365X14003069).
-Only the experiment uses this value. The engine reconstructs the lines,
-finds a selection and rules out larger ones. See the [proof and limits](../docs/reference.md#affine-caps).
+Only the experiment uses this value.
 
-Single paired release batches against `8319e71` including startup.
-Additional controls permute variables, comparisons and summands,
-reverse inequalities, duplicate lines and vary the component sizes.
+A question lists its triples and says nothing of a geometry. The solver finds
+the independent parts on its own. For the 81 points of dimension four it
+settles a few points first and then ever larger sets around them, by
+[average shares](../docs/reference.md#how-finite-questions-are-answered): points
+trade places without changing a condition, so some best choice takes at least the
+average share of such a set. 4c90d09 had a solver that reconstructed the
+coordinates of the lines and knew nothing else. Changed questions rename and
+reorder the unknowns, turn inequalities around, repeat rows and combine other
+parts.
 
-| Workload | Work limit | Answered | Seconds |
-|---|---:|---:|---:|
-| Study | 16,384 | 6 → 16 / 17 | 0.436 → 0.014 |
-| Study | 1 billion | 6 → 17 / 17 | 0.517 → 0.422 |
-| Additional controls | 16,384 | 19 → 72 / 75 | 1.607 → 0.032 |
-| Additional controls | 1 billion | 21 → 75 / 75 | 2.675 → 1.239 |
+| Workload | Work limit | Answered | Work | Processor seconds |
+|---|---:|---:|---:|---:|
+| Study | 16,384 | 16 → 16 / 17 | 67,813 → 23,416 | 0.11 → 1.03 |
+| Study | 1 billion | 17 → 17 / 17 | 466,408,370 → 177,084 | 0.54 → 6.43 |
+| Changed questions | 16,384 | 23 → 23 / 24 | 83,348 → 25,441 | 0.14 → 1.25 |
+| Changed questions | 1 billion | 24 → 24 / 24 | 466,423,922 → 332,441 | 0.62 → 12.31 |
 
-The four largest inputs exceeded default work. The dimension-four
-study case took 466,356,934 units. All 92 answers replayed and
-rejected changed maxima and underfunded checks. Both revisions agreed
-on 80 further changes to the constraints, including 60 that invalidated
-the original optimum. Another 3,663 previous responses were byte-identical.
+The general solver is slower here. The 81 points alone take 6 processor
+seconds instead of half a second. It needs the trades. With one point given it
+takes 375,196 units and 11 seconds, with one point left out 2,482,577 units and
+83 seconds. With one triple left out it gave no answer within a minute. The old
+solver answered none of these three.
 
 ## Can a selection meet coverage and capacity constraints together?
 
@@ -395,26 +466,6 @@ binary tables an independent scan checks every assignment, including
 variants that fix a partial sum. The experiment requires replay,
 rejection of changed maxima and abstention one work unit below completion.
 
-Single release batches against `0d2e2b8`, including startup under
-concurrent load. The last three sets are separate development controls.
-Their larger limit is 10 million, compared to one million for the study.
-
-| Workload | Default answered | Larger limit answered | Seconds at default | Seconds at larger limit |
-|---|---:|---:|---:|---:|
-| Study | 14 → 28 / 32 | 26 → 32 / 32 | 0.658 → 0.021 | 1.305 → 0.022 |
-| Mixed conditions | 356 → 356 / 396 | 389 → 389 / 396 | 0.374 → 0.800 | 0.550 → 0.534 |
-| Reordered tables | 20 → 31 / 48 | 45 → 47 / 48 | 0.141 → 0.047 | 0.708 → 0.142 |
-| Regrouped products and equivalent comparisons | 180 → 210 / 240 | 240 → 240 / 240 | 0.436 → 0.020 | 0.898 → 0.027 |
-
-Branching on individual variables lost 101 earlier default answers on
-incomplete blocks and 12 on complete ones. Retaining frontier evaluation
-for incomplete blocks and combining precomputed subsets for complete
-ones recovered every earlier answer. The mixed batch was slower at
-default limits. Seven mixed cases were infeasible and one reordered
-table exceeded the larger run's table budget. All 676 additional answers
-agreed with independent truth tables and replayed. Altered answers and
-interrupted replays were rejected. A further 3,663 previous responses
-were byte-identical.
 ## Can incidence determine an edge count?
 
 ```sh
@@ -427,26 +478,10 @@ coloring problems use an independent enumeration of all 32,768 colorings
 on six vertices and containment for larger graphs. Each answer must
 replay, reject an altered count and stop one work unit below completion.
 
-Paired release batches against `aa6d1d0`. Each time includes process
-startup and one pass over identical JSONL requests. Times vary under load.
-
-| Inputs | Work limit | Answered | Seconds |
-|---|---:|---:|---:|
-| Study | 16,384 | 36 → 48 / 48 | 0.371 → 0.009 |
-| Study | 2,000,000 | 48 → 48 / 48 | 0.757 → 0.009 |
-| Permutations and larger cliques | 16,384 | 30 → 48 / 52 | 0.579 → 0.032 |
-| Same | 2,000,000 | 42 → 52 / 52 | 1.672 → 0.034 |
-| Varied edge subsets and colorings | 16,384 | 187 → 196 / 216 | 0.968 → 0.064 |
-| Same | 2,000,000 | 192 → 216 / 216 | 1.049 → 0.069 |
-
-The last two sets are additional development controls. The first
-prototype lost four earlier answers at the default limit. Complementing
-large totals and precomputing the edges that would exceed each exponent
-recovered all four. Some small instances cost more work. Total charged
-work on the 216 controls at the larger limit rose from 700,920 to
-4,389,136 including the newly completed cases. All 268 extra counts
-matched, replayed and rejected alterations. Another 3,663 earlier
-requests retained byte-identical responses.
+The trees are given by the condition that every set of vertices except the
+full one is joined to the rest. With
+[joined points](../docs/reference.md#joined-points-and-loops) the same
+question needs only two conditions.
 
 ## Which positive coordinates can contribute to the optimum?
 
@@ -455,13 +490,16 @@ nietslov run integer-support --output support
 ```
 
 The [study](integer_support.rs) compares bounds before and after
-changing coordinates. A finite square scan checks 36 scaled sums
+changing coordinates. The 36 square sums
+[assume](../docs/reference.md#whole-numbers-and-published-theorems) Watson's
+result, and the 24 sums of fourth powers Fermat's descent. The 24
+questions with a zero product need no assumption. A finite square scan checks 36 scaled sums
 on a short interval. It provides no information outside that interval.
 The engine must independently check two positive witnesses in the
 larger coordinate before taking exact preimages. The other 48
 controls exercise exclusions by signs or by fourth powers. All
 answers require attainment and all interrupted searches abstain.
-See [the named mathematical inputs](../docs/reference.md#which-coordinates-can-be-positive)
+See [published theorems as assumptions](../docs/reference.md#whole-numbers-and-published-theorems)
 for the scope of native replay.
 
 Release comparison against `222d741` with default limits. Timings
@@ -478,6 +516,12 @@ All 594 certificates replayed. Verification rejected all 594 altered
 values. Other controls remove a necessary positivity assumption,
 change the coefficient powers, exclude the witness or omit one
 of the intermediate roots.
+
+With the published statements as assumptions and the general search, all
+84 answers are the same. Work rose from 35,352 to 52,783 units in total,
+and the largest question from 560 to 933. Each of the 60 assumed questions
+is refused without its statement, and a certificate whose list of
+assumptions is cleared fails to replay.
 
 ## Does each projected root lift through the entire polynomial?
 
@@ -538,6 +582,29 @@ endpoints by variable name recovered the others. All previously
 answered counts were unchanged. Native replay rejected all 330
 altered counts.
 
+The search for ∑ xᵢ² = k ∏ xᵢ alone has since given way to the general
+rule of [the other root](../docs/reference.md#positive-integer-ranges-and-the-other-root):
+every unknown squared, the other value of one unknown leads to another
+solution, cut parts of the box hold the solutions with no step down.
+On the 90 direct controls it answers all 90 with the same counts, using
+83,202 work units instead of 10,527, and the study takes 1.35 s instead
+of 0.9 s (median of three release runs, startup included). Saved
+changed questions gain two answers that the narrow search refused,
+a² + b² + c² = 3abc + 1 (none up to a million) and a² + b² + 2c² = 4abc
+(121 up to a million). Up to 1,500 nine equations, with and without the
+filters `a<=b & b!=c`, matched a count that solves the quadratic in c
+for every pair a, b.
+
+The study also asks x² + y² + z² + c = kxyz with ranges up to 100,000 for 31
+choices of k and c. The control goes through all pairs x ≤ y that a sorted
+solution can have. With k = 1 and x = 2 the square of the distance of the two
+values of z is −4(4 + c) for every y. Bounds on each term do not show that, so
+the search went through every y. It now drops a part of the box where this
+square is negative, or settled and not a square. The default budget answers 31
+of the 31 instead of 9. With c = 0 and k = 1 there are 136 solutions, for 1,212
+units instead of 401,102. Where the square is a square, as with c = −5, every y
+gives a solution, and the count takes work for each of them.
+
 ## Can adjacent fractions bound an unbounded integer search?
 
 ```sh
@@ -570,6 +637,12 @@ check found 190 solutions within the first 500 second coordinates.
 All 190 minima matched. A finite scan supplies no exclusion beyond
 that interval.
 
+The fraction search has since given way to the general
+[growing search](../docs/reference.md#factored-search), which bounds the
+value and lets the rows bound each unknown. It answers all 64 questions
+with the same values and examples. Discovery work rose from 22,032 to
+50,865 units in total, and the largest single question from 376 to 2,291.
+
 ## Can remaining requirements determine the count?
 
 ```sh
@@ -580,25 +653,8 @@ The [study](exact_covers.rs) counts pairings with four or five copies of
 each choice. Two independent bipartite components give a squared factorial
 control. Complete graphs on even and odd numbers of vertices give a
 double factorial control and zero respectively. Each pair contributes
-its own choice of copy. All 30 answers matched and replayed natively.
+its own choice of copy. All 30 answers match and replay natively.
 The study also checks interrupted search and exhausted table space.
-
-Release comparison against `22e95df` used 10 million work units per
-request and the default table budget. Times include startup and are
-medians of five alternating study runs and three extra batches after
-warmup. The previous release declined every study input at its size limit.
-
-| Requests | Answered | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| 30 study questions | 0 → 30 | 0 → 17,445,318 | 0 → 3,199,440 | 7.5 → 73.0 |
-| 27 grid and pairing requests | 22 → 27 | 6,408,600 → 7,748,890 | 33,551,076 → 33,551,076 | 636.4 → 632.6 |
-
-An earlier prototype took precedence over existing folds and solved
-only 25 of the 27 requests. Keeping the original folds first preserved
-every previous answer and its resource report. A separate subset
-calculation checked 160 systems with repeated choices, unused positions
-and inconsistent requirements. All matched and all 160 altered counts
-failed native verification.
 
 ## Can incidence reveal a hidden order?
 
@@ -610,22 +666,8 @@ The [study](finite_orders.rs) encodes directed tours and pairwise
 comparisons with fixed precedences on seven or eight objects. Five
 cost assignments vary the objective, direction and declaration order.
 A separate control enumerates permutations on the original objects.
-All 20 values matched and passed native replay. Removing one work unit
-or one byte of retained storage prevented both discovery and replay.
-
-Release batches against `1d00f0a` used 2 million work units per
-question and the default storage limit. Elapsed times include startup.
-The table reports five runs of the study and three of the extra checks
-after warmup, under concurrent workloads.
-
-| Requests | Answered | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| 20 study questions | 15 → 20 | 758,779 → 74,150 | 33,552,288 → 65,536 | 921 → 27 |
-| 96 shuffled costs, names and constraints | 83 → 96 | 1,198,605 → 208,686 | 33,553,568 → 65,536 | 832 → 73 |
-
-All 116 altered results failed replay. A separate set of 170 full and
-damaged systems used direct enumeration, including questions where a
-missing cut or triangle inequality changes the optimum.
+All 20 values match and pass native replay. One work unit less stops both
+discovery and replay.
 
 ## Can ordered streams count equal sums without storing every pair?
 
@@ -637,24 +679,9 @@ The [experiment](sum_streams.rs) varies the domain on three families.
 Diagonal lengths in a square control the three-variable count and their
 squared lengths control the four-variable count. Jacobi's four-square
 formula controls a nonlinear family with signed domains. Only the
-experiment uses these controls. Native replay checked all 60 answers.
-One fewer work unit or one byte below the reported peak stopped both
-discovery and replay.
-
-Nine alternating release measurements after warmup against `a78d0e7`
-used the same default work and storage limits, including startup.
-
-| Requests | Answered before → after | Total work | Peak retained bytes | Median ms |
-| --- | ---: | ---: | ---: | ---: |
-| Previously answered | 20 → 20 | 230,850 → 65,620 | 13,600 → 10,944 | 14.6 → 16.5 |
-| Whole study | 20 → 60 | 505,252 → 379,458 | 95,680 → 17,152 | 30.4 → 29.0 |
-
-The previously answered subset took longer despite fewer visits. Timing
-varied under concurrent builds. The improvement is in coverage and space.
-The original 20 certificates were identical. Further checks covered
-90 signed and repeated domains by enumeration and 108 polynomial queries
-by independent counts. The latter went from 16 to 43 answers. The
-remaining 65 exhausted the work budget.
+experiment uses these controls. Native replay checks all 60 answers, one
+work unit less stops both discovery and replay, and without any memory the
+answer is the same.
 
 ## Which partial assignments leave the same finite question?
 
@@ -666,37 +693,13 @@ The [experiment](finite_frontiers.rs) varies the number of binary axes
 from 13 through 24. It measures the average size of independent sets on
 a cycle, balanced signed sums, coverage of triples, a product under pair
 constraints and cyclic implications. Independent counts and extrema
-supply controls only. All answers replayed natively. Removing one work
-unit from each discovery left all 60 without a certificate.
-
-| Same 60 requests, default work | Answered | Total work | Median elapsed |
-| --- | ---: | ---: | ---: |
-| `e3472b5` | 6 | 73,728 | 12.0 ms |
-| [Finite frontier](../docs/reference.md#finding-a-finite-frontier) | 60 | 81,458 | 16.2 ms |
-
-Nine release batches per revision included process startup. The extra
-work and time cover 54 additional answers. The six old certificates
-were identical. In separate checks, 480 generated queries over signed,
-repeated and mixed domains improved from 240 to 480 exact results.
-An initial order heuristic ran out of table space on six of those
-queries. Considering the order in shared expressions recovered all six.
-Another 420 reordered and perturbed cases agreed with independent
-controls. All 900 forged answers failed native replay.
+supply controls only. All answers replay natively. Removing one work
+unit from each discovery leaves all 60 without a certificate.
 
 The same study also includes 12 products across six to eight binary
 axes. Summing a factor `k+x` over one axis gives `2*k+1`. Multiplying
 these one-axis sums gives an independent control without expansion.
-All twelve answers replayed and each stopped one unit below its cost.
-
-| Default work, release against `009dc04` | Answered | Median time |
-|---|---:|---:|
-| Product extension | 4 → 12 / 12 | 4.84 → 5.29 ms |
-| Separate enumeration controls | 144 → 288 / 288 | 42.94 → 64.80 ms |
-
-Six alternating pairs include process startup. The additional results
-cost time. The separate cases vary signs, repeated positions, filters,
-aliases, ordering and six aggregate operations. All earlier answers
-were unchanged. All 288 altered values failed native replay.
+All twelve answers replay and each stops one unit below its cost.
 
 ## Can a few integer witnesses exhaust an unbounded problem?
 
@@ -708,8 +711,8 @@ The [study](complete_projections.rs) varies polynomial roots, quartic
 coefficients and scaled simultaneous squares. Its five families use
 12 parameters each. All 60 results matched the independent objectives
 and replayed within 256 work units. One unit below each discovery cost
-every search stopped without a certificate. See the [projection rules
-and theorem assumptions](../docs/reference.md#proving-an-integer-projection-is-complete).
+every search stopped without a certificate. See [published theorems as
+assumptions](../docs/reference.md#whole-numbers-and-published-theorems).
 
 After warmup, five alternating release batches compared the same
 default-budget requests against `57e9c5a`. Times include startup while
@@ -726,6 +729,17 @@ The tests also reject duplicate roots, a feasible but suboptimal
 witness, changed hypotheses, and a single hit when two are needed.
 The separate 3,567-request regression archive was byte-identical.
 
+The engine now knows none of these theorems. Each quartic and quadruple
+question [assumes](../docs/reference.md#whole-numbers-and-published-theorems)
+the published statement about its equation, with the source as its name:
+Akhtari for N x⁴ = (N−1) y² + 1, Dujella for the quadruple and Togbé and
+Yuan for the last two families. The polynomial roots need no assumption:
+the growing search splits the product that has to be zero. All 60 answers
+are the same and replay with their own work. Discovery work rose from
+33,998 to 44,768 units in total. Each of the 48 assumed questions is
+refused without its statement, and a certificate with the statement
+dropped or renamed fails to replay.
+
 ## Can positive ratios reveal a bound after scaling and permutation?
 
 ```sh
@@ -736,23 +750,19 @@ The [study](ratio_sums.rs) varies the length from 3 to 26, reverses
 row order and uses nonuniform scales. It tests a single successor,
 two successors and all other vertices, counting identical cases once.
 Equal source values independently predict an attainable value. The
-positive controls require a global lower bound, a witness, native
-replay and a failed search one unit below completion. The eight
-out-of-range cycles must stay open. The tests include explicit rational
-counterexamples for lengths 14 and 25.
+positive controls require a global lower bound, a witness and native
+replay. A search with less work must never prove another value. The
+eight out-of-range cycles must stay open. The tests include explicit
+rational counterexamples for lengths 14 and 25.
 
-Seven alternating release batches after warmup used the same requests
-and default work against `482f80b`. Times include startup on a shared
-machine. The rejected cycles require extra work to check the graph.
-
-| Cases | Answered before → after | Total work before → after | Median elapsed before → after |
-| --- | ---: | ---: | ---: |
-| Attainable bounds | 0 → 63 | 74,413 → 52,341 | 34.5 → 28.4 ms |
-| Out of range | 0 → 0 | 0 → 6,688 | 17.9 → 15.9 ms |
-
-A separate set of 68 shuffled, rescaled and disconnected cases gained
-68 exact answers. All 26 negative controls stayed open. See
-[proof obligations and the trusted theorem](../docs/reference.md#eliminating-positive-ratios).
+With one successor the ratios multiply to one, and weighted means prove
+the bound. With all other vertices the sum splits into one part for each
+vertex. With two successors the sharp bound is a published theorem,
+[Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf),
+for odd lengths 3 to 23 and even lengths 4 to 12. The engine does not
+know it. From length four on the declaration states it as a further row
+and the engine recovers the scales and the point. Nothing is stated for
+the other lengths. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a sign matrix realize a candidate Gram determinant?
 
@@ -760,28 +770,25 @@ A separate set of 68 shuffled, rescaled and disconnected cases gained
 nietslov run determinant-bounds --output volume
 ```
 
-The [installed study](determinant_bounds.rs) searches binary maxima and
-sign minima at orders 4 through 11. It compares with
-[OEIS A003432](https://oeis.org/A003432) after accounting for the border.
-Reference values are confined to the experiment. Native replay verified
-all 16 witnesses under 500 million units per question. Reducing the work
-allowance to one unit below each observed search cost left all 16 open.
+The [installed study](determinant_bounds.rs) asks for binary maxima, sign
+minima at orders 4 through 12 and the largest determinant with entries from 0
+through 9 at orders 4 through 7. It compares with
+[OEIS A003432](https://oeis.org/A003432) after accounting for the border and the
+size of the entries. A determinant is linear in every entry, so the largest one
+with entries from 0 through 9 is reached by entries 0 and 9 alone. Reference
+values are confined to the experiment. Reducing the work allowance to one unit
+below each observed search cost leaves every question open.
 
-Five alternating release batches after warmup compared the same queries
-with `9c1bec8`. Other jobs were running. Times include process startup.
+4c90d09 enumerated Gram matrices and knew entries 0, 1 and −1 only. Now the
+[finite solver](../docs/reference.md#how-finite-questions-are-answered) builds the
+matrix row by row, and a bound on the volume discards what cannot win.
 
-| Orders | Work limit per query | Solved before | Solved after | Total work before → after | Median elapsed before → after |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4–11 | 16,384 | 0/16 | 9/16 | 1,500 → 54,136 | 7.6 → 9.9 ms |
-| 6–11 | 500,000,000 | 0/12 | 12/12 | 1,371 → 290,440,447 | 8.5 → 1,164 ms |
+| Work limit per question | Answered | Total work | Processor seconds |
+| ---: | ---: | ---: | ---: |
+| 16,384 | 9 → 18 / 21 | 54,541 → 56,049 | 0.13 → 0.62 |
+| 500,000,000 | 16 → 21 / 21 | 290,445,553 → 100,467 | 0.66 → 1.05 |
 
-The earlier release rejected these products before enumeration. The
-additional work includes proving that large candidate Gram matrices
-cannot be realized. A separate exact elimination checked the determinants
-of all 16 witnesses. All 1,870 historical replies were unchanged. See
-[the method and limits](../docs/reference.md#certifying-determinant-extrema).
-
-## Can a tangent on a face prove a global quadratic bound?
+## Can tight constraints prove a global quadratic bound?
 
 ```sh
 nietslov run convex-faces --output faces
@@ -789,13 +796,14 @@ nietslov run convex-faces --output faces
 
 With Lean 4.37.1 the [experiment](convex_faces.rs) checks minima and
 maxima on closed half-spaces, including cross terms, simultaneous
-contacts and an affine equality. The earlier solver proved one of
-six by simplex squares. That proof remains in use. The other five
-now have tangent certificates. Each witness must attain the reference
-value, replay within the discovery budget, pass Lean and fail with an
-extra negative multiplier. See [the proof and limits](../docs/reference.md#quadratic-bounds-on-affine-faces).
+contacts and an affine equality. A former release had a rule for this one
+shape. Now all six come from the general search for
+[sums of squares](../docs/reference.md#bounds-by-sums-of-squares). Each witness
+must attain the reference value, replay within the discovery budget, pass Lean
+and fail with a negative multiplier.
+See [the proof](../docs/reference.md#quadratic-bounds-on-affine-faces).
 
-## Can Lean check dense rational tangent bounds?
+## Can Lean check dense rational bounds?
 
 Run `nietslov run tangent-arithmetic --output tangent-proofs` with
 Lean 4.37.1. The [experiment](tangent_arithmetic.rs) varies the
@@ -804,24 +812,35 @@ The last residual is fixed at one. Triangular back substitution can
 make all earlier residuals vanish, so the signed final weight gives
 an independent control.
 
-Both releases found the same six native certificates. Lean previously
-verified five and reached its recursion limit on the largest. With
-[shared denominators and separate sign proofs](../docs/reference.md#verifying-rational-tangent-bounds-in-lean)
-it verifies all six under the same limits.
+Lean once reached its recursion limit on the largest of the six. It verifies
+all six now that the kernel compares
+[polynomials with whole coefficients](../docs/reference.md#verifying-dense-rational-bounds-in-lean).
 
-## Can a bound on a subspace prove a quadratic extremum?
+## Can one identity certify a quadratic extremum on a linear subspace?
 
 Run `nietslov run quadratic-sections --output sections`. The
-[study](quadratic_sections.rs) uses the public Rust API and native
-certificate replay. Independent product bounds, comparisons of square
-coefficients and equal-coordinate witnesses give the controls.
+[study](quadratic_sections.rs) asks 13 questions through the public Rust API
+and replays every certificate. Independent product bounds, comparisons of
+square coefficients and equal-coordinate witnesses give the controls.
 No external solver is required.
 
-At the default work limit the previous release proved one of 13 cases.
-The new release proves nine, preserving the earlier ordered proof.
-The four abstentions cover an irrational endpoint, two unbounded
-objectives and inconsistent equations. The engine makes no claim of
-infeasibility on abstention. See the [derivation and witness format](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces).
+Ten answers come back. Two objectives are unbounded and stay open, and
+contradictory equations are named as such without a certificate. On the unit
+circle 2(x² + xy) equals 1 + cos 2t + sin 2t, so the least value is
+(1 − √2)/2.
+
+A method of its own used to compare the two quadratic forms on the subspace
+and to give a direction with its length. [Sums of squares](../docs/reference.md#certifying-quadratic-extrema-on-linear-subspaces)
+replaced it. On the same 13 questions, with five alternating runs:
+
+| | Own method | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 9 | 10 |
+| Work | 6,084 | 659 |
+| Median time of the batch, ms | 18 | 483 |
+
+The nine old answers are the same. The new answers name an exact point, and
+Lean can check the ones with a rational value.
 
 ## Can a few touching constraints prove a global bound?
 
@@ -831,10 +850,11 @@ unequal offsets, a rescaled metric and a reversed objective. Diameter
 bounds control the intervals and opposing sites. Positive barycentric
 weights give independent bounds for the triangle and tetrahedron.
 
-The previous release answered none of the eight queries. The five
-rational optima now pass native replay and Lean verification. A missing
-lower branch restriction, strict tangency and an irrational optimum
-leave the three remaining queries open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
+The solver bounds the square of the radius by an ordinary sum of squares,
+without a rule for this shape. The five rational optima pass native replay and Lean verification. The disk around (0, 0) and
+(1, 1) has the irrational radius √2/2, which native replay verifies. A missing
+lower branch restriction and a strict tangency leave the two remaining queries
+open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
 
 ## Can a few constraints certify sharp moment bounds?
 
@@ -846,10 +866,21 @@ requests both second-moment extrema and an affine observation. The
 independent controls use the chord joining neighboring sites for the
 minimum and the chord joining the two endpoints for the maximum.
 
-At the default allowance the previous release proved six observations
-and no extrema. All 36 requests now have matching answers and native
-replays. The original six retain their dense proofs. See the
-[dual checks and limitations](../docs/reference.md#proving-affine-bounds-by-duality).
+Nine larger models follow. They assign 6, 8 or 10 people to as many tasks,
+plan 12, 25 or 40 steps that wait for each other, and play three fair games
+with 7, 11 or 15 moves. A list of all sets of tasks, a walk through the steps
+and the symmetry of the games are the controls.
+
+Six dense programs have 30, 60 or 120 unknowns and 25, 50 or 100 rows, with
+and without signs. They are made around a chosen point. Every row touches it
+or leaves room there, and the objective adds touching rows, so the best value
+is known in advance.
+
+All 51 requests have matching answers and native replays at the default
+allowance, and a changed value is refused. The engine before the general
+methods answered the first 36 and four of the larger nine. See how the
+[weights of the rows](../docs/reference.md#proving-affine-bounds-by-duality)
+are found and checked.
 
 ## Can a finite distribution attain the next moment bound?
 
@@ -862,8 +893,8 @@ constructs independent examples for a minimum and a maximum. The
 engine receives the interval, lower moments and objective. It must
 prove the bound and provide an attaining distribution using no more
 than the declared slots. Each result must replay within its discovery
-budget and fail after removal of the leading node coefficient.
-See the [certificate and proof](../docs/reference.md#certifying-bounds-on-the-next-moment).
+budget and fail once a point of the distribution loses its weight.
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a projection certify a least-squares matrix fit?
 
@@ -877,9 +908,9 @@ inner dimension. Dropping the shortest columns gives an independent
 attainable loss. The solver receives only scalar products in a real
 model and must prove optimality. Each certificate must replay within
 the discovery budget and reject the feasible zero product at its true
-loss. See the [projection argument](../docs/reference.md#certifying-a-least-squares-matrix-fit).
+loss. See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can symmetry reduce cubic extrema to multiplicities?
+## Do sums of squares reach the extremes of a cubic?
 
 ```sh
 nietslov run cubic-moments --output cubics
@@ -890,10 +921,12 @@ matrix and the support of a nonnegative vector. Each of the nine
 questions goes to the public engine as an ordinary real model.
 Independent examples give attainable values. The engine must prove
 matching bounds, replay within the discovery budget and reject each
-altered value. The [derivation](../docs/reference.md#certifying-symmetric-cubic-extrema)
-describes the two ways a cubic can reduce to multiplicities.
+altered value. The matrices have up to 28 free entries. A change of
+basis that keeps the question removes the entries off the diagonal
+before the search for squares begins. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can a convolution prove a sharp coefficient bound?
+## Can squares prove a sharp bound on one coefficient?
 
 ```sh
 nietslov run coefficient-bounds --output coefficients
@@ -902,12 +935,12 @@ nietslov run coefficient-bounds --output coefficients
 The [experiment](coefficient_bounds.rs) varies degree and coefficient
 position over twelve real systems. Expanding a product of complex
 linear factors independently gives an attainable value. The engine
-receives only the coefficient equations and objective, recovers
-the structure and must prove a matching upper bound. Each proof
-must replay within the discovery budget. Removing the multipliers
-must invalidate it. See the [derivation](../docs/reference.md#certifying-bounds-on-polynomial-coefficients).
+receives only the coefficient equations and objective and must prove
+a matching upper bound. Each proof must replay within the discovery
+budget. Without its squares it must be refused. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
-## Can one rank identity certify three different geometric bounds?
+## Can one method prove three different geometric bounds?
 
 ```sh
 nietslov run gram-projections --output projections
@@ -917,8 +950,15 @@ The [experiment](gram_projections.rs) varies the dimension, number
 of points and objective. Independent controls use repeated simplex
 vertices for a diameter bound, equal nonzero eigenvalues for a frame,
 and oriented edges of a simplex for signed correlations. Each result
-must pass native replay within the work used for discovery. See the
-[proof and representation](../docs/reference.md#certifying-bounds-by-gram-projections).
+must pass native replay within the work used for discovery. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
+
+On a line and in the plane the diameter bound needs nothing else. In three and
+four dimensions the question brings along Jung's theorem of 1901
+(J. Reine Angew. Math. 123, 241-257) as an
+[assumption](../docs/reference.md#assumptions). Points with all distances at
+most 1 lie in a ball with squared radius d/(2d+2). The bound itself then
+follows from a sum of squares.
 
 ## Can a Gram matrix certify the largest attainable volume?
 
@@ -931,7 +971,7 @@ dimension from two through four. It uses mutually orthogonal points,
 a fixed squared length of their sum, and a simplex on the sphere.
 Direct evaluation of the three attaining matrices gives independent
 controls. Each answer must include a witness and pass native replay.
-See the [bounds and input requirements](../docs/reference.md#certifying-volume-bounds-on-a-sphere).
+See [bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can a Gram matrix prove an inverse-power energy minimum on a sphere?
 
@@ -939,11 +979,12 @@ Run `nietslov run spherical-energy --output energies`. The
 [study](spherical_energy.rs) requests 18 minima using only the public
 API. The first 16 compare even powers with independently computed chord
 lengths of centered simplices and signed axes in dimensions two through
-five. Two reciprocal-distance cases require a global inequality on the
-zero-sum unit sphere. Their controls use the lengths within orthogonal
-regular simplices and between them. The solver receives only the
-coordinate equations and the requested sum. All certificates must
-replay within their reported work. See the [proof and limits](../docs/reference.md#certifying-inverse-power-energy-on-a-sphere).
+five. The other two sum reciprocal distances of two points more than the
+dimension. Their controls use the lengths within orthogonal regular simplices
+and between them. The solver receives only the coordinate equations and the
+requested sum. The default budget suffices, and all certificates must replay
+within their reported work. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can distances determine a configuration without choosing coordinates?
 
@@ -955,21 +996,16 @@ nietslov run spherical-distances --output distances
 In dimensions 2 through 6 it compares the results with centered simplices
 and signed coordinate vectors. A regular hexagon and an icosahedron
 supply two further chord-length controls. Every model has a second
-version with one strict comparison, outside the supported representation.
-Those controls check that the reduction declines incomplete evidence.
-They make no claim about the existence of another optimum.
+version with one strict comparison. In a simplex all pairs have the
+least distance. None can be farther apart, so the strict version has no
+greatest value and must stay open. Every other arrangement has a pair
+that is farther apart, and the value stays the same.
 
-On 24 requests the release built from `9235c0e` returned no answers.
-The new search certified all 12 supported maxima with native replay and
-abstained on the 12 strict variants. Total work fell from 33,057 to
-24,709 units. Median time was 12.4 ms before and 10.2 ms after across
-five alternating release JSONL runs after warmup. A separate set of
-88 variations of dimension, radius, term order and malformed comparisons
-went from zero to 52 verified answers. Work rose from 0 to 50,136 units
-and median time from 18.3 to 21.5 ms. All 1,870 historical replies were
-unchanged. See the [proof and representation](../docs/reference.md#certifying-optimal-separation-on-a-sphere).
+The engine proves the bound for one typical pair of points and then
+looks for an arrangement that reaches it. See
+[points as a whole](../docs/reference.md#points-as-a-whole).
 
-## Can a target lead back to a useful question?
+## Can the prover find a value that depends on an unasked one?
 
 ```sh
 nietslov run backward-questions --output backward
@@ -977,35 +1013,40 @@ nietslov verify --verifier lean - < backward/certificate0.json
 ```
 
 [This study](backward_questions.rs) requires Lean 4.37.1. For each k
-from 1 through 12 it asks five questions. The first three require an
-observation absent from the requested expression. The other two have
-varying objectives with an attainable endpoint. The solver receives
-only the model and request. The study checks the following results
-independently and replays every answer natively and in Lean.
+from 1 through 12 it asks five questions. The first three need a value that
+the request does not mention. The other two have varying objectives with an
+attainable endpoint. The solver receives only the model and request. The study
+checks the following results independently and replays every answer natively
+and in Lean.
 
-| Request | Independent control | Before | After |
-| --- | --- | ---: | ---: |
-| Find y on the circle of radius k with x ≥ k | y = 0 | 0/12 | 12/12 |
-| Find z = x²y² given k ≤ xy ≤ k | k² | 0/12 | 12/12 |
-| Maximize v = 3z + 2 with the same constraints | 3k² + 2 | 0/12 | 12/12 |
-| Minimize x²y² + z with k ≤ xy ≤ k and −1 ≤ z ≤ 2 | k² − 1 | 0/12 | 12/12 |
-| Maximize 2x²y² − 3z + 1 with those bounds | 2k² + 4 | 0/12 | 12/12 |
+| Request | Independent control | Answers |
+| --- | --- | ---: |
+| Find y on the circle of radius k with x ≥ k | y = 0 | 12/12 |
+| Find z = x²y² given k ≤ xy ≤ k | k² | 12/12 |
+| Maximize v = 3z + 2 with the same constraints | 3k² + 2 | 12/12 |
+| Minimize x²y² + z with k ≤ xy ≤ k and −1 ≤ z ≤ 2 | k² − 1 | 12/12 |
+| Maximize 2x²y² − 3z + 1 with those bounds | 2k² + 4 | 12/12 |
 
-Both builds abstained on all 36 controls. Lowering the circle cutoff by
-one allows different values of y. Raising it by one leaves no point.
-Opening the lower endpoint of z removes the minimum. The direct search
-is an additional control in the installed study.
+All 36 controls stay open. Lowering the circle cutoff by one allows different
+values of y. Raising it by one leaves no point. Opening the lower endpoint of
+z removes the minimum. The direct search is an additional control in the
+installed study.
 
-On these 96 default requests, release `788da20` used 754,119 work units
-and the new search used 762,513. Median elapsed time increased from 152
-to 159 ms across five alternating JSONL runs after a warmup. The previous
-144 reduction requests returned identical results including work. Across
-517 literal requests from earlier studies all 360 completed certificates
-were preserved. Total work rose from 380,627 to 390,651 units. These
-related examples measure specific capabilities and provide no estimate
-of general problem coverage.
+A search for such unasked questions used to run backward from the target.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced it. One identity uses all rows at once, so no question in between has
+to be guessed. On the same 96 questions, with five alternating runs:
 
-## Can a prover discover its own intermediate questions?
+| | Search for questions | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 60 | 60 |
+| Work | 762,525 | 109,314 |
+| Median time of the batch, ms | 176 | 3,185 |
+
+The 60 answers take 987 units together. The rest of the work and nearly all of
+the time go to the 36 questions that stay open.
+
+## Can several rows together fix a value that none of them fixes alone?
 
 ```sh
 nietslov run target-reductions --output reductions
@@ -1015,44 +1056,36 @@ nietslov verify --verifier lean - < reductions/certificate0.json
 [The study](target_reductions.rs) requires Lean 4.37.1. For k from 1 through
 12, the first three families each include a fixed target, a relaxed guard
 admitting two answers and a tightened guard admitting no point. The other
-three families test a different sign condition, a change of scale and a
-chain of two independently proved facts. The engine receives only the
+three families test a different sign condition, a change of scale and
+coincident bounds on both product and sum. The engine receives only the
 model and target. The study checks the expected answers separately.
 
-| Fixed cases | Useful observation | Before | With reductions |
-| --- | --- | ---: | ---: |
-| Sum of cubes, fixed sum of squares and product, nonnegative sum | x + y | 0/12 | 12/12 |
-| Circle of radius k with x ≥ k | x | 0/12 | 12/12 |
-| Square of a product with coincident product bounds | xy | 0/12 | 12/12 |
-| Replace the nonnegative sum with x > 0 | x + y | 0/12 | 12/12 |
-| Replace y with 2y and retain x > 0 | x + 2y | 0/12 | 12/12 |
-| Coincident bounds on both product and sum | xy, then x + y | 0/12 | 12/12 |
+| Fixed cases | Answers |
+| --- | ---: |
+| Sum of cubes, fixed sum of squares and product, nonnegative sum | 12/12 |
+| Circle of radius k with x ≥ k | 12/12 |
+| Square of a product with coincident product bounds | 12/12 |
+| Replace the nonnegative sum with x > 0 | 12/12 |
+| Replace y with 2y and retain x > 0 | 12/12 |
+| Coincident bounds on both product and sum | 12/12 |
 
-All 36 variable controls returned two feasible points that agree on a
-candidate and disagree on the target. All 36 empty controls stayed open.
-The study replays each answer natively and in Lean and times the default
-and direct searches separately. These families test particular mechanisms.
-They do not estimate coverage on unrelated problems.
+All 36 variable controls returned two feasible points that disagree on the
+target. All 36 empty controls stayed open. The study replays each answer
+natively and in Lean and times the default and direct searches separately.
+These families test particular mechanisms. They do not estimate coverage on
+unrelated problems.
 
-For the release comparison, the same default requests ran on `91bf52b`
-and the proposed engine with 16,384 work units per request. Median elapsed
-times below cover five alternating JSONL batches, including process startup
-and serialization. Other builds were active. The direct search in the
-installed experiment is a separate control.
+A chain of intermediate questions used to give these answers.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced it. On the same 144 questions, with five alternating runs:
 
-| Batch | Work before | Work after | Before, ms | After, ms |
-| --- | ---: | ---: | ---: | ---: |
-| First three fixed families | 79,042 | 122,992 | 282 | 461 |
-| Sign rewrite | 72,154 | 87,454 | 173 | 199 |
-| Scaled and two-step cases | 75,934 | 125,378 | 372 | 289 |
-| Variable and empty controls | 158,094 | 261,605 | 709 | 824 |
-| 511 distinct literal requests in earlier experiments | 206,268 | 211,308 | 1,576 | 1,757 |
+| | Chain of questions | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 72 | 72 |
+| Work | 1,111,025 | 516,664 |
+| Median time of the batch, ms | 1,048 | 1,224 |
 
-The earlier requests retained all 358 answers and all unknown reasons.
-Eleven open requests did additional work. The original search runs first.
-For `Model real r,s; 12=r*s; s^2+r^2=25; 0>=r; find s^3+r^3`
-it uses up the default budget. With 32,768 work units the chain proves
-−91. Reversing the equations lets the same proof fit at the default.
+All 72 answers can be exported to Lean. Before, 54 could.
 
 ## Can one counted graph answer many conditional questions?
 
@@ -1341,8 +1374,7 @@ and checks the exact answers against the roots used to generate them.
 On (x − 13)(x² + 2) = 0 the index finds 13. After exact division the
 residual degree is two. The solver withholds the list. The other three
 misses are a multivariate polynomial, the zero polynomial and an equation
-with irrational roots. The latter is now solved by the square preimage
-extension below. Inspect `roots/result.json` or run
+with irrational roots. The study below solves the latter. Inspect `roots/result.json` or run
 `(cd roots && lean Proof2.lean)` to check the repeated root case separately.
 
 The median release time per ten requests through `agent --jsonl` rose
@@ -1356,14 +1388,14 @@ Run `nietslov run inverse-images --output inverse` with Lean 4.37.1 on PATH.
 The [experiment](inverse_images.rs) asks 20 questions, including eight
 controls that must remain unanswered. It checks every answer natively
 and in Lean. Run `nietslov verify --verifier lean - < inverse/certificate0.json`
-to verify the first independently. For a square preimage the experiment
-records the expected center followed by the positive squared distances.
+to verify the first independently. For an equation the experiment records
+the expected real solutions in order, written with square roots.
 
 The first request gives only a polynomial definition and a composition.
-The solver recovers (w+2)² and proves both signs for each of 4 and 10.
+The solver finds the four solutions 0, −4 and −2 ± √10.
 An independent control generates 63 expanded quartics from seven centers
 and nine pairs of squared distances. It submits only coefficients and
-checks the exact center, both branches and their multiplicities.
+checks all four solutions.
 The other cases test positive denominators, constrained real witnesses,
 matrix powers and rejection of missing or conflicting domains.
 
@@ -1376,13 +1408,13 @@ certificate natively and in Lean. Replay a proof with
 `nietslov verify --verifier lean - < optima/certificate0.json`.
 The timing covers discovery alone.
 
-The previous build at `fd5f06d` answered two. The new build answers nine,
-including a simplex bound, a quadratic minimum, a weighted product,
-a polynomial chain, a conic, a product matrix and an ordered draw.
-The eight unresolved controls include an open endpoint, an indefinite
-objective, inconsistent equations and a pole outside a filter. One
-is a genuine miss. The five-strategy cyclic game has value 3 by uniform
-mixing and averaging its constraints, but projection exceeds its limit.
+The first build with these methods answered nine, among them a simplex bound,
+a quadratic minimum, a weighted product, a polynomial chain, a conic, a
+product matrix and an ordered draw. It missed the cyclic game with five
+strategies. Its value is 3 by uniform mixing and averaging the constraints,
+which the solver now proves. The seven unresolved controls include an open
+endpoint, an indefinite objective, inconsistent equations and a pole outside
+a filter.
 An unresolved case makes no assertion about feasibility.
 
 ## Which reductions preserve the observation and its domain?
@@ -1392,18 +1424,21 @@ Run `nietslov run certified-reductions --output reductions` with Lean
 `nietslov verify --verifier lean - < reductions/certificate0.json`.
 The [experiment](certified_reductions.rs) asks 24 independent questions
 through the public solver. It compares exact results and checks every
-answer natively and in Lean. The study tests power sums with repeated
+answer natively, and all but one in Lean. The count of 1/u + 1/v + 1/w = 1
+now comes from the general count of fraction sums, which writes no Lean
+proof, so the study checks that its export is refused. The study tests power sums with repeated
 roots, signed quadratic forms, interpolation, rational systems, symmetric
 extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following
-release answered eleven. Nine controls remain unresolved, including a
-pole, a sign ambiguity, an impossible sign condition and an unbounded
-integer axis. An unanswered
+release answered eleven. Now it is twelve, because `Solve` also leaves out
+the factors that have no real root. Eight controls remain unresolved,
+including a pole, a sign ambiguity, an impossible sign condition and an
+unbounded integer axis. An unanswered
 control makes no claim about whether its solution set is empty.
 The reported time covers discovery only.
 
 The last four questions test cancellation before substitution. They add
-three complete images and one ambiguous value request, for 14 answers
+three complete images and one ambiguous value request, for 15 answers
 in 24 cases. For the first added case put Q = 2x² + 3y² + 5z². The
 equations Q = 130, 2Q + x − y = 260 and 3Q + x − z = 394 force
 x = y = z + 4. Substituting x = t + 2 leaves 10t² = 90, so the two
@@ -1585,6 +1620,15 @@ before and 247 µs after per 16 requests, including the nine new solves.
 Six unchanged requests returned identical responses in 376 and 374 µs.
 These local medians use seven alternating samples of 100 batches after
 warmup and exclude Lean.
+
+A `Space` is now cut into pieces that repeat themselves, so it can also ask for
+[much more](../docs/reference.md#long-ranges) than remainders of the unknown. The
+study asks 64 such questions about ranges of up to 22,339 integers. Their
+conditions change inside the range, always hold, or use `floor`, `gcd`, `abs`
+or `max`. They ask for counts, sums of polynomials and best values. A plain
+loop over every integer gives the same answers. The preceding engine (4c90d09)
+answered four of the 64 and refused the rest, two of them only because of a
+condition that always holds.
 
 ## Which bounds on the observation can be attained?
 
@@ -2639,25 +2683,23 @@ on PATH. [This experiment](conditioned_spaces.rs) varies the domain,
 sampling order, multiplicities, conditions and requested observation.
 It also conditions on the domain of a mathematical object.
 
-All 40 statements were unsupported in the preceding release. The
-new solver gives 32 exact answers verified natively and by Lean. The
-other eight controls require abstention. Another 216 generated comparisons
+Of 40 statements, 32 have exact answers verified natively and by Lean. The
+other eight require abstention. Another 216 generated comparisons
 independently enumerate positions, including repeated values. The solver
 receives only the mathematical request.
 
 For a separate stress test, the solver finds the probability that eight
-independent six-sided dice sum to 28. Each step retains the coefficients
-of the remaining expressions and the available positions. Partial
-assignments with the same state share the rest of the computation.
-The experiment compares the result from 189 states and 888 attempted
-transitions against visiting all 1,679,616 tuples. The independent count
-is 135,954, giving 7553/93312. The study uses native replay and explicit
-enumeration here. Lean can check this answer
+independent six-sided dice sum to 28. Partial assignments with the same
+total share the rest of the computation. The experiment compares the result
+with a visit to all 1,679,616 tuples. The independent count is 135,954,
+giving 7553/93312. The study uses native replay and explicit enumeration
+here. Lean can check this answer
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
 
 Seven timed samples of each method measure the median per question.
 The solver timing includes parsing and preparation. The direct loop
-is specific to the control. Neither timing includes certificate replay.
+is specific to the control and about as fast. Neither timing includes
+certificate replay.
 
 ## Does an expression keep its meaning in a larger question?
 
@@ -2761,28 +2803,26 @@ build abstained on all twelve. All eight optima now pass native and Lean
 verification. The four negative controls still receive no certificate.
 
 The three separation controls change the center, spread, normalization
-and direction. The last adds a constant to the objective. Bounded sums
-that exceed the expansion estimate combine like terms before applying
-the same 4,096-term limit.
-After removing translation, three orthogonal contrasts have squares with
-fixed sum S. Subtract their least member. The remaining two values x and
-y satisfy x+y ≤ S. Writing a = x+y, the difference between a⁶ and
-108(xy(x−y))² factors as (a²−6xy)²(a²+12xy). Equality requires the least
-member to vanish and xy = S²/6. Inverting the contrasts constructs the
-attaining coordinates. The other controls test polynomial square identities,
-linear objectives on orthogonal frames and dual weights for a dense system
-of inequalities. Every answer requires equality at an admissible point.
+and direction. The last adds a constant to the objective. The other
+controls test polynomial square identities, linear objectives on
+orthogonal frames and dual weights for a dense system of inequalities.
+Every answer requires equality at an admissible point. See
+[bounds by sums of squares](../docs/reference.md#bounds-by-sums-of-squares).
 
 ## Can hidden relations determine an observation?
 
 Run `nietslov run hidden-relations --output relations` with Lean 4.37.1
-on PATH. The [study](hidden_relations.rs) compares twelve requests.
-The original 0.2.6 release answers one. Eight now have native and Lean
+on PATH. The [study](hidden_relations.rs) compares fifteen requests.
+The original 0.2.6 release answers one. Ten now have native and Lean
 certificates. Two weighted sums change the declaration order. Two cubics
 reverse the sign of a root. Two complete correlations ask for different
-observations and require all signs and scales. Removing the guard from
-either cancellation, inconsistent data and an incomplete correlation
-give four abstentions. Replay the first result with
+observations and require all signs and scales. Equations that contradict
+each other give the empty image. The pairings of four numbers with given
+symmetric sums take three values. All these images follow from one rule, a
+dependence among the powers of the observation. Removing the guard from
+either cancellation, a correlation that only complex numbers satisfy, an
+incomplete correlation and an irrational image give five abstentions.
+Replay the first result with
 `nietslov verify --verifier lean - < relations/certificate0.json`.
 
 ## Can matching bounds determine an observation?
@@ -2801,62 +2841,35 @@ and an independent Lean proof of equality and attainment.
 | x + y = 2k + 2, x ≥ k, y ≥ k | 0/12 | 0/12 |
 | x + y = 2k − 1, x ≥ k, y ≥ k | 0/12 | 0/12 |
 
-In the first two groups a single elimination supplies both inequalities.
-In the third the upper bound follows from a tangent to the circle. The
-fourth permits x = k and x = k + 1. The last admits no assignment.
-Neither control group warrants a determined value.
+In the first three groups a sum of squares and rows is zero everywhere, so
+each part is zero. The fourth permits x = k and x = k + 1. The last admits no
+assignment. Neither control group warrants a determined value.
 
-For a separate release comparison against d51580f, we sent 50 repetitions
-of each group per JSONL process, alternating build order over ten rounds.
-The table reports median elapsed milliseconds per batch, including
-transport and serialization. The last group uses the first three families
-with targets x + y, y and x² + y² respectively.
-
-| Batch | d51580f | Matching bounds |
-| --- | ---: | ---: |
-| 36 newly determined observations | 0.989 | 2.593 |
-| 24 variable or inconsistent observations | 0.711 | 1.940 |
-| 36 previously determined observations | 1.504 | 1.512 |
-
-Additional search costs time even when it yields no answer. The 36 prior
-results retained identical certificates, trials and work counts. Of 479
-distinct literal observation requests extracted from the existing Rust
-experiments, all 332 prior successes were unchanged. Five abstentions
-used additional work and recorded additional trials. No answer changed.
-These generated cases measure this inference rule only.
+A separate step used to prove the two bounds after everything else.
+[Sums of squares](../docs/reference.md#determining-a-value-from-matching-bounds)
+replaced it. The 60 answers and abstentions are the same. The work fell from
+147,852 to 52,837 units, and the median time of the batch rose from 49 to
+102 ms over five alternating runs.
 
 ## When is a quadratic edge optimum global?
 
 Run `nietslov run simplex-bounds --output simplex` with Lean 4.37.1.
 The [study](simplex_bounds.rs) varies the objective, the orientation
 and weights of the constraint, and the number of coordinates. It checks
-seven attained bounds natively and in Lean. Four controls exercise a
-better interior point, an excluded optimum, a missing nonnegativity
-assumption and an integral domain. The edge candidate is insufficient
-in each control. Replay with
+nine attained bounds natively and in Lean. In two of them the best edge is
+not the answer. On the unit simplex xy + yz + zx reaches 1/4 on an edge, but
+the center gives 1/3. With x ≤ 1/3 the best value of 4xy + 2xz falls from 1 to
+8/9. Without the sign of z the values grow without a bound, and this stays
+open. Over whole numbers only the three unit points are left. The growing
+search finds their best value, 0, which an independent list checks. Replay with
 `nietslov verify --verifier lean - < simplex/certificate0.json`.
-
-Write y for the rescaled nonnegative coordinates and S for their sum,
-which is one. Homogenize the objective using S and negate it for a
-maximum. Subtract the candidate times S² to get the quadratic gap H.
-For each i take dᵢ = Hᵢᵢ and bᵢⱼ = min(1, Hᵢⱼ/dᵢ). Strict improvement
-over all vertices gives dᵢ > 0. Expand
-
-    S (yᵀ H y) − Σᵢ dᵢ yᵢ (bᵢ · y)².
-
-Every cubic coefficient must be nonnegative. Native replay reconstructs
-this identity from the original question. Lean proves the polynomial
-identity, signs and attainment independently. For example, on the unit
-simplex xy + yz + zx reaches 1/4 on an edge, but the center gives 1/3.
-The negative coefficient of xyz prevents accepting that edge bound.
 
 ## Can equal-sum partitions count draws without replacement?
 
 Run `nietslov run balanced-draws --output groups` with Lean 4.37.1.
 [The experiment](balanced_draws.rs) asks for ordered assignments of all
-nine positions. Rust counts unlabeled partitions and restores their
-multiplicities. Lean independently sums one unused position at a time.
-The installed CLI saves the bound certificates and generated proofs.
+positions of a list. The installed CLI saves the bound certificates and
+generated proofs.
 
 | Constraint | Count |
 | --- | ---: |
@@ -2866,55 +2879,19 @@ The installed CLI saves the bound certificates and generated proofs.
 | Two crossing partitions and one transversal | 24 |
 | Two crossing partitions and two intersecting transversals | 8 |
 | Three groups whose total is indivisible by three | 0 |
+| Two pairs with equal sums from two copies each of −1 and 1 | 16 |
 
-## Can a draw reduction be certified before the count is known?
+All seven replay natively and in Lean. The Lean statement speaks about the
+list of all choices, and its table only remembers which values are used, or
+which places if the list repeats a value. Earlier versions needed two
+special theories in Lean for these draws.
 
-Run `nietslov run draw-reductions --output reductions` with Lean 4.37.1.
-[The study](draw_reductions.rs) supplies just the equalities and draw
-positions. For each input, Lean checks the forced total, the complete
-catalog of eligible subsets and the multiplicity of each representative.
-The output includes `result.json` and one standalone theorem per case.
-Run `lean reductions/Reduction3.lean` to recheck the last case.
-
-| Draw | Forced sum | Eligible subsets | Solutions per representative |
-| --- | ---: | ---: | ---: |
-| Three triples, three copies each of −1, 0 and 1 | 0 | 28 | 6 |
-| 3 × 3 with both diagonals | 15 | 8 | 8 |
-| 4 × 4 with both diagonals | 34 | 86 | 32 |
-| 5 × 5 with both diagonals | 65 | 1,394 | 32 |
-
-The previous Lean count checker stops above nine positions. The new
-proof applies beyond that limit and leaves the number of compatible
-representatives to be determined. On 5 × 5, kernel evaluation of the
-recurrence exceeded a 16 GiB test limit, including when restricted to
-the first of 25 branches. The numerical count remains uncertified.
-
-## Can Lean count through partitions?
-
-Run `nietslov run partition-proofs --output partitions` with Lean 4.37.1.
-[The experiment](partition_proofs.rs) exports a standalone theorem for
-each case and records its scope in `result.json`. To replay the last
-case, run `lean -DwarningAsError=true partitions/Reduction4.lean`.
-
-| File | Question | Kernel result |
-| --- | --- | --- |
-| Reduction0 | Two pairs from two copies each of −1 and 1 | Full count 16 |
-| Reduction1 | 3 × 3 with both diagonals, values 1 through 9 | Full count 8 |
-| Reduction2 | 5 × 5 with both diagonals, signed control | Full count 32 |
-| Reduction3 | 5 × 5 with both diagonals, values 1 through 25 | Exact recurrence |
-| Reduction4 | Same draw, first contributing pair of partitions | Subtotal 48 |
-
-The signed control uses a deterministic linear combination of the
-nullspace basis of the line-sum matrix. Sorting the input discards
-the generating arrangement. There are 13 eligible subsets for this
-control and 1,394 for the original draw.
-
-The previous reduction proved a count by extending positions one at
-a time. The new proof first searches through disjoint covers and
-intersects the sets of possible transversals. Only then does it count
-labelings. For the original 5 × 5 problem, the first pair has four
-eligible transversals. Its subtotal fixes both cover roles. The full
-numerical computation exceeded a 16 GiB test limit and remains open.
+Squares whose rows, columns and both diagonals have one total are asked in
+steps. The total is a value on its own, 34 for the numbers 1 through 16. Of
+their sets of four, 86 have this total. There are 7,040 squares and, with
+turns and mirror images [declared as alike](../docs/reference.md#counting-up-to-declared-changes),
+880 kinds of them. A 5 × 5 square of 25 given numbers that satisfy few other
+equations has 32 arrangements. These counts replay natively.
 
 ## Can shared constraints recover the requested minimum or count?
 
@@ -2937,13 +2914,24 @@ question open. Lean can check the count of distinct sums
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
 The other three have no Lean export.
 
-The same study checks explicit budgets from 10 million through 100 billion
-in powers of ten that fit the host. A product of `k` ten-value axes and
-two fixed positions has exactly `10^k` tuples. One unit below that size,
-the solver rejects the product without visiting any tuple. At the exact
-size, evaluation starts and intentionally exceeds signed 128-bit arithmetic
-on the first tuple. Both requests must abstain. On 64-bit hosts the former
-32-bit ceiling prevented admission at 10 billion and 100 billion.
+The same study asks for the maximum of `(100+x)^32` over `10^7` to `10^11`
+choices of ten-value axes. The number is far too large for machine words.
+The answer `110^32` comes within the default work. One unit less must stop.
+
+It also asks for the least greatest part of a number that is a sum of two
+like powers in several ways, with 2²⁶ work units:
+
+| Question | Independent calculation | Result | Work |
+| --- | --- | ---: | ---: |
+| Sum of two cubes in two ways | Every sum of two cubes with parts up to 40 | 12 | 104,995 |
+| Sum of two fourth powers in two ways | Every sum of two fourth powers with parts up to 200 | 158 | 6,402,935 |
+| Sum of two cubes in three ways | Every sum of two cubes with parts up to 500 | 436 | 10,134,805 |
+
+The greatest part bounds the others, so each control covers every smaller
+answer. The number is too wide to list, but each sum equation gives it
+from its parts, so the search lists parts only and joins the equations on
+the number. Before that rule none of the three had an answer. One unit
+less than each answer took leaves it open.
 
 ## Can a change of orbit order turn a finite count into interval lengths?
 
@@ -2953,25 +2941,20 @@ two strict polynomial inequalities. The input compares a word with all
 rotations and reflections. An independent control visits every tuple,
 applies the original inequalities and stores one array per orbit.
 The two methods agree on 35, 3, 812, 35, 0 and 6 orbits. Among these,
-137 have repeated maximum labels. The previous reader declined all six
-short requests. The interval scan completes each within 4,096 units
-and replays each result natively.
+137 have repeated maximum labels. One unit less than an answer took leaves
+it open, and so does a budget of one unit. With no memory the answers are
+the same.
 
-With one unit less than the interval scan uses, five counts stay open.
-A cheaper proof establishes the empty case in 240 units and must replay
-at the reduced allowance. With just one unit all six remain open.
-With no table space, five stay open and one still proves zero because every block
-fails its guard before storage. The experiment needs no external tools.
-
-The same command now pairs each case with an expanded affine ordering
+The same command pairs each case with an expanded affine ordering
 and reversed comparison. The weights include a common scale, a common
 offset and a leading coefficient that is not a power of the radix.
 One pair also splits a strict guard into three signed factors and
 adds a rotated determinant inequality. Compare `result` and `alternate`
-in every row against the independent array count. At 4,096 units the
-previous build (`d5ee36d`) completed all six original requests and
-one alternate. Both presentations now complete and replay for every
-case. The comparison uses the same work and table limits throughout.
+in every row against the independent array count. Both presentations
+complete within 4,096 units and replay for every case.
+
+The rotations and reflections can also be declared as
+[changes that make no difference](../docs/reference.md#counting-up-to-declared-changes).
 
 ## Can modular constraints keep a minimum search within a small table?
 
@@ -2990,6 +2973,13 @@ certificates. Each one-unit-short run and each zero-table run must stay
 open without excluding the true minimum. This study needs no Lean
 installation. Sublevel certificates currently have native replay only.
 
+The residue windows have since given way to the general
+[growing search](../docs/reference.md#factored-search). It finds all ten
+minima with 20,113 work units instead of 23,914, the largest question
+taking 5,941 instead of 6,389. It keeps no table, so a run without table
+bytes now finds the same minimum. One unit short of the work still stays
+open without excluding the true minimum.
+
 ## Can search limits change independently?
 
 Run `nietslov run resource-budgets --output limits`. The
@@ -2998,14 +2988,15 @@ is computed independently and successful results undergo native replay.
 
 | Resource varied | Control | Observation on a 64-bit host |
 | --- | --- | --- |
-| Work | Maximum four-digit base-12 number | Default and 22,619 units abstain. Exactly 22,620 prefix visits give 20,735. |
-| Table bytes | Enumerate positive triples of cubes through the first cube sum | 1,151 bytes abstain. At 1,152 bytes the minimum is 6. |
-| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 155 units. |
+| Work | Maximum four-digit base-12 number | The answer 20,735 takes two units. One unit gives the bound 20,735 without an answer. |
+| Table bytes | Enumerate positive triples of cubes through the first cube sum | With the 392 bytes a full run remembers, 391, 196 or none, the minimum is 6 in 1,465 units. |
+| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 19 units. |
 
-The storage threshold is measured again on each platform. In the previous
-release a request for 25,000 units stopped at 16,384 on the first problem.
-The two other controls retain the original answers. The experiment also
+The storage threshold is measured again on each platform. The experiment also
 records the excluded range and the first table entry that did not fit.
+Before the [growing search](../docs/reference.md#factored-search) replaced
+the sums retained in a table, 1,151 bytes abstained and 1,152 bytes gave
+the minimum 6 in 1,411 units.
 
 ## Can ordering the values or the coordinates prove an exact extremum?
 
@@ -3021,9 +3012,11 @@ four questions had a certified answer in the preceding release.
 | Minimum sum of five fourth powers given a sum of squares of seven | Cauchy applied to the squares with equality at equal squares | 49/5 |
 | Minimum of (ac)² + (bd)² + (ad)² given ac + bd = 3 | The infimum 9/2 would require ac = bd = 3/2 and ad = 0. Take a = 1, c = 3/2, b increasing and d = 3/(2b) to approach it. | Open |
 
-The experiment also repeats each successful request one unit below its
-measured work. All three must abstain. These proofs use native arithmetic
-and have no Lean exporter.
+A search with less work can take a shorter way. The experiment therefore
+lowers the limit of each successful request until one unit less gives no
+answer. That last request must report an exhausted budget. The first proof
+uses native arithmetic and has no Lean exporter. The two bounds are sums of
+squares, which Lean can check.
 
 ## Can overlapping sums share counts of continuations?
 
@@ -3066,25 +3059,18 @@ direct strategy for every named target. The evidence includes the
 requests, answers, controls, work counts and abstentions. Replay the
 first basis with `nietslov verify --verifier lean - < basis/certificate0.json`.
 
-A separate release comparison used the same inputs against c647643
-with matching bounds. The table gives median milliseconds per batch
-over ten rounds with alternating build order and ten repetitions per
-JSONL process, including transport. The previous build rejected the
-new syntax, so the basis row includes the cost of recognizing it.
+The basis comes from linear algebra over the rows and the bounds that meet.
+A named target used to be looked up in that basis first.
+[Sums of squares](../docs/reference.md#values-that-the-rows-fix-together)
+replaced that step. On the same 312 requests, with five alternating runs:
 
-| Batch | Previous answers | New answers | Previous ms | New ms |
-| --- | ---: | ---: | ---: | ---: |
-| 73 previously open fixed targets | 0 | 73 | 9.441 | 14.524 |
-| 48 previously proved targets | 48 | 48 | 3.553 | 3.533 |
-| 36 basis requests | 0 | 24 | 1.039 | 2.269 |
-| 155 variable or infeasible targets | 0 | 0 | 16.692 | 19.873 |
+| | Lookup in the basis | Sums of squares |
+| --- | ---: | ---: |
+| Answers | 145 | 145 |
+| Work | 1,170,447 | 552,792 |
+| Median time of the batch, ms | 597 | 1,293 |
 
-The 48 prior results were identical, including proofs and work. Work for
-the 73 new determinations rose from 71,784 to 89,558. The 155 abstentions
-rose from 108,264 to 117,094. All 332 previously answered requests among
-479 distinct literal requests in earlier Rust studies were unchanged.
-One abstention, the product of two nonnegative variables summing to one,
-used 629 work units instead of 606. These cases measure affine models only.
+Half of the work takes about twice the time. These cases measure affine models only.
 
 ### Composable search
 
@@ -3096,11 +3082,14 @@ The [experiment](composable_search.rs) uses the installed engine without
 external dependencies. It compares symmetric reciprocal counts to direct
 ordered multiplicity calculations, tests the same constant through a
 minimum, and checks rectangular selections and partial matrix objectives
-against explicit attaining values. One-sided deductions have separate
-replay and tamper checks. The remaining controls exercise variation and
-objectives with extra terms. A partial bound never counts as an answer.
-The [API guide](../docs/reference.md#composing-exact-searches-and-one-sided-deductions)
-gives the deductions and their verification requirements.
+against explicit attaining values. The shortest ruler with seven marks has
+length 25. Two objectives with an extra term stayed open until sums of squares
+proved them. Where the first product counts twice, its first factor vanishes
+and four numbers share the sum. One more than the largest square sum is 73.
+Searches that stop early leave bounds with separate replay and tamper checks.
+Two controls without a determined value stay open. A partial bound never
+counts as an answer. The [reference](../docs/reference.md#bounds-from-a-stopped-search)
+says how a bound is verified.
 
 ## Can discovery and replay reuse independent work?
 
@@ -3150,6 +3139,23 @@ The 104 available Lean sources matched byte for byte. No case needed
 more work or table space. Labeled diameter 5 now fits default work.
 Labeled diameter 6 still needs 22,932 units.
 
+The study also asks for the least greatest edge of a tetrahedron with whole
+edges, face areas and volume, and gives discovery 200 million work units.
+The growing search lists the bounds 8 and 64 on the greatest edge whole.
+At 512 the areas and the volume have too many values to list, so each
+equation that holds one of them alone gives it as an exact root of the
+edges. The search then lists edges only, face by face, the face with the
+fewest edges still open first, and checks each equation as soon as its
+unknowns are known, so faces that share edges join on them. Faces with
+512 values per edge still list too many choices, so the bound grows in
+finer steps, halfway from the last bound listed: 288 and 176 are too
+wide, and the box up to 120 holds 117. That takes 85,356,747 work units
+and 517,704 table bytes. The join of whole triangles that this search
+replaces needed 6,373,705 units. The study checks the tetrahedron with
+edges 51, 52, 53, 80, 84 and 117 independently, and that the engine's
+diameter is 117 with an example that holds and a certificate that
+replays.
+
 ### Counting modulo finite actions
 
 Run `nietslov run cycle-index --output actions`. The
@@ -3159,58 +3165,29 @@ of three symmetry generators, checks native replay, and repeats discovery
 and replay one work unit below completion.
 
 For a group acting on a finite set the sum of fixed counts counts pairs
-of an object and an element of its stabilizer. Each orbit contributes
-exactly the group order. Partitioning this sum by cycle lengths permits
-a nonfree action without guessing stabilizers. On pairs of cycles of
-lengths a and b, simultaneous motion gives gcd(a,b) independent orbits.
-Within one cycle, displacement up to sign identifies undirected edges.
-An even cycle cannot preserve a tournament because its half turn reverses
-an opposite pair. A side swap on a product acts twice as the same
-permutation on each side and exchanges offsets j and 1−j.
-
-Independent connected components give a multiset product for unlabelled
-objects and an exponential series for labelled ones. For directed
-graphs, sum over invariant unions of source components with one minus
-sign per orbit of chosen components. Every nonempty condensation has a
-source, so the sum vanishes. Cross arcs may point out only. This yields
-the reciprocal component series, from which the logarithmic derivative
-recovers strongly connected counts. For a side swap, a fixed multiset
-contains individually fixed components and pairs exchanged by the swap.
-These arguments rely on positive regular degree for balanced bipartite
-components. Neither isolated vertices nor directed arcs can be silently
-treated as balanced components.
+of an object and a change that leaves it alone. Each kind of object
+contributes exactly the number of changes. So the number of kinds is the
+average count of objects that a change leaves alone, and that count is an
+ordinary finite question.
 
 ### Joint integrals and boundary contact
 
 Run `nietslov run joint-integrals --output paths`. The
-[study](joint_integrals.rs) counts endpoint-conditioned step sequences
-directly and compares with a determinant of single-particle counts.
-Swapping tails after the first collision cancels opposite permutations
-in the determinant. With equal parity, paths cannot exchange order
-without a collision. For a positive wall, reflection up to first contact
-with zero subtracts the count starting at the reflected position.
-The denominator counts all independent bridges. Both boundary choices
-are tested, including perturbed certificates.
+[study](joint_integrals.rs) asks two kinds of joint average and changes
+every answer to check that replay refuses it.
 
-The same determinant engine applies to polynomial ensembles. Expanding
-the two alternating determinants and integrating each variable gives
-the determinant of one-coordinate moments times a factorial. The
-normalizer cancels that factorial. For the fourth power of the
-Vandermonde, repeat each column with its derivative, integrate column
-pairs and expand over pairings. The resulting skew moment has entry
-(j−i) times moment i+j−1 for zero-based indices. Fraction-free
-Pfaffian elimination computes the ratio on any supported interval union.
+Six questions are about two or three walks that end where they began. The
+declaration lists the steps, defines the positions as sums and asks for the
+probability that the walks never meet, with and without a wall at zero.
+The control goes through all sequences of steps. The denominator counts all
+walks that return, so the control uses no determinant and no reflection.
 
-The Weyl integration formula gives the Fourier basis for the unitary
-law and the sine basis for paired symplectic eigenvalues. The Hermitian
-Gaussian eigenvalue law gives monic Hermite polynomials. Compressing
-multiplication to the first n basis functions gives the normalized
-expectation of a product over eigenvalues. A trace is a sum over those
-eigenvalues. Exponentiating a linear combination of traces converts
-that sum to a product. Differentiating the resulting determinant at
-zero recovers the joint moments without a large-dimension limit.
-Projection occurs only after applying every factor so excursions beyond
-the first n basis functions can contribute on return.
+Fifteen questions are averages of |trace U|^(2k) over random unitary matrices
+of order one to three. The eigenvalues have the product of their squared
+distances as density. That makes the average the constant term of a
+polynomial, which the declaration writes out. The same number counts the
+permutations of k without an increasing subsequence longer than the order.
+The control lists the permutations and finds their longest one.
 
 ### Colorings across a cut
 
@@ -3223,10 +3200,14 @@ dependencies are required.
 ### Simultaneous subsequence restrictions
 
 Run `nietslov run character-counts --output shapes`. The
-[study](character_counts.rs) enumerates permutations and their
-subsequences directly, compares twelve exact probabilities with the
-public API, replays the proofs and rejects altered probabilities.
-The installed CLI includes the controls and needs no external data.
+[study](character_counts.rs) asks for the probability that an order has
+neither a long increasing nor a long decreasing subsequence. It asks each of
+twelve cases twice. One declaration puts the conditions on the order itself.
+The other counts pairs of fillings of a diagram that fits into the two
+bounds, with the shared file `diagrams`. That both agree with an enumeration
+of all permutations and their subsequences is the evidence for the shape
+rule. All proofs are replayed and altered probabilities refused. The
+installed CLI includes the controls and needs no external data.
 
 ### Removing the root from a map
 
@@ -3234,8 +3215,11 @@ Run `nietslov run map-orbits --output maps`. The
 [study](map_orbits.rs) enumerates rotation systems on paired darts.
 Walking from every possible initial dart gives a canonical description
 of each connected orientable map. The experiment compares those counts
-with the cyclic quotient calculation, replays all answers and checks
-rejection of modified counts. It requires only the installed CLI.
+with the tables of the shared file `maps`. Its rules take a published
+recursion for maps with a marked half-edge and average over the rotations
+that leave a map alone. The solver knows neither, so the enumeration is the
+evidence for the file. All answers are replayed and modified counts
+rejected. It requires only the installed CLI.
 
 ### Sharp bounds on uniform vector families
 
@@ -3278,11 +3262,32 @@ recovered counts against independent cell assignments on three systems,
 then replays each result and rejects a modified one. The installed CLI
 needs no additional dependencies.
 
+### Rules and laws that a question brings
+
+Run `nietslov run given-rules --output rules`. The
+[study](given_rules.rs) asks 27 small questions with a table given by rules,
+with random unknowns or with a constant term. Each has a control that lists
+the objects themselves: falling lists, lists that use every value, pairings
+of factors, orders of numbers, signs and moves of a king. Where the solver can
+also search the same objects, the study asks for that too and records both
+amounts of work. Every proof is replayed within exactly its own work. One
+step less, a reversed list of rules and a changed answer must all fail.
+
+Rules pay off when the lists grow. For lists of three places that use two
+values the search takes 8 steps and the table 257. For seven places and four
+values the search takes 16,384 and the table 936. The 3,972,999,029,388
+partitions of 200 take 687,619 steps, and no list could reach them. A law
+given by its averages is not always the better question. The sixth power of
+a sum of eight signs takes 25,817 steps, while the search keeps only the sum
+and takes 72. The study needs only the installed CLI.
+
 ### Transportation sections
 
 Run `nietslov run margin-volumes --output volumes` from the installed
-CLI. The [study](margin_volumes.rs) compares normalized lattice volumes
-with inclusion-exclusion on capped simplex sections. It replays every
+CLI. The [study](margin_volumes.rs) states a table whose entries count the
+whole points in the multiples of a section, and asks for its last difference.
+This is the volume in units of the smallest lattice simplex. The control is
+inclusion-exclusion on capped simplex sections. The study replays every
 result and rejects a changed volume. No extra dependencies are needed.
 
 ### Interior cuts in products of chains
@@ -3327,11 +3332,11 @@ certificate natively and asks for its Lean source. A refusal must contain
 `no Lean export` or be `Lean table limit`, and `verify` with the `lean`
 verifier must repeat it.
 
-The 145 examples give 143 certificates. Lean source exists for 103. One
-table exceeds the limit and 39 certificates have native replay only. Before
-[tables had proofs](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table)
-there were 138 examples and 83 with Lean source. All seven examples added
-since then for [ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
+The worked examples give 67 certificates. Lean source exists for 53, and 14
+have native replay only. On 4c90d09 there were 143 certificates, 103 of them
+with Lean source. The list is shorter now, because special cases are
+[examples](../examples) of their own. All seven examples for
+[ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
 have it, and so does `impossible_example` of `manifest`. On d3467e4 only
 the long sum had it. The other seven were refused with
 `turning point has no Lean export` (3),

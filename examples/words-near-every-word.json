@@ -1,0 +1,37 @@
+{
+  "title": "Fewest words of seven bits such that every word differs from one of them in at most one bit",
+  "source": "The perfect code of Hamming has 16 words.",
+  "manifest": {
+    "version": 1,
+    "given": {"B": "0..1"},
+    "unknowns": {"x": {"type": "function", "from": ["B", "B", "B", "B", "B", "B", "B"], "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "B", "b": "B", "c": "B", "d": "B", "e": "B", "f": "B", "g": "B"},
+        "require": "x(a,b,c,d,e,f,g)+x(1-a,b,c,d,e,f,g)+x(a,1-b,c,d,e,f,g)+x(a,b,1-c,d,e,f,g)+x(a,b,c,1-d,e,f,g)+x(a,b,c,d,1-e,f,g)+x(a,b,c,d,e,1-f,g)+x(a,b,c,d,e,f,1-g)>=1"
+      }
+    ],
+    "goal": {
+      "minimum": "sum(a in B, b in B, c in B, d in B, e in B, f in B, g in B: x(a,b,c,d,e,f,g))"
+    }
+  },
+  "expected": "16",
+  "changed": [
+    {
+      "change": "words of six bits",
+      "manifest": {
+        "version": 1,
+        "given": {"B": "0..1"},
+        "unknowns": {"x": {"type": "function", "from": ["B", "B", "B", "B", "B", "B"], "to": "0..1"}},
+        "constraints": [
+          {
+            "forall": {"a": "B", "b": "B", "c": "B", "d": "B", "e": "B", "f": "B"},
+            "require": "x(a,b,c,d,e,f)+x(1-a,b,c,d,e,f)+x(a,1-b,c,d,e,f)+x(a,b,1-c,d,e,f)+x(a,b,c,1-d,e,f)+x(a,b,c,d,1-e,f)+x(a,b,c,d,e,1-f)>=1"
+          }
+        ],
+        "goal": {"minimum": "sum(a in B, b in B, c in B, d in B, e in B, f in B: x(a,b,c,d,e,f))"}
+      },
+      "expected": "12"
+    }
+  ]
+}

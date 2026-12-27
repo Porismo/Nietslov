@@ -1,0 +1,13 @@
+{
+  "title": "Least square when the condition leaves two single points and a half-line",
+  "source": "The left side is zero at the square roots of 2 and otherwise has the sign of x-5.",
+  "problem": "Model real x; (x^2-2)^2*(x-5)>=0; minimum x^2",
+  "expected": "2",
+  "changed": [
+    {
+      "change": "the square roots of 3",
+      "problem": "Model real x; (x^2-3)^2*(x-5)>=0; minimum x^2",
+      "expected": "3"
+    }
+  ]
+}

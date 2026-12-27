@@ -1,0 +1,13 @@
+{
+  "title": "Pairs of maps of three things that agree in either order at the first thing",
+  "source": "Counted one by one.",
+  "problem": "Space z0,z1,z2,z3,z4,z5,z6,z7,z8,z9,z10,z11,z12,z13,z14,z15,z16,z17 in 0..1; where z0+z1+z2=1 & z3+z4+z5=1 & z6+z7+z8=1 & z9+z10+z11=1 & z12+z13+z14=1 & z15+z16+z17=1 & z0*z9+z1*z12+z2*z15=z9*z0+z10*z3+z11*z6 & z0*z10+z1*z13+z2*z16=z9*z1+z10*z4+z11*z7 & z0*z11+z1*z14+z2*z17=z9*z2+z10*z5+z11*z8; count",
+  "expected": "297",
+  "changed": [
+    {
+      "change": "two things",
+      "problem": "Space a,b,c,d,e,f,g,h in 0..1; where a+b=1 & c+d=1 & e+f=1 & g+h=1 & a*e+b*g=e*a+f*c & a*f+b*h=e*b+f*d; count",
+      "expected": "10"
+    }
+  ]
+}

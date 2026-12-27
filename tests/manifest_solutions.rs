@@ -112,7 +112,15 @@ fn signed_solutions_require_exact_domain_and_complete_factorization() {
     }
     let empty = solve(equation("integer", "(2*x-1)*(3*x+1)=0"));
     assert_eq!(json!(empty.proof.answer)["values"], json!([]));
-    for eq in ["x=x", "x^2=2", "(x-1)*(x^2+1)=0", "x/2=1"] {
+    // No integer is a root of what is left after the linear factors.
+    for (eq, values, rest) in [
+        ("x^2=2", json!([]), json!(["-2", "0", "1"])),
+        ("(x-1)*(x^2+1)=0", json!(["1"]), json!(["1", "0", "1"])),
+    ] {
+        let found = json!(solve(equation("integer", eq)).proof.answer);
+        assert_eq!((&found["values"], &found["rest"]), (&values, &rest), "{eq}");
+    }
+    for eq in ["x=x", "x/2=1"] {
         let m = Manifest::from_value(&equation("integer", eq)).unwrap();
         assert!(
             m.discover(DEFAULT_BUDGET).unwrap().certificate().is_none(),
@@ -132,6 +140,7 @@ fn lean_checks_the_original_integer_domain_and_the_empty_set() {
         equation("integer", "(2*x-1)*(3*x+1)=0"),
         equation("integer", "-3*(2*x+1)*(x-2)^2=0"),
         equation("integer", "x=-7"),
+        equation("integer", "(x-1)*(x^2+1)=0"),
     ] {
         assert!(lean::verify_goal(&solve(m).proof).unwrap());
     }

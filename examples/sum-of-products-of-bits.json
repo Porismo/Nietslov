@@ -1,0 +1,13 @@
+{
+  "title": "Sum of a product over all choices of seven bits",
+  "source": "3^7.",
+  "problem": "Space a,b,c,d,e,f,g in 0..1; sum (1+a)*(1+b)*(1+c)*(1+d)*(1+e)*(1+f)*(1+g)",
+  "expected": "2187",
+  "changed": [
+    {
+      "change": "the first two are not both 1",
+      "problem": "Space a,b,c,d,e,f,g in 0..1; where a+b<=1; sum (1+a)*(1+b)*(1+c)*(1+d)*(1+e)*(1+f)*(1+g)",
+      "expected": "1215"
+    }
+  ]
+}

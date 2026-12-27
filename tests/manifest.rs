@@ -386,7 +386,10 @@ fn image_coefficients_replay_against_the_expanded_problem() {
     request["certificate"]["proof"]["answer"]["values"][0] = json!("1");
     assert_eq!(execute(&request).unwrap()["valid"], false);
     request["certificate"]["proof"]["answer"]["values"][0] = json!(problem);
-    assert_eq!(execute(&request).unwrap_err(), "projection string limit");
+    assert_eq!(execute(&request).unwrap()["valid"], false);
+    // A text may be long, but not without end.
+    request["certificate"]["proof"]["answer"]["values"][0] = json!("1".repeat(1 << 24));
+    assert_eq!(execute(&request).unwrap_err(), "projection size limit");
 }
 
 #[test]
@@ -435,4 +438,23 @@ fn empty_optimizer_requires_an_exhaustive_search_of_the_bound_problem() {
         verify["certificate"]["proof"]["answer"] = json!({"kind":"empty"});
         assert_eq!(execute(&verify).unwrap()["valid"], false);
     }
+}
+
+#[test]
+fn indices_have_powers_and_sums_may_be_empty() {
+    let value = |goal: &str| {
+        let m = json!({"version": 1, "given": {"m": 2, "n": 3}, "goal": {"evaluate": goal}});
+        run(m)["answer"]["value"].clone()
+    };
+    // The moves of a knight on a board of three by three.
+    let square = "a in 1..3, b in 1..3, c in 1..3, d in 1..3";
+    let moves = format!("sum({square} where (a-c)^2*(b-d)^2=4: 1)");
+    assert_eq!(value(&moves), "16");
+    // Pairs in order, where the first range ends before it starts.
+    assert_eq!(value("sum(i in 1..n, j in 1..i-1: i*j)"), "11");
+    assert_eq!(value("5+sum(i in 1..m-n: i)"), "5");
+    assert_eq!(value("5*product(i in n..m: i)"), "5");
+    let least = json!({"version": 1, "goal": {"evaluate": "min(i in 2..1: i)"}});
+    let error = Manifest::from_value(&least).unwrap().compile().unwrap_err();
+    assert_eq!(error, "empty minimum or maximum");
 }

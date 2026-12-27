@@ -1,0 +1,22 @@
+{
+  "title": "Ways to put twenty weights on two shelves of ten places so that both carry the same",
+  "source": "5,448 choices of ten numbers up to 20 have the sum 105; each fills the places in 10!^2 ways. Counted a second time with a table of sums.",
+  "manifest": {
+    "version": 1,
+    "given": {"T": "1..2", "K": "1..10", "amount": 105},
+    "unknowns": {"p": {"type": "function", "from": ["T", "K"], "to": "1..20"}},
+    "constraints": [
+      "all_different(t in T, k in K: p(t,k))",
+      {"forall": {"t": "T"}, "require": "sum(k in K: p(t,k))=amount"}
+    ],
+    "goal": {"count": "p"}
+  },
+  "expected": "71740296069120000",
+  "changed": [
+    {
+      "change": "twenty-four weights",
+      "set": {"K": "1..12", "p": "1..24", "amount": 150},
+      "expected": "14020774294498836480000"
+    }
+  ]
+}

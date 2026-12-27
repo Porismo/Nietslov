@@ -1,0 +1,13 @@
+{
+  "title": "Least product of six numbers plus one, when the numbers have product one",
+  "source": "Huygens: 1+x is at least twice the root of x.",
+  "problem": "Model positive a,b,c,d,e,f; a*b*c*d*e*f=1; minimum (1+a)*(1+b)*(1+c)*(1+d)*(1+e)*(1+f)",
+  "expected": "64",
+  "changed": [
+    {
+      "change": "five numbers",
+      "problem": "Model positive a,b,c,d,e; a*b*c*d*e=1; minimum (1+a)*(1+b)*(1+c)*(1+d)*(1+e)",
+      "expected": "32"
+    }
+  ]
+}

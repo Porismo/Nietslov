@@ -1,0 +1,13 @@
+{
+  "title": "Determinant of A^2-3I for a 2 by 2 matrix",
+  "source": "Worked out by hand.",
+  "problem": "Evaluate det([[1,2],[4,2]]^2-[[3,0],[0,3]])",
+  "expected": "-18",
+  "changed": [
+    {
+      "change": "A^2-2I",
+      "problem": "Evaluate det([[1,2],[4,2]]^2-[[2,0],[0,2]])",
+      "expected": "-2"
+    }
+  ]
+}

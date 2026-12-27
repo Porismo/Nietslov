@@ -1,0 +1,17 @@
+{
+  "title": "Chance of a path from top to bottom when every cell is open or closed",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"m": 3, "n": 3, "R": "1..m", "C": "1..n"},
+    "unknowns": {"open": {"type": "function", "from": ["R", "C"], "to": "0..1"}},
+    "goal": {
+      "probability": "joined([0,m*n+1], (c in C: 0-c if open(1,c)=1), (c in C: ((m-1)*n+c)-(m*n+1) if open(m,c)=1), (r in R, c in C where c<n: ((r-1)*n+c)-((r-1)*n+c+1) if open(r,c)=1&open(r,c+1)=1), (r in R, c in C where r<m: ((r-1)*n+c)-(r*n+c) if open(r,c)=1&open(r+1,c)=1))"
+    }
+  },
+  "expected": "197/512",
+  "changed": [
+    {"change": "two by two", "set": {"m": 2, "n": 2}, "expected": "7/16"},
+    {"change": "two rows of four", "set": {"m": 2, "n": 4}, "expected": "175/256"}
+  ]
+}

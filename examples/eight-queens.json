@@ -1,0 +1,20 @@
+{
+  "title": "8 queens that do not attack each other",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"N": "1..8"},
+    "unknowns": {"row": {"type": "function", "from": "N", "to": "1..8"}},
+    "constraints": [
+      "all_different(c in N: row(c))",
+      "all_different(c in N: row(c)+c)",
+      "all_different(c in N: row(c)-c)"
+    ],
+    "goal": {"count": "row"}
+  },
+  "expected": "92",
+  "changed": [
+    {"change": "first queen in the corner", "add": ["row(1)=1"], "expected": "4"},
+    {"change": "10 queens", "set": {"N": "1..10", "row": "1..10"}, "expected": "724"}
+  ]
+}

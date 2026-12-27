@@ -1,0 +1,13 @@
+{
+  "title": "Least weighted sum of five numbers with a given product of powers",
+  "source": "The mean with weights 1 to 5 is at least the product with the same powers.",
+  "problem": "Model positive a,b,c,d,e; a*b^2*c^3*d^4*e^5=1; minimum a+2*b+3*c+4*d+5*e",
+  "expected": "15",
+  "changed": [
+    {
+      "change": "equal weights",
+      "problem": "Model positive a,b,c,d,e; a*b*c*d*e=1; minimum a+b+c+d+e",
+      "expected": "5"
+    }
+  ]
+}

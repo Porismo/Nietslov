@@ -18,6 +18,50 @@ fn covers(left: usize, parts: &[usize]) -> usize {
         .map(|p| covers(left ^ p, parts))
         .sum()
 }
+/// One unknown for each triangle, each edge in one that is chosen.
+fn into_triangles(n: usize, edges: &[[usize; 2]]) -> Value {
+    let has = |a: usize, b: usize| edges.contains(&[a, b]);
+    let all: Vec<[usize; 3]> = (1..=n)
+        .flat_map(|c| (1..c).flat_map(move |b| (1..b).map(move |a| [a, b, c])))
+        .filter(|&[a, b, c]| has(b, a) && has(c, a) && has(c, b))
+        .collect();
+    let rules: Vec<String> = (edges.iter())
+        .map(|e| {
+            let with = all
+                .iter()
+                .zip(1..)
+                .filter(|(t, _)| e.iter().all(|p| t.contains(p)));
+            let sum: Vec<_> = with.map(|(_, k)| format!("+x({k})")).collect();
+            format!("0{}=1", sum.concat())
+        })
+        .collect();
+    json!({"version":1,
+        "unknowns":{"x":{"type":"function","from":format!("1..{}",all.len().max(1)),"to":"0..1"}},
+        "constraints":rules,"goal":{"count":"x"}})
+}
+
+/// Every edge is in one round and every round meets each point once. The
+/// edges at the first point are in different rounds and name them.
+fn into_rounds(n: usize, edges: &[[usize; 2]]) -> Value {
+    let at = |p: usize| (edges.iter().zip(1..)).filter(move |(e, _)| e.contains(&p));
+    let rounds = at(1).count();
+    let mut rules = vec![json!({"forall":{"e":format!("1..{}",edges.len())},
+        "require":format!("sum(r in 1..{rounds}: m(e,r))=1")})];
+    for p in 1..=n {
+        let sum: Vec<_> = at(p).map(|(_, e)| format!("+m({e},r)")).collect();
+        rules.push(json!({"forall":{"r":format!("1..{rounds}")},
+            "require":format!("0{}=1",sum.concat())}));
+    }
+    rules.extend(
+        (1..)
+            .zip(at(1))
+            .map(|(r, (_, e))| json!(format!("m({e},{r})=1"))),
+    );
+    json!({"version":1,"unknowns":{"m":{"type":"function",
+            "from":[format!("1..{}",edges.len()),format!("1..{rounds}")],"to":"0..1"}},
+        "constraints":rules,"goal":{"count":"m"}})
+}
+
 pub fn study() -> Result<Value> {
     let mut cases = vec![];
     for (n, gaps) in [
@@ -51,14 +95,11 @@ pub fn study() -> Result<Value> {
                 })
                 .collect::<Vec<_>>();
             let count = covers(all, &parts);
-            let shape = if triangles {
-                json!({"clique":3})
+            let input = Manifest::from_value(&if triangles {
+                into_triangles(n, &edges)
             } else {
-                json!({"degree":1})
-            };
-            let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-                "domain":{"partitions":{"vertices":n,"edges":edges}},"constraints":[{"every_part":shape}]
-            }}}))?;
+                into_rounds(n, &edges)
+            })?;
             let limits = Resources::with_work(1_000_000);
             let r = input.discover_with_resources(limits)?;
             let mut proof = r.certificate().ok_or("missing decomposition")?;

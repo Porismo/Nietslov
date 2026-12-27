@@ -28,8 +28,8 @@ pub fn study() -> Result<Value> {
         {
             return Err("orbit count disagrees with enumeration".into());
         }
-        // Below the scan cost a cheaper independent proof may still
-        // succeed. Require that proof to replay at its actual allowance.
+        // Below this cost another method may still succeed. Require its
+        // result to replay at its actual allowance.
         let reduced = Resources::with_work(result.work - 1);
         let short = solve(&problem, reduced);
         if let Some(c) = &short.certificate {
@@ -45,14 +45,12 @@ pub fn study() -> Result<Value> {
                 ..limits
             },
         );
-        if stopped.certificate.is_some()
-            || (expected > 0
-                && (small.certificate.is_some()
-                    || small.reason.as_deref() != Some("table budget exhausted")))
-            || (expected == 0
-                && small.certificate.as_ref().map(|c| &c.answer) != Some(&proof.answer))
+        // Remembered parts only save work. Without room for them the count
+        // is the same or missing.
+        if (result.work > 1 && stopped.certificate.is_some())
+            || (small.certificate.as_ref()).is_some_and(|c| c.answer != proof.answer)
         {
-            return Err("incomplete scan certified".into());
+            return Err("incomplete count certified".into());
         }
         let equivalent = solve(&alternate(n, r, k), limits);
         let other = equivalent

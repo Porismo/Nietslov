@@ -1,0 +1,13 @@
+{
+  "title": "x^3+8y^3 from x^2+4y^2 and x*y",
+  "source": "Worked out by hand.",
+  "problem": "Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3",
+  "expected": "91",
+  "changed": [
+    {
+      "change": "x+2y",
+      "problem": "Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x+2*y",
+      "expected": "7"
+    }
+  ]
+}

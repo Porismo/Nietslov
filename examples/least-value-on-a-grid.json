@@ -1,0 +1,18 @@
+{
+  "title": "Least value of a quadratic form on a grid",
+  "source": "Worked out by hand: the form has its least value at (-1, 2).",
+  "problem": "Model integer x,y; minimum x^2+x*y+y^2-3*y",
+  "expected": "-3",
+  "changed": [
+    {
+      "change": "three unknowns",
+      "problem": "Model integer x,y,z; minimum x^2+y^2+z^2-x*y-y*z-4*x",
+      "expected": "-6"
+    },
+    {
+      "change": "fourth powers",
+      "problem": "Model integer x,y; minimum x^4+y^4-4*x*y",
+      "expected": "-2"
+    }
+  ]
+}

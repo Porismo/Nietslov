@@ -1,0 +1,13 @@
+{
+  "title": "r^4 from r^2=11",
+  "source": "Worked out by hand.",
+  "problem": "Determine r^4 given r^2=11 over the reals",
+  "expected": "121",
+  "changed": [
+    {
+      "change": "r^6 from r^2=5",
+      "problem": "Determine r^6 given r^2=5 over the reals",
+      "expected": "125"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "title": "Speed of a trip in other units than given",
+  "source": "Worked out by hand.",
+  "include": ["quantities", "units"],
+  "problem": "Measure M:Motion; M.distance=6 km; M.time=20 min; find M.speed in km/h",
+  "expected": "18",
+  "changed": [
+    {
+      "change": "a longer trip",
+      "problem": "Measure M:Motion; M.distance=9 km; M.time=45 min; find M.speed in km/h",
+      "expected": "12"
+    }
+  ]
+}

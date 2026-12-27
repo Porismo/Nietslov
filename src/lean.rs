@@ -82,25 +82,18 @@ fn require_toolchain() -> Result<()> {
     Ok(())
 }
 
-/// Check a generated orbit proof independently. Failure to compile is an error.
-pub fn verify_family(c: &crate::construction::Certificate) -> Result<bool> {
+/// Check a generated proof independently. Failure to compile is an error.
+pub(crate) fn verify_source(source: &str, kind: &str) -> Result<bool> {
     require_toolchain()?;
-    verify_generated(&c.lean_source()?, "family")
+    verify_generated(source, kind)
 }
 
 pub fn verify_questions(c: &crate::questions::Certificate) -> Result<bool> {
-    require_toolchain()?;
-    verify_generated(&c.lean_source()?, "questions")
+    verify_source(&c.lean_source()?, "questions")
 }
 
 pub fn verify_operator(c: &crate::operator::Certificate) -> Result<bool> {
-    require_toolchain()?;
-    verify_generated(&c.lean_source()?, "polynomial operator")
-}
-
-pub(crate) fn verify_draw_reduction(source: &str) -> Result<bool> {
-    require_toolchain()?;
-    verify_generated(source, "draw reduction")
+    verify_source(&c.lean_source()?, "polynomial operator")
 }
 
 /// Build the proof before looking for Lean. A certificate without an export
@@ -118,11 +111,6 @@ pub fn verify_goal_with_resources(
     let source = c.lean_source_with_resources(limits)?;
     require_toolchain()?;
     verify_generated(&source, "goal")
-}
-
-pub fn verify_reduction(c: &crate::reduction::Certificate) -> Result<bool> {
-    require_toolchain()?;
-    verify_generated(&c.lean_source()?, "reduction")
 }
 
 fn verify_generated(source: &str, kind: &str) -> Result<bool> {
@@ -154,48 +142,4 @@ pub fn verify(c: &Certificate) -> Result<bool> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     ))
-}
-
-impl crate::reduction::Certificate {
-    /// Export the quantified reduction for every rule, without running search.
-    pub fn lean_source(&self) -> Result<String> {
-        if !self.verify() {
-            return Err("invalid reduction certificate".into());
-        }
-        let branches = self
-            .branches
-            .iter()
-            .map(|[p, q]| format!("({p},{q})"))
-            .collect::<Vec<_>>()
-            .join(",");
-        // Group the data to bound the depth of Lean's list elaboration.
-        let groups = self
-            .rules
-            .chunks(48)
-            .map(|chunk| {
-                let rows = chunk
-                    .iter()
-                    .map(|rule| {
-                        let [a, b] = rule.steps;
-                        let [c, f] = rule.bases;
-                        let [d, e] = &rule.strides;
-                        format!("⟨{a},{b},{d},{c},{e},{f}⟩")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
-                format!("[{rows}]")
-            })
-            .collect::<Vec<_>>()
-            .join(",\n");
-        let checker = include_str!("../lean/Reduction.lean");
-        Ok(format!("{checker}
-open Nietslov
-def problem : System := [{branches}]
-set_option maxRecDepth 8192
-set_option maxHeartbeats 4000000
-noncomputable def rules : List Rule := List.flatten [{groups}]
-theorem certified : ∀ r ∈ rules, Reduces problem r := sound problem (by decide) rules (by decide +kernel)
-#print axioms certified
-"))
-    }
 }

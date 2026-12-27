@@ -1,0 +1,19 @@
+{
+  "title": "Trees that connect six numbered points",
+  "source": "Cayley's formula: n^(n-2) trees.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 6, "P": "1..n"},
+    "unknowns": {"edge": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      "joined(P, (a in P, b in P where a<b: a-b if edge(a,b)=1))",
+      "sum(a in P, b in P where a<b: edge(a,b))=n-1"
+    ],
+    "goal": {"count": "edge"}
+  },
+  "expected": "1296",
+  "changed": [
+    {"change": "five points", "set": {"n": 5}, "expected": "125"},
+    {"change": "the first two are neighbours", "add": ["edge(1,2)=1"], "expected": "432"}
+  ]
+}

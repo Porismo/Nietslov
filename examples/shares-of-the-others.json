@@ -1,0 +1,13 @@
+{
+  "title": "Least sum of eight numbers, each divided by the sum of the others",
+  "source": "Worked out by hand: with the sum s each part is s/(s-x)-1, and the reciprocal is convex.",
+  "problem": "Model positive x0,x1,x2,x3,x4,x5,x6,x7,t0,t1,t2,t3,t4,t5,t6,t7; x0=(x1+x2+x3+x4+x5+x6+x7)*t0; x1=(x0+x2+x3+x4+x5+x6+x7)*t1; x2=(x0+x1+x3+x4+x5+x6+x7)*t2; x3=(x0+x1+x2+x4+x5+x6+x7)*t3; x4=(x0+x1+x2+x3+x5+x6+x7)*t4; x5=(x0+x1+x2+x3+x4+x6+x7)*t5; x6=(x0+x1+x2+x3+x4+x5+x7)*t6; x7=(x0+x1+x2+x3+x4+x5+x6)*t7; minimum t0+t1+t2+t3+t4+t5+t6+t7",
+  "expected": "8/7",
+  "changed": [
+    {
+      "change": "ten numbers",
+      "problem": "Model positive x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,t0,t1,t2,t3,t4,t5,t6,t7,t8,t9; x0=(x1+x2+x3+x4+x5+x6+x7+x8+x9)*t0; x1=(x0+x2+x3+x4+x5+x6+x7+x8+x9)*t1; x2=(x0+x1+x3+x4+x5+x6+x7+x8+x9)*t2; x3=(x0+x1+x2+x4+x5+x6+x7+x8+x9)*t3; x4=(x0+x1+x2+x3+x5+x6+x7+x8+x9)*t4; x5=(x0+x1+x2+x3+x4+x6+x7+x8+x9)*t5; x6=(x0+x1+x2+x3+x4+x5+x7+x8+x9)*t6; x7=(x0+x1+x2+x3+x4+x5+x6+x8+x9)*t7; x8=(x0+x1+x2+x3+x4+x5+x6+x7+x9)*t8; x9=(x0+x1+x2+x3+x4+x5+x6+x7+x8)*t9; minimum t0+t1+t2+t3+t4+t5+t6+t7+t8+t9",
+      "expected": "10/9"
+    }
+  ]
+}

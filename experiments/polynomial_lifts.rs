@@ -33,7 +33,7 @@ pub fn study() -> Result<Value> {
         ] {
             let r = discover(&problem, DEFAULT_BUDGET);
             let c = r.certificate.as_ref().ok_or("projection missing")?;
-            if !matches!(&c.answer,Answer::Extremum{value,..} if value==&expected.to_string())
+            if c.answer.best().map(|b| b.0) != Some(expected.to_string().as_str())
                 || c.problem != problem
                 || !c.verify()
                 || discover(&problem, r.work - 1).certificate.is_some()
@@ -44,7 +44,9 @@ pub fn study() -> Result<Value> {
             // the other root before accepting any claim of optimality.
             if let Some(v) = boundary {
                 let mut claim = c.clone();
-                if let Answer::Extremum { example, value, .. } = &mut claim.answer {
+                if let Answer::Extremum { example, value, .. }
+                | Answer::Bound { example, value, .. } = &mut claim.answer
+                {
                     for x in example.values_mut() {
                         *x = "0".into()
                     }

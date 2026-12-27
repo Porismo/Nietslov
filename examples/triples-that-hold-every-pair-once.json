@@ -1,0 +1,23 @@
+{
+  "title": "Triples of nine things that hold every pair exactly once",
+  "source": "Steiner triple systems, counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 9, "P": "1..n"},
+    "unknowns": {"pick": {"type": "function", "from": "subsets(P,3)", "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "P", "b": "P"},
+        "where": "a<b",
+        "require": "sum(c in P where c!=a & c!=b: pick(a,b,c))=1"
+      }
+    ],
+    "goal": {"count": "pick"}
+  },
+  "expected": "840",
+  "changed": [
+    {"change": "seven things", "set": {"n": 7}, "expected": "30"},
+    {"change": "the first triple is given", "add": ["pick(1,2,3)=1"], "expected": "120"},
+    {"change": "eight things", "set": {"n": 8}, "expected": "0"}
+  ]
+}

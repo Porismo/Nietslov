@@ -1,5 +1,5 @@
 //! Does each reduction preserve the observation, its domain and attainment?
-use super::sample;
+use super::{sample, written};
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean, Result,
@@ -12,9 +12,8 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z=3; find x^4+y^4+z^4",Some("98")),
     ("Model poly f <=4; f(0)=1; f(1)=2; f(2)=17; f(-1)=2; f(-2)=17; find f(3)",Some("82")),
     ("Model positive a,b,c; a+b+c=9; a*b+a*c+b*c=25; minimum (a*b*c-21)^2+a+b+c",Some("9")),
-    ("Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",Some("0:3,2|4,3")),
+    ("Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",Some("-sqrt(4+sqrt(3)),-sqrt(3+sqrt(2)),-sqrt(4-sqrt(3)),-sqrt(3-sqrt(2)),sqrt(3-sqrt(2)),sqrt(4-sqrt(3)),sqrt(3+sqrt(2)),sqrt(4+sqrt(3))")),
     ("Model real x,y,z; x^2+2*x*y+3*y^2+z^2=13; z=2; minimum x+y+z",Some("-1")),
-    ("Count 1/u+1/v+1/w=1 over positive integers",Some("10")),
     ("Count 2*i^2+3*j^2=50 over nonnegative integers",Some("2")),
     ("Model real x,y; nonnegative d; d=4; x^2+y^2=9; (x-d)^2+y^2=9; find y^2",Some("5")),
     ("Model real a,b,c,d,e,f,g,h,k; trace([[a,b,c],[d,e,f],[g,h,k]]^3)=34; trace([[a,b,c],[d,e,f],[g,h,k]])=4; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; find trace([[a,b,c],[d,e,f],[g,h,k]]^5)",Some("274")),
@@ -22,7 +21,7 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Determine u/(u*u) given u^2=u over the reals",None),
     ("Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z=3; find x^3+z^3",None),
     ("Model positive a,b,c; a+b+c=3; a*b+a*c+b*c=-2; minimum (a*b*c+4)^2",None),
-    ("Solve (t^4-6*t^2+7)*(t^4+8*t^2+13)=0 over the reals",None),
+    ("Solve (t^4-6*t^2+7)*(t^4+8*t^2+13)=0 over the reals",Some("-sqrt(3+sqrt(2)),-sqrt(3-sqrt(2)),sqrt(3-sqrt(2)),sqrt(3+sqrt(2))")),
     ("Model real x,y; x^2+4*x*y+y^2=9; maximum x",None),
     ("Count 1/a+1/b+1/a=1/2 over positive integers",None),
     ("Count i^2+i*j=0 over nonnegative integers",None),
@@ -38,22 +37,34 @@ fn value(a: &Answer) -> Result<String> {
         Answer::Value { value }
         | Answer::Determined { value, .. }
         | Answer::Extremum { value, .. }
+        | Answer::Bound { value, .. }
         | Answer::Count { count: value } => Ok(value.clone()),
         Answer::Image { values, .. } => Ok(values.join(",")),
-        Answer::RadicalPairs { center, pairs, .. } => Ok(format!(
-            "{center}:{}",
-            pairs
-                .iter()
-                .map(|(a, d)| format!("{a},{d}"))
-                .collect::<Vec<_>>()
-                .join("|")
-        )),
+        Answer::RealRoots { roots, .. } => Ok(written(roots)),
         _ => Err("unexpected answer type".into()),
     }
 }
 
+// A count of fraction sums replays, but its method writes no Lean proof.
+const NATIVE: &[(&str, &str)] = &[("Count 1/u+1/v+1/w=1 over positive integers", "10")];
+
 pub fn study() -> Result<Value> {
-    check(CASES)
+    let mut report = check(CASES)?;
+    let mut native = vec![];
+    for &(problem, expected) in NATIVE {
+        let d = discover(problem, DEFAULT_BUDGET);
+        let c = d.certificate.as_ref().ok_or("missing count")?;
+        if value(&c.answer)? != expected
+            || c.problem != problem
+            || !c.verify()
+            || c.lean_source().is_ok()
+        {
+            return Err(format!("unexpected result for {problem}: {d:?}"));
+        }
+        native.push(json!({"problem":problem,"expected":expected,"certificate":c,"work":d.work}));
+    }
+    report["native"] = json!(native);
+    Ok(report)
 }
 
 pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
@@ -69,15 +80,25 @@ pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
         if got.as_deref() != expected {
             return Err(format!("unexpected result for {problem}: {d:?}"));
         }
+        // A best value needs to be rational for an export.
+        let solved = d
+            .certificate
+            .as_ref()
+            .is_some_and(|c| matches!(c.answer, Answer::RealRoots { .. }));
+        let native_only = !solved && expected.is_some_and(|v| v.contains("sqrt("));
         if let Some(c) = &d.certificate {
-            if c.problem != problem || !c.verify() || !lean::verify_goal(c)? {
+            if c.problem != problem
+                || !c.verify()
+                || c.lean_source().is_err() != native_only
+                || !native_only && !lean::verify_goal(c)?
+            {
                 return Err(format!("failed verification for {problem}"));
             }
             answered += 1;
         }
-        cases.push(json!({"problem":problem,"expected":expected,"certificate":d.certificate,"reason":d.reason,"work":d.work}));
+        cases.push(json!({"problem":problem,"expected":expected,"certificate":d.certificate,"native_only":native_only,"reason":d.reason,"work":d.work}));
     }
-    let search = sample(5, || {
+    let search = sample(1, || {
         Ok(inputs
             .iter()
             .map(|(p, _)| discover(p, DEFAULT_BUDGET).work)

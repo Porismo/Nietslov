@@ -1,0 +1,13 @@
+{
+  "title": "Sum of the reciprocals from a sum and a product",
+  "source": "Worked out by hand.",
+  "problem": "Determine 1/u+1/v given u+v=9; u*v=14 over the reals",
+  "expected": "9/14",
+  "changed": [
+    {
+      "change": "squares of the reciprocals",
+      "problem": "Determine 1/u^2+1/v^2 given u+v=9; u*v=14 over the reals",
+      "expected": "53/196"
+    }
+  ]
+}

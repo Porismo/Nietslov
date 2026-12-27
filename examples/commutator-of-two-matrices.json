@@ -1,0 +1,13 @@
+{
+  "title": "Largest size of UV-VU for 4 by 4 matrices of given sizes",
+  "source": "Boettcher and Wenzel: the squares of the entries of UV-VU add up to at most twice the product of those of U and V.",
+  "problem": "Model real u00,u01,u02,u03,u10,u11,u12,u13,u20,u21,u22,u23,u30,u31,u32,u33,v00,v01,v02,v03,v10,v11,v12,v13,v20,v21,v22,v23,v30,v31,v32,v33; u00^2+u01^2+u02^2+u03^2+u10^2+u11^2+u12^2+u13^2+u20^2+u21^2+u22^2+u23^2+u30^2+u31^2+u32^2+u33^2=4; v00^2+v01^2+v02^2+v03^2+v10^2+v11^2+v12^2+v13^2+v20^2+v21^2+v22^2+v23^2+v30^2+v31^2+v32^2+v33^2=9; maximum (u00*v00+u01*v10+u02*v20+u03*v30-(v00*u00+v01*u10+v02*u20+v03*u30))^2+(u10*v01+u11*v11+u12*v21+u13*v31-(v10*u01+v11*u11+v12*u21+v13*u31))^2+(u20*v02+u21*v12+u22*v22+u23*v32-(v20*u02+v21*u12+v22*u22+v23*u32))^2+(u30*v03+u31*v13+u32*v23+u33*v33-(v30*u03+v31*u13+v32*u23+v33*u33))^2",
+  "expected": "72",
+  "changed": [
+    {
+      "change": "2 by 2 matrices",
+      "problem": "Model real a,b,c,d,e,f,g,h; a^2+b^2+c^2+d^2=1; e^2+f^2+g^2+h^2=5; maximum (b*g-f*c)^2+(a*f+b*h-e*b-f*d)^2+(c*e+d*g-g*a-h*c)^2+(c*f-g*b)^2",
+      "expected": "10"
+    }
+  ]
+}

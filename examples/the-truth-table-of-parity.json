@@ -1,0 +1,24 @@
+{
+  "title": "The number whose binary digits tell for all six-digit inputs whether the sum of the digits is odd",
+  "source": "The first 64 terms of the Thue-Morse sequence, 6996966996696996 in base 16.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 6, "last": 1, "N": "1..n", "I": "0..n"},
+    "tables": {"weight": {"indices": ["i"], "rules": [{"value": "2^(2^(i-1))"}]}},
+    "unknowns": {
+      "digit": {"type": "function", "from": "N", "to": "0..1"},
+      "odd": {"type": "function", "from": "I", "to": "0..1"}
+    },
+    "constraints": [
+      "odd(0)=0",
+      {"forall": {"i": "N"}, "require": "odd(i)=odd(i-1)+digit(i)*(1-2*odd(i-1))"},
+      "odd(n)=last"
+    ],
+    "goal": {"sum": "product(i in N: 1+(weight(i)-1)*digit(i))"}
+  },
+  "expected": "7608434000728254870",
+  "changed": [
+    {"change": "five digits", "set": {"n": 5}, "expected": "2523490710"},
+    {"change": "an even sum", "set": {"last": 0}, "expected": "10838310072981296745"}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Ways to colour the ten points of the Petersen graph with three colours so that neighbours differ",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"k": 3, "P": "0..4"},
+    "unknowns": {
+      "outer": {"type": "function", "from": "P", "to": "1..k"},
+      "inner": {"type": "function", "from": "P", "to": "1..k"}
+    },
+    "constraints": [
+      {"forall": {"a": "P"}, "require": "outer(a)!=outer(mod(a+1,5))"},
+      {"forall": {"a": "P"}, "require": "outer(a)!=inner(a)"},
+      {"forall": {"a": "P"}, "require": "inner(a)!=inner(mod(a+2,5))"}
+    ],
+    "goal": {"count": "all"}
+  },
+  "expected": "120",
+  "changed": [
+    {"change": "four colours", "set": {"k": 4}, "expected": "12960"},
+    {"change": "two colours", "set": {"k": 2}, "expected": "0"}
+  ]
+}

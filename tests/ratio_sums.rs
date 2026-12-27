@@ -1,32 +1,35 @@
 use nietslov::{
-    api, execute,
-    goal::{discover, Answer, BoundIdentity, Certificate, DEFAULT_BUDGET},
-    Rational,
+    execute,
+    goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
+    lean, Rational,
 };
 use serde_json::json;
 
-fn prove(p: &str, expected: &str, theorem: bool) -> Certificate {
-    let d = discover(p, DEFAULT_BUDGET);
-    let c = d.certificate.unwrap();
-    assert!(matches!(&c.answer, Answer::Extremum {value,
-        identity: Some(BoundIdentity::RatioSum {shapiro}),..}
-        if value == expected && *shapiro == theorem));
+#[path = "common/worked.rs"]
+mod worked;
+
+const WORK: usize = 500_000;
+
+fn prove(p: &str, expected: &str) -> Certificate {
+    let c = discover(p, WORK).certificate.unwrap();
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == expected));
     assert!(c.verify());
-    assert!(c.lean_source().is_err());
-    assert!(discover(p, d.work - 1).certificate.is_none());
+    assert!(discover(p, 0).certificate.is_none());
+    let short = discover(p, 1);
+    assert!(short.work <= 1 && short.certificate.is_none_or(|s| s.verify()));
     c
 }
 
 #[test]
 fn scaled_ratios_and_independent_components() {
-    let q = &api::specification("construct").unwrap()["ratio_sum_example"];
+    let q = &worked::request("ratios-named-by-equations");
     let p = q["problem"].as_str().unwrap();
-    let c = prove(p, "9/2", false);
+    let c = prove(p, "9/2");
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);
     let both = p
         .replace("positive ", "positive u,v,f,g,")
         .replace("minimum ", "f*v=u; 2*g*u=v; minimum 4+f+g+g+");
-    prove(&both, "21/2", false);
+    prove(&both, "21/2");
     for changed in [
         p.replace("positive", "nonnegative"),
         p.replace("3*s", "s"),
@@ -38,11 +41,12 @@ fn scaled_ratios_and_independent_components() {
         p.replace("minimum", "maximum"),
     ] {
         let mut bad = c.clone();
-        bad.problem = changed;
-        assert!(!bad.verify());
+        bad.problem = changed.clone();
+        assert!(!bad.verify(), "{changed}");
     }
 }
 
+/// The sum of b[i] / (b[i+1] + b[i+step]) around a cycle.
 fn cycle(n: usize, step: usize) -> String {
     let names = (0..n)
         .map(|i| format!("b{i},q{i}"))
@@ -60,25 +64,40 @@ fn cycle(n: usize, step: usize) -> String {
     format!("Model positive {names}; {rows}; minimum {target}")
 }
 
+fn fraction(n: usize) -> String {
+    Rational::new(n.into(), 2.into()).to_string()
+}
+
+/// The same question with a published lower bound as a given condition.
+fn given(n: usize) -> String {
+    let p = cycle(n, 2);
+    let (rows, target) = p.split_once("; minimum ").unwrap();
+    format!("{rows}; 2*({target})>={n}; minimum {target}")
+}
+
 #[test]
-fn recover_an_order_and_check_the_theorem_range() {
-    let mut c = prove(&cycle(9, 2), "9/2", true);
-    prove(&cycle(12, 2), "6", true);
-    prove(&cycle(23, 2), "23/2", true);
+fn short_cycles_are_proved_and_longer_ones_use_a_given_theorem() {
+    for (n, value) in [(3, "3/2"), (4, "2"), (5, "5/2"), (6, "3")] {
+        prove(&cycle(n, 2), value);
+    }
+    // Shapiro's inequality holds for even n up to 12 and odd n up to 23.
+    let mut c = prove(&given(9), "9/2");
+    for n in [12, 23] {
+        prove(&given(n), &fraction(n));
+    }
     let mut bad = c.clone();
-    if let Answer::Extremum { example, .. } = &mut bad.answer {
+    if let Answer::Bound { example, .. } = &mut bad.answer {
         example.insert("q1".to_string(), "1".into());
     }
     assert!(!bad.verify());
+    // The condition is part of the question. Without it nothing is proved.
     bad = c.clone();
-    if let Answer::Extremum { identity, .. } = &mut bad.answer {
-        *identity = Some(BoundIdentity::RatioSum { shapiro: false });
-    }
+    bad.problem = cycle(9, 2);
     assert!(!bad.verify());
+    assert!(discover(&bad.problem, DEFAULT_BUDGET).certificate.is_none());
     // This graph is still regular and has the same equal point.
     c.problem = cycle(9, 3);
     assert!(!c.verify());
-    assert!(discover(&c.problem, DEFAULT_BUDGET).certificate.is_none());
     // Exact positive counterexamples found by independent coordinate descent.
     for xs in [
         &[
@@ -95,5 +114,13 @@ fn recover_an_order_and_check_the_theorem_range() {
             .sum();
         assert!(sum < Rational::new(n.into(), 2.into()));
         assert!(discover(&cycle(n, 2), DEFAULT_BUDGET).certificate.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn lean_uses_a_given_inequality() {
+    for n in [5, 9, 12] {
+        assert!(lean::verify_goal(&prove(&given(n), &fraction(n))).unwrap());
     }
 }

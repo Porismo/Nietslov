@@ -1,22 +1,34 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
 
 fn solved(q: &str, expected: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q} {:?}", d.reason));
-    assert!(
-        matches!(&c.answer,Answer::Determined{value,..}|Answer::Extremum{value,..} if value==expected)
-    );
+    assert!(matches!(&c.answer, Answer::Determined { value, .. }
+        | Answer::Extremum { value, .. }
+        | Answer::Bound { value, .. } if value == expected));
     assert!(c.verify());
     assert_eq!(c.problem, q);
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
-    assert!(discover(q, d.work - 1).certificate.is_none());
+    // Less work may still find a shorter way to the same value.
+    for work in [d.work - 1, d.work / 2] {
+        let less = discover(q, work);
+        assert!(less.work <= work);
+        if let Some(other) = less.certificate {
+            assert!(other.verify());
+            assert_eq!(json!(other.answer)["value"], expected);
+        }
+    }
+    assert!(discover(q, 0).certificate.is_none());
     c
 }
 
@@ -64,17 +76,16 @@ fn a_bound_needs_an_admissible_original_witness() {
 
 #[test]
 fn replay_checks_the_original_objective_point_and_dual_identity() {
-    let spec = api::specification("construct").unwrap();
-    let req = &spec["bound_example"];
+    let req = &worked::request("best-mix-of-two-products");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap(), "39");
     assert_eq!(result["certificate"], json!(c));
     for (field, v) in [
-        ("/answer/weights/0/1", json!("-9/5")),
-        ("/answer/weights/0/1", json!("1/0")),
-        ("/answer/weights/0/0", json!(999)),
-        ("/answer/weights/1/0", json!(2)),
-        ("/answer/weights", json!([])),
+        ("/answer/proof/squares/squares/0/gram", json!([["-9/5"]])),
+        ("/answer/proof/squares/squares/0/gram", json!([["1/0"]])),
+        ("/answer/proof/squares/squares/0/rows", json!([999])),
+        ("/answer/proof/squares/squares/1/rows", json!([2])),
+        ("/answer/proof/squares/squares", json!([])),
         ("/answer/value", json!("38")),
         ("/answer/example/u", json!("5")),
         ("/answer/example/v", json!("4")),
@@ -89,13 +100,15 @@ fn replay_checks_the_original_objective_point_and_dual_identity() {
         assert!(!fake.verify(), "{field}");
         assert!(fake.lean_source().is_err(), "{field}");
     }
-    let mut false_bound = solved("Model real x; x>=2; minimum x", "2");
+    let mut false_bound = solved("Model real x,y; x>=2; y>=1; minimum x+y", "3");
     false_bound.problem = false_bound.problem.replace("minimum", "maximum");
-    let Answer::Extremum { weights, .. } = &mut false_bound.answer else {
-        unreachable!()
-    };
-    weights[0].1 = "-1".into();
     assert!(!false_bound.verify());
+    let mut turned = json!(false_bound);
+    for row in [0, 1] {
+        turned["answer"]["proof"]["squares"]["squares"][row]["gram"] = json!([["-1"]]);
+    }
+    let turned: Certificate = serde_json::from_value(turned).unwrap();
+    assert!(!turned.verify());
 }
 
 #[test]
@@ -104,7 +117,7 @@ fn a_lifted_equality_can_control_a_nonlinear_objective() {
         "Model real a,b; a+b=10; a*b<=16; minimum 3*a^2+3*b^2+1",
         "205",
     );
-    let Answer::Extremum { example, .. } = &mut c.answer else {
+    let (Answer::Extremum { example, .. } | Answer::Bound { example, .. }) = &mut c.answer else {
         unreachable!()
     };
     // Satisfies every premise but fails to attain the claimed endpoint.
@@ -126,6 +139,9 @@ fn lean_rechecks_both_the_bound_and_attainment() {
             "205",
         ),
         ("Model integer x; x>=-3; minimum x/4", "-3/4"),
+        ("Model natural x; 2*x<=7; maximum 3*x+1", "10"),
+        ("Model integer x; x>=1; x!=3; minimum x^2-4*x", "-4"),
+        ("Model integer x,y; x+y=3; x>=1; y>=1; maximum x-y", "1"),
     ] {
         assert!(lean::verify_goal(&solved(q, v)).unwrap());
     }

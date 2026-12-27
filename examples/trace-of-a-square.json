@@ -1,0 +1,7 @@
+{
+  "title": "Trace of the square of a 2 by 2 matrix",
+  "source": "Worked out by hand.",
+  "problem": "Evaluate trace([[1,2],[3,4]]^2)",
+  "expected": "29",
+  "changed": [{"change": "the cube", "problem": "Evaluate trace([[1,2],[3,4]]^3)", "expected": "155"}]
+}

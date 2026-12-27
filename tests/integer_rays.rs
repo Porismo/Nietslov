@@ -23,7 +23,7 @@ fn filters_scaling_lifting_and_replay() {
         assert!(discover(p, r.work - 1).certificate.is_none());
         let Answer::Extremum {
             value,
-            identity: Some(BoundIdentity::Mediants),
+            identity: Some(BoundIdentity::Sublevel),
             example,
             ..
         } = &mut c.answer

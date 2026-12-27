@@ -1,13 +1,17 @@
 use nietslov::{
-    api, execute,
+    execute,
     goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
     lean,
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 fn solved(q: &str, expected: &str, work: usize) -> Certificate {
     let d = discover(q, work);
-    assert_eq!(d.work, work, "{q}");
+    let used = d.work;
+    assert!(used <= work, "{q}");
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q} {:?}", d.reason));
@@ -17,13 +21,13 @@ fn solved(q: &str, expected: &str, work: usize) -> Certificate {
     );
     assert!(c.verify());
     assert_eq!(c.problem, q);
-    assert!(discover(q, work - 1).certificate.is_none());
+    assert!(discover(q, used - 1).certificate.is_none());
     c
 }
 
 #[test]
 fn the_range_does_not_determine_the_work() {
-    let req = &api::specification("construct").unwrap()["periodic_example"];
+    let req = &worked::request("remainders-in-a-long-range");
     let result = execute(req).unwrap();
     let c = solved(req["problem"].as_str().unwrap(), "44445", 36);
     assert_eq!(result["certificate"], json!(c));
@@ -46,6 +50,12 @@ fn the_range_does_not_determine_the_work() {
         2,
     );
     solved("Evaluate mod((41^511+3)*5^1234,119)", "81", 1);
+    solved("Space y in 1..900; where mod(y,9)>0 & y<5; count", "4", 900);
+    solved(
+        "Space y in 1..900; where mod(y,9)>0; maximum y+1",
+        "900",
+        900,
+    );
 }
 
 #[test]
@@ -88,8 +98,6 @@ fn no_finite_window_is_assumed_and_no_condition_is_dropped() {
         "Model real n; mod(n,9)=1; minimum n",
         "Model natural n; mod(n-4,9)=1; minimum n",
         "Space y in 1..900; where mod(y,9)>0 & mod(x,3)=1; count",
-        "Space y in 1..900; where mod(y,9)>0 & y<5; count",
-        "Space y in 1..900; where mod(y,9)>0; maximum y+1",
         "Evaluate mod((2^4096)^4096,7)",
         "Evaluate mod(5^500/2,11)",
         "Evaluate mod(5^500,0)",

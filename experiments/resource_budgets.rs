@@ -12,22 +12,23 @@ const DRAW: &str =
     "Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t; count";
 
 pub fn study() -> Result<Value> {
-    // All four base-12 digits can independently reach their upper endpoint.
-    let baseline = solve(AXES, Resources::default());
-    let work = (1..=4).map(|k| 12usize.pow(k)).sum();
-    let limits = Resources::with_work(work);
-    let below = solve(AXES, Resources::with_work(work - 1));
+    // The four digits are chosen apart from each other, so the search needs
+    // far less than one unit for each of the 12^4 choices. It gets exactly
+    // the work it used, and one unit less.
+    let measured = solve(AXES, Resources::default());
+    let limits = Resources::with_work(measured.work);
+    let below = solve(AXES, Resources::with_work(measured.work - 1));
     let full = solve(AXES, limits);
     let c = full.certificate.as_ref().ok_or("missing maximum")?;
     let maximum = 12usize.pow(4) - 1;
-    if [&baseline, &below]
-        .iter()
-        .any(|d| d.reason.as_deref() != Some("budget exhausted") || d.certificate.is_some())
-        || full.work != work
+    if below.reason.as_deref() != Some("budget exhausted")
+        || below.certificate.is_some()
+        || full.work != measured.work
+        || full.work > maximum
         || !matches!(&c.answer, Answer::Value {value} if value == &maximum.to_string())
         || !c.verify_with_resources(limits)?
     {
-        return Err("work boundary disagrees with prefix count".into());
+        return Err("work boundary disagrees with the search".into());
     }
 
     // Independent enumeration through the first attainable cube.
@@ -37,27 +38,34 @@ pub fn study() -> Result<Value> {
             (1..d).any(|a| (1..d).any(|b| (1..d).any(|c| cube(a) + cube(b) + cube(c) == cube(d))))
         })
         .ok_or("no control minimum")?;
-    let measured = solve(CUBES, limits);
-    let bytes = measured.resources.unwrap().peak_table_bytes;
-    let exact = Resources {
-        table_bytes: bytes,
-        ..limits
-    };
-    let short = solve(
-        CUBES,
-        Resources {
-            table_bytes: bytes.checked_sub(1).ok_or("missing index")?,
-            ..limits
-        },
-    );
-    let fit = solve(CUBES, exact);
-    let c = fit.certificate.as_ref().ok_or("missing minimum")?;
-    if short.reason.as_deref() != Some("table budget exhausted")
-        || short.certificate.is_some()
-        || !matches!(&c.answer,Answer::Extremum {value,..} if value == &minimum.to_string())
-        || !c.verify_with_resources(exact)?
+    // Remembered parts save work and never decide. With room for all of
+    // them, for some of them or for none the minimum is the same or missing.
+    let limits = Resources::default();
+    let roomy = solve(CUBES, limits);
+    let c = roomy.certificate.as_ref().ok_or("missing minimum")?;
+    let bytes = roomy.resources.as_ref().unwrap().peak_table_bytes;
+    if !matches!(&c.answer,Answer::Extremum {value,..} if value == &minimum.to_string())
+        || !c.verify_with_resources(limits)?
+        || bytes == 0
     {
-        return Err("index boundary disagrees with direct enumeration".into());
+        return Err("minimum disagrees with direct enumeration".into());
+    }
+    let mut rooms = vec![];
+    for table_bytes in [bytes, bytes - 1, bytes / 2, 0] {
+        let room = Resources {
+            table_bytes,
+            ..limits
+        };
+        let d = solve(CUBES, room);
+        let used = d.resources.as_ref().unwrap().peak_table_bytes;
+        if used > table_bytes
+            || (table_bytes == bytes && d.certificate.is_none())
+            || (d.certificate.as_ref()).is_some_and(|d| d.answer != c.answer)
+            || c.verify_with_resources(room) == Ok(false)
+        {
+            return Err("less room changed the minimum".into());
+        }
+        rooms.push(json!({"table_bytes":table_bytes,"result":d}));
     }
 
     // Choose the positions of two ordered triples. The third is forced.
@@ -91,8 +99,8 @@ pub fn study() -> Result<Value> {
         }
     }
     Ok(json!({
-        "work":{"maximum":maximum,"baseline":baseline,"one_less":below,"at_limit":full},
-        "table_bytes":{"minimum":minimum,"one_less":short,"at_limit":fit},
+        "work":{"maximum":maximum,"one_less":below,"at_limit":full},
+        "table_bytes":{"minimum":minimum,"rooms":rooms},
         "workers":{"count":count,"one":serial,"up_to_two":parallel}
     }))
 }

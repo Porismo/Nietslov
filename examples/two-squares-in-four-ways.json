@@ -1,0 +1,18 @@
+{
+  "title": "Least number that is a sum of two different squares in four ways",
+  "source": "1105=5*13*17; every prime of the form 4k+1 doubles the ways.",
+  "problem": "Model natural a,b,c,d,e,f,g,h,n; a>0; b>a; c>a; d>c; e>c; f>e; g>e; h>g; a^2+b^2=n; c^2+d^2=n; e^2+f^2=n; g^2+h^2=n; minimum n",
+  "expected": "1105",
+  "changed": [
+    {
+      "change": "in three ways",
+      "problem": "Model natural a,b,c,d,e,f,n; a>0; b>a; c>a; d>c; e>c; f>e; a^2+b^2=n; c^2+d^2=n; e^2+f^2=n; minimum n",
+      "expected": "325"
+    },
+    {
+      "change": "in two ways",
+      "problem": "Model natural a,b,c,d,n; a>0; b>a; c>a; d>c; a^2+b^2=n; c^2+d^2=n; minimum n",
+      "expected": "65"
+    }
+  ]
+}

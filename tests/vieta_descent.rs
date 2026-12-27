@@ -1,4 +1,4 @@
-use nietslov::goal::{discover, Answer, DEFAULT_BUDGET};
+use nietslov::goal::{discover, Answer, Resources, DEFAULT_BUDGET};
 
 fn check(p: &str, expected: u32) {
     let r = discover(p, DEFAULT_BUDGET);
@@ -40,6 +40,48 @@ fn every_generator_must_be_mandatory() {
     ] {
         let mut fake = c.clone();
         fake.problem = changed;
-        assert!(!fake.verify());
+        let limit = Resources::with_work(DEFAULT_BUDGET);
+        assert_ne!(fake.verify_with_resources(limit), Ok(true));
     }
+}
+
+#[test]
+fn coefficients_at_the_edge_of_the_arithmetic_are_refused() {
+    // -2^127 divided by -1, or times -1, does not fit. The count over a
+    // wide box must then abstain instead of failing or wrapping around.
+    let edge = "170141183460469231731687303715884105728";
+    for p in [
+        format!("Space a,b in 1..100000; where -a^2-b^2-{edge}*a*b=0; count"),
+        format!("Space a,b in 1..100000; where -a^2-b^2+3*a*b-{edge}=0; count"),
+    ] {
+        let r = discover(&p, DEFAULT_BUDGET);
+        if let Some(c) = r.certificate {
+            // Any answer must still be the true count, which is zero.
+            assert_eq!(c.answer, Answer::Count { count: "0".into() }, "{p}");
+            assert!(c.verify(), "{p}");
+        }
+    }
+}
+
+// For x=2 the two values of z lie at a distance whose square is -16 for
+// every y. No search may go through all of them.
+#[test]
+fn the_distance_of_two_values_excludes_a_whole_line() {
+    for (equation, count) in [
+        ("x^2+y^2+z^2=x*y*z", 136),
+        ("2*z^2+2*x^2+2*y^2=2*z*x*y", 136),
+        ("x^2+y^2+z^2+2=x*y*z", 360),
+        ("x^2+y^2+z^2+20=x*y*z", 426),
+        // Here the square is 8, which no whole number has.
+        ("x^2+y^2+z^2-6=x*y*z", 0),
+        ("x^2+y^2+z^2=3*x*y*z", 178),
+    ] {
+        let p = format!("Space x,y,z in 1..100000; where {equation}; count");
+        check(&p, count);
+    }
+    let p = "Space w,x,y,z in 1..100000; where w^2+x^2+y^2+z^2=w*x*y*z; count";
+    check(p, 257);
+    // Here x=2 leaves a line of solutions. A short range still counts them.
+    let p = "Space x,y,z in 1..40; where x^2+y^2+z^2=x*y*z+5; count";
+    check(p, 264);
 }

@@ -62,11 +62,19 @@ fn check(problem: &str, expected: Option<&str>, prove: bool) -> Result<Discovery
     let d = discover(problem, DEFAULT_BUDGET);
     match (&d.certificate, expected) {
         (None, None) => (),
-        (Some(c), Some(want))
-            if c.problem == problem
-                && matches!(&c.answer,Answer::Extremum{value,..}|Answer::Determined{value,..} if value==want)
-                && c.verify()
-                && (!prove || lean::verify_goal(c)?) => {}
+        (Some(c), Some(want)) => {
+            let value = match &c.answer {
+                Answer::Determined { value, .. } => value,
+                answer => answer.best().ok_or("no value")?.0,
+            };
+            if c.problem != problem
+                || value != want
+                || !c.verify()
+                || prove && !lean::verify_goal(c)?
+            {
+                return Err(format!("control failed for {problem}: {d:?}"));
+            }
+        }
         _ => return Err(format!("control failed for {problem}: {d:?}")),
     }
     Ok(d)

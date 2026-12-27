@@ -1,0 +1,13 @@
+{
+  "title": "Least squared distance from a table to one of rank 2",
+  "source": "Eckart and Young: the squares of the remaining singular values. Here they are 9, 6 and 3.",
+  "problem": "Model real u00,u01,u10,u11,u20,u21,v00,v01,v10,v11,v20,v21; minimum (u00*v00+u01*v01-6)^2+(u00*v10+u01*v11-4)^2+(u00*v20+u01*v21-1)^2+(u10*v00+u11*v01-3)^2+(u10*v10+u11*v11+4)^2+(u10*v20+u11*v21-2)^2+(u20*v00+u21*v01-6)^2+(u20*v10+u21*v11+2)^2+(u20*v20+u21*v21+2)^2",
+  "expected": "9",
+  "changed": [
+    {
+      "change": "a diagonal table with 5, 4, 3 and 2",
+      "problem": "Model real u00,u01,u10,u11,u20,u21,u30,u31,v00,v01,v10,v11,v20,v21,v30,v31; minimum (u00*v00+u01*v01-5)^2+(u00*v10+u01*v11)^2+(u00*v20+u01*v21)^2+(u00*v30+u01*v31)^2+(u10*v00+u11*v01)^2+(u10*v10+u11*v11-4)^2+(u10*v20+u11*v21)^2+(u10*v30+u11*v31)^2+(u20*v00+u21*v01)^2+(u20*v10+u21*v11)^2+(u20*v20+u21*v21-3)^2+(u20*v30+u21*v31)^2+(u30*v00+u31*v01)^2+(u30*v10+u31*v11)^2+(u30*v20+u31*v21)^2+(u30*v30+u31*v31-2)^2",
+      "expected": "13"
+    }
+  ]
+}

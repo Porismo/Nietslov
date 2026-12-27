@@ -3,6 +3,7 @@
 //! grows with the length of the numbers.
 use super::{feasible::charge, Int, Q};
 use crate::{
+    goal::AlgebraicNumber,
     questions::{divide, primitive, Poly},
     Result,
 };
@@ -368,6 +369,67 @@ impl Real {
     }
 }
 
+// The center c and the polynomial h with p(x) = h((x - c)^2), if there is one.
+fn halved(p: &[Int]) -> Option<(Q, Poly)> {
+    let n = p.len() - 1;
+    if n < 2 || n % 2 == 1 {
+        return None;
+    }
+    let center = Q::new(-&p[n - 1], &p[n] * Int::from(n));
+    let whole = Real {
+        poly: p.to_vec(),
+        lower: Q::zero(),
+        upper: Q::one(),
+    };
+    let even = whole.moved(&Q::one(), &-&center).poly;
+    let odd = even.iter().skip(1).step_by(2);
+    (odd.clone().all(Zero::is_zero)).then(|| (center, even.into_iter().step_by(2).collect()))
+}
+
+impl Real {
+    /// The number in square roots, if they suffice.
+    pub fn closed(&self, left: &mut usize) -> Result<Option<String>> {
+        if let Some(text) = self.text() {
+            return Ok(Some(text));
+        }
+        let Some((center, half)) = halved(&self.poly) else {
+            return Ok(None);
+        };
+        // The square of the distance to the center is one of these roots.
+        let mut x = self.moved(&Q::one(), &-&center);
+        let mut squares = roots(&half, left)?;
+        let square = loop {
+            let ends = [&x.lower * &x.lower, &x.upper * &x.upper];
+            let (lo, hi) = (ends.iter().min().unwrap(), ends.iter().max().unwrap());
+            let apart = x.lower.is_positive() || x.upper.is_negative();
+            let mut near = (squares.iter()).filter(|y| y.lower <= *hi && *lo <= y.upper);
+            if let (true, Some(y), None) = (apart, near.next(), near.next()) {
+                break y.clone();
+            }
+            x.refine(left)?;
+            for y in &mut squares {
+                y.refine(left)?;
+            }
+        };
+        let sign = if x.upper.is_positive() { "+" } else { "-" };
+        Ok(square.closed(left)?.map(|s| match center.is_zero() {
+            true => format!("{}sqrt({s})", sign.trim_start_matches('+')),
+            false => format!("{center}{sign}sqrt({s})"),
+        }))
+    }
+
+    /// The number as an answer states it.
+    pub fn number(self, left: &mut usize) -> Result<AlgebraicNumber> {
+        let x = self.narrow(left)?;
+        Ok(AlgebraicNumber {
+            closed: x.closed(left)?,
+            polynomial: x.poly.iter().map(ToString::to_string).collect(),
+            lower: x.lower.to_string(),
+            upper: x.upper.to_string(),
+        })
+    }
+}
+
 /// Every real root in increasing order.
 pub(super) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
     let p = primitive(trim(p.to_vec()));
@@ -428,6 +490,11 @@ pub(super) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
     out.sort_by(|a, b| (&a.lower, &a.upper).cmp(&(&b.lower, &b.upper)));
     conjugates(&mut out, p, left)?;
     Ok(out)
+}
+
+/// Every real root in increasing order, without a value if it is irrational.
+pub(in crate::goal) fn real_roots(p: &[Int], left: &mut usize) -> Result<Vec<Option<Q>>> {
+    Ok(roots(p, left)?.iter().map(|x| x.exact().cloned()).collect())
 }
 
 // A quadratic number needs only its own quadratic. Two roots x and y are

@@ -197,7 +197,7 @@ fn a_question_without_an_optimum_says_why() {
         ),
         (
             "Model real x,y; minimum x/y+y/x",
-            "a quotient needs a single free coordinate",
+            "no certified attainable bound",
         ),
     ] {
         let found = ask(problem);
@@ -211,7 +211,9 @@ fn a_rational_coordinate_skips_irrational_points() {
     // For a real x the least value is 2, at x = -sqrt(2).
     let real = ask("Model real x; (x^2-2)^2*(x-5)>=0; minimum x^2");
     assert_eq!(real["answer"]["kind"], "algebraic_extremum");
-    assert_eq!(real["answer"]["value"]["closed"], "2");
+    // A fraction is written as one, though the point is irrational.
+    assert_eq!(real["answer"]["value"], "2");
+    assert_eq!(real["answer"]["example"]["x"]["closed"], "-sqrt(2)");
     assert!(replays(&real["certificate"]));
     for (problem, value) in [
         ("Model rational x; (x^2-2)^2*(x-5)>=0; minimum x^2", "25"),
@@ -234,12 +236,13 @@ fn a_rational_coordinate_skips_irrational_points() {
 }
 
 #[test]
-fn earlier_proofs_come_first() {
+fn a_sum_of_the_rows_comes_before_turning_points() {
     for (problem, identity) in [
-        ("Model real x; x>=1; minimum x^2", "tangent"),
+        // A sum of rows needs no name.
+        ("Model real x,y; x>=1; y>=2; minimum 2*x+y", Value::Null),
         (
             "Model real x,y; x^2+y^2=41; x*y=20; x>0; minimum x^3+y^3",
-            "constant",
+            json!("critical"),
         ),
     ] {
         assert_eq!(ask(problem)["answer"]["identity"], identity, "{problem}");
@@ -289,38 +292,7 @@ fn a_quotient_is_proved_only_by_its_turning_points() {
     use BoundIdentity::*;
     let solved = discover("Model positive x; minimum 4*x+9/x", DEFAULT_BUDGET);
     let certificate = solved.certificate.unwrap();
-    let identities = [
-        None,
-        Some(Hankel),
-        Some(RankFit { transpose: false }),
-        Some(Linear),
-        Some(Contacts),
-        Some(Tangent),
-        Some(Discriminant),
-        Some(SymmetricVertex),
-        Some(CubicSupport),
-        Some(CenteredTrace),
-        Some(SphericalSelection),
-        Some(KissingBound { dimension: 1 }),
-        Some(SumOfSquares),
-        Some(SimplexSquares),
-        Some(Separation),
-        Some(BalancedProduct),
-        Some(FiniteImage),
-        Some(Mediants),
-        Some(Support {
-            fourth_powers: false,
-        }),
-        Some(Sublevel),
-        Some(Determinant),
-        Some(OrderedGaps),
-        Some(PrincipalMinors),
-        Some(Critical),
-        Some(Constant),
-        Some(Capacity { first: 0 }),
-        Some(RatioSum { shapiro: false }),
-        Some(Spectral { width: 1 }),
-    ];
+    let identities = [None, Some(Sublevel), Some(Critical)];
     // The least value 12 at x = 3/2, and the value 13 at x = 1.
     for (bound, x) in [("12", "3/2"), ("13", "1")] {
         for identity in identities {
@@ -759,7 +731,7 @@ fn long_sums_agree_with_adding_the_terms() {
 // One question for each kind of answer that the general methods find, with
 // parts of its Lean source and changes that make the claim false or break
 // the proof.
-const EXPORTED: [(&str, &[(&str, &str)]); 9] = [
+const EXPORTED: [(&str, &[(&str, &str)]); 11] = [
     (
         "Model positive x; minimum 4*x+9/x",
         &[
@@ -795,6 +767,24 @@ const EXPORTED: [(&str, &[(&str, &str)]); 9] = [
             "0 ≤ (1 : K) - ((v0 - v1) ^ 2)",
             "0 ≤ (0 : K) - ((v0 - v1) ^ 2)",
         )],
+    ),
+    (
+        // A square already. Its points are irrational.
+        "Model real x; minimum (x^2-2)^2",
+        &[
+            ("^ (2 : Nat)) = (0 : K))", "^ (2 : Nat)) = (1 : K))"),
+            ("(23726567/16777216 : K)", "(23726565/16777216 : K)"),
+            ("⟨((-1 : K) * z0), g⟩", "⟨((-2 : K) * z0), g⟩"),
+        ],
+    ),
+    (
+        // Only two irrational points meet the conditions.
+        "Model real a,b; b=a^2-2; a=b^2-2; a!=b; maximum (a-b)^2",
+        &[
+            ("^ (2 : Nat)) ≤ (5 : K)", "^ (2 : Nat)) ≤ (4 : K)"),
+            ("^ (2 : Nat)) = (5 : K)", "^ (2 : Nat)) = (6 : K)"),
+            ("- (2 : K)) ∧ v0 =", "- (3 : K)) ∧ v0 ="),
+        ],
     ),
     (
         "Model integer x,y; x^2+3*y^2=28; count",
@@ -862,15 +852,20 @@ fn the_new_answers_have_lean_sources() {
 #[test]
 fn answers_beyond_the_lean_exports_name_what_is_missing() {
     for (problem, reason) in [
-        // The difference from the value vanishes to a higher order.
+        // The slope is 280*(x^2-2)^3*(x-1), so the difference from the
+        // irrational value vanishes to a higher order.
         (
-            "Model real x; minimum (x^2-2)^2",
+            "Model real x; minimum 35*x^8-40*x^7-280*x^6+336*x^5+840*x^4-1120*x^3-1120*x^2+2240*x",
             "turning point has no Lean export",
         ),
-        // Only two irrational points meet the conditions.
+        // The least real value is -9/4 at 3/2.
         (
-            "Model real a,b; b=a^2-2; a=b^2-2; a!=b; maximum (a-b)^2",
+            "Model integer x; minimum x^2-3*x",
             "turning point has no Lean export",
+        ),
+        (
+            "Model real x,y; x^2+y^2=1; maximum x+y^3",
+            "an irrational best value has no Lean export",
         ),
         (
             "Model integer x,y; x^2+y^2=20000; count",

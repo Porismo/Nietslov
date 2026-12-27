@@ -1,0 +1,13 @@
+{
+  "title": "Largest determinant of a 6 by 6 table of zeros and ones",
+  "source": "Known values of the problem of Hadamard: 3, 5, 9, 32 for 4 to 7 rows.",
+  "problem": "Space x00,x01,x02,x03,x04,x05,x10,x11,x12,x13,x14,x15,x20,x21,x22,x23,x24,x25,x30,x31,x32,x33,x34,x35,x40,x41,x42,x43,x44,x45,x50,x51,x52,x53,x54,x55 in 0..1; maximum det([[x00,x01,x02,x03,x04,x05],[x10,x11,x12,x13,x14,x15],[x20,x21,x22,x23,x24,x25],[x30,x31,x32,x33,x34,x35],[x40,x41,x42,x43,x44,x45],[x50,x51,x52,x53,x54,x55]])",
+  "expected": "9",
+  "changed": [
+    {
+      "change": "5 by 5",
+      "problem": "Space x00,x01,x02,x03,x04,x10,x11,x12,x13,x14,x20,x21,x22,x23,x24,x30,x31,x32,x33,x34,x40,x41,x42,x43,x44 in 0..1; maximum det([[x00,x01,x02,x03,x04],[x10,x11,x12,x13,x14],[x20,x21,x22,x23,x24],[x30,x31,x32,x33,x34],[x40,x41,x42,x43,x44]])",
+      "expected": "5"
+    }
+  ]
+}

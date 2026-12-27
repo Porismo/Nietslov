@@ -1,0 +1,26 @@
+{
+  "title": "Rows of twenty digits in which any seven neighbours have the sum 30",
+  "source": "Every digit equals the one seven places before it, so the first seven decide: 504,315 choices.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 20, "k": 7, "amount": 30, "N": "1..n"},
+    "unknowns": {"x": {"type": "function", "from": "N", "to": "0..9"}},
+    "constraints": [
+      {
+        "forall": {"i": "N"},
+        "where": "i+k-1<=n",
+        "require": "sum(j in 0..k-1: x(i+j))=amount"
+      }
+    ],
+    "goal": {"count": "x"}
+  },
+  "expected": "504315",
+  "changed": [
+    {
+      "change": "ten neighbours out of forty",
+      "set": {"n": 40, "k": 10, "amount": 45},
+      "expected": "432457640"
+    },
+    {"change": "the sum 20", "set": {"amount": 20}, "expected": "174195"}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "|x+y| from x^2+y^2 and x*y",
+  "source": "Worked out by hand.",
+  "problem": "Determine abs(x+y) given x^2+y^2=65; x*y=28",
+  "expected": "11",
+  "changed": [
+    {
+      "change": "|x-y|",
+      "problem": "Determine abs(x-y) given x^2+y^2=65; x*y=28",
+      "expected": "3"
+    }
+  ]
+}

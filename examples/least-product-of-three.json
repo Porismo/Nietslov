@@ -1,0 +1,13 @@
+{
+  "title": "Least product of three numbers with a given sum and pair products",
+  "source": "Worked out by hand.",
+  "problem": "Model real p,q,r; 2*p*q+2*q*r+2*r*p=18; p+q+r=6; minimum p*q*r",
+  "expected": "0",
+  "changed": [
+    {
+      "change": "other sums",
+      "problem": "Model real p,q,r; 2*p*q+2*q*r+2*r*p=48; p+q+r=9; minimum p*q*r",
+      "expected": "16"
+    }
+  ]
+}

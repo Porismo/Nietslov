@@ -40,15 +40,23 @@ fn literal(axes: bool, flips: bool, values: bool) -> usize {
 pub fn study() -> Result<Value> {
     let mut cases = Vec::new();
     let limits = Resources::default();
+    // The two inputs change places, each is renamed, the colors are renamed.
+    let changes = [
+        vec![json!({"map":{"f(i,j)":"f(j,i)"}})],
+        vec![
+            json!({"permute":{"p":"0..1"},"map":{"f(i,j)":"f(p(i),j)"}}),
+            json!({"permute":{"p":"0..1"},"map":{"f(i,j)":"f(i,p(j))"}}),
+        ],
+        vec![json!({"permute":{"p":"0..2"},"map":{"f(i,j)":"p(f(i,j))"}})],
+    ];
     for bits in 0..8 {
-        let group = ["axes", "factors", "values"]
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, g)| (bits & (1 << i) != 0).then_some(g))
+        let alike = (changes.iter().enumerate())
+            .filter(|(i, _)| bits & (1 << i) != 0)
+            .flat_map(|(_, c)| c.clone())
             .collect::<Vec<_>>();
-        let decl = Manifest::from_value(
-            &json!({"version":1,"goal":{"measure":{"domain":{"functions":{"domain":{"product":[2,2]},"codomain":3}},"quotient":group}}}),
-        )?;
+        let decl = Manifest::from_value(&json!({"version":1,
+            "unknowns":{"f":{"type":"function","from":["0..1","0..1"],"to":"0..2"}},
+            "alike":alike,"goal":{"count":"f"}}))?;
         let expected = literal(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
         let result = decl.discover_with_resources(limits)?;
         let cert = result.certificate().ok_or("missing count")?;
@@ -56,6 +64,11 @@ pub fn study() -> Result<Value> {
             || !cert.verify_against(&decl, Some(limits))?
         {
             return Err("direct enumeration disagrees".into());
+        }
+        // Without changes the answer is a product and takes no work.
+        if result.result.work == 0 {
+            cases.push(json!({"literal":expected,"proof":cert,"work":0}));
+            continue;
         }
         let short = Resources::with_work(result.result.work - 1);
         if decl.discover_with_resources(short)?.certificate().is_some()

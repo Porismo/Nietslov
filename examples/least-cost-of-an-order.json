@@ -1,0 +1,13 @@
+{
+  "title": "Least cost of putting five things in order when the first comes before the second",
+  "source": "Counted one by one.",
+  "problem": "Space x01,x02,x03,x04,x12,x13,x14,x23,x24,x34 in 0..1; where x01+x12-x02>=0 & x01+x12-x02<=1 & x01+x13-x03>=0 & x01+x13-x03<=1 & x01+x14-x04>=0 & x01+x14-x04<=1 & x02+x23-x03>=0 & x02+x23-x03<=1 & x02+x24-x04>=0 & x02+x24-x04<=1 & x03+x34-x04>=0 & x03+x34-x04<=1 & x12+x23-x13>=0 & x12+x23-x13<=1 & x12+x24-x14>=0 & x12+x24-x14<=1 & x13+x34-x14>=0 & x13+x34-x14<=1 & x23+x34-x24>=0 & x23+x34-x24<=1 & x01=1; minimum x02+x23-x03+x14",
+  "expected": "0",
+  "changed": [
+    {
+      "change": "the first also comes before the last",
+      "problem": "Space x01,x02,x03,x04,x12,x13,x14,x23,x24,x34 in 0..1; where x01+x12-x02>=0 & x01+x12-x02<=1 & x01+x13-x03>=0 & x01+x13-x03<=1 & x01+x14-x04>=0 & x01+x14-x04<=1 & x02+x23-x03>=0 & x02+x23-x03<=1 & x02+x24-x04>=0 & x02+x24-x04<=1 & x03+x34-x04>=0 & x03+x34-x04<=1 & x12+x23-x13>=0 & x12+x23-x13<=1 & x12+x24-x14>=0 & x12+x24-x14<=1 & x13+x34-x14>=0 & x13+x34-x14<=1 & x23+x34-x24>=0 & x23+x34-x24<=1 & x01=1 & x14=1; minimum x02+x23-x03+x14",
+      "expected": "1"
+    }
+  ]
+}

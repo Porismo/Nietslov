@@ -1,0 +1,23 @@
+{
+  "title": "The values that x can take when a product may lose its factor",
+  "source": "At 4 both sides are zero, so 4 is possible too.",
+  "problem": "Image x given (x-4)^2*y=x-4; (x+1)*z=1",
+  "expected": {
+    "kind": "cofinite",
+    "excluded": [
+      "-1"
+    ]
+  },
+  "changed": [
+    {
+      "change": "another shift",
+      "problem": "Image x given (x+3)*y=x+3; (x-2)*z=x+1",
+      "expected": {
+        "kind": "cofinite",
+        "excluded": [
+          "2"
+        ]
+      }
+    }
+  ]
+}

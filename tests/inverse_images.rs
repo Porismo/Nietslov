@@ -1,42 +1,86 @@
 use nietslov::{
-    api, execute,
-    goal::{discover, Certificate, DEFAULT_BUDGET},
+    execute,
+    goal::{self, Certificate, DEFAULT_BUDGET},
     lean,
+    library::complete,
 };
 use serde_json::json;
+
+#[path = "common/worked.rs"]
+mod worked;
+
+// The questions use words from the shared files. The rest stay as they are.
+fn discover(q: &str, work: usize) -> goal::Discovery {
+    goal::discover(&complete(q).unwrap(), work)
+}
 
 fn solved(q: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q}: {:?}", d.reason));
-    assert_eq!(c.problem, q);
+    assert_eq!(c.problem, complete(q).unwrap());
     assert!(c.verify());
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
     assert!(discover(q, d.work - 1).certificate.is_none(), "{q}");
     c
 }
 
+/// The solutions as fractions or in square roots, each with its multiplicity.
+fn roots(c: &Certificate) -> serde_json::Value {
+    let answer = json!(c.answer);
+    assert_eq!(answer["kind"], "real_roots");
+    let roots = answer["roots"].as_array().unwrap().iter();
+    json!(roots
+        .map(|r| {
+            let value = r["value"].get("closed").unwrap_or(&r["value"]);
+            json!([value, r["multiplicity"]])
+        })
+        .collect::<Vec<_>>())
+}
+
 #[test]
 fn product_proves_both_signs_and_multiplicities() {
-    let c = solved("Solve 3u^2=7");
     assert_eq!(
-        json!(c.answer),
-        json!({"kind":"square_preimages","variable":"u","center":"0","squares":[["7/3",1]]})
+        roots(&solved("Solve 3u^2=7")),
+        json!([["-sqrt(21)/3", 1], ["sqrt(21)/3", 1]])
     );
-    let repeated = solved("Solve ((x+1)^2-3)^2=0");
-    assert_eq!(json!(repeated.answer)["squares"], json!([["3", 2]]));
+    assert_eq!(
+        roots(&solved("Solve ((x+1)^2-3)^2=0")),
+        json!([["-1-sqrt(3)", 2], ["-1+sqrt(3)", 2]])
+    );
     let c = solved("Let h(v)=v^2-6. Solve h(h(t))=3 for t");
-    assert_eq!(json!(c.answer)["squares"], json!([["3", 1], ["9", 1]]));
+    assert_eq!(
+        roots(&c),
+        json!([["-3", 1], ["-sqrt(3)", 1], ["sqrt(3)", 1], ["3", 1]])
+    );
+    let own = &json!(c)["answer"]["roots"];
+    let changed = |change: &dyn Fn(&mut Vec<serde_json::Value>)| {
+        let mut roots = own.as_array().unwrap().clone();
+        change(&mut roots);
+        json!(roots)
+    };
     for (field, v) in [
         ("variable", json!("r")),
-        ("center", json!("2")),
-        ("squares", json!([["3", 1]])),
-        ("squares", json!([["9", 1], ["3", 1]])),
-        ("squares", json!([["3", 1], ["3", 1]])),
-        ("squares", json!([["3", usize::MAX]])),
-        ("squares", json!([["9/0", 1]])),
-        ("squares", json!([["-3", 1], ["9", 1]])),
+        ("roots", json!([])),
+        ("roots", changed(&|r| drop(r.pop()))),
+        ("roots", changed(&|r| r.swap(0, 3))),
+        ("roots", changed(&|r| r.push(r[3].clone()))),
+        ("roots", changed(&|r| r[0]["multiplicity"] = json!(2))),
+        ("roots", changed(&|r| r[0]["multiplicity"] = json!(null))),
+        (
+            "roots",
+            changed(&|r| r[1]["value"]["closed"] = json!("-sqrt(5)")),
+        ),
+        ("roots", changed(&|r| r[0]["value"] = json!("-4"))),
+        ("roots", changed(&|r| r[0]["value"] = json!("-6/2"))),
+        ("roots", changed(&|r| r[1]["value"] = json!("-1"))),
+        ("roots", changed(&|r| r[1]["value"]["lower"] = json!("-2"))),
+        ("roots", changed(&|r| r[1]["value"]["upper"] = json!("1/0"))),
+        (
+            "roots",
+            changed(&|r| r[1]["value"]["polynomial"] = json!(["-5", "0", "1"])),
+        ),
     ] {
         let mut bad = json!(c);
         bad["answer"][field] = v;
@@ -107,14 +151,13 @@ fn positive_counts_and_traces_match_independent_controls() {
 #[test]
 #[ignore = "requires pinned Lean"]
 fn catalog_examples_and_guarded_lifts_replay() {
-    let spec = api::specification("construct").unwrap();
-    for key in [
-        "inverse_example",
-        "real_example",
-        "trace_example",
-        "positive_count_example",
+    for name in [
+        "shifted-square-applied-twice",
+        "power-of-a-square-root",
+        "trace-of-a-square",
+        "two-unit-fractions",
     ] {
-        let req = &spec[key];
+        let req = &worked::request(name);
         let c = solved(req["problem"].as_str().unwrap());
         assert_eq!(json!(c), execute(req).unwrap()["certificate"]);
         assert!(lean::verify_goal(&c).unwrap());

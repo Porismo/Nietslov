@@ -1,0 +1,13 @@
+{
+  "title": "Pairs x<y of natural numbers with x^2+y^2 at most 10",
+  "source": "Counted one by one.",
+  "problem": "Model natural x,y; x^2+y^2<=10; x<y; count",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "at most 25",
+      "problem": "Model natural x,y; x^2+y^2<=25; x<y; count",
+      "expected": "11"
+    }
+  ]
+}

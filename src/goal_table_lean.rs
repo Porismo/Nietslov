@@ -3,12 +3,11 @@
 //! never changes a count, a sum or an optimum. An export states the question
 //! in full and writes the table as one small function per choice. The kernel
 //! checks that these functions are the table of that question, then runs them.
-use super::{frontier, Domain, Graph, Id, Node};
+use super::{Domain, Graph, Id, Measure, Node};
 use crate::{
     goal::{input::Problem, Answer, Goal},
-    Int, Rational, Result,
+    Int, Nat, Rational, Result,
 };
-use frontier::Measure;
 use indexmap::IndexMap;
 use std::{fmt::Write, rc::Rc};
 
@@ -21,6 +20,32 @@ const MISSING: &str = "factored search has no Lean export";
 const WORK: usize = 1 << 20;
 // Shared expressions are written out wherever they are used.
 const SIZE: usize = 1 << 14;
+// Steps for finding an order in which to choose the values.
+const PLAN: usize = 262_144;
+// Values up to this size name themselves in a set of used values.
+const NAMED: u64 = 1 << 10;
+
+/// A list of the question and its number.
+struct List {
+    id: usize,
+    of: Vec<i64>,
+}
+
+impl List {
+    // The comparison that holds from each value to the next.
+    fn runs(&self) -> Option<&'static str> {
+        let all = |f: fn(&i64, &i64) -> bool| self.of.windows(2).all(|w| f(&w[0], &w[1]));
+        match () {
+            () if all(|a, b| a < b) => Some("<"),
+            () if all(|a, b| a > b) => Some(">"),
+            () => None,
+        }
+    }
+
+    fn named(&self) -> bool {
+        self.of.iter().all(|v| v.unsigned_abs() <= NAMED)
+    }
+}
 
 #[derive(Clone)]
 enum Term {
@@ -30,6 +55,7 @@ enum Term {
     Saved(usize), // a number carried from an earlier choice
     Binary(char, Rc<Term>, Rc<Term>),
     Power(Rc<Term>, u32),
+    Look(Rc<List>, Rc<Term>), // the value at a place of a list
 }
 type Sum = Vec<(i128, Term)>;
 
@@ -38,7 +64,7 @@ impl Term {
         test(self)
             || match self {
                 Term::Binary(_, a, b) => a.any(test) || b.any(test),
-                Term::Power(a, _) => a.any(test),
+                Term::Power(a, _) | Term::Look(_, a) => a.any(test),
                 _ => false,
             }
     }
@@ -54,9 +80,35 @@ impl Term {
     fn size(&self) -> usize {
         1 + match self {
             Term::Binary(_, a, b) => a.size() + b.size(),
-            Term::Power(a, _) => a.size(),
+            Term::Power(a, _) | Term::Look(_, a) => a.size(),
             _ => 0,
         }
+    }
+
+    // Variables in the order in which they are read.
+    fn reads(&self, out: &mut Vec<usize>) {
+        match self {
+            Term::Var(j) => out.push(*j),
+            Term::Binary(_, a, b) => {
+                a.reads(out);
+                b.reads(out);
+            }
+            Term::Power(a, _) | Term::Look(_, a) => a.reads(out),
+            _ => (),
+        }
+    }
+
+    // `Nietslov.Table.reach` bounds terms of one variable and constants.
+    fn alone(&self) -> Option<usize> {
+        let mut found = vec![];
+        self.reads(&mut found);
+        let j = *found.first()?;
+        let other = |t: &Term| match t {
+            Term::Var(i) => *i != j,
+            Term::Choice | Term::Saved(_) => true,
+            _ => false,
+        };
+        (!self.any(&other)).then_some(j)
     }
 
     // Replace leaves from left to right.
@@ -67,6 +119,7 @@ impl Term {
                 Term::Binary(*op, a, Rc::new(b.map(f)))
             }
             Term::Power(a, k) => Term::Power(Rc::new(a.map(f)), *k),
+            Term::Look(l, a) => Term::Look(l.clone(), Rc::new(a.map(f))),
             t => t.clone(),
         })
     }
@@ -78,6 +131,10 @@ impl Term {
             Term::Choice => Some(choice),
             Term::Saved(i) => Some(saved[*i]),
             Term::Power(a, k) => a.value(choice, saved)?.checked_pow(*k),
+            Term::Look(l, a) => {
+                let place = usize::try_from(a.value(choice, saved)?).ok()?;
+                l.of.get(place).map(|&v| v.into())
+            }
             Term::Binary(op, a, b) => {
                 let (a, b) = (a.value(choice, saved)?, b.value(choice, saved)?);
                 match op {
@@ -103,6 +160,7 @@ impl Term {
             Term::Saved(i) => (9, format!("a{i}")),
             // Lean is slow to infer the type of an exponent.
             Term::Power(a, k) => (3, format!("{} ^ ({k} : Nat)", a.written(4))),
+            Term::Look(l, a) => (4, format!("pick d{} {}", l.id, a.written(9))),
             Term::Binary(op @ ('>' | '<'), a, b) => (
                 4,
                 format!(
@@ -133,6 +191,7 @@ impl Term {
             Term::Num(z) => format!("(.num {})", literal(*z)),
             Term::Var(j) => format!("(.var {j})"),
             Term::Power(a, k) => format!("(.pow {} {k})", a.data()),
+            Term::Look(l, a) => format!("(.look d{} {})", l.id, a.data()),
             Term::Binary(op, a, b) => {
                 let op = match op {
                     '+' => "add",
@@ -153,6 +212,7 @@ impl Term {
         match self {
             Term::Num(z) => literal(*z),
             Term::Power(a, k) => format!("(Int.pow {} {k})", a.code()),
+            Term::Look(l, a) => format!("(pick d{} {})", l.id, a.code()),
             Term::Binary(op, a, b) => {
                 let op = match op {
                     '+' => "Int.add",
@@ -281,9 +341,16 @@ enum Step {
 
 struct Stage {
     axis: usize,
+    // How many numbers and sets of used values earlier choices left.
     saved: usize,
+    sets: usize,
+    // Take a value that the set lacks. The last choice of a group needs no
+    // new set, the first one has none yet.
+    marks: Vec<(Option<usize>, bool)>,
     steps: Vec<Step>,
+    // The numbers and sets that later choices need.
     next: Vec<usize>,
+    kept: Vec<usize>,
 }
 
 struct Program {
@@ -304,9 +371,20 @@ struct Total {
 
 struct Question<'a> {
     names: &'a [String],
-    domains: Vec<&'a [i32]>,
+    lists: Vec<Rc<List>>,
+    // What each variable runs over. Draws from a list that repeats a value
+    // choose places, and `values` holds that list.
+    domains: Vec<Rc<List>>,
+    values: Vec<Option<Rc<List>>>,
+    // Variables that all take different values.
+    groups: Vec<Vec<usize>>,
     tests: Vec<Test>,
     target: Term,
+}
+
+// The number of a value in a set, as in `Nietslov.Table.code`.
+fn code(v: i64) -> u64 {
+    2 * v.unsigned_abs() - u64::from(v < 0)
 }
 
 // `Nietslov.Table.take`. Return the finished part, starting at `sum`.
@@ -346,12 +424,15 @@ impl Question<'_> {
     fn reach(&self, rest: &Sum) -> Option<Option<(i128, i128)>> {
         let (mut low, mut high) = (0i128, 0i128);
         for (c, t) in rest {
-            let Term::Var(j) = t else { return Some(None) };
-            let ends = |v: Option<&i32>| c.checked_mul(i128::from(*v?));
-            let xs = self.domains[*j];
-            let (a, b) = (ends(xs.iter().min())?, ends(xs.iter().max())?);
-            low = low.checked_add(a.min(b))?;
-            high = high.checked_add(a.max(b))?;
+            let Some(j) = t.alone() else {
+                return Some(None);
+            };
+            let t = t.map(&mut |t| matches!(t, Term::Var(_)).then_some(Term::Choice));
+            let at = |&v: &i64| c.checked_mul(t.value(v.into(), &[])?);
+            let ends = self.domains[j].of.iter().map(at);
+            let ends = ends.collect::<Option<Vec<_>>>()?;
+            low = low.checked_add(*ends.iter().min()?)?;
+            high = high.checked_add(*ends.iter().max()?)?;
         }
         Some(Some((low, high)))
     }
@@ -365,11 +446,30 @@ impl Question<'_> {
         let (mut base, mut gain) = (0, vec![]);
         linear(1, &self.target, &mut base, &mut gain)?;
         gain.reverse();
-        let mut stages = vec![];
-        let (mut count, mut width) = (0, 0);
+        let mut stages: Vec<Stage> = vec![];
+        let (mut count, mut sets, mut width) = (0, 0, 0);
         let size = |sum: &Sum| sum.iter().map(|(_, t)| t.size()).sum::<usize>();
+        let mut groups: Vec<_> = self.groups.iter().map(|g| (None, g.clone())).collect();
         for &j in order {
             width += rows.iter().map(|r| 1 + size(&r.rest)).sum::<usize>() + size(&gain);
+            width += groups.iter().map(|(_, g)| 1 + g.len()).sum::<usize>();
+            let (mut marks, mut kept) = (vec![], vec![]);
+            groups.retain_mut(|(set, rest)| {
+                if let Some(at) = rest.iter().position(|&i| i == j) {
+                    rest.remove(at);
+                    marks.push((*set, rest.is_empty()));
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    let new = marks.iter().filter(|(_, last)| !last).count() - 1;
+                    *set = Some(sets + new);
+                }
+                if let Some(i) = set {
+                    kept.push(*i);
+                    *i = kept.len() - 1;
+                }
+                true
+            });
             let mut saved = count;
             let mut steps = vec![];
             let mut open = vec![];
@@ -414,14 +514,18 @@ impl Question<'_> {
                 row.rest.iter_mut().for_each(|(_, t)| *t = pass(t));
             }
             gain.iter_mut().for_each(|(_, t)| *t = pass(t));
+            rows = open;
+            let before = (count, sets);
+            (count, sets) = (next.len(), kept.len());
             stages.push(Stage {
                 axis: j,
-                saved: count,
+                saved: before.0,
+                sets: before.1,
+                marks,
                 steps,
                 next,
+                kept,
             });
-            rows = open;
-            count = stages.last()?.next.len();
         }
         // Only constants are left.
         let total = |start: i128, rest: &Sum| {
@@ -451,18 +555,29 @@ impl Question<'_> {
             low: 0,
             high: 0,
         };
-        let mut states = IndexMap::from([(Vec::new(), one)]);
+        let mut states = IndexMap::from([((Vec::new(), Vec::new()), one)]);
         for stage in &program.stages {
-            let mut next = IndexMap::<Vec<i128>, Total>::new();
-            let xs = self.domains[stage.axis];
+            let mut next = IndexMap::<(Vec<i128>, Vec<Nat>), Total>::new();
+            let xs = &self.domains[stage.axis].of;
             spent = states
                 .len()
-                .checked_mul(xs.len() * (8 + stage.steps.len()))
+                .checked_mul(xs.len() * (8 + 2 * stage.marks.len() + stage.steps.len()))
                 .and_then(|n| spent.checked_add(n))
                 .filter(|&n| n <= limit)?;
-            for (state, total) in &states {
+            for ((numbers, sets), total) in &states {
                 'choice: for &x in xs {
-                    let mut saved = state.clone();
+                    let mut sets: Vec<Nat> = sets.clone();
+                    for &(set, last) in &stage.marks {
+                        let mut used = set.map_or(Nat::ZERO, |i| sets[i].clone());
+                        if used.bit(code(x)) {
+                            continue 'choice;
+                        }
+                        if !last {
+                            used.set_bit(code(x), true);
+                            sets.push(used);
+                        }
+                    }
+                    let mut saved = numbers.clone();
                     let mut gain = 0;
                     for step in &stage.steps {
                         let (Step::Force(t)
@@ -480,7 +595,10 @@ impl Question<'_> {
                             _ => continue 'choice,
                         }
                     }
-                    let key = stage.next.iter().map(|&i| saved[i]).collect();
+                    let key = (
+                        stage.next.iter().map(|&i| saved[i]).collect(),
+                        stage.kept.iter().map(|&i| sets[i].clone()).collect(),
+                    );
                     let new = Total {
                         count: total.count.clone(),
                         sum: &total.sum + &total.count * gain,
@@ -512,11 +630,11 @@ impl Question<'_> {
         Some((spent, total))
     }
 
-    fn plan(&self, orders: &[Vec<usize>]) -> Result<(Program, Option<Total>)> {
+    fn plan(&self) -> Result<(Program, Option<Total>)> {
         let mut limit = WORK;
         let mut best = None;
-        for order in orders {
-            let Some(program) = self.compile(order) else {
+        for order in self.orders() {
+            let Some(program) = self.compile(&order) else {
                 continue;
             };
             if let Some((spent, total)) = self.run(&program, limit) {
@@ -527,21 +645,96 @@ impl Question<'_> {
         best.ok_or_else(|| LIMIT.into())
     }
 
+    // Orders in which to choose the values. Try the declared one first.
+    fn orders(&self) -> [Vec<usize>; 3] {
+        // An expression may accumulate a sum in a different order than
+        // either the declarations or the comparisons suggest.
+        let mut walk = vec![];
+        self.target.reads(&mut walk);
+        for t in self.tests.iter().rev() {
+            t.left.reads(&mut walk);
+            t.right.reads(&mut walk);
+        }
+        let declared = (0..self.domains.len()).collect::<Vec<_>>();
+        walk.extend(&declared);
+        let mut seen = vec![false; declared.len()];
+        walk.retain(|&j| !std::mem::replace(&mut seen[j], true));
+        let near = self.adjacent().unwrap_or_else(|| declared.clone());
+        [declared, walk, near]
+    }
+
+    // Keep nearby comparisons together. Prefer an axis that releases the
+    // most existing neighbors, then one that opens the fewest new ones.
+    fn adjacent(&self) -> Option<Vec<usize>> {
+        let n = self.domains.len();
+        let mut left = PLAN.checked_sub(n.checked_pow(3)?)?;
+        let mut edges = vec![vec![false; n]; n];
+        for t in &self.tests {
+            let mut ids = vec![];
+            t.left.reads(&mut ids);
+            t.right.reads(&mut ids);
+            ids.sort();
+            ids.dedup();
+            left = left.checked_sub(ids.len() * ids.len())?;
+            for &j in &ids {
+                for &k in &ids {
+                    edges[j][k] = j != k;
+                }
+            }
+        }
+        let mut used = vec![false; n];
+        let mut unseen = edges
+            .iter()
+            .map(|row| row.iter().filter(|&&b| b).count())
+            .collect::<Vec<_>>();
+        let mut touched = vec![0; n];
+        let mut order = vec![];
+        while order.len() < n {
+            let j = (0..n).filter(|&j| !used[j]).min_by_key(|&j| {
+                let mut closed = 0i32;
+                let mut opened = 0;
+                for (k, &edge) in edges[j].iter().enumerate() {
+                    if edge && used[k] && unseen[k] == 1 {
+                        closed += 1
+                    }
+                    if edge && !used[k] && touched[k] == 0 {
+                        opened += 1
+                    }
+                }
+                (touched[j] == 0, -closed, -touched[j], opened, j)
+            })?;
+            used[j] = true;
+            for (k, &edge) in edges[j].iter().enumerate() {
+                if edge {
+                    unseen[k] -= 1;
+                    touched[k] += 1;
+                }
+            }
+            order.push(j);
+        }
+        Some(order)
+    }
+
     fn used(&self, j: usize) -> bool {
         let tests = self.tests.iter().flat_map(|t| [&t.left, &t.right]);
-        tests.chain([&self.target]).any(|t| t.has(j))
+        tests.chain([&self.target]).any(|t| t.has(j)) || self.groups.iter().any(|g| g.contains(&j))
     }
 
     fn conditions(&self) -> String {
+        let names = |g: &Vec<usize>| {
+            let names = g.iter().map(|j| format!("v{j}")).collect::<Vec<_>>();
+            format!("  only ([{}].Nodup) <|\n", names.join(", "))
+        };
         let only = |t: &Test| format!("  only ({}) <|\n", t.written());
-        self.tests.iter().map(only).collect()
+        let groups = self.groups.iter().map(names);
+        groups.chain(self.tests.iter().map(only)).collect()
     }
 
     // The question asked of a single choice.
     fn point(&self) -> String {
         let n = self.domains.len();
         let names = (0..n).map(|j| format!(" v{j}")).collect::<String>();
-        let inside = |j: usize| format!("  only (v{j} ∈ {:?}) <|\n", self.domains[j]);
+        let inside = |j: usize| format!("  only (v{j} ∈ {:?}) <|\n", self.domains[j].of);
         format!(
             "def gives ({} : Int) : List Int :=\n{}{}  [{}]\n",
             names.trim(),
@@ -551,45 +744,56 @@ impl Question<'_> {
         )
     }
 
+    // The places at which a draw finds these values. Equal values are taken
+    // from left to right.
+    fn places(&self, graph: &Graph, values: &[i128]) -> Option<Vec<i128>> {
+        let mut out = values.to_vec();
+        for d in &graph.drawn {
+            let Some(list) = &self.values[d.axes[0]] else {
+                continue;
+            };
+            let mut free = vec![true; list.of.len()];
+            for &j in &d.axes {
+                let at = (0..free.len()).find(|&i| free[i] && i128::from(list.of[i]) == out[j])?;
+                free[at] = false;
+                out[j] = at as i128;
+            }
+        }
+        Some(out)
+    }
+
     // The question in full, the same question as data, and its table.
     fn emit(&self, program: &Program) -> String {
-        let mut lists = IndexMap::new();
         let mut out = String::new();
-        let list = self
-            .domains
-            .iter()
-            .map(|&xs| {
-                let next = lists.len();
-                *lists.entry(xs).or_insert_with(|| {
-                    writeln!(out, "def d{next} : List Int := {xs:?}").unwrap();
-                    next
-                })
-            })
-            .collect::<Vec<_>>();
+        for list in &self.lists {
+            writeln!(out, "def d{} : List Int := {:?}", list.id, list.of).unwrap();
+        }
+        let list = |j: usize| self.domains[j].id;
         // Lean would otherwise compile it, which is slow and never used.
         out += "noncomputable def output : List Int :=\n";
         for (j, name) in self.names.iter().enumerate() {
             let hide = if self.used(j) { "" } else { "_" };
-            let note = if *name == format!("v{j}") {
-                String::new()
-            } else {
-                format!(" -- {name}")
+            let note = match &self.values[j] {
+                Some(list) => format!(" -- place of {name} in d{}", list.id),
+                None if *name == format!("v{j}") => String::new(),
+                None => format!(" -- {name}"),
             };
             writeln!(
                 out,
                 "  d{}.flatMap fun ({hide}v{j} : Int) =>{note}",
-                list[j]
+                list(j)
             )
             .unwrap();
         }
         writeln!(out, "{}  [{}]", self.conditions(), self.target.written(0)).unwrap();
         let mut boxed = |name, order: &mut dyn Iterator<Item = usize>| {
-            let axes = order.map(|j| format!("({j}, d{})", list[j]));
+            let axes = order.map(|j| format!("({j}, d{})", list(j)));
             let axes = axes.collect::<Vec<_>>().join(", ");
             writeln!(out, "def {name} : Box := [{axes}]").unwrap();
         };
         boxed("box", &mut (0..self.names.len()));
         boxed("order", &mut program.order.iter().copied());
+        writeln!(out, "def groups : List (List Nat) := {:?}", self.groups).unwrap();
         let tests = self.tests.iter().map(Test::data).collect::<Vec<_>>();
         writeln!(out, "def tests : List Test := [{}]", tests.join(",\n  ")).unwrap();
         writeln!(out, "def target : Term := {}", self.target.data()).unwrap();
@@ -600,21 +804,31 @@ impl Question<'_> {
             .map_or("s.none".into(), |v| format!("s.one {}", literal(v)));
         writeln!(out, "noncomputable def w{n} : α := {end}").unwrap();
         for (i, stage) in program.stages.iter().enumerate().rev() {
-            let saved = (0..stage.saved)
-                .map(|i| format!(" a{i}"))
-                .collect::<String>();
-            let params = if saved.is_empty() {
-                saved
-            } else {
-                format!(" ({} : Int)", saved.trim())
-            };
+            let params = [("a", stage.saved, "Int"), ("u", stage.sets, "Nat")]
+                .into_iter()
+                .filter(|&(_, n, _)| n > 0)
+                .map(|(a, n, of)| {
+                    let all = (0..n).map(|i| format!("{a}{i} ")).collect::<String>();
+                    format!(" ({all}: {of})")
+                });
+            let params = params.collect::<String>();
             let v = if self.used(stage.axis) { "v" } else { "_" };
             write!(
                 out,
                 "noncomputable def w{i}{params} : α := s.over d{} fun {v} =>",
-                list[stage.axis]
+                list(stage.axis)
             )
             .unwrap();
+            let mut new = stage.sets;
+            for &(set, last) in &stage.marks {
+                let set = set.map_or("0".into(), |i| format!("u{i}"));
+                if last {
+                    write!(out, "\n  free s.none {set} v <|").unwrap();
+                } else {
+                    write!(out, "\n  apart s.none {set} v fun u{new} =>").unwrap();
+                    new += 1;
+                }
+            }
             let mut next = stage.saved;
             for step in &stage.steps {
                 let mut bind = |head: String| {
@@ -648,15 +862,13 @@ impl Question<'_> {
                 };
                 write!(out, "\n  {text}").unwrap();
             }
-            let args = stage
-                .next
-                .iter()
-                .map(|i| format!(" a{i}"))
+            let args = (stage.next.iter().map(|i| format!(" a{i}")))
+                .chain(stage.kept.iter().map(|i| format!(" u{i}")))
                 .collect::<String>();
             writeln!(out, "\n  w{} s{args}", i + 1).unwrap();
         }
-        out + "theorem steps : entry s order tests target = w0 s := rfl\nend\n\
-            theorem reads : output = outputs box tests target := rfl\n"
+        out + "theorem steps : entry s order groups tests target = w0 s := rfl\nend\n\
+            theorem reads : output = outputs box groups tests target := rfl\n"
     }
 }
 
@@ -671,16 +883,22 @@ impl Rel {
 }
 
 impl Graph {
-    fn written_out(&self, id: Id, room: &mut usize) -> Result<Term> {
+    fn written_out(&self, id: Id, values: &[Option<Rc<List>>], room: &mut usize) -> Result<Term> {
         *room = room.checked_sub(1).ok_or(LIMIT)?;
         let term = match self.nodes[id] {
-            Node::Var(j) => return Ok(Term::Var(j)),
+            Node::Var(j) => {
+                let place = Term::Var(j);
+                return Ok(match &values[j] {
+                    Some(list) => Term::Look(list.clone(), place.into()),
+                    None => place,
+                });
+            }
             Node::Num(z) => return Ok(Term::Num(z)),
-            Node::Power(a, k) => Term::Power(self.written_out(a, room)?.into(), k),
+            Node::Power(a, k) => Term::Power(self.written_out(a, values, room)?.into(), k),
             Node::Binary(op @ ('+' | '-' | '*' | '<' | '>' | '%'), a, b) => Term::Binary(
                 op,
-                self.written_out(a, room)?.into(),
-                self.written_out(b, room)?.into(),
+                self.written_out(a, values, room)?.into(),
+                self.written_out(b, values, room)?.into(),
             ),
             _ => return Err(MISSING.into()),
         };
@@ -692,7 +910,7 @@ impl Graph {
     }
 
     pub(in crate::goal) fn table_proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
-        let all = self.question(p, &self.pairs(), p.task != Goal::Count)?;
+        let all = self.question(p, self.rows.len(), p.task != Goal::Count)?;
         let (question, program, total) = &all;
         let total = total.as_ref();
         let count = total.map_or(Int::ZERO, |t| t.count.clone());
@@ -701,6 +919,7 @@ impl Graph {
             "{THEORY}\nset_option maxHeartbeats 4000000\nset_option maxRecDepth 100000\nopen Nietslov.Table\n"
         );
         let value = |value: String| Answer::Value { value };
+        let mut point_text = String::new();
         // The first line of a proof fixes the numbers that the table gives.
         let (claim, proof, expected) = match (p.task, self.measure) {
             (Goal::Count, _) => (
@@ -711,7 +930,7 @@ impl Graph {
                 },
             ),
             (_, Some(Measure::Probability(first))) => {
-                let (given, plan, whole) = self.question(p, &self.rows[..first], false)?;
+                let (given, plan, whole) = self.question(p, first, false)?;
                 let whole = whole.ok_or_else(wrong)?.count;
                 writeln!(source, "namespace Given\n{}end Given", given.emit(&plan)).unwrap();
                 let q = Rational::new(count.clone(), whole.clone());
@@ -723,6 +942,17 @@ impl Graph {
                         table("", "counting")
                     ),
                     value(q.to_string()),
+                )
+            }
+            (_, Some(Measure::Same)) => {
+                let total = total.filter(|t| t.low == t.high).ok_or_else(wrong)?;
+                let ends = ["false", "true"].map(|up| table("", &format!("(extreme {up})")));
+                let [low, high] = ends;
+                let v = literal(total.low);
+                (
+                    format!("{v} ∈ output ∧ ∀ a ∈ output, a = {v}"),
+                    format!("same (smallest {low})\n    (largest {high})"),
+                    value(total.low.to_string()),
                 )
             }
             (_, Some(measure)) => {
@@ -783,15 +1013,16 @@ impl Graph {
                         .map(|name| example.get(name)?.parse().ok())
                         .collect::<Option<Vec<i128>>>()
                         .ok_or_else(wrong)?;
-                    source += &question.point();
-                    let at = point.iter().map(|&z| format!(" {}", literal(z)));
+                    point_text = question.point();
+                    let places = question.places(self, &point).ok_or_else(wrong)?;
+                    let at = places.iter().map(|&z| format!(" {}", literal(z)));
                     let at = at.collect::<String>();
                     (
                         format!("gives{at} = [{best}] ∧ {bound}"),
                         format!(
                             "⟨by decide +kernel, ({proof} : {best_text} ∈ output ∧ {bound}).2⟩"
                         ),
-                        super::assignment(p, best, &point, None),
+                        super::assignment(p, best.to_string(), &point, None),
                     )
                 } else {
                     (
@@ -803,6 +1034,7 @@ impl Graph {
             }
         };
         source += &question.emit(program);
+        source += &point_text;
         finish(
             source,
             &claim,
@@ -811,54 +1043,101 @@ impl Graph {
         )
     }
 
-    // Every comparison, including those between all of the distinct terms.
-    fn pairs(&self) -> Vec<frontier::Row> {
-        let mut rows = self.rows.clone();
-        for (i, &a) in self.distinct.iter().enumerate() {
-            rows.extend(self.distinct[i + 1..].iter().map(|&b| (a, "!=", b)));
-        }
-        rows
-    }
-
+    // The question with the comparisons up to some row.
     fn question<'a>(
-        &'a self,
+        &self,
         p: &'a Problem,
-        rows: &[frontier::Row],
+        rows: usize,
         valued: bool,
     ) -> Result<(Question<'a>, Program, Option<Total>)> {
+        if !self.paths.is_empty() || !self.alike.is_empty() {
+            return Err(MISSING.into());
+        }
+        let mut lists: Vec<Rc<List>> = vec![];
+        let mut list = |of: &[i64]| {
+            if let Some(old) = lists.iter().find(|l| l.of == of) {
+                return old.clone();
+            }
+            let (id, of) = (lists.len(), of.to_vec());
+            lists.push(List { id, of }.into());
+            lists[id].clone()
+        };
+        let mut domains = vec![];
+        for d in &self.domains {
+            let Domain::Finite(xs) = d else {
+                return Err(MISSING.into());
+            };
+            domains.push(list(xs));
+        }
+        let mut values = vec![None; domains.len()];
+        let (mut groups, mut later) = (vec![], vec![]);
+        for d in &self.drawn {
+            let from = domains[d.axes[0]].clone();
+            // Different places hold different values, or choose the places.
+            let runs = from.runs().filter(|_| d.ordered || from.named());
+            if runs.is_none() {
+                let places = list(&(0..from.of.len() as i64).collect::<Vec<_>>());
+                for &j in &d.axes {
+                    domains[j] = places.clone();
+                    values[j] = Some(from.clone());
+                }
+            }
+            if d.ordered {
+                later.extend(d.axes.windows(2).map(|w| Test {
+                    left: Term::Var(w[0]),
+                    op: runs.unwrap_or("<"),
+                    right: Term::Var(w[1]),
+                }));
+            } else {
+                groups.push(d.axes.clone());
+            }
+        }
         let mut room = SIZE;
-        let mut write = |id| self.written_out(id, &mut room);
+        let mut test = |a, op, b| {
+            let mut write = |id| self.written_out(id, &values, &mut room);
+            let (mut left, mut right) = (write(a)?, write(b)?);
+            // The readers keep `a = b` as `a - b = 0`.
+            while let (Term::Binary('-', a, b), Term::Num(0)) = (&left, &right) {
+                (left, right) = (Term::clone(a), Term::clone(b));
+            }
+            Ok::<_, String>(Test { left, op, right })
+        };
+        let mut tests = vec![];
+        for &(a, op, b) in &self.rows[..rows] {
+            tests.push(test(a, op, b)?);
+        }
+        // Terms that all differ are a group if each is a choice of its own.
+        let own = |&id: &Id| match self.nodes[id] {
+            Node::Var(j) if values[j].is_none() && domains[j].named() => Some(j),
+            _ => None,
+        };
+        let ids = self.distinct.iter().map(own).collect::<Option<Vec<_>>>();
+        match ids.filter(|g| g.len() > 1 && (1..g.len()).all(|i| !g[..i].contains(&g[i]))) {
+            Some(g) => groups.push(g),
+            None => {
+                for (i, &a) in self.distinct.iter().enumerate() {
+                    for &b in &self.distinct[i + 1..] {
+                        tests.push(test(a, "!=", b)?);
+                    }
+                }
+            }
+        }
+        tests.extend(later);
         let valued = valued && !matches!(self.measure, Some(Measure::Probability(_)));
+        let target = match valued {
+            true => self.written_out(self.target, &values, &mut room)?,
+            false => Term::Num(1),
+        };
         let question = Question {
             names: &p.vars,
-            domains: self
-                .domains
-                .iter()
-                .map(|d| match d {
-                    Domain::Finite(xs) => Ok(xs.as_slice()),
-                    _ => Err(MISSING.to_string()),
-                })
-                .collect::<Result<_>>()?,
-            tests: rows
-                .iter()
-                .map(|&(a, op, b)| {
-                    let (left, right) = match (write(a)?, write(b)?) {
-                        // One of the readers keeps `a = b` as `a - b = 0`.
-                        (Term::Binary('-', a, b), Term::Num(0)) => {
-                            (Rc::unwrap_or_clone(a), Rc::unwrap_or_clone(b))
-                        }
-                        both => both,
-                    };
-                    Ok(Test { left, op, right })
-                })
-                .collect::<Result<_>>()?,
-            target: if valued {
-                write(self.target)?
-            } else {
-                Term::Num(1)
-            },
+            lists,
+            domains,
+            values,
+            groups,
+            tests,
+            target,
         };
-        let (program, total) = question.plan(&frontier::orders(self, rows, valued))?;
+        let (program, total) = question.plan()?;
         Ok((question, program, total))
     }
 }

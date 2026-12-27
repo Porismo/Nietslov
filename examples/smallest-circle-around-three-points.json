@@ -1,0 +1,13 @@
+{
+  "title": "Radius of the smallest circle around three points",
+  "source": "The centre is the origin.",
+  "problem": "Model real x,y; nonnegative t; (x-5)^2+y^2<=t^2; (x+3)^2+(y-4)^2<=t^2; (x+3)^2+(y+4)^2<=t^2; minimum t",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "a wide triangle",
+      "problem": "Model real x,y; nonnegative t; (x-4)^2+y^2<=t^2; (x+4)^2+y^2<=t^2; x^2+(y-3)^2<=t^2; minimum t",
+      "expected": "4"
+    }
+  ]
+}

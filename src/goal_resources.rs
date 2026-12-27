@@ -1,6 +1,6 @@
 //! Caller-owned limits for one goal search or certificate replay.
-use super::DEFAULT_BUDGET;
-use crate::Result;
+use super::{BoundDirection, Rules, DEFAULT_BUDGET};
+use crate::{Rational, Result};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex};
@@ -10,12 +10,16 @@ use std::sync::{Condvar, Mutex};
 pub struct Resources {
     /// Total search units across attempts and workers.
     pub work: usize,
-    /// Retained entries in sum, join, finite-space and draw indexes and affine
-    /// program cells. Excludes allocator overhead, spare capacity, variable-size
-    /// rational payloads, worker scratch space and other process memory.
+    /// Retained entries in the memory of finite searches, in sum and join
+    /// indexes and in affine program cells. Excludes allocator overhead, spare
+    /// capacity, variable-size rational payloads, worker scratch space and
+    /// other process memory.
     pub table_bytes: usize,
-    /// Upper bound for parallel partition and reciprocal counting. None selects automatically.
+    /// Upper bound for parallel counts of fraction sums. None selects automatically.
     pub workers: Option<NonZeroUsize>,
+    /// Rules that the search may not use. A replay needs none of them.
+    #[serde(skip_serializing_if = "Rules::is_empty")]
+    pub without: Rules,
 }
 
 impl Default for Resources {
@@ -24,6 +28,7 @@ impl Default for Resources {
             work: DEFAULT_BUDGET,
             table_bytes: 32 * 1024 * 1024,
             workers: None,
+            without: Rules::NONE,
         }
     }
 }
@@ -50,15 +55,18 @@ pub struct ResourceUsage {
     pub limits: Resources,
     pub peak_table_bytes: usize,
     pub workers_used: usize,
+    /// Rules that the search asked.
+    #[serde(skip_serializing_if = "Rules::is_empty")]
+    pub rules: Rules,
     /// First allocation that would exceed the limit, including retained entries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_table_bytes: Option<usize>,
-    /// Exact size of a rejected Cartesian product, possibly larger than usize.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub required_work: Option<String>,
     /// Last target through which an entire minimum-search box was excluded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_through: Option<String>,
+    /// What an interrupted search for a best value has ruled out.
+    #[serde(skip)]
+    pub(super) proved: Option<(BoundDirection, Rational)>,
 }
 
 impl ResourceUsage {
@@ -67,9 +75,10 @@ impl ResourceUsage {
             limits,
             peak_table_bytes: 0,
             workers_used: 1,
+            rules: Rules::NONE,
             required_table_bytes: None,
-            required_work: None,
             excluded_through: None,
+            proved: None,
         }
     }
 
@@ -180,9 +189,11 @@ impl Pool {
         let result = if workers == 1 {
             run(0)
         } else {
+            let helper = super::rules::helper();
             std::thread::scope(|scope| {
                 let jobs: Vec<_> = (0..workers)
-                    .map(|id| scope.spawn(move || run(id)))
+                    .map(|id| (id, helper.clone()))
+                    .map(|(id, helper)| scope.spawn(move || helper.run(|| run(id))))
                     .collect();
                 jobs.into_iter()
                     .map(|j| j.join().unwrap())

@@ -1,16 +1,22 @@
 use nietslov::{
     execute,
-    goal::{discover, Answer, Certificate, DEFAULT_BUDGET},
+    goal::{self, Answer, Certificate, DEFAULT_BUDGET},
     lean,
+    library::complete,
 };
 use serde_json::json;
+
+// The questions use words from the shared files. The rest stay as they are.
+fn discover(q: &str, work: usize) -> goal::Discovery {
+    goal::discover(&complete(q).unwrap(), work)
+}
 
 fn solved(q: &str, v: &str) -> Certificate {
     let d = discover(q, DEFAULT_BUDGET);
     let c = d
         .certificate
         .unwrap_or_else(|| panic!("{q} {:?}", d.reason));
-    assert_eq!(c.problem, q);
+    assert_eq!(c.problem, complete(q).unwrap());
     assert!(c.verify(), "{q}");
     assert_eq!(json!(c.answer)["value"], v, "{q}");
     assert!(discover(q, 0).certificate.is_none());
@@ -72,7 +78,6 @@ fn guards_belong_to_existence_and_every_excluded_factor() {
 fn never_weaken_a_question_to_fit() {
     for s in [
         "real x; x^2=16; find x",
-        "positive x; x^2=2; find x",
         "positive x; x=-1; find x",
         "natural x; 2*x=1; find x",
         "natural n; n=-3; find n",
@@ -103,6 +108,10 @@ fn never_weaken_a_question_to_fit() {
         let q = format!("Model {s}");
         assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none(), "{q}")
     }
+    // Without the sign the same equation leaves two values.
+    solved("Model positive x; x^2=2; find x", "0 + 1*sqrt(2)");
+    let q = "Model real x; x^2=2; find x";
+    assert!(discover(q, DEFAULT_BUDGET).certificate.is_none());
 }
 
 #[test]
@@ -114,7 +123,8 @@ fn unrestricted_projections_keep_their_budget() {
     let ambiguous = discover("Determine x given x^2=4", DEFAULT_BUDGET);
     assert!(ambiguous.certificate.is_none());
     assert_eq!(ambiguous.reason.as_deref(), Some("unresolved observation"));
-    assert_eq!(ambiguous.work, 26);
+    assert_eq!(ambiguous.counterexample.unwrap().values, ["2", "-2"]);
+    assert_eq!(ambiguous.work, 43);
 }
 
 #[test]
@@ -122,11 +132,11 @@ fn interface_and_bounded_expansion() {
     let spec = execute(&json!({"operation":"describe","name":"construct"})).unwrap();
     let example = execute(&spec["example"]).unwrap();
     assert_eq!(example["answer"]["value"], "2/5");
-    let result=execute(&json!({"operation":"construct","problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"})).unwrap();
+    let result=execute(&json!({"operation":"construct","include":["shapes"],"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"})).unwrap();
     assert_eq!(result["answer"]["value"], "7");
     let statement=execute(&json!({"operation":"construct","problem":"Model integer u0,u1; u0>0; u1>0; sum((u0),(u1))=18; product((u0),(u1))=65; find sum((u0)^2,(u1)^2)"})).unwrap();
     assert_eq!(statement["answer"]["value"], "194");
-    let model=execute(&json!({"operation":"construct","problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"})).unwrap();
+    let model=execute(&json!({"operation":"construct","include":["relations"],"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"})).unwrap();
     assert_eq!(model["answer"]["value"], "6");
     assert_eq!(
         execute(&json!({"operation":"verify","certificate":result["certificate"]})).unwrap()

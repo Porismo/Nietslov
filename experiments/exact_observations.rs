@@ -1,5 +1,5 @@
 //! Do transformed observations still answer the original question?
-use super::sample;
+use super::{sample, written};
 use crate::{
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean, Result,
@@ -11,8 +11,8 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Determine (u^5-1/u^5)/(u-1/u) given u+1/u=4 over the reals",Some("209")),
     ("Model real x,y; 4*x^2+9*y^2=36; minimum 4*x",Some("-12")),
     ("Model real p,q,r; 2*p*q+2*q*r+2*r*p=18; p+q+r=6; minimum p*q*r",Some("0")),
-    ("Let f(x)=x^2-3. Solve f(f(f(u)))=0 for u",Some("0:3,3,3")),
-    ("Solve abs(t^2-6)=abs(t) over the reals",Some("1/2:25/4,-1/2:25/4")),
+    ("Let f(x)=x^2-3. Solve f(f(f(u)))=0 for u",Some(NESTED)),
+    ("Solve abs(t^2-6)=abs(t) over the reals",Some("-3,-2,2,3")),
     ("Evaluate det([[1,2],[4,2]]^2-[[3,0],[0,3]])",Some("-18")),
     ("Model real a,b,c,d,e,f,g,h,k; det([[a,b,c],[d,e,f],[g,h,k]])=-6; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; trace([[a,b,c],[d,e,f],[g,h,k]])=4; find trace([[a,b,c],[d,e,f],[g,h,k]]^7)",Some("2314")),
     ("Space pick u,v,w from 1..8; where u!=1 & v!=1 & w!=1 & u!=4 & v!=4 & w!=4 & u!=7 & v!=7 & w!=7; count",Some("10")),
@@ -25,25 +25,23 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model real x,y; x^2-y^2=25; maximum x",None),
     ("Model positive p,q,r; 2*p*q+2*q*r+2*r*p=18; p+q+r=6; minimum p*q*r",None),
     ("Let f(x)=x^2-1. Solve f(f(f(u)))=0 for u",None),
-    ("Solve abs(t^2+7)=abs(t) over the reals",None),
+    ("Solve abs(t^2+7)=abs(t) over the reals",Some("")),
     ("Evaluate det([[1]]^2+[[1,0],[0,1]])",None),
     ("Model real a,b,c,d,e,f,g,h,k; det([[a,b,c],[d,e,f],[g,h,k]])=-6; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; trace([[a,b,c],[d,e,f],[g,h,a]])=4; find trace([[a,b,c],[d,e,f],[g,h,k]]^7)",None),
 ];
 
+const NESTED: &str = "-sqrt(3+sqrt(3+sqrt(3))),-sqrt(3+sqrt(3-sqrt(3))),-sqrt(3-sqrt(3-sqrt(3))),\
+-sqrt(3-sqrt(3+sqrt(3))),sqrt(3-sqrt(3+sqrt(3))),sqrt(3-sqrt(3-sqrt(3))),sqrt(3+sqrt(3-sqrt(3))),\
+sqrt(3+sqrt(3+sqrt(3)))";
+
 fn value(a: &Answer) -> Result<String> {
     Ok(match a {
         Answer::Determined { value, .. }
+        | Answer::Bound { value, .. }
         | Answer::Extremum { value, .. }
         | Answer::Value { value }
         | Answer::Count { count: value } => value.clone(),
-        Answer::NestedPreimages {
-            center, offsets, ..
-        } => format!("{center}:{}", offsets.join(",")),
-        Answer::QuadraticBranches { branches, .. } => branches
-            .iter()
-            .map(|(c, d)| format!("{c}:{d}"))
-            .collect::<Vec<_>>()
-            .join(","),
+        Answer::RealRoots { roots, .. } => written(roots),
         Answer::Roots { roots, .. } => roots
             .iter()
             .map(|(x, n)| format!("{x}:{n}"))

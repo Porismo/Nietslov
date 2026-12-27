@@ -1,0 +1,25 @@
+{
+  "title": "Ways to choose from the fifth powers of 1 to 36 half of their sum",
+  "source": "Counted a second time by listing the sums of two halves of the powers.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 36, "N": "1..n"},
+    "unknowns": {"x": {"type": "function", "from": "N", "to": "0..1"}},
+    "constraints": ["sum(i in N: x(i)*i^5)=196864938"],
+    "goal": {"count": "x"}
+  },
+  "expected": "258",
+  "changed": [
+    {
+      "change": "the fifth powers up to 32",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 32, "N": "1..n"},
+        "unknowns": {"x": {"type": "function", "from": "N", "to": "0..1"}},
+        "constraints": ["sum(i in N: x(i)*i^5)=98085504"],
+        "goal": {"count": "x"}
+      },
+      "expected": "54"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-//! Can a single rank certificate handle three different objectives?
+//! Can one method prove three different geometric bounds?
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
     Result,
@@ -14,11 +14,24 @@ fn dot(i: usize, j: usize, d: usize) -> String {
         .collect();
     format!("({})", terms.join("+"))
 }
-fn problem(n: usize, d: usize, family: &str) -> String {
-    let names: Vec<_> = (0..n)
+/// `ball` states Jung's theorem. Points with all distances at most 1 lie in a
+/// ball around some c with squared radius d / (2d + 2).
+fn problem(n: usize, d: usize, family: &str, ball: bool) -> String {
+    let mut names: Vec<_> = (0..n)
         .flat_map(|i| (0..d).map(move |k| point(i, k)))
         .collect();
+    let mut given = vec![];
+    if ball {
+        names.extend((0..d).map(|k| format!("c{k}")));
+        given.extend((0..n).map(|i| {
+            let far: Vec<_> = (0..d)
+                .map(|k| format!("({}-c{k})^2", point(i, k)))
+                .collect();
+            format!("assume Jung 1901: {}<={d}/{}", far.join("+"), 2 * d + 2)
+        }));
+    }
     let mut rows = vec![format!("Model real {}", names.join(","))];
+    rows.append(&mut given);
     if family == "diameter" {
         let mut terms = vec![];
         for i in 0..n {
@@ -65,24 +78,25 @@ pub fn study() -> Result<Value> {
     // For diameter, repeat a regular simplex twice. For correlations,
     // align each measuring vector with the edge of a regular simplex.
     // The frame controls have d equal nonzero eigenvalues n/d.
-    for (family, n, d, expected) in [
-        ("diameter", 4, 1, "4"),
-        ("diameter", 6, 2, "12"),
-        ("diameter", 8, 3, "24"),
-        ("frame", 3, 3, "3"),
-        ("frame", 5, 3, "25/3"),
-        ("frame", 8, 3, "64/3"),
-        ("edges", 3, 1, "4"),
-        ("edges", 6, 2, "27"),
-        ("edges", 10, 3, "96"),
+    for (family, n, d, expected, ball) in [
+        ("diameter", 4, 1, "4", false),
+        ("diameter", 6, 2, "12", false),
+        ("diameter", 8, 3, "24", true),
+        ("diameter", 10, 4, "40", true),
+        ("frame", 3, 3, "3", false),
+        ("frame", 5, 3, "25/3", false),
+        ("frame", 8, 3, "64/3", false),
+        ("edges", 3, 1, "4", false),
+        ("edges", 6, 2, "27", false),
+        ("edges", 10, 3, "96", false),
     ] {
-        let question = problem(n, d, family);
+        let question = problem(n, d, family, ball);
         let result = discover(&question, DEFAULT_BUDGET);
         let c = result
             .certificate
             .ok_or_else(|| format!("missing projection for {question}"))?;
         if c.problem != question
-            || !matches!(&c.answer,Answer::GramExtremum{value,..} if value==expected)
+            || !matches!(&c.answer,Answer::Bound { value, .. } if value == expected)
             || c.verify_with_resources(Resources::with_work(result.work))
                 .is_err()
         {

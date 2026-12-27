@@ -1,0 +1,13 @@
+{
+  "title": "Largest sum of squared differences of four numbers that are close together",
+  "source": "Two numbers at each end.",
+  "problem": "Model real a,b,c,d; (a-b)^2<=2; (c-a)^2<=2; (a-d)^2<=2; (b-c)^2<=2; (b-d)^2<=2; (c-d)^2<=2; maximum (a-b)^2+(a-c)^2+(d-a)^2+(b-c)^2+(b-d)^2+(c-d)^2",
+  "expected": "8",
+  "changed": [
+    {
+      "change": "five numbers",
+      "problem": "Model real a,b,c,d,e; (a-b)^2<=2; (a-c)^2<=2; (a-d)^2<=2; (a-e)^2<=2; (b-c)^2<=2; (b-d)^2<=2; (b-e)^2<=2; (c-d)^2<=2; (c-e)^2<=2; (d-e)^2<=2; maximum (a-b)^2+(a-c)^2+(a-d)^2+(a-e)^2+(b-c)^2+(b-d)^2+(b-e)^2+(c-d)^2+(c-e)^2+(d-e)^2",
+      "expected": "12"
+    }
+  ]
+}

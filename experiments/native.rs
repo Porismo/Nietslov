@@ -68,6 +68,13 @@ pub fn depth() -> Result<Value> {
     Ok(json!({"cases":cases}))
 }
 
+/// Real solutions as one text, in square roots.
+fn written(roots: &[crate::goal::RealRoot]) -> String {
+    let closed = roots.iter().map(|r| r.value.closed.as_deref());
+    let texts: Vec<_> = closed.map(|s| s.unwrap_or("?")).collect();
+    texts.join(",")
+}
+
 fn sample<T>(repeats: u32, mut f: impl FnMut() -> Result<T>) -> Result<Value> {
     black_box(f()?);
     let mut samples = Vec::new();
@@ -190,6 +197,9 @@ pub fn reuse() -> Result<Value> {
     )
 }
 
+#[path = "tools/mod.rs"]
+pub mod tools;
+
 #[path = "affine_duality.rs"]
 mod affine_duality;
 #[path = "sweeps.rs"]
@@ -261,8 +271,8 @@ pub(crate) mod declarations;
 mod definition_closure;
 #[path = "determinant_bounds.rs"]
 mod determinant_bounds;
-#[path = "draw_reductions.rs"]
-mod draw_reductions;
+#[path = "disguises.rs"]
+mod disguises;
 #[path = "edge_counts.rs"]
 mod edge_counts;
 #[path = "edge_partitions.rs"]
@@ -277,6 +287,8 @@ mod exact_covers;
 mod exact_observations;
 #[path = "exact_scalars.rs"]
 mod exact_scalars;
+#[path = "examples.rs"]
+mod examples;
 #[path = "execution_plans.rs"]
 mod execution_plans;
 #[path = "exploration.rs"]
@@ -297,6 +309,10 @@ mod finite_moments;
 mod finite_observations;
 #[path = "finite_orders.rs"]
 mod finite_orders;
+#[path = "finite_questions.rs"]
+mod finite_questions;
+#[path = "given_rules.rs"]
+mod given_rules;
 #[path = "goal_discovery.rs"]
 mod goal_discovery;
 #[path = "gram_projections.rs"]
@@ -369,8 +385,6 @@ mod order_relations;
 mod ordered_representations;
 #[path = "partial_sums.rs"]
 mod partial_sums;
-#[path = "partition_proofs.rs"]
-mod partition_proofs;
 #[path = "periodic_observations.rs"]
 mod periodic_observations;
 #[path = "polynomial_calculus.rs"]
@@ -409,6 +423,8 @@ mod reductions;
 mod relational_models;
 #[path = "renewal.rs"]
 mod renewal;
+#[path = "replaced_methods.rs"]
+mod replaced_methods;
 #[path = "resource_budgets.rs"]
 mod resource_budgets;
 #[path = "selection_bounds.rs"]
@@ -468,7 +484,6 @@ pub use cycle_seams::study as cycle_seams;
 pub use cyclic_words::study as cyclic_words;
 pub use definition_closure::study as definition_closure;
 pub use determinant_bounds::study as determinant_bounds;
-pub use draw_reductions::study as draw_reductions;
 pub use edge_counts::study as edge_counts;
 pub use edge_partitions::study as edge_partitions;
 pub use elementary_questions::{lean_study as elementary_lean, study as elementary_questions};
@@ -476,6 +491,8 @@ pub use equivalence::study as equivalence;
 pub use exact_covers::study as exact_covers;
 pub use exact_observations::study as exact_observations;
 pub use exact_scalars::study as exact_scalars;
+pub(crate) use examples::read as example;
+pub use examples::study as examples;
 pub use execution_plans::study as execution_plans;
 pub use exploration::exploration;
 pub use expression_closure::study as expression_closure;
@@ -486,6 +503,8 @@ pub use finite_goals::study as finite_goals;
 pub use finite_moments::study as finite_moments;
 pub use finite_observations::study as finite_observations;
 pub use finite_orders::study as finite_orders;
+pub use finite_questions::study as finite_questions;
+pub use given_rules::study as given_rules;
 pub use goal_discovery::study as goal_discovery;
 pub use gram_projections::study as gram_projections;
 pub use gram_volumes::study as gram_volumes;
@@ -522,7 +541,6 @@ pub use order_intersections::study as order_intersections;
 pub use order_relations::study as order_relations;
 pub use ordered_representations::study as ordered_representations;
 pub use partial_sums::study as partial_sums;
-pub use partition_proofs::study as partition_proofs;
 pub use periodic_observations::study as periodic_observations;
 pub use polynomial_calculus::study as polynomial_calculus;
 pub use polynomial_lifts::study as polynomial_lifts;
@@ -542,6 +560,7 @@ pub use ratio_sums::study as ratio_sums;
 pub use reductions::study as reductions;
 pub use relational_models::study as relational_models;
 pub use renewal::renewal;
+pub use replaced_methods::study as replaced_methods;
 pub use resource_budgets::study as resource_budgets;
 pub use selection_bounds::study as selection_bounds;
 pub use sharp_bounds::study as sharp_bounds;

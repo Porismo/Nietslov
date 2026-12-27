@@ -59,37 +59,36 @@ fn preserve_multiplicity_and_normalize_after_conditioning() {
 }
 
 #[test]
-fn replay_charges_both_live_tables_and_transitions() {
+fn replay_charges_transitions_and_memory_only_saves_them() {
     let d = discover_with_resources(RING, Resources::default());
     let c = d.certificate.unwrap();
-    let peak = d.resources.unwrap().peak_table_bytes;
-    assert!(peak > 0 && d.work < DEFAULT_BUDGET);
+    assert!(d.work < DEFAULT_BUDGET);
     let budget = Resources {
-        table_bytes: peak,
+        table_bytes: d.resources.unwrap().peak_table_bytes,
         work: d.work,
         workers: None,
+        ..Default::default()
     };
     assert!(c.verify_with_resources(budget).unwrap());
-    for short in [
-        Resources {
-            table_bytes: peak - 1,
-            ..budget
-        },
-        Resources {
-            work: d.work - 1,
-            ..budget
-        },
-    ] {
-        let r = discover_with_resources(RING, short);
-        assert!(r.certificate.is_none());
-        assert!(c.verify_with_resources(short).is_err());
-    }
+    let short = Resources {
+        work: d.work - 1,
+        ..budget
+    };
+    assert!(discover_with_resources(RING, short).certificate.is_none());
+    assert!(c.verify_with_resources(short).is_err());
+    let bare = Resources {
+        table_bytes: 0,
+        ..Resources::default()
+    };
+    let r = discover_with_resources(RING, bare);
+    assert_eq!(r.resources.unwrap().peak_table_bytes, 0);
+    assert_eq!(r.certificate.unwrap().answer, c.answer);
+    assert!(c.verify_with_resources(bare).unwrap());
 }
 
 #[test]
 fn refuse_unrepresented_guards_and_incomplete_domains() {
     for s in [
-        RING.replace("q*a", "a | q=1"),
         RING.replace("p*q", "missing"),
         RING.replace("0..1", "[]"),
         RING.replace("count", "probability 1=1 & o<"),
@@ -97,6 +96,19 @@ fn refuse_unrepresented_guards_and_incomplete_domains() {
     ] {
         assert!(discover(&s, DEFAULT_BUDGET).certificate.is_none(), "{s}");
     }
+}
+
+#[test]
+fn alternatives_bind_weaker_than_the_rest_of_the_row() {
+    // The row now says: the first two hold, or q=1 and all that follow do.
+    let changed = RING.replace("q*a", "a | q=1");
+    let holds = |x: u32| {
+        let at = |i: u32| x >> i & 1;
+        let next = |i: u32| at(i) * at(i + 1) == at(i + 1);
+        next(0) || at(15) == 1 && (1..15).all(next)
+    };
+    let count = (0..1u32 << 16).filter(|&x| holds(x)).count();
+    assert_eq!(answer(&changed), count.to_string());
 }
 
 #[test]
@@ -122,14 +134,12 @@ fn signed_balances_survive_a_change_of_order() {
 }
 
 #[test]
-fn choose_the_representation_before_allocating_a_wide_table() {
+fn products_of_many_unknowns_split_into_factors() {
     let head = "Space a,b,c,d,e,f,g in 0..1";
     let p = "(1+a)*(1+b)*(1+c)*(1+d)*(1+e)*(1+f)*(1+g)";
     let small = format!("{head}; sum (1+a)*(1+b)*(1+c)*(1+d)*(1+e)*(1+f)");
-    assert!(discover(&small, DEFAULT_BUDGET).factorization.is_none());
     assert_eq!(answer(&small), "1458");
     let wide = format!("{head}; sum {p}");
-    assert!(discover(&wide, DEFAULT_BUDGET).factorization.is_some());
     assert_eq!(answer(&wide), "2187");
     assert_eq!(answer(&format!("{head}; sum max(0,{p})")), "2187");
     assert_eq!(answer(&format!("{head}; probability {p}=4")), "21/128");

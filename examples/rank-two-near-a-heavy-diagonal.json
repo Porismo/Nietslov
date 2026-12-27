@@ -1,0 +1,13 @@
+{
+  "title": "Least distance of a table of rank two to one with threes on the diagonal and ones elsewhere",
+  "source": "Eckart and Young: the squares of the singular values after the second. They are 7, 2, 2, 2 and 2.",
+  "problem": "Model real u00,u01,u10,u11,u20,u21,u30,u31,u40,u41,v00,v01,v10,v11,v20,v21,v30,v31,v40,v41; minimum (u00*v00+u01*v01-3)^2+(u00*v10+u01*v11-1)^2+(u00*v20+u01*v21-1)^2+(u00*v30+u01*v31-1)^2+(u00*v40+u01*v41-1)^2+(u10*v00+u11*v01-1)^2+(u10*v10+u11*v11-3)^2+(u10*v20+u11*v21-1)^2+(u10*v30+u11*v31-1)^2+(u10*v40+u11*v41-1)^2+(u20*v00+u21*v01-1)^2+(u20*v10+u21*v11-1)^2+(u20*v20+u21*v21-3)^2+(u20*v30+u21*v31-1)^2+(u20*v40+u21*v41-1)^2+(u30*v00+u31*v01-1)^2+(u30*v10+u31*v11-1)^2+(u30*v20+u31*v21-1)^2+(u30*v30+u31*v31-3)^2+(u30*v40+u31*v41-1)^2+(u40*v00+u41*v01-1)^2+(u40*v10+u41*v11-1)^2+(u40*v20+u41*v21-1)^2+(u40*v30+u41*v31-1)^2+(u40*v40+u41*v41-3)^2",
+  "expected": "12",
+  "changed": [
+    {
+      "change": "fours on the diagonal",
+      "problem": "Model real u00,u01,u10,u11,u20,u21,u30,u31,u40,u41,v00,v01,v10,v11,v20,v21,v30,v31,v40,v41; minimum (u00*v00+u01*v01-4)^2+(u00*v10+u01*v11-1)^2+(u00*v20+u01*v21-1)^2+(u00*v30+u01*v31-1)^2+(u00*v40+u01*v41-1)^2+(u10*v00+u11*v01-1)^2+(u10*v10+u11*v11-4)^2+(u10*v20+u11*v21-1)^2+(u10*v30+u11*v31-1)^2+(u10*v40+u11*v41-1)^2+(u20*v00+u21*v01-1)^2+(u20*v10+u21*v11-1)^2+(u20*v20+u21*v21-4)^2+(u20*v30+u21*v31-1)^2+(u20*v40+u21*v41-1)^2+(u30*v00+u31*v01-1)^2+(u30*v10+u31*v11-1)^2+(u30*v20+u31*v21-1)^2+(u30*v30+u31*v31-4)^2+(u30*v40+u31*v41-1)^2+(u40*v00+u41*v01-1)^2+(u40*v10+u41*v11-1)^2+(u40*v20+u41*v21-1)^2+(u40*v30+u41*v31-1)^2+(u40*v40+u41*v41-4)^2",
+      "expected": "27"
+    }
+  ]
+}

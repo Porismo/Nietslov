@@ -20,10 +20,41 @@ fn parse(raw: &str) -> Result<Value> {
     api::parse_request(text)
 }
 
+// The caller names the files on the command line. A request cannot.
+fn options(mut request: Value, mut flags: &[String]) -> Result<Value> {
+    while let [flag, value, rest @ ..] = flags {
+        match flag.as_str() {
+            "--budget" if request.get("budget").is_none() => request["budget"] = parse(value)?,
+            "--include" => {
+                let item = if value.ends_with(".json") {
+                    let text =
+                        std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?;
+                    serde_json::from_str(&text).map_err(|e| format!("{value}: {e}"))?
+                } else {
+                    json!(value)
+                };
+                match &mut request["include"] {
+                    Value::Array(items) => items.push(item),
+                    none @ Value::Null => *none = json!([item]),
+                    _ => return Err("expected a list in include".into()),
+                }
+            }
+            _ => return Err(format!("invalid option {flag}")),
+        }
+        flags = rest;
+    }
+    if !flags.is_empty() {
+        return Err("expected options --budget N and --include NAME|FILE.json".into());
+    }
+    Ok(request)
+}
+
 fn arguments(op: &str, args: &[String]) -> Result<Value> {
     match (op, args) {
-        ("list" | "describe", []) => Ok(json!({})),
-        ("describe", [name]) if !name.starts_with('{') && name != "-" => Ok(json!({"name":name})),
+        ("list" | "describe" | "library" | "rules" | "examples", []) => Ok(json!({})),
+        ("describe" | "library" | "examples", [name]) if !name.starts_with('{') && name != "-" => {
+            Ok(json!({"name":name}))
+        }
         ("run", [name]) => Ok(json!({"name":name})),
         ("run", [name, flag, dir]) if flag == "--output" => Ok(json!({"name":name,"output":dir})),
         ("run", _) => Err("expected run NAME [--output DIR]".into()),
@@ -39,19 +70,15 @@ fn arguments(op: &str, args: &[String]) -> Result<Value> {
             } else {
                 std::fs::read_to_string(raw).map_err(|e| e.to_string())?
             };
-            if flags.is_empty() && text.trim_start().starts_with('{') {
-                if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                    if v.get("manifest").is_some() {
-                        return api::parse_request(&text);
-                    }
-                }
-            }
-            match flags {
-                [] => Ok(json!({"manifest":text})),
-                [flag, n] if flag == "--budget" => Ok(json!({"manifest":text,"budget":parse(n)?})),
-                _ => Err("expected manifest FILE [--budget N]".into()),
-            }
+            let full = text.trim_start().starts_with('{')
+                && serde_json::from_str::<Value>(&text).is_ok_and(|v| v.get("manifest").is_some());
+            let request = match full {
+                true => api::parse_request(&text)?,
+                false => json!({"manifest":text}),
+            };
+            options(request, flags)
         }
+        ("construct", [raw, flags @ ..]) => options(parse(raw)?, flags),
         ("decode", _) => {
             let mut request = json!({});
             let mut args = args;
@@ -134,10 +161,10 @@ fn run() -> Result<ExitCode> {
     if cmd == "--version" {
         println!("nietslov {}", env!("CARGO_PKG_VERSION"));
     } else if help(cmd) {
-        println!("nietslov describe [OPERATION]");
+        println!("nietslov describe [OPERATION]\nnietslov library [NAME]\nnietslov rules");
         #[cfg(feature = "research")]
-        println!("nietslov list\nnietslov run NAME [--output DIR]");
-        println!("nietslov decode [ROWS] [--model MODEL] [--relations TABLES] [--live VALUES]\nnietslov OPERATION JSON|-\nnietslov agent [--jsonl]");
+        println!("nietslov examples [NAME]\nnietslov list\nnietslov run NAME [--output DIR]");
+        println!("nietslov decode [ROWS] [--model MODEL] [--relations TABLES] [--live VALUES]\nnietslov manifest FILE|JSON|- [--budget N] [--include NAME|FILE.json]\nnietslov OPERATION JSON|-\nnietslov agent [--jsonl]");
         let spec = api::describe();
         let names = spec["operations"]
             .as_object()

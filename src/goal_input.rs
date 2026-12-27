@@ -1,14 +1,15 @@
 //! Parse the whole request. An unrecognized qualification is never discarded.
 use super::{calculus, finite::Domain, sum::Range, Goal, Problem};
 use crate::{polynomial, Rational as Q, Result};
+use num_integer::Integer;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[path = "goal_factored.rs"]
 mod factored;
-pub(in crate::goal) use factored::cone;
-pub(super) use factored::{read as factored_model, sublevel};
-pub use factored::{BoundDirection, BoundStep, Factorization, PartialBound, BOUND_SCHEMA};
+pub(super) use factored::{algebra, cheapest, inner, read as factored_model, sublevel, Tree};
+pub use factored::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
 mod list;
 #[path = "goal_measure.rs"]
@@ -22,9 +23,7 @@ pub(crate) mod series;
 pub(super) use periodic::Periodic;
 #[path = "goal_theory.rs"]
 mod theory;
-pub use measure::{MEASURE_TYPES, MEASURE_UNITS};
 pub(super) use model::Guard;
-pub use theory::{OBJECT_TYPES, THEORY_TYPES};
 #[path = "goal_matrix.rs"]
 mod matrix;
 pub(super) use matrix::Matrix;
@@ -33,14 +32,12 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::equation;
+pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
 pub(crate) use space::parts;
 pub(super) use space::Plan as Space;
-pub use space::{
-    draw_reduction, partition_proof, partition_proof_with_resources, DrawReduction, PartitionProof,
-    PartitionScope,
-};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Expr {
@@ -51,6 +48,22 @@ pub(super) enum Expr {
     Variance { values: Vec<Expr>, sample: bool },
     // Deferred until the observation has a suitable representation.
     Scalar(String, Vec<Expr>),
+}
+
+/// A polynomial with one coefficient for each list of exponents.
+type Collected = BTreeMap<Vec<usize>, Q>;
+
+fn product(a: &Collected, b: &Collected, left: &mut usize) -> Result<Collected> {
+    *left = left.checked_sub(a.len() * b.len() + 1).ok_or(LIMIT)?;
+    let mut out = Collected::new();
+    for (x, c) in a {
+        for (y, d) in b {
+            let m = x.iter().zip(y).map(|(i, j)| i + j).collect();
+            *out.entry(m).or_insert_with(Q::zero) += c * d;
+        }
+    }
+    out.retain(|_, c| !c.is_zero());
+    Ok(out)
 }
 
 pub(super) fn binary(op: char, a: Expr, b: Expr) -> Expr {
@@ -108,16 +121,14 @@ impl Expr {
             .flatten()
     }
 
-    pub(super) fn abs_pair(&self) -> Option<(&Expr, &Expr)> {
-        fn operand(e: &Expr) -> Option<&Expr> {
-            match e {
-                Expr::Scalar(name, xs) if name == "abs" && xs.len() == 1 => Some(&xs[0]),
-                _ => None,
-            }
-        }
+    /// Its highest exponent that is written down.
+    pub(super) fn exponent(&self) -> usize {
+        let most = |xs: &[Self]| xs.iter().map(Self::exponent).max().unwrap_or(1);
         match self {
-            Expr::Apply('-', a, b) => Some((operand(a)?, operand(b)?)),
-            _ => None,
+            Self::Number(_) | Self::Variable(_) => 1,
+            Self::Power(x, k) => x.exponent().max(*k),
+            Self::Apply(_, x, y) => x.exponent().max(y.exponent()),
+            Self::Variance { values, .. } | Self::Scalar(_, values) => most(values),
         }
     }
 
@@ -287,6 +298,60 @@ impl Expr {
 
     pub(super) fn compile(&self, n: usize) -> Result<(polynomial::Terms, crate::Int)> {
         polynomial::exact(n, &self.lower()?.0)
+    }
+
+    // Collect like terms at every step. How long a product is written says
+    // little about its expansion. The limit counts products of two terms.
+    fn expand(&self, n: usize, left: &mut usize) -> Result<Collected> {
+        let constant = |q: Q| Collected::from([(vec![0; n], q)]);
+        let mut out = match self {
+            Self::Number(q) => constant(q.clone()),
+            Self::Variable(j) => {
+                let mut m = vec![0; n];
+                *m.get_mut(*j).ok_or(SYNTAX)? = 1;
+                Collected::from([(m, Q::one())])
+            }
+            Self::Power(a, k) => {
+                let a = a.expand(n, left)?;
+                (0..*k).try_fold(constant(Q::one()), |p, _| product(&p, &a, left))?
+            }
+            // A long sum or product leans to the left. Follow it in a loop.
+            Self::Apply(sign, ..) => {
+                let scales = |op: char| matches!(op, '*' | '/');
+                let (mut e, mut parts) = (self, vec![]);
+                while let Self::Apply(op, a, b) = e {
+                    if scales(*op) != scales(*sign) {
+                        break;
+                    }
+                    parts.push((*op, &**b));
+                    e = a;
+                }
+                let mut total = e.expand(n, left)?;
+                for (op, b) in parts.into_iter().rev() {
+                    let mut b = b.expand(n, left)?;
+                    match op {
+                        '*' => total = product(&total, &b, left)?,
+                        '/' => {
+                            let (m, c) = b.pop_first().ok_or("zero divisor")?;
+                            if !b.is_empty() || m.iter().any(|&k| k != 0) {
+                                return Err("nonconstant divisor".into());
+                            }
+                            total.values_mut().for_each(|v| *v /= &c);
+                        }
+                        _ => {
+                            for (m, c) in b {
+                                let c = if op == '-' { -c } else { c };
+                                *total.entry(m).or_insert_with(Q::zero) += c;
+                            }
+                        }
+                    }
+                }
+                total
+            }
+            Self::Scalar(..) | Self::Variance { .. } => return Err(SYNTAX.into()),
+        };
+        out.retain(|_, c| !c.is_zero());
+        Ok(out)
     }
 
     pub(super) fn lean(&self) -> String {
@@ -480,9 +545,10 @@ impl Reader<'_> {
             let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
             self.text = &self.text[len..];
             let max = match self.mode {
-                ReadMode::Modular => 65536,
+                // The remainder of a power needs no power.
+                ReadMode::Modular | ReadMode::Shared => 65536,
                 // Explicit polynomial extraction bounds expansion in
-                // Expr::lower before any coefficient arithmetic.
+                // Expr::expand as it goes.
                 ReadMode::Terms => EXPR_SIZE,
                 _ => 32,
             };
@@ -573,11 +639,24 @@ fn notation(s: &str) -> Result<String> {
         .replace('÷', "/"))
 }
 
+/// Products of two terms that one expansion may take.
+pub(crate) const EXPANSION: usize = 1 << 20;
+
 pub(crate) fn polynomial_terms(
     s: &str,
     names: &[String],
+    left: &mut usize,
 ) -> Result<(polynomial::Terms, crate::Int)> {
-    if names.len() > u16::BITS as usize {
+    let mut depth = 0usize;
+    let deep = s.bytes().any(|c| {
+        depth = match c {
+            b'(' => depth + 1,
+            b')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        depth > 128
+    });
+    if names.len() > 64 || deep {
         return Err(LIMIT.into());
     }
     let symbols = names
@@ -590,7 +669,12 @@ pub(crate) fn polynomial_terms(
     if !checks.is_empty() {
         return Err(SYNTAX.into());
     }
-    expr.compile(names.len())
+    let terms = expr.expand(names.len(), left)?;
+    let den = terms
+        .values()
+        .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));
+    let whole = |(m, c): (Vec<usize>, Q)| (m, c.numer() * (&den / c.denom()));
+    Ok((terms.into_iter().map(whole).collect(), den.clone()))
 }
 
 fn definitions(header: &str, checks: &mut Vec<Check>) -> Result<Vec<Definition>> {
@@ -710,6 +794,9 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     } else {
         text
     };
+    if let Some(p) = text.strip_prefix("Evaluate ").and_then(written) {
+        return Ok(p);
+    }
     let result = ordinary(text, deferred);
     // Shared finite expressions (for example max) can be outside the
     // ordinary grammar even when the entire request is short.
@@ -735,20 +822,52 @@ pub(super) fn prepare(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     result
 }
 
+// One written number has no expression to bound, so it can be long.
+fn written(s: &str) -> Option<Problem> {
+    let (p, q) = s.split_once('/').unwrap_or((s, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !(49..=1 << 20).contains(&s.len()) || !digits(p.strip_prefix('-').unwrap_or(p)) || !digits(q)
+    {
+        return None;
+    }
+    let (p, q) = (p.parse().ok()?, q.parse::<crate::Int>().ok()?);
+    let v = (!q.is_zero()).then(|| Q::new(p, q))?;
+    Some(Problem {
+        rows: vec![(vec![(vec![], v.numer().clone())], v.denom().clone())],
+        ..Problem::observation(Goal::Value, vec![])
+    })
+}
+
+/// Whether a text is short enough to read. The definitions in it have a limit
+/// of their own, so including one leaves the room for the question unchanged.
+pub(crate) fn fits(text: &str) -> bool {
+    if text.len() <= 1024 {
+        return true;
+    }
+    let Some((_, body)) = text
+        .trim()
+        .split_once(' ')
+        .filter(|(head, _)| matches!(*head, "Model" | "Theory" | "Measure" | "Space"))
+    else {
+        return false;
+    };
+    let own = |s: &&str| {
+        let s = s.trim_start();
+        !["type ", "rel ", "unit "].iter().any(|d| s.starts_with(d))
+    };
+    let asked: usize = body.split(';').filter(own).map(|s| s.len() + 1).sum();
+    text.len() <= 16384 && asked <= 1024
+}
+
 fn ordinary(text: &str, deferred: &mut Deferred) -> Result<Problem> {
-    if text.len() > 1024 {
-        if text.len() <= 2_097_152 {
-            if let Some(body) = text.trim().strip_prefix("Space ") {
-                if text.len() > 16384 {
-                    return space::large_count(body).map_err(|_| LIMIT.into());
-                }
-                return space::extended(body).map_err(|_| LIMIT.into());
-            }
+    if !fits(text) {
+        if text.len() <= 2_097_152 && text.trim().starts_with("Space ") {
+            return factored::read(text.trim());
         }
         return Err(LIMIT.into());
     }
     let ordinary = standard(text, deferred);
-    if ordinary.is_err() && text.contains("mod") {
+    if ordinary.is_err() && text.contains("mod") && !text.trim().starts_with("Space ") {
         if let Ok(p) = periodic::read(text.trim()) {
             return Ok(p);
         }
@@ -766,8 +885,6 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
             if err == "nonconstant divisor" {
                 let guarded = || body.contains("!=").then(|| rational_model(body))?;
                 model::quotient(body).or_else(guarded).ok_or(err)
-            } else if body.contains("trace(") {
-                matrix::trace_model(body).map_err(|_| err)
             } else {
                 Err(err)
             }
@@ -782,7 +899,11 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
         }) {
             return factored::read(text.trim());
         }
-        return space::read(body).or_else(|e| space::extended(body).map_err(|_| e));
+        return space::read(body).or_else(|e| {
+            // The second reader knows more, so it can say more.
+            let plain = |f: String| if f == SYNTAX || f == LIMIT { e } else { f };
+            factored::read(text.trim()).map_err(plain)
+        });
     }
     if let Some(body) = text.trim().strip_prefix("Theory ") {
         return theory::read(body, &mut deferred.text);
@@ -947,7 +1068,8 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         return Err("integer domain required".into());
     }
     // Disambiguate disequality from the postfix factorial before reading a sum.
-    let normalized = if task == Goal::Image && body.contains("!=") {
+    let compares = task == Goal::Image || real_equation;
+    let normalized = if compares && body.contains("!=") {
         notation(&body.replace("!=", "≠"))?
     } else {
         notation(body)?
@@ -1020,11 +1142,11 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         ) {
             if p.eat('=') {
                 original.push(binary('-', a, p.sum()?));
-            } else if task == Goal::Image {
+            } else if compares {
                 let (op, rest) = ["<=", ">=", "≠", "<", ">"]
                     .into_iter()
                     .find_map(|op| p.text.trim_start().strip_prefix(op).map(|rest| (op, rest)))
-                    .ok_or("expected an image equation or comparison")?;
+                    .ok_or("expected an equation or a comparison")?;
                 p.text = rest;
                 guards.push(Guard::comparison(a, op, p.sum()?));
             } else {
@@ -1099,15 +1221,11 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
                 .collect::<Result<Box<[_]>>>()
         })
         .transpose()?;
-    let pair = original.first().and_then(Expr::abs_pair);
-    let rows: Vec<_> = if let Some((a, b)) = pair {
-        if !real_equation || vars.len() != 1 || original.len() != 1 {
-            return Err(SYNTAX.into());
-        }
-        ['-', '+']
-            .into_iter()
-            .map(|op| binary(op, a.clone(), b.clone()).compile(1))
-            .collect::<Result<_>>()?
+    // Cases replace the rows of one real unknown where rows cannot say it.
+    let single = real_equation && vars.len() == 1;
+    let cases = single && (!guards.is_empty() || original.iter().any(equation::splits));
+    let rows: Vec<_> = if cases {
+        vec![]
     } else {
         positive_rows
             .as_deref()
@@ -1136,11 +1254,12 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         None
     };
     if !guards.is_empty() && (vars.len() != 1 || original.is_empty()) {
-        return Err("guarded image requires one coordinate and an equation".into());
+        return Err("a comparison needs one unknown and an equation".into());
     }
-    for g in &mut guards {
+    for g in guards.iter_mut().filter(|_| !cases) {
         g.compile(vars.len())?;
     }
+    let real_coordinates = real_coordinates || single;
     Ok(Problem {
         guards,
         interpretation: None,
@@ -1169,7 +1288,7 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
 // Reuse the ordinary grammar for the givens and postpone only the target's
 // scalar operations and polynomial expansion. Never drop a domain qualifier.
 pub(super) fn observation(text: &str) -> Result<(Problem, Goal, Expr)> {
-    if text.len() > 1024 {
+    if !fits(text) {
         return Err(LIMIT.into());
     }
     if let Some(body) = text.trim().strip_prefix("Model ") {

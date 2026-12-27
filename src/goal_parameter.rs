@@ -8,16 +8,12 @@ use super::{
     sparse::{self, Sparse},
     Answer, Expr, Goal, Int, Problem, Test, Q,
 };
-use crate::{
-    goal::{AlgebraicNumber, BoundIdentity},
-    questions::Poly,
-    Result,
-};
+use crate::{goal::BoundIdentity, questions::Poly, Result};
 use num_integer::Integer;
 use num_traits::{One, Zero};
 
 #[path = "goal_critical_lean.rs"]
-mod lean;
+pub(super) mod lean;
 
 const INVALID: &str = "invalid turning point";
 const WIDE: &str = "a rational coordinate is a fraction of higher degree in the free one";
@@ -353,25 +349,15 @@ impl Parameter {
             let a = Answer::Extremum {
                 value: value.to_string(),
                 example: p.vars.iter().cloned().zip(texts).collect(),
-                weights: vec![],
                 identity: Some(BoundIdentity::Critical),
             };
             self.check(p, &a, left)?;
             return Ok(a);
         }
-        let mut number = |x: Real| -> Result<AlgebraicNumber> {
-            let x = x.narrow(left)?;
-            Ok(AlgebraicNumber {
-                closed: x.text(),
-                polynomial: x.poly.iter().map(ToString::to_string).collect(),
-                lower: x.lower.to_string(),
-                upper: x.upper.to_string(),
-            })
-        };
         Ok(Answer::AlgebraicExtremum {
-            value: number(value)?,
+            value: value.number(left)?,
             example: (p.vars.iter().cloned().zip(example))
-                .map(|(key, x)| Ok((key, number(x)?)))
+                .map(|(key, x)| Ok((key, x.number(left)?)))
                 .collect::<Result<_>>()?,
         })
     }
@@ -383,7 +369,6 @@ impl Parameter {
             Answer::Extremum {
                 value,
                 example,
-                weights,
                 identity: Some(BoundIdentity::Critical),
             } => {
                 let read = |s: &String| s.parse::<Q>().map_err(|_| INVALID);
@@ -392,7 +377,6 @@ impl Parameter {
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 let (value, at) = (read(value)?, &xs[self.axis]);
                 example.len() == xs.len()
-                    && weights.is_empty()
                     && p.satisfies(&xs)
                     && p.admissible(&xs, left)?
                     && (self.objective).attains(&value, at, p.task == Goal::Minimum, left)?
@@ -418,5 +402,24 @@ impl Problem {
             (None, None) => return Ok(None),
         };
         Parameter::new(self, objective, left)
+    }
+
+    /// The exact extremum if the equations leave one coordinate free. An
+    /// error says why no value is attained.
+    pub(in crate::goal) fn turning_point(&self, left: &mut usize) -> Result<Option<Answer>> {
+        let parameter = self.parameter(left)?;
+        parameter.map(|p| p.answer(self, left)).transpose()
+    }
+
+    pub(in crate::goal) fn check_turning_point(&self, a: &Answer, left: &mut usize) -> Result<()> {
+        self.parameter(left)?.ok_or(INVALID)?.check(self, a, left)
+    }
+
+    pub(in crate::goal) fn turning_point_lean(
+        &self,
+        a: &Answer,
+        left: &mut usize,
+    ) -> Result<String> {
+        self.parameter(left)?.ok_or(INVALID)?.lean(self, a, left)
     }
 }

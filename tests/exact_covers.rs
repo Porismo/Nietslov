@@ -40,22 +40,25 @@ fn components_repeated_choices_and_free_axes() {
     check(300, &facts, Nat::from(1u8) << 172);
 }
 #[test]
-fn no_dropped_terms_or_relaxed_requirements() {
+fn every_changed_row_changes_the_count() {
     let rows = (0..129)
         .map(|j| format!("x{j}=1"))
         .collect::<Vec<_>>()
         .join(" & ");
-    let p = model(300, "x0+x1=1");
-    for q in [
-        model(300, &rows),
-        model(4097, "x0=1"),
-        model(300, &format!("x0=1{}", " ".repeat(2_097_152))),
-        p.replace("x1=1", "x0=1"),
-        p.replace("=1;", "<=1;"),
-        p.replace("0..1", "[0,1,1]"),
-        p.replace("x1=1", "x1=1 & x2=x3"),
-        p.replace("x1=1", "x1=1 & x0+x1=0"),
-    ] {
+    check(300, &rows, Nat::from(1u8) << 171);
+    check(4096, "x0=1", Nat::from(1u8) << 4095);
+    check(300, "x0+x0=1", Nat::ZERO);
+    check(300, "x0+x1<=1", Nat::from(3u8) << 298);
+    check(300, "x0+x1=1 & x2=x3", Nat::from(1u8) << 298);
+    check(300, "x0+x1=1 & x0+x1=0", Nat::ZERO);
+    // One of two positions with a one, in either place.
+    let p = model(300, "x0+x1=1").replace("0..1", "[0,1,1]");
+    let count = (Nat::from(4u8) * Nat::from(3u8).pow(298)).to_string();
+    let c = discover(&p, DEFAULT_BUDGET).certificate.unwrap();
+    assert_eq!(c.answer, Answer::Count { count });
+    // Only the size of the question is refused.
+    let long = format!("x0=1{}", " ".repeat(2_097_152));
+    for q in [model(4097, "x0=1"), model(300, &long)] {
         assert!(discover(&q, DEFAULT_BUDGET).certificate.is_none());
     }
 }

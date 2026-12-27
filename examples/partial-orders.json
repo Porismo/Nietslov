@@ -1,0 +1,24 @@
+{
+  "title": "Ways to put 5 things in partial order",
+  "source": "Counted one by one.",
+  "manifest": {
+    "version": 1,
+    "given": {"E": "1..5"},
+    "unknowns": {"below": {"type": "function", "from": ["E", "E"], "to": "0..1"}},
+    "constraints": [
+      {"forall": {"a": "E"}, "require": "below(a,a)=0"},
+      {"forall": {"a": "E", "b": "E"}, "where": "a<b", "require": "below(a,b)+below(b,a)<=1"},
+      {
+        "forall": {"a": "E", "b": "E", "c": "E"},
+        "where": "a!=b & b!=c & a!=c",
+        "require": "below(a,b)*below(b,c)<=below(a,c)"
+      }
+    ],
+    "goal": {"count": "below"}
+  },
+  "expected": "4231",
+  "changed": [
+    {"change": "6 things", "set": {"E": "1..6"}, "expected": "130023"},
+    {"change": "1 is below 2", "add": ["below(1,2)=1"], "expected": "1224"}
+  ]
+}

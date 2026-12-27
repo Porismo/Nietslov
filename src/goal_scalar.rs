@@ -72,7 +72,7 @@ impl Reader<'_> {
             self.mode,
             ReadMode::Modular | ReadMode::Deferred | ReadMode::Shared | ReadMode::Terms
         ) || (self.mode == ReadMode::RealEquation
-            && name == "abs"
+            && matches!(name, "abs" | "min" | "max")
             && args.iter().any(Expr::depends_on_variables))
         {
             match (name, args.len()) {

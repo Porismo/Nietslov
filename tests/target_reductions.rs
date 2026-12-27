@@ -1,16 +1,17 @@
 use nietslov::{
     api, execute,
-    goal::{
-        discover, discover_direct, Answer, Certificate, CompositionPlan, Resources, DEFAULT_BUDGET,
-    },
+    goal::{discover, discover_direct, Answer, Certificate, Resources, DEFAULT_BUDGET},
     grid, lean, Int, Nat, Session,
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 const SCALED: &str = "Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3";
 const CHAIN: &str = "Model real x,y; x*y>=2; x*y<=2; x+y>=3; x+y<=3; find x^3+y^3";
 const SIGN: &str = "Model real x,y; x^2+y^2=25; x*y=-12; x>0; find x^3-y^3";
-const TANGENT: &str = "Model real x,y; x^2+y^2=25; x>=5; find x+y";
+const LINES: &str = "Model real x,y,z; 2*x+y=6; x>=1; y>=4; x*z+y=7; find z";
 
 fn proved(problem: &str, expected: &str) -> Certificate {
     assert!(discover_direct(problem, DEFAULT_BUDGET)
@@ -20,10 +21,6 @@ fn proved(problem: &str, expected: &str) -> Certificate {
     let c = d.certificate.unwrap();
     assert_eq!(c.problem, problem);
     assert!(matches!(&c.answer,Answer::Determined{value,..} if value==expected));
-    assert_eq!(
-        c.composition.as_ref().unwrap().plan,
-        CompositionPlan::Reductions
-    );
     assert!(c.verify());
     assert!(c
         .verify_with_resources(Resources::with_work(d.work))
@@ -35,19 +32,10 @@ fn proved(problem: &str, expected: &str) -> Certificate {
 #[test]
 fn inferred_coordinates_and_original_witnesses() {
     let c = proved(SCALED, "91");
-    let r = &c.composition.as_ref().unwrap().reductions[0];
-    assert_eq!(r.value, "7");
-    assert_eq!(json!(r.terms), json!([[[0, 1], "2"], [[1, 0], "1"]]));
-    assert_eq!(r.projection.as_ref().unwrap().excluded[0].0, "-7");
-    let spec = api::specification("construct").unwrap();
-    let result = execute(&spec["reductions_example"]).unwrap();
+    let result = execute(&worked::request("cubes-from-a-product")).unwrap();
     assert_eq!(json!(c), result["certificate"]);
-    assert_eq!(result["reduction_search"]["samples"], 2);
-    assert!(result["reduction_search"]["refuted"].as_u64().unwrap() > 0);
-    assert_eq!(proved(CHAIN, "9").composition.unwrap().reductions.len(), 2);
-    assert!(proved(TANGENT, "5").composition.unwrap().reductions[0]
-        .projection
-        .is_none());
+    proved(CHAIN, "9");
+    proved(LINES, "3");
     proved(SIGN, "91");
     proved(
         "Model real r,s; s^2+r^2=25; 12=r*s; 0>=r; find s^3+r^3",
@@ -67,7 +55,7 @@ fn inferred_coordinates_and_original_witnesses() {
 }
 
 #[test]
-fn replay_rejects_assumptions_cycles_and_changed_conclusions() {
+fn replay_rejects_weaker_assumptions_and_changed_conclusions() {
     let c = proved(SCALED, "91");
     let reject = |mut c: Certificate, edit: fn(&mut Certificate)| {
         edit(&mut c);
@@ -75,26 +63,7 @@ fn replay_rejects_assumptions_cycles_and_changed_conclusions() {
         assert!(c.lean_source().is_err());
     };
     reject(c.clone(), |c| c.problem = c.problem.replace("x>0", "x!=0"));
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions[0].value = "6".into()
-    });
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions[0].terms[0].0[0] = usize::MAX
-    });
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions[0]
-            .projection
-            .as_mut()
-            .unwrap()
-            .excluded
-            .clear()
-    });
-    reject(c.clone(), |c| {
-        c.projection.as_mut().unwrap().multipliers.clear()
-    });
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().plan = CompositionPlan::Bounds
-    });
+    reject(c.clone(), |c| c.projection = None);
     reject(c.clone(), |c| {
         if let Answer::Determined { example, .. } = &mut c.answer {
             example.insert("x".into(), "0".into());
@@ -105,23 +74,14 @@ fn replay_rejects_assumptions_cycles_and_changed_conclusions() {
             *value = "0".into();
         }
     });
-    let c = proved(CHAIN, "9");
-    reject(c.clone(), |c| {
-        c.composition.as_mut().unwrap().reductions.clear()
-    });
-    reject(c, |c| {
-        let rs = &mut c.composition.as_mut().unwrap().reductions;
-        rs[1] = rs[0].clone()
-    });
 }
 
 #[test]
-fn counterexamples_refute_sufficiency_but_samples_cannot_establish_it() {
+fn two_points_show_that_a_value_is_open_and_none_proves_that_it_is_fixed() {
     let spec = api::specification("construct").unwrap();
     let result = execute(&spec["counterexample_example"]).unwrap();
     assert_eq!(result["status"], "unknown");
-    let pair = &result["reduction_search"]["counterexample"];
-    assert_eq!(pair["same_on"], json!([[[1, 1], "1"]]));
+    let pair = &result["counterexample"];
     assert_ne!(pair["values"][0], pair["values"][1]);
     for (i, p) in pair["points"].as_array().unwrap().iter().enumerate() {
         let [x, y] = ["x", "y"].map(|v| p[v].as_str().unwrap().parse::<i32>().unwrap());
@@ -154,7 +114,7 @@ fn lean_proves_the_original_request_with_every_local_step() {
         SCALED,
         CHAIN,
         SIGN,
-        TANGENT,
+        LINES,
         "Model real x,y; x^2+y^2=25; x*y=12; x>0; find x+y",
     ] {
         let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();

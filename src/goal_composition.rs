@@ -4,7 +4,9 @@
 use super::{
     finite,
     input::{self, Expr},
-    projection, Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
+    projection,
+    rules::{may, Rule},
+    Answer, Goal, Problem, Projection, DEFAULT_BUDGET, Q,
 };
 use crate::Result;
 use num_traits::{ToPrimitive, Zero};
@@ -43,18 +45,10 @@ pub enum Plan {
     Determined,
     /// Recover a multiset from a full sequence of power sums.
     Moments,
-    /// Resolve signs of independent linear forms with determined squares.
-    SquareForms,
-    /// Propagate known products through a rank-one symmetric matrix.
-    Products,
     /// Eliminate among the premises before reducing the observation.
     Relations,
-    /// Both attained bounds coincide on the original constrained model.
-    Bounds,
     /// Eliminate dependent coordinates using the proven affine hull.
     Observables,
-    /// Reuse proven intermediate equalities in a final projection.
-    Reductions,
     /// A finite range that holds every integer point has none.
     IntegerRange,
     /// No residues for this modulus satisfy the integer equations.
@@ -63,26 +57,14 @@ pub enum Plan {
 
 /// Entries are ordered by component, field and preceding values. The verifier
 /// derives the field, premises and exact number of children of every entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Composition {
     pub plan: Plan,
     pub steps: Vec<Split>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reductions: Vec<Reduction>,
 }
 
-/// A polynomial question in declaration order. An absent projection
-/// requires replay of matching attained bounds for this exact question.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Reduction {
-    pub terms: Vec<(Vec<usize>, String)>,
-    pub value: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<Projection>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Split {
     pub values: Vec<String>,
@@ -641,7 +623,6 @@ fn search(
     let mut reason = INVALID.to_string();
     for &plan in plans {
         let mut proof = Composition {
-            reductions: vec![],
             plan,
             steps: vec![],
         };
@@ -713,13 +694,12 @@ pub(super) fn discover(
     observation: Observation,
     left: &mut usize,
 ) -> Result<(Answer, Composition)> {
-    if observation.moments || observation.real_model() {
+    if (observation.moments || observation.real_model()) && may(Rule::PowerSums) {
         match moments::reduce(&observation, left, None, false) {
             Ok((answer, _)) => {
                 return Ok((
                     answer,
                     Composition {
-                        reductions: vec![],
                         plan: Plan::Moments,
                         steps: vec![],
                     },
@@ -758,7 +738,6 @@ pub(super) fn discover(
                     return Ok((
                         step.apply(&expr)?,
                         Composition {
-                            reductions: vec![],
                             plan: Plan::Determined,
                             steps: vec![step],
                         },

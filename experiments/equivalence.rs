@@ -1,5 +1,5 @@
 //! Hold the mathematics fixed as the request and its representation change.
-use crate::{execute, goal, lean, Rational, Result};
+use crate::{execute, goal, lean, library::complete, Rational, Result};
 use serde_json::{json, Value};
 
 fn check(cases: &mut Vec<Value>, problem: &str, expected: Option<String>) -> Result<()> {
@@ -12,6 +12,7 @@ fn check_quantity(
     expected: Option<String>,
     unit: Option<&str>,
 ) -> Result<()> {
+    let problem = &complete(problem)?;
     let d = goal::discover(problem, goal::DEFAULT_BUDGET);
     let response = execute(&json!({"operation":"construct","problem":problem}))?;
     if response["certificate"] != json!(d.certificate)
@@ -23,7 +24,7 @@ fn check_quantity(
         return Err(format!("request mismatch for {problem}"));
     }
     match (&d.certificate, &expected) {
-        (Some(c), Some(_)) if c.problem == problem && c.verify() && lean::verify_goal(c)? => {}
+        (Some(c), Some(_)) if c.problem == *problem && c.verify() && lean::verify_goal(c)? => {}
         (None, None) => {}
         _ => return Err(format!("failed equivalence control for {problem}")),
     }
@@ -131,15 +132,14 @@ fn follow_up(cases: &mut Vec<Value>) -> Result<()> {
     for d in (2..=24).filter(|d| !(2..=4).any(|x| x * x == *d)) {
         for problem in [
             format!("Model real x; x^2={d}; find x^4"),
+            format!("Model positive x; x^2={d}; find x^4"),
             format!("Theory x:real; x^2={d}; find x^4"),
             format!("Determine x^4 given x^2={d} over the reals"),
         ] {
             check(cases, &problem, Some((d * d).to_string()))?;
         }
-        // No integer witness. Ordered irrational witnesses remain unsupported.
-        for kind in ["integer", "positive"] {
-            check(cases, &format!("Model {kind} x; x^2={d}; find x^4"), None)?;
-        }
+        // No integer witness.
+        check(cases, &format!("Model integer x; x^2={d}; find x^4"), None)?;
     }
 
     for i in 1..=20 {

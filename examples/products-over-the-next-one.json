@@ -1,0 +1,13 @@
+{
+  "title": "Least sum of products over a third number in a ring of four",
+  "source": "The product of the four terms is the product of the four numbers, 16, so their mean is at least 2.",
+  "problem": "Model positive a,b,c,d,p,q,r,s; a*p=b*c; b*q=c*d; c*r=d*a; d*s=a*b; a*b*c*d=16; minimum p+q+r+s",
+  "expected": "8",
+  "changed": [
+    {
+      "change": "another product",
+      "problem": "Model positive a,b,c,d,p,q,r,s; a*p=b*c; b*q=c*d; c*r=d*a; d*s=a*b; a*b*c*d=81; minimum p+q+r+s",
+      "expected": "12"
+    }
+  ]
+}

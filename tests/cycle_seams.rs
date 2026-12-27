@@ -1,3 +1,5 @@
+//! Closed walks through every point, counted as edges that join all points
+//! and meet two at each. The order of the edges is far from a good sweep.
 use nietslov::{
     goal::{Answer, Resources},
     manifest::Manifest,
@@ -6,11 +8,20 @@ use serde_json::json;
 use std::num::NonZeroUsize;
 
 fn graph(edges: Vec<[usize; 2]>) -> Manifest {
-    let n = edges.iter().flatten().max().unwrap();
-    Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-        "domain":{"edge_sets":{"vertices":n,"edges":edges}},
-        "constraints":["connected",{"degree":2}]
-    }}}))
+    let n = *edges.iter().flatten().max().unwrap();
+    let mut sums = vec![vec![]; n + 1];
+    let mut pairs = vec![];
+    for (k, [a, b]) in edges.iter().enumerate() {
+        pairs.push(format!("{a}-{b} if x({k})=1"));
+        sums[*a].push(format!("x({k})"));
+        sums[*b].push(format!("x({k})"));
+    }
+    let mut rules = vec![format!("joined(1..{n}, {})", pairs.join(", "))];
+    rules.extend(sums[1..].iter().map(|s| format!("{}=2", s.join("+"))));
+    let last = edges.len() - 1;
+    Manifest::from_value(&json!({"version":1,
+        "unknowns":{"x":{"type":"function","from":format!("0..{last}"),"to":"0..1"}},
+        "constraints":rules,"goal":{"count":"x"}}))
     .unwrap()
 }
 
@@ -110,14 +121,24 @@ fn exact_budget_and_binding_survive_parallel_join() {
     }
 }
 #[test]
-fn exhausted_table_is_not_a_proof_of_disconnection() {
-    let mut r = Resources::with_work(10_000_000);
-    r.table_bytes = 1;
-    assert!(graph(twin_rings())
-        .discover_with_resources(r)
-        .unwrap()
-        .certificate()
-        .is_none());
+fn a_full_table_is_not_a_proof_of_disconnection() {
+    // Without memory the search takes longer and either ends or says why.
+    for bytes in [1, 1 << 12] {
+        let mut r = Resources::with_work(100_000);
+        r.table_bytes = bytes;
+        let d = graph(twin_rings()).discover_with_resources(r).unwrap();
+        let used = d.result.resources.as_ref().unwrap().peak_table_bytes;
+        assert!(used <= bytes);
+        match d.certificate() {
+            Some(c) => assert_eq!(
+                c.proof.answer,
+                Answer::Count {
+                    count: "104754".into()
+                }
+            ),
+            None => assert_eq!(d.result.reason.as_deref(), Some("budget exhausted")),
+        }
+    }
 }
 #[test]
 fn cycles_on_both_sides_cannot_close_early() {

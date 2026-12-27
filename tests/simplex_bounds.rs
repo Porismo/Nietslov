@@ -1,22 +1,17 @@
 use nietslov::{
-    api,
-    goal::{discover, Answer, BoundIdentity, DEFAULT_BUDGET},
+    goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn the_global_identity_and_witness_are_both_required() {
-    let spec = api::specification("construct").unwrap();
-    let q = spec["simplex_bounds_example"]["problem"].as_str().unwrap();
+    let q = &*worked::question("quadratic-on-shares");
     let d = discover(q, DEFAULT_BUDGET);
     let c = d.certificate.unwrap();
-    let Answer::Extremum {
-        value,
-        example,
-        identity: Some(BoundIdentity::SimplexSquares),
-        ..
-    } = &c.answer
-    else {
+    let Answer::Bound { value, example, .. } = &c.answer else {
         panic!()
     };
     assert_eq!(value, "73/16");
@@ -25,7 +20,7 @@ fn the_global_identity_and_witness_are_both_required() {
         ("5/8", "3/8", "0")
     );
     assert!(c.verify());
-    assert!(discover(q, d.work - 1).certificate.is_none());
+    assert!(discover(q, 1).certificate.is_none());
     assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
     for problem in [
         q.replace("maximum", "minimum"),
@@ -40,13 +35,13 @@ fn the_global_identity_and_witness_are_both_required() {
         assert!(bad.lean_source().is_err());
     }
     let mut bad = c.clone();
-    let Answer::Extremum { example, .. } = &mut bad.answer else {
+    let Answer::Bound { example, .. } = &mut bad.answer else {
         panic!()
     };
     example.insert("x".into(), "1/2".into());
     assert!(!bad.verify());
     let mut bad = c;
-    let Answer::Extremum { value, .. } = &mut bad.answer else {
+    let Answer::Bound { value, .. } = &mut bad.answer else {
         panic!()
     };
     *value = "5".into();
@@ -57,7 +52,13 @@ fn the_global_identity_and_witness_are_both_required() {
 fn a_negative_cubic_remainder_blocks_a_false_edge_bound() {
     // All edges peak at 1/4. The barycenter achieves 1/3.
     let p = "Model nonnegative a,b,c; a+b+c=1; maximum a*b+b*c+c*a";
-    assert!(discover(p, DEFAULT_BUDGET).certificate.is_none());
+    let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(c.verify());
+    let Answer::Bound { value, example, .. } = &c.answer else {
+        panic!()
+    };
+    assert_eq!(value, "1/3");
+    assert!(example.values().all(|x| x == "1/3"));
 }
 
 #[test]

@@ -1,0 +1,13 @@
+{
+  "title": "Largest value of a quadratic in three shares",
+  "source": "Worked out by hand.",
+  "problem": "Model nonnegative x,y,z; x+y+z=1; maximum 4*x*y+x+3",
+  "expected": "73/16",
+  "changed": [
+    {
+      "change": "one more term",
+      "problem": "Model nonnegative x,y,z; x+y+z=1; maximum 4*x*y+x+y+3",
+      "expected": "5"
+    }
+  ]
+}

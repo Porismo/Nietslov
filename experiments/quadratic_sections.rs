@@ -21,8 +21,9 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model real a,b,c; a+b=0; a^2+b^2+c^2=2; maximum (3*b*c)^2",Some("9/2")),
     // A negative extreme supplies the largest magnitude.
     ("Model real x,y,z; x^2+y^2+z^2=1; maximum (x^2-3*y^2+2*z^2)^2",Some("9")),
-    // Irrational value, unbounded objectives and inconsistent premises.
-    ("Model real x,y; x^2+y^2=1; minimum x^2+x*y",None),
+    // With x=cos t and y=sin t twice this is 1+cos 2t+sin 2t.
+    ("Model real x,y; x^2+y^2=1; minimum x^2+x*y",Some("1/2 + -1/2*sqrt(2)")),
+    // Unbounded objectives and inconsistent premises.
     ("Model real x,y; x^2-y^2=1; maximum x^2",None),
     ("Model real x,y; x^2-y^2=1; maximum (2*x*y)^2",None),
     ("Model real x,y; x+y=0; x-y=0; x^2+y^2=1; minimum x^2",None),
@@ -34,9 +35,7 @@ pub fn study() -> Result<Value> {
     for &(problem, expected) in CASES {
         let d = discover(problem, DEFAULT_BUDGET);
         if let Some(c) = &d.certificate {
-            let (Answer::NormalizedExtremum { value, .. } | Answer::Extremum { value, .. }) =
-                &c.answer
-            else {
+            let (Answer::Extremum { value, .. } | Answer::Bound { value, .. }) = &c.answer else {
                 return Err("unexpected answer type".into());
             };
             if Some(value.as_str()) != expected || c.problem != problem || !c.verify() {

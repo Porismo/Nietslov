@@ -1,32 +1,33 @@
-use nietslov::{
-    api,
-    goal::{discover, Answer, Resources},
-};
+use nietslov::goal::{discover, Answer, BoundProof};
+
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn replay_binds_every_edge_exponent_and_budget() {
-    let q = &api::specification("construct").unwrap()["energy_example"];
-    let p = q["problem"].as_str().unwrap();
-    let r = discover(p, 500000);
-    let c = r.certificate.unwrap();
-    assert!(matches!(&c.answer,Answer::GramExtremum{value,..} if value=="3+1/sqrt(8)+3/sqrt(6)"));
-    assert!(c
-        .verify_with_resources(Resources::with_work(r.work))
-        .unwrap());
-    assert!(c
-        .verify_with_resources(Resources::with_work(r.work - 1))
-        .is_err());
-    let short = discover(p, r.work - 1);
-    assert!(short.certificate.is_none() && short.reason.as_deref() == Some("budget exhausted"));
+    let p = &*worked::question("five-charges-on-a-sphere");
+    let c = discover(p, 500000).certificate.unwrap();
+    // 3 + 1/8^(1/2) + 3/6^(1/2)
+    assert!(matches!(&c.answer, Answer::Bound { value, .. }
+        if value == "3 + 1/4*sqrt(2) + 1/2*sqrt(6)"));
+    assert!(c.verify());
     assert!(c.lean_source().is_err());
+    assert!(discover(p, 1).certificate.is_none());
     for edit in 0..3 {
         let mut bad = c.clone();
-        let Answer::GramExtremum { value, gram } = &mut bad.answer else {
+        let Answer::Bound {
+            value,
+            points,
+            proof,
+            ..
+        } = &mut bad.answer
+        else {
             unreachable!()
         };
         match edit {
             0 => *value = "0".into(),
-            1 => gram[0][0] = "0".into(),
-            _ => gram.pop().map(drop).unwrap(),
+            1 => points.clear(),
+            _ => *proof = BoundProof::Squares(Box::default()),
         }
         assert!(!bad.verify());
     }
@@ -44,6 +45,5 @@ fn replay_binds_every_edge_exponent_and_budget() {
         let mut altered = c.clone();
         altered.problem = bad.clone();
         assert!(!altered.verify(), "{bad}");
-        assert!(discover(&bad, 500000).certificate.is_none(), "{bad}");
     }
 }

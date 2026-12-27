@@ -1,0 +1,13 @@
+{
+  "title": "Square piles of cannonballs that can be laid out as a square",
+  "source": "Watson, Messenger of Mathematics 48 (1918): only 1 and 4900. The question names this theorem and brings its statement along.",
+  "problem": "Model natural x,y; 4*(2*x)*(2*x+1)*(4*x+1)=6*y^2; assume Watson 1918: 2*x<=24; maximum x+y",
+  "expected": "152",
+  "changed": [
+    {
+      "change": "twice the height added",
+      "problem": "Model natural x,y; 4*(2*x)*(2*x+1)*(4*x+1)=6*y^2; assume Watson 1918: 2*x<=24; maximum 2*x+y",
+      "expected": "164"
+    }
+  ]
+}

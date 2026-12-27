@@ -48,7 +48,9 @@ pub fn study() -> Result<Value> {
         let d = discover(p, DEFAULT_BUDGET);
         for c in baseline.certificate.iter().chain(&d.certificate) {
             let value = match &c.answer {
-                Answer::Determined { value, .. } | Answer::Extremum { value, .. } => value,
+                Answer::Determined { value, .. }
+                | Answer::Extremum { value, .. }
+                | Answer::Bound { value, .. } => value,
                 _ => return Err(format!("wrong answer kind for {p}")),
             };
             if c.problem != *p || !expected.is_some_and(|v| v.to_string() == *value) || !c.verify()
@@ -67,7 +69,7 @@ pub fn study() -> Result<Value> {
         }
         evidence.push(json!({"family":family,"problem":p,"expected":expected,
             "certificate":d.certificate,"work":d.work,"reason":d.reason,
-            "search":d.reduction_search,"direct":baseline}));
+            "counterexample":d.counterexample,"direct":baseline}));
     }
     Ok(json!({"cases":evidence,"answered":answered,"direct":direct}))
 }

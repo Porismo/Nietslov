@@ -1,0 +1,39 @@
+{
+  "title": "3 by 3 magic squares",
+  "source": "The one square of Lo Shu, turned and mirrored.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 3, "s": 15, "I": "1..n"},
+    "unknowns": {"cell": {"type": "function", "from": ["I", "I"], "to": "1..9"}},
+    "constraints": [
+      "all_different(r in I, c in I: cell(r,c))",
+      {"forall": {"r": "I"}, "require": "sum(c in I: cell(r,c))=s"},
+      {"forall": {"c": "I"}, "require": "sum(r in I: cell(r,c))=s"},
+      "sum(i in I: cell(i,i))=s",
+      "sum(i in I: cell(i,n+1-i))=s"
+    ],
+    "goal": {"count": "cell"}
+  },
+  "expected": "8",
+  "changed": [
+    {"change": "the first cell is 2", "add": ["cell(1,1)=2"], "expected": "2"},
+    {"change": "4 by 4", "set": {"n": 4, "s": 34, "cell": "1..16"}, "expected": "7040"},
+    {
+      "change": "4 by 4, where the common sum is not given",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 4, "I": "1..n"},
+        "unknowns": {"cell": {"type": "function", "from": ["I", "I"], "to": "1..16"}},
+        "constraints": [
+          "all_different(r in I, c in I: cell(r,c))",
+          {"forall": {"r": "I"}, "where": "r>1", "require": "sum(c in I: cell(r,c))=sum(c in I: cell(1,c))"},
+          {"forall": {"c": "I"}, "require": "sum(r in I: cell(r,c))=sum(r in I: cell(1,r))"},
+          "sum(i in I: cell(i,i))=sum(i in I: cell(1,i))",
+          "sum(i in I: cell(i,n+1-i))=sum(i in I: cell(1,i))"
+        ],
+        "goal": {"count": "cell"}
+      },
+      "expected": "7040"
+    }
+  ]
+}

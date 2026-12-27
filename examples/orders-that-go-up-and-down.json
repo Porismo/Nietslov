@@ -1,0 +1,53 @@
+{
+  "title": "Orders of 26 numbers that go up and down in turn",
+  "source": "Andre: the numbers of the series of 1/cos(x), here the coefficient of x^26 times 26!.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 26, "N": "1..n"},
+    "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+    "constraints": [
+      {"forall": {"i": "N"}, "where": "i<n & mod(i,2)=1", "require": "p(i)<p(i+1)"},
+      {"forall": {"i": "N"}, "where": "i<n & mod(i,2)=0", "require": "p(i)>p(i+1)"}
+    ],
+    "goal": {"count": "p"}
+  },
+  "expected": "4087072509293123892361",
+  "changed": [
+    {"change": "24 numbers", "set": {"n": 24}, "expected": "15514534163557086905"},
+    {
+      "change": "other rises are given",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 24, "N": "1..n"},
+        "unknowns": {"p": {"type": "function", "from": "N", "to": "N", "sampling": "draw"}},
+        "constraints": [
+          "p(1)<p(2)",
+          "p(2)<p(3)",
+          "p(3)>p(4)",
+          "p(4)>p(5)",
+          "p(5)<p(6)",
+          "p(6)<p(7)",
+          "p(7)<p(8)",
+          "p(8)>p(9)",
+          "p(9)>p(10)",
+          "p(10)<p(11)",
+          "p(11)>p(12)",
+          "p(12)>p(13)",
+          "p(13)<p(14)",
+          "p(14)<p(15)",
+          "p(15)>p(16)",
+          "p(16)>p(17)",
+          "p(17)<p(18)",
+          "p(18)<p(19)",
+          "p(19)>p(20)",
+          "p(20)>p(21)",
+          "p(21)<p(22)",
+          "p(22)>p(23)",
+          "p(23)>p(24)"
+        ],
+        "goal": {"count": "p"}
+      },
+      "expected": "127770715609987219"
+    }
+  ]
+}

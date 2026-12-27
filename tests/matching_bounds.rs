@@ -1,8 +1,11 @@
 use nietslov::{
-    api, execute,
-    goal::{discover, discover_direct, Answer, CompositionPlan, DEFAULT_BUDGET},
+    execute,
+    goal::{discover, discover_direct, Answer, DEFAULT_BUDGET},
     lean,
 };
+
+#[path = "common/worked.rs"]
+mod worked;
 
 #[test]
 fn matching_extrema_certify_only_the_requested_quantity() {
@@ -20,13 +23,12 @@ fn matching_extrema_certify_only_the_requested_quantity() {
             .unwrap_or_else(|| panic!("{q}: {:?}", d.reason));
         assert_eq!(c.problem, q);
         assert!(matches!(&c.answer, Answer::Determined { value, .. } if value==expected));
-        assert_eq!(
-            c.composition.as_ref().unwrap().plan,
-            CompositionPlan::Bounds
-        );
         assert!(c.verify());
         assert_eq!(discover(q, d.work).certificate.unwrap().answer, c.answer);
-        assert!(discover(q, d.work - 1).certificate.is_none());
+        // With less work another rule can still reach the same answer.
+        let less = discover(q, d.work - 1);
+        assert!(less.work < d.work);
+        assert!(less.certificate.is_none_or(|l| l.answer == c.answer));
         assert!(discover(q, 0).certificate.is_none());
     }
 }
@@ -51,16 +53,17 @@ fn no_answer_from_one_bound_or_a_vacuous_identity() {
         let old = discover_direct(q, DEFAULT_BUDGET);
         let new = discover(q, DEFAULT_BUDGET);
         assert_eq!(old.certificate.is_some(), !q.contains("!="));
+        assert_eq!(old.reason, new.reason);
         assert_eq!(
-            serde_json::to_value(old).unwrap(),
-            serde_json::to_value(new).unwrap()
+            serde_json::to_value(old.certificate).unwrap(),
+            serde_json::to_value(new.certificate).unwrap()
         );
     }
 }
 
 #[test]
 fn replay_binds_both_directions_and_the_assignment() {
-    let request = &api::specification("construct").unwrap()["matching_bounds_example"];
+    let request = &worked::request("two-limits-that-meet");
     let result = execute(request).unwrap();
     let q = request["problem"].as_str().unwrap();
     let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();

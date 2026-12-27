@@ -1,0 +1,19 @@
+{
+  "title": "Most lines between nine points without a ring of four",
+  "source": "Clapham, Flockhart and Sheehan: 7, 9, 11, 13, 16 lines for 6 to 10 points.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 9, "P": "1..n"},
+    "unknowns": {"e": {"type": "function", "from": "subsets(P,2)", "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"a": "P", "b": "P", "c": "P", "d": "P"},
+        "where": "a<b & a<c & a<d & b<d & b!=c & c!=d",
+        "require": "e(a,b)+e(b,c)+e(c,d)+e(a,d)<=3"
+      }
+    ],
+    "goal": {"maximum": "sum(a in P, b in P where a<b: e(a,b))"}
+  },
+  "expected": "13",
+  "changed": [{"change": "eight points", "set": {"n": 8}, "expected": "11"}]
+}

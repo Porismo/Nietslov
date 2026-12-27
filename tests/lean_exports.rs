@@ -7,6 +7,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "common/worked.rs"]
+mod worked;
+
 fn solved(request: &Value) -> Value {
     let found = execute(request).unwrap();
     assert_eq!(found["status"], "found", "{request}");
@@ -35,49 +38,70 @@ fn refusal(certificate: &Value) -> String {
     reply["error"].as_str().unwrap().into()
 }
 
+fn no_export(request: &Value, expected: &str) {
+    let c = solved(request);
+    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
+    assert_eq!(execute(&native).unwrap()["valid"], true, "{request}");
+    let source = json!({"operation":"lean_source","certificate":c});
+    assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
+    assert_eq!(refusal(&c), expected, "{request}");
+}
+
 #[test]
-fn every_closed_measure_says_it_has_no_export() {
+fn joined_points_and_changes_say_that_they_have_no_export() {
     let examples = api::specification("manifest").unwrap();
-    let mut requests = [
-        "spherical_example",
-        "volume_example",
-        "cyclic_example",
-        "order_example",
-        "enumeration_example",
-        "character_example",
-        "cut_example",
-        "joint_integral_example",
-        "cycle_index_example",
-    ]
-    .map(|name| examples[name].clone())
-    .to_vec();
-    // Two more kinds have no worked example.
-    requests.push(
-        json!({"operation":"manifest","manifest":{"version":1,"goal":{"measure":{
-        "domain":{"vertex_sets":{"grid":[2,2]}},"probability":{"connected_sides":["west","east"]}}}}}),
-    );
-    requests.push(
-        json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
-        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
-        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"}],
-        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}}),
-    );
-    for request in requests {
-        let c = solved(&request);
-        let native = json!({"operation":"verify","certificate":c,"budget":1000000});
-        assert_eq!(execute(&native).unwrap()["valid"], true, "{request}");
-        let expected = "closed measure has no Lean export";
+    for name in ["pairs_example", "alike_example"] {
+        no_export(&examples[name], "factored search has no Lean export");
+    }
+}
+
+// Lean would see the numbers that rules and laws give, not how they arise.
+#[test]
+fn rules_and_laws_say_that_they_have_no_export() {
+    let examples = api::specification("manifest").unwrap();
+    for name in ["rules_example", "random_example", "shared_rules_example"] {
+        let request = &examples[name];
+        let c = solved(request);
+        let mut again = json!({"operation":"verify","certificate":c,"budget":1000000});
+        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
+        again["manifest"] = request["manifest"].clone();
+        again["include"] = request["include"].clone();
+        if again["include"].is_null() {
+            again.as_object_mut().unwrap().remove("include");
+        }
+        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
+        let expected = "no Lean export for tables given by rules or random unknowns";
         let source = json!({"operation":"lean_source","certificate":c});
-        assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
-        assert_eq!(refusal(&c), expected, "{request}");
+        assert_eq!(execute(&source).unwrap_err(), expected, "{name}");
+        assert_eq!(refusal(&c), expected, "{name}");
     }
 }
 
 #[test]
+fn a_bound_on_averages_says_it_has_no_export() {
+    let request = json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
+        "given":{"J":"1..13"},"unknowns":{"w":{"type":"vectors","count":13,"dimension":12}},
+        "constraints":[{"forall":{"a":"J"},"require":"norm2(w(a))=3"},
+            {"forall":{"a":"J","b":"J"},"where":"b>a","require":"distance2(w(a),w(b))>0"}],
+        "goal":{"minimum":"sum(a in J,b in J where b>a: 1/distance2(w(a),w(b)))"}}});
+    let c = solved(&request);
+    assert_eq!(c["proof"]["answer"]["value"], "12");
+    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
+    assert_eq!(execute(&native).unwrap()["valid"], true);
+    let expected = "a bound on averages has no Lean export";
+    let source = json!({"operation":"lean_source","certificate":c});
+    assert_eq!(execute(&source).unwrap_err(), expected);
+    assert_eq!(refusal(&c), expected);
+}
+
+#[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
-    let examples = api::specification("construct").unwrap();
-    let c = solved(&examples["principal_minors_example"]);
-    assert_eq!(refusal(&c), "ordered polynomial bound has no Lean export");
+    let c = solved(&json!({"operation":"construct",
+        "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
+    assert_eq!(refusal(&c), "an irrational best value has no Lean export");
+    // The proof of this one is a plain identity.
+    let c = solved(&worked::request("products-with-a-given-sum"));
+    assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));
     // Native replay never stands in for the pinned Lean.
     let mut c =
         solved(&json!({"operation":"construct","problem":"Determine (r+s)^2 given r+s=13"}));
@@ -88,7 +112,6 @@ fn a_missing_lean_is_reported_only_where_lean_could_help() {
 
 #[test]
 fn a_refusal_does_not_wait_for_a_replay() {
-    let examples = api::specification("construct").unwrap();
     let names: Vec<_> = (0..300).map(|i| format!("x{i}")).collect();
     let once: Vec<_> = names
         .chunks(3)
@@ -96,15 +119,15 @@ fn a_refusal_does_not_wait_for_a_replay() {
         .collect();
     let cover = json!({"operation":"construct","problem":format!(
         "Space {} in 0..1; where {}; count", names.join(","), once.join(" & "))});
-    let determinant = "factored search has no Lean export";
+    let missing = "factored search has no Lean export";
     for (request, reason) in [
-        (&examples["vieta_descent_example"], "Lean table limit"),
-        (&examples["determinant_extremum_example"], determinant),
-        (&cover, "Lean table limit"),
+        (worked::request("markov-triples"), missing),
+        (worked::request("largest-determinant-of-bits"), missing),
+        (cover, "Lean table limit"),
         // This table has a proof, so its replay comes first.
-        (&examples["edge_counts_example"], "budget exhausted"),
+        (worked::request("trees-on-five-points"), "budget exhausted"),
     ] {
-        let c = solved(request);
+        let c = solved(&request);
         // One unit of work is too little to replay any of these answers.
         let mut request = json!({"operation":"verify","certificate":c,"budget":1});
         assert_eq!(execute(&request).unwrap_err(), "budget exhausted");

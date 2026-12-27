@@ -1,0 +1,13 @@
+{
+  "title": "3 by 3 magic squares, as a draw of nine numbers",
+  "source": "Counted one by one.",
+  "problem": "Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t & a+d+g=t & b+e+h=t & c+f+j=t & a+e+j=t & c+e+g=t; count",
+  "expected": "8",
+  "changed": [
+    {
+      "change": "the first number is 2",
+      "problem": "Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where a=2 & d+e+f=t & g+h+j=t & a+d+g=t & b+e+h=t & c+f+j=t & a+e+j=t & c+e+g=t; count",
+      "expected": "2"
+    }
+  ]
+}

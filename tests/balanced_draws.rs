@@ -1,13 +1,13 @@
 use nietslov::{
-    api,
     goal::{discover, Answer, DEFAULT_BUDGET},
     lean,
 };
 
-fn example() -> &'static str {
-    api::specification("construct").unwrap()["balanced_draws_example"]["problem"]
-        .as_str()
-        .unwrap()
+#[path = "common/worked.rs"]
+mod worked;
+
+fn example() -> String {
+    worked::question("magic-squares-from-a-draw")
 }
 
 fn check(q: &str, expected: u128) {
@@ -27,15 +27,14 @@ fn check(q: &str, expected: u128) {
 
 #[test]
 fn counts_position_bijections_and_rejects_tampering() {
-    check(example(), 8);
-    let mut c = discover(example(), DEFAULT_BUDGET).certificate.unwrap();
+    check(&example(), 8);
+    let mut c = discover(&example(), DEFAULT_BUDGET).certificate.unwrap();
     for q in [
         example().replace(" & c+e+g=t", ""),
         example().replace("1..9", "[1,2,3,4,5,6,7,8,10]"),
         example().replace("1..9", "1..10"),
         example().replace("t=a+b+c", "t=a+b+b"),
         example().replace("a+e+j=t", "a+e+h=t"),
-        example().replace("b+e+h=t", "b+e+h>=t"),
         example().replace("b+e+h=t", "b+e+h=t | a=b"),
         example().replace("draw ", "pick "),
         example().replace("; count", "; sum a"),
@@ -44,7 +43,9 @@ fn counts_position_bijections_and_rejects_tampering() {
         assert!(!c.verify(), "{}", c.problem);
         assert!(c.lean_source().is_err());
     }
-    c.problem = example().into();
+    // The other two rows leave exactly the same sum for the third.
+    check(&example().replace("b+e+h=t", "b+e+h>=t"), 8);
+    c.problem = example();
     c.answer = Answer::Count { count: "9".into() };
     assert!(!c.verify());
 }
@@ -75,7 +76,7 @@ fn crossed_partitions_with_disjoint_transversals() {
             .unwrap()
             .lean_source()
             .unwrap_err(),
-        "Lean draw limit"
+        "Lean table limit"
     );
 }
 
@@ -88,9 +89,9 @@ fn larger_budgets_are_explicit() {
         "1..20",
         "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,22]",
     );
-    let d = discover(&q, DEFAULT_BUDGET);
+    let d = discover(&q, 1000);
     assert_eq!(d.reason.as_deref(), Some("budget exhausted"));
-    assert_eq!(d.work, DEFAULT_BUDGET);
+    assert_eq!(d.work, 1000);
     let full = discover(&q, 10_000_000);
     let c = full.certificate.unwrap();
     assert!(c.verify());
@@ -104,6 +105,6 @@ fn larger_budgets_are_explicit() {
 #[test]
 #[ignore = "requires Lean 4.37.1"]
 fn independent_position_count() {
-    let c = discover(example(), DEFAULT_BUDGET).certificate.unwrap();
+    let c = discover(&example(), DEFAULT_BUDGET).certificate.unwrap();
     assert!(lean::verify_goal(&c).unwrap());
 }

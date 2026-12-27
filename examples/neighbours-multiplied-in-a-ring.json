@@ -1,0 +1,16 @@
+{
+  "title": "The average sum of the products of neighbours if the numbers 1 to 12 stand in a ring in random order",
+  "source": "Two places hold each pair of numbers equally often, so 12 products of neighbours have the average (78^2-650)/11.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 12, "N": "1..n", "pairs": "1..n"},
+    "unknowns": {"x": {"type": "function", "from": "N", "to": "1..n"}},
+    "constraints": ["all_different(i in N: x(i))"],
+    "goal": {"expectation": "sum(i in pairs: x(i)*x(mod(i,n)+1))"}
+  },
+  "expected": "494",
+  "changed": [
+    {"change": "in a row", "set": {"pairs": "1..n-1"}, "expected": "2717/6"},
+    {"change": "ten numbers", "set": {"n": 10}, "expected": "880/3"}
+  ]
+}

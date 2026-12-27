@@ -18,7 +18,8 @@ stateful caller. Each returns `Result<serde_json::Value, String>`.
   optional arguments and examples.
   Use `nietslov NAME --help` for one operation.
 - Pass a JSON argument object to `nietslov NAME` or use `-` for stdin.
-  The human shortcuts are `list`, `run NAME [--output DIR]`, and
+  The human shortcuts are `rules`, `examples [NAME]`, `list`,
+  `run NAME [--output DIR]`, and
   `decode [ROWS] [--model MODEL] [--relations TABLES] [--live VALUES]`.
 - A command that checks supplied evidence prints its verdict and succeeds
   only when `valid` is true. It exits with status 1 when `valid` is false
@@ -67,14 +68,14 @@ other errors separately. An unsupported `construct` reading can also return
 | Operation | Arguments | Result |
 | --- | --- | --- |
 | `describe` | Optional `name` | Complete operation catalog or one specification. |
+| `rules` | None | Every [general rule](#the-rules-of-the-search) of the search with one line on what it does. |
+| `examples` | Optional `name` | Names and titles of the [worked examples](../experiments/README.md#worked-examples), or one of them with its request, its answer and its changed versions. |
 | `list` | None | Experiment names, questions and requirements. |
 | `run` | `name`, optional `output` | Recomputed report and optional evidence in a new directory. |
 | `spectrum` | `system`, optional `answers`, `budget` | [Discover a common domain](#discovering-a-common-domain), its values and possible zero tests. |
 | `questions` | `polynomials`, optional `budget`, or `certificate` and `answers` | [Discover which zero tests suffice](#discovering-relations-between-questions) or complete partial answers. |
 | `reduce` | `branches`, `through`, `depth`, optional `extra`, `budget`, or `certificate` and `starts` | [Discover or apply reductions](#reducing-whole-progressions) to smaller starts. |
-| `partition_proof` | `problem`, optional `scope`, `budget`, `check` | [Partition search proof](#checking-the-partition-search) for an algorithm, one subtotal or the entire draw. |
-| `draw_reduction` | `problem`, optional `check` | [Reduction of a balanced draw](#certifying-a-draw-reduction) to a count of representatives, with self-contained Lean source. |
-| `compile_manifest` | `manifest` | Inspect [compiled mathematics and coordinate bindings](#problem-manifests) without search |
+| `compile_manifest` | `manifest`, optional `budget` | Inspect [compiled mathematics and coordinate bindings](#problem-manifests) without search |
 | `manifest` | `manifest`, optional `budget` | Search the same formal declaration and return the proof when found |
 | `construct` | `problem`, optional `budget`, `strategy` | [Exact result](#asking-for-a-mathematical-result) for text, [unknown polynomial](#unknown-polynomial-functions) for operators or [infinite family](#discovering-infinite-families) for power sums. Includes evidence or an inconclusive outcome. |
 | `certify` | `seeds`, `updates`, `target`, optional `budget` | A [portable limit certificate](#portable-certificates). |
@@ -234,6 +235,9 @@ Python exposes `nietslov.questions` with the same argument names as the CLI.
 
 ## Reducing whole progressions
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov reduce '{"branches":[[1,0],[3,2]],"through":100,"depth":24,"extra":24}'
 nietslov run reductions --output reductions
@@ -283,8 +287,8 @@ Compare the certificate's branch table with the intended system.
 checker and Lean both propagate the two progressions exactly. Lean proves
 the property for every t. Invalid evidence cannot be exported as a proof.
 
-Rust callers use `reduction::discover`, `Certificate::{apply,verify,lean_source}`,
-`wire::{reduction_certificate,parse_reduction}` and `lean::verify_reduction`.
+Rust callers use `reduction::{discover,Certificate}` and `verify_reduction`,
+`reduction_certificate` and `parse_reduction` in `experiments::tools`.
 The Python binding exposes `nietslov.reduce` with the same argument names.
 
 ## Unknown polynomial functions
@@ -406,8 +410,11 @@ valid problem beyond the current search limits. Check `status` and
   is a comparison or a quantified `require`. The optional `where` filters
   indices by comparisons joined with `&`. Index arithmetic is checked
   signed 64-bit arithmetic with exact division, positive modulus `%` and
-  nonnegative integer powers of a single bound index.
-  Unknown-dependent indices, shadowing and entirely empty filters fail.
+  nonnegative whole powers, as in `(i-j)^2*(k-l)^2=4`. A range can depend
+  on the indices before it. A sum over no indices is 0 and a product 1.
+  A least or greatest value needs at least one index.
+  Unknown-dependent indices, shadowing and a `forall` that covers nothing
+  fail.
 - Use `evaluate` for a closed expression such as a [long sum](#long-sums),
   `find` for a determined value, `minimum` or `maximum` for optimization.
   Finite spaces also accept `minimizer`, `maximizer`, `sum`,
@@ -535,10 +542,11 @@ The `integer_roots` answer has `variable: x` and `values: ["-3","3"]`.
 Values are distinct, sorted decimal integers. The accompanying linear
 factors retain multiplicity and nonintegral roots for replay. This route
 accepts one polynomial equation in a single letter with integer sums,
-products and powers of degree 1 through 12. It requires a complete split
-over the rationals. A remaining factor gives `unknown`, even when some
-roots were found. For example, `2*x=3` has a certified empty list while
-`x^2=2` remains unresolved by this route.
+products and powers of degree 1 through 64. If irrational or complex
+roots are left, `rest` holds the coefficients of the remaining factor
+from the constant upwards. No integer makes it zero, because it keeps one
+sign between the integers around its real roots. So `2*x=3` and `x^2=2`
+both have a certified empty list, and `(x-1)*(x^2-2)=0` has the value 1.
 
 ```yaml
 version: 1
@@ -596,8 +604,8 @@ a result even if the rational image is finite.
 For **one rational variable**, combine a polynomial equation with
 polynomial comparisons `<`, `<=`, `>`, `>=` or `!=` in `constraints`.
 Native replay proves the finite coordinate cover in `projection.preimages`,
-including rejected roots. A residual factor with a positive constant
-and otherwise only nonnegative even-power terms has no real root.
+including rejected roots. A factor without a real root is dropped after an
+exact count of its real roots.
 Replay tests every condition exactly and evaluates
 the polynomial target on the surviving coordinates. It sorts distinct
 outputs and keeps the first surviving witness for each. The result can be
@@ -724,8 +732,8 @@ An entry can refer to other definitions in any order. Cycles, shadowing,
 empty families and out-of-domain references fail compilation. Definitions
 introduce no independent choices. Each expression is expanded in its own
 scope with parentheses. They apply to ordinary models and finite spaces.
-Sequence, permutation-word and formal identity compilers have their own
-binding rules and reject extra definitions.
+Sequence and formal identity compilers have their own binding rules and
+reject extra definitions.
 
 ### Long sums
 
@@ -749,6 +757,119 @@ too long for the expression reader, there are two other forms.
   partial total has more than 65,536 bits, the sum is written out term by
   term instead. A long one then ends with `expression limit`.
 
+### Tables given by rules
+
+```yaml
+version: 1
+tables:
+  T:
+    indices: [n]
+    rules:
+      - {where: "n<0", value: 0}
+      - {where: "n=0", value: 1}
+      - {value: "T(n-1)+T(n-3)"}
+goal: {evaluate: "T(30)"}
+```
+
+This counts the 58,425 ways to fill a strip of 30 cells with pieces of one
+and three cells. An entry follows the first rule whose `where` holds, and a
+rule without `where` always holds. A rule can use every table of the
+question in any order. An entry is worked out when it is first needed and
+then kept. So a table has no size, and entries that nobody uses cost nothing.
+
+A rule reads its indices, `given` numbers, matrices and index domains.
+
+| Part | Meaning |
+| --- | --- |
+| `+ - * /` | Exact arithmetic on fractions |
+| `a%b`, `mod(a,b)` | The remainder from 0 to b−1 of whole numbers, for positive b |
+| `x^k` | A whole power. `x^0` is 1 for every x, also for 0. |
+| `=`, `!=`, `<`, `<=`, `>`, `>=`, `&`, <code>&#124;</code> | Conditions for `where` |
+| `abs`, `floor`, `ceil`, `factorial`, `choose`, `gcd`, `lcm`, `min`, `max` | Functions of numbers |
+| `sum(a in 0..n, b in 0..a where a!=b: ...)` | A total over indices. `product`, `min` and `max` read the same way. |
+
+A range can depend on the indices before it. An empty sum is 0 and an empty
+product is 1. An empty minimum or maximum is an error.
+
+Nothing missing counts as zero. Compilation stops if no rule covers an entry,
+if entries need each other in a circle, if a divisor is zero or if an index is
+no whole number. The error names the entry.
+
+Use an entry wherever a declaration takes a number: in the goal, constraints,
+definitions, ranges, domains and `where`. An unknown with a finite domain can
+[choose the entry](#entries-chosen-by-an-unknown). All other indices must be
+known while compiling.
+
+Rules are assumptions of the question, like its other declarations. The
+certificate says what follows from them. A rule can state a published
+recursion, and the caller answers for its source. Files that several
+questions share can hold such rules, see [Shared definitions](#shared-definitions).
+
+Working out entries is part of `work`, and the kept entries are part of
+`table_bytes`. The search gets the rest. `compile_manifest` takes the
+same `budget` and allows 67,108,864 steps and 256 MiB without one. The
+compiled problem shows the numbers. Replay starts from the declaration
+and works out every used entry again. Lean would only see the numbers,
+so there is no Lean export.
+
+### Averages over random unknowns
+
+```yaml
+version: 1
+unknowns:
+  M: {type: matrix, rows: 2, columns: 2, domain: {normal: {mean: 0, variance: 1}}}
+  u: {uniform: [0, 1]}
+goal: {expectation: "(det(M)+u)^2"}
+```
+
+The answer is 7/3. A random unknown has one of three laws.
+
+| Domain | Law |
+| --- | --- |
+| `{normal: {mean: m, variance: v}}` | Normal. The variance is not negative. |
+| `{uniform: [a, b]}` | Evenly spread between a and b |
+| `{moments: name}` | Given by a table with one index k, the average of x^k. `name(0)` must be 1. The caller answers for the existence of such a law. |
+
+Numbers in a law can be fractions such as `"1/2"`, `given` numbers and table
+entries. The coordinates of a matrix or function are independent, and so are
+different unknowns. A symmetric matrix uses each coordinate twice.
+
+The goal `expectation` takes a polynomial in the random unknowns. For other
+statistics use `expectation(...)` in `evaluate`, for example
+`expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
+and cannot stand next to other unknowns. A law with a joint density is a
+quotient of [constant terms or integrals](#constant-terms). Work, replay
+and Lean follow the same rules as for tables.
+
+### Constant terms
+
+`coefficient(f,x,k)` is the coefficient of x^k in a polynomial and
+`integral(f,x,a,b)` its integral between rational ends. Both can be nested,
+which covers several unknowns.
+
+```yaml
+version: 1
+goal: {evaluate: "coefficient(coefficient((x^2*y+y+x*y^2+x)^6,x,6),y,6)"}
+```
+
+This counts the 400 closed walks of six steps on the square grid. A step
+multiplies by x, 1/x, y or 1/y. Every step has an extra factor xy, so that
+all powers stay positive, and the coefficient moves accordingly.
+
+Many counts and averages have this form.
+
+| Question | Declaration |
+| --- | --- |
+| Invariants of a representation of SL(2) with weights w | The coefficient of 1 in the sum of all x^w times 1−x² |
+| Intersections of conditions on k-planes in n-space | The coefficient of the product of all xᵢ^(n−i) in the symmetric polynomials of the conditions times all xᵢ−xⱼ with i<j |
+| Averages over unitary matrices of order n | The constant term of the function of the eigenvalues times all 1−xᵢ/xⱼ with i≠j, divided by n! |
+| Averages for a density with powers of xᵢ−xⱼ | A quotient of two nested integrals |
+| Volume of a body with whole corners in dimension d | `sum(j in 0..d: (-1)^(d-j)*choose(d,j)*P(j))`, where P(j) counts the whole points of its j-th multiple. The unit is the smallest simplex. |
+
+A variable is a single letter that the question does not use otherwise. It
+occurs with powers up to 128. An expansion may take up to 1,048,576 products
+of two terms. They are part of `work`.
+
 ### Subsets and scoped predicates
 
 ```yaml
@@ -766,8 +887,8 @@ Each subset is enumerated once in increasing label order. An index set
 has distinct labels. Subset sizes range from one through eight and each
 domain has at most 4,096 entries. A subset may itself be the source of a
 nested subset. Refer to a subset-indexed function with the bound subset.
-Use a rectangular domain for ordered pairs. No quotient by vertex or
-color permutations is implied.
+Use a rectangular domain for ordered pairs. All labels count as different,
+unless the question [declares changes](#counting-up-to-declared-changes).
 
 Ordered and distinctness predicates accept the same binders as sums.
 For example `all_different(i in I, j in I where i<j: a(j)-a(i))`
@@ -778,107 +899,138 @@ argument is a bit. Other domains keep the general comparison.
 At least two arguments are required.
 Repeated expressions retain their multiplicity.
 
-### Closed finite measures
-
-A measure binds a domain, predicates and group action in one expression.
-Omit the quotient to keep labels. Every predicate must hold simultaneously.
-Within a measure, repeated predicates or generators have no additional
-effect. No outer fields besides the version and goal are permitted.
+### Entries chosen by an unknown
 
 ```yaml
 version: 1
-goal:
-  measure:
-    domain: {functions: {domain: {product: [2, 2]}, codomain: 3}}
-    quotient: [axes, values]
+unknowns:
+  f: {type: function, from: 0..3, to: 0..3}
+constraints:
+  - forall: {i: 0..3, j: 0..3}
+    require: "f(mod(i+f(j),4))=mod(f(i)+j,4)"
+goal: {count: f}
 ```
 
-This counts ternary functions on two binary coordinates up to permuting
-coordinates and renaming colors. The `factors` generator additionally
-allows an independent permutation of the symbols on each axis. Products
-of binary sets support any positive codomain size in the byte domain.
+Two functions satisfy this. With finite domains an index can depend on the
+choice, as in `f(f(i))`, `W(x,y)` or `T(x+y)`. This works for functions,
+matrices, named expressions and [tables given by rules](#tables-given-by-rules).
+An index can use `+`, `-`, `*`, exact `/`, whole powers and `mod`. The
+unknowns in one index can have up to 4,096 combinations of values. Each value
+of the index needs an entry, whether or not the constraints allow it.
+Otherwise compilation stops and names the missing entry.
 
-| Domain | Predicates | Quotient generators |
-| --- | --- | --- |
-| `families: {subsets: {of: n, size: k}}` | `spanning`, and for pairs also `connected`, `even_degree`, `{degree: d}` | `vertices` |
-| `families: {injections: {length: 2, into: n}}` | `strongly_connected` | `vertices` |
-| `orientations: {subsets: {of: n, size: 2}}` | `{outdegree: d}` | `vertices` |
-| `families: {product: [n, n]}` | uniform positive `{degree: d}` required, optional `connected` | `factors` required, optional `exchange` |
-
-A family is a subset of the indicated set. An orientation selects one
-direction for each pair. A degree applies to every vertex. Spanning
-requires every vertex to occur. In a product the two copies are disjoint.
-`factors` acts independently on each copy and `exchange` swaps them.
-Positive sizes and degrees use byte integers, with degree zero also
-allowed for ordinary graphs and orientations.
-
-Inspect `manifest.cycle_index_example` through `describe` in a research
-installation. Rust callers can build `goal::measure::Measure` or load a
-manifest and use the standard compilation and discovery methods. The
-compiled `Cardinality` expression is a closed mathematical request.
-Native verification recomputes the exact count with the supplied limits.
-There is no Lean exporter for this reduction. Work charges class visits,
-cycle splits, coefficient transitions and function assignments by orbit.
-Retained state counts toward the table budget. Unrepresentable widths
-and exhausted budgets give no cardinality.
-
-### Exact joint integrals
-
-The closed `integral` goal has a `domain` and one statistic. It takes no
-outer data. For example, a Hermitian Gaussian with matrix variable H
-has independent, centered coordinates on and above the diagonal. The
-upper entries have independent real and imaginary parts.
+### Joined points and loops
 
 ```yaml
 version: 1
-goal:
-  integral:
-    domain:
-      hermitian_gaussian:
-        order: 2
-        diagonal_variance: 2
-        off_diagonal_component_variance: 1
-    expectation:
-      - trace: H^2+I
+given: {P: 1..5}
+unknowns:
+  x: {type: function, from: "subsets(P,2)", to: 0..1}
+constraints:
+  - "joined(P, (i in P, j in P where i<j: i-j if x(i,j)=1))"
+  - "loop_free((i in P, j in P where i<j: i-j if x(i,j)=1))"
+goal: {count: x}
 ```
 
-For Rust use `goal::measure::integrals::Integral` or the regular
-manifest methods. Inspect `joint_integral_example` under `describe
-manifest` in a research installation. The finite rational result is
-returned as `answer.value`. Native replay reconstructs the joint law,
-normalization and statistic. No Lean exporter is provided.
+This counts the 125 trees on five named points. A pair `i-j` links two points
+in both directions and a pair `i->j` in one. After `if` stands any condition
+on the unknowns. A pair without `if` is always there.
 
-**Matrix laws.** The positive integral diagonal variance must be twice
-the rational variance of each off-diagonal component. A second family
-uses `domain: {haar: {unitary: n}}` or
-`domain: {haar: {unitary_symplectic: n}}`. Here U is the random matrix
-and n is its full complex size, even in the symplectic case.
+| Condition | Meaning |
+| --- | --- |
+| `joined(points, pairs)` | From each listed point the chosen pairs lead to every other listed point. They may pass through points that are not listed. |
+| `loop_free(pairs)` | The chosen pairs close no loop. With `i->j` no loop runs along the directions. |
 
-The `expectation` list multiplies scalar observations. Use either traces
-or absolute determinants throughout. Each observation contains
-`trace` or `abs_det` of a rational polynomial in the matrix and identity
-I, with optional scalar `power` defaulting to 1. Absolute determinant
-powers must be even. A `covariance` list takes two real statistics.
-Complex unitary trace covariance is unsupported. Trace products use
-exact derivative tables. Determinants use fraction-free elimination.
+Points are natural numbers. The listed points are a range, a list such as
+`[0,m*n+1]` or the name of an index domain. Write pairs one by one, separated by commas, or let
+indices run in parentheses, as in the terms of a sum. `joined` can mix both
+kinds of pairs and `loop_free` cannot. Two pairs between the same points close
+a loop.
 
-**Polynomial densities.** A domain with `product` and `density`
-specifies one `{interval: [a,b]}` per coordinate on identical supports.
-The density multiplies the same factors on each coordinate and a power
-of every pair difference. A factor `{linear: [c,d], power: k}` contributes
-(c+d x) raised to k. The `density.each` list accepts nonnegative factors
-with nonzero weight. The `density.pair_difference_power` can be 0, 2 or 4.
-Use `probability: {each_in: [[u,v],[w,z]]}` for a union of intervals
-applied to every coordinate. The compiler clips and merges intervals.
-Specify exact fractions as strings.
+Use the conditions in `constraints` or as the event of a `probability` goal,
+with other conditions joined by `&`. They cannot be one side of `|`. Finite
+domains are required. A text request has the same conditions with each pair
+written out, for example
+`Space a,b in 0..1; where joined([1,3],1-2 if a=1,2-3 if b=1,1-3 if a=b); count`.
 
-**Walk bridges.** A `walks` domain takes equal-length `start` and `end`
-lists, `increments: [-1,1]` and an integer `steps`. Every path takes
-independent fair steps conditioned on its specified endpoint.
-`probability.every_time` takes a list of simultaneous predicates
-including endpoints. `positive` excludes zero and negative positions.
-`strictly_increasing` orders the positions by path index and requires
-equal parity among the starts. Impossible conditioning is an error.
+Chosen edges, paths, cycles, tours, directions of edges and connections
+between two sides are all questions of this kind. A path from s to t has one
+chosen edge at s and at t, none or two at every other point, and no loop.
+For a connection between two sides add one point for each side.
+
+### Counting up to declared changes
+
+```yaml
+version: 1
+unknowns:
+  f: {type: function, from: [1..2, 1..2], to: 1..3}
+alike:
+  - map: {"f(i,j)": "f(j,i)"}
+  - permute: {p: 1..3}
+    map: {"f(i,j)": "p(f(i,j))"}
+goal: {count: f}
+```
+
+There are 81 such functions and ten kinds of them, if exchanging the two
+arguments or renaming the values makes no difference. Each entry of `alike`
+declares changes that turn a choice into one of the same kind. `count` then
+counts kinds. Everything that the changes generate together counts as well.
+
+The left side of a `map` names an unknown with index names and the right side
+says which old entry it takes over. `permute` declares names for all
+arrangements of a list. Use such a name in an index to move entries, as in
+`"x(a,b)": "x(p(a),p(b))"`, or around the entry to change its value. The
+right side can also calculate with the entry, for example `"1-x(i)"`. Entries
+that a map leaves out stay as they are.
+
+A change has to be reversible and has to turn every allowed choice into an
+allowed one. If it breaks a constraint the request ends with
+`a declared change breaks a condition`. The goal has to be `count`, and the
+domains have to be finite with at most 128 values each. A text request
+declares changes as cycles of unknowns or of values, `alike (a,b)(c,d),(e=0,e=1)`.
+
+The number of kinds is the average, over all changes, of the number of choices
+that a change leaves as they are. The engine counts one change of each cycle
+type for arrangements of a list and lists all changes of any other group.
+These counts have no Lean export.
+
+### Assumptions
+
+```yaml
+version: 1
+unknowns: {x: natural, y: natural}
+constraints: ["9*x*(x+1)*(2*x+1)=6*y^2"]
+assume:
+  - name: Watson 1918
+    statement: x<=24
+goal: {maximum: x+y}
+```
+
+A question can bring statements that it takes as true without proof, such as a
+published theorem. `x(x+1)(2x+1)/6` is a square only for `x` = 0, 1 and 24, so
+the maximum is 234 at `x=24`. Each entry of `assume` has the source as its
+`name` and a condition on the unknowns as its `statement`, written like a
+constraint. The engine uses the statement like any other condition, with every
+method. The result lists every assumption under `assumptions`, the
+certificate holds the same list, and `verify` refuses a certificate whose list
+differs from the question. A Lean export starts with one comment line for each
+assumption, and the theorem has each one as a hypothesis.
+
+An assumption never stands in for an example: a best value still comes with a
+point that satisfies every condition. Give the published statement about the
+equation, such as its complete solution set or a bound from it, not the answer
+to the question. An assumption that contradicts the constraints makes every
+conclusion provable. When the engine finds that nothing satisfies the
+conditions, it asks again without the assumptions, and if that does not show
+the same, the result has `warning: nothing satisfies the conditions together
+with the assumptions`.
+
+A text request writes each assumption as one part of a `Model` or `Space`,
+between the unknowns and the question, with the name before the first colon:
+`Model natural x,y; 9*x*(x+1)*(2*x+1)=6*y^2; assume Watson 1918: x<=24; maximum x+y`.
+A name has 1 to 256 characters without `;` or `:`. A declaration with
+assumptions compiles to such a model or space, so its goal has to be one that
+they ask.
 
 ### Replay and scope
 
@@ -924,17 +1076,12 @@ request. The following examples cover the remaining formal object types.
 nietslov describe manifest | jq '.identity_example' | nietslov agent
 ```
 
-For a finite `minimizer` or `maximizer`, ask for the attaining assignment
-when the question requires a witness. A finite frontier can retain an
-attaining prefix per live row. Its storage counts against the table
-limit and the final example is checked on the original expressions.
-Other finite objectives can require full enumeration.
-
-For a finite `minimizer` or `maximizer` with no feasible assignment,
-a complete search returns `{"kind":"empty"}`. Native replay checks the
-same constraints and objective. A budget stop remains inconclusive.
-A value-only minimum, maximum, expectation or conditional probability
-on an empty space remains undefined.
+Ask for `minimizer` or `maximizer` when a question over finite domains
+requires a choice that attains the best value. The example is checked on the
+original expressions. If no choice is allowed, a complete search returns
+`{"kind":"empty"}`. Native replay checks the same constraints and objective.
+A budget stop remains inconclusive. A value-only minimum, maximum,
+expectation or conditional probability on an empty space remains undefined.
 
 ```sh
 nietslov describe manifest | jq '.empty_optimizer_example' | nietslov agent
@@ -959,7 +1106,7 @@ comparison with composition disabled.
 | --- | --- |
 | Evaluate, Compute, Calculate or Find | An exact rational value for a closed expression |
 | Expand or Simplify | Polynomial coefficients with their exponent vectors in first variable order, or a scalar |
-| Solve | A unique assignment, a complete set of rational roots or square preimages with multiplicities, all assignments or the empty set |
+| Solve | A unique assignment, the complete set of rational or real roots, all assignments or the empty set |
 | Factor | A scalar and primitive linear factors with multiplicities |
 | Sum *expression* for i=A..B | A polynomial in the upper endpoint, the empty-range result and a value when B is numeric |
 | Determine *expression* given *equations* | One value shared by all solutions and an example establishing existence |
@@ -1020,40 +1167,65 @@ Text goals accept a numeric `budget` or an object. Each field is optional.
 | Field | Default | Scope |
 | --- | --- | --- |
 | `work` | 16,384 | Total search units across attempts and workers, up to the host's maximum `usize` |
-| `table_bytes` | 33,554,432 | Retained sum and join entries, ordered row heads and matching pairs, finite-space frontiers and prefix caches, draw masks, incidence tables and affine program cells |
-| `workers` | automatic | Positive upper bound on parallel draw workers, also limited by available CPUs and jobs |
+| `table_bytes` | 33,554,432 | Remembered parts of [finite questions](#how-finite-questions-are-answered), solutions a descent has seen, remembered counts of fraction sums, ordered row heads and matching pairs, what each equation of a box over whole numbers allows, and affine program cells |
+| `workers` | automatic | Positive upper bound on parallel workers for counts of fraction sums, also limited by available CPUs and jobs |
+| `without` | none | Names of [rules](#the-rules-of-the-search) that the search may not use |
 
 The numeric form sets work alone and preserves the existing response shape.
-An object adds `resources` with the effective limits, `peak_table_bytes` and
-`workers_used`. The top-level `work` gives the charged units. A limit is an
+An object adds `resources` with the effective limits, `peak_table_bytes`,
+`workers_used` and `rules`, the names of the rules that the search asked. The top-level `work` gives the charged units. A limit is an
 allowance. Completed searches and unsupported representations can stop early.
-Automatic draw scheduling stays serial below one million remaining units.
-An explicit worker limit also enables parallel scheduling on smaller draws.
+Automatic scheduling stays serial below one million remaining units. An
+explicit worker limit also enables parallel scheduling on smaller counts.
 
 Storage accounts for entry sizes, retained row data and integer magnitudes.
 Successive minimum search boxes reuse the allowance. Process RSS also
 includes allocator overhead, spare capacity, worker scratch space and other
 memory outside these indexes. Use an OS limit for a hard RSS boundary.
+[Sums of squares](#bounds-by-sums-of-squares) do not draw on `table_bytes`.
+Their own limits on monomials and rows bound the memory. The largest searches
+measured took 110 MB.
+
+A question about real polynomials is searched in rounds, the first with
+16,384 units and each later one with eight times as many. A larger budget
+finds whatever an earlier round finds, with the same work.
 
 An incomplete search returns `unknown`. After a full unsuccessful minimum
 search box, `excluded_through` records its upper endpoint. On storage
 exhaustion `required_table_bytes` gives the size with the next entry included.
-A rejected finite product reports its exact `required_work` as a decimal
-string even when it exceeds the host integer range. Neither figure estimates
-the total cost of finding an answer.
+It does not estimate the total cost of finding an answer. A finite question
+never fails for want of storage. It then forgets parts and takes more work.
 
-Rust callers use `goal::Resources`, `discover_with_resources`,
-`discover_direct_with_resources` and `partition_proof_with_resources`.
+Rust callers use `goal::Resources`, `discover_with_resources` and
+`discover_direct_with_resources`.
 The corresponding `verify_with_resources`, `lean_source_with_resources`
 and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
-in `verify` or `lean_source`. With no replay request the original defaults
-apply, 16,384 units for ordinary goals and up to 100 billion for balanced
-draws and factored graphs. Explicit limits override both defaults. An
+in `verify` or `lean_source`. With no replay request the defaults are
+16,384 units for ordinary goals, 4,194,304 for finite questions and 100
+billion for sums of reciprocals, whose units are much smaller. So even a
+false claim ends within minutes. Explicit limits override all of them. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
 independent of native work.
+
+### The rules of the search
+
+```sh
+nietslov rules
+nietslov construct '{"problem":"Model real x,y; x^2+y^2=1; maximum x+y","budget":{"work":16384,"without":["squares"]}}'
+```
+
+The first command lists every general rule of the search with one line on
+what it does. A search tries the rules that fit the form of a question, one
+after the other. None of them knows a particular question. The second command
+asks without one rule. If another rule finds an answer, it is the same one,
+because a certificate proves it. A replay ignores `without`.
+
+In Rust the list is `goal::RULES` and the field takes a `goal::Rules`, as in
+`Rules::NONE.with(Rule::Squares)`. The [worked examples](../experiments/README.md#worked-examples)
+use the switch to check that every rule serves more than one question.
 
 ### Admissible examples
 
@@ -1077,18 +1249,18 @@ An unsuccessful search gives no proof of infeasibility.
 
 ```sh
 nietslov construct '{"problem":"Model natural t; t>=5; t<100; mod(t,8)=2; mod(t,6)=4; maximum t"}'
-echo '{"operation":"construct","problem":"Space k in 17..100016; where mod(k^2+2*k+1,12)=4 | mod(k,9)>7; count"}' | nietslov agent
+echo '{"operation":"construct","problem":"Model natural u; u>4; u<40; mod(u^2+1,5)=0; count"}' | nietslov agent
 nietslov construct '{"problem":"Evaluate mod((41^511+3)*5^1234,119)"}'
 ```
 
-The answers are 82, 44,445 and 81. Use `goal::discover` or `construct`.
+The answers are 82, 14 and 81. Use `goal::discover` or `construct`.
 The engine can treat one natural variable as a repeating sequence.
-Use `Model natural x` with optional separate lower or upper bounds on x,
-or `Space x in lo..hi` with inclusive natural endpoints. Conditions
-compare `mod(P(x),d)` to natural literals using `=`, `!=`, `<`, `<=`,
-`>` or `>=`. Use parentheses, `&` and `|` to combine tests. The requests
+Use `Model natural x` with optional separate lower or upper bounds on x.
+Conditions compare `mod(P(x),d)` to natural literals using `=`, `!=`, `<`,
+`<=`, `>` or `>=`. Use parentheses, `&` and `|` to combine tests. The requests
 `minimum x` and `maximum x` return a value. A `count` returns the number of
-matching integers. Only a minimum can omit an upper endpoint.
+matching integers. Only a minimum can omit an upper endpoint. A `Space` with a
+[long range](#long-ranges) takes many more conditions and goals.
 
 P uses natural constants, addition, multiplication and positive powers.
 An outer `mod` can also enclose a closed expression with large exponents.
@@ -1104,13 +1276,14 @@ position in the original interval. An extremum stops at the first
 accepted position from the relevant end. Missing witnesses or exhausted
 budgets leave the request unanswered. Native replay reconstructs the
 domain. Lean checks the witness and every better candidate, or proves
-the count over the full interval by induction on repeated blocks.
+the count over the full interval by induction on repeated blocks. The same
+proof covers a `Space` over one long range that asks for no more than this.
 
 ### Finite spaces
 
 ```sh
 nietslov construct '{"problem":"Space x,y in 1..6; where x+y>=6; probability x=y"}'
-echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area"}' | nietslov agent
+echo '{"operation":"construct","problem":"Space k in 0..3; R:Rectangle; R.width=k; R.height=k+1; expectation R.area","include":["shapes"]}' | nietslov agent
 ```
 
 Conditioning on a sum of at least six leaves 26 ordered pairs, four with
@@ -1130,6 +1303,8 @@ Each new declaration starts an independent group.
 | `pick x,y from [2,3,3,7]` | Two-element subset, bound in increasing position order |
 | `let t=x+y` | A scalar expression in names already in scope |
 | `where x>0 & (x=y \| t<4)` | Restrict the space before measuring |
+| `where joined(1..3,1-2 if x>0,2-3)` | Chosen pairs [join points or close no loop](#joined-points-and-loops) |
+| `alike (x,y)` | Choices that [count as the same](#counting-up-to-declared-changes) |
 
 Both ranges and lists work with all three binding forms. Use comparisons
 `=`, `!=`, `<`, `<=`, `>`, `>=`. Conjunction `&` binds tighter than
@@ -1138,485 +1313,262 @@ and their constraints if needed. Every unbound field must reduce to a
 function of the positions. Unknown continuous choices have no implied
 distribution.
 
-End with `count`, `sum EXPR`, `minimum EXPR`, `maximum EXPR`,
-`expectation EXPR`, `probability CONDITION` or `find EXPR`. The latter
-succeeds only for a constant observation on a nonempty space. Empty
-spaces have count and sum zero. Their other observations are undefined.
-The goal is `measure`. Answers have kind `count` or `value`, in exact
-decimal integer or rational notation. The trial index reports inclusive
-upper position indices, the number of states including the initial
-state and the total feasible multiplicity. Work counts attempted
-position transitions, including excluded positions.
+| Question | Answer |
+|---|---|
+| `count` | The number of allowed choices of positions |
+| `sum EXPR`, `expectation EXPR` | The total or the average of a value over the allowed choices |
+| `probability CONDITION` | The share of the allowed choices that meet the condition too |
+| `minimum EXPR`, `maximum EXPR` | The best value |
+| `minimizer EXPR`, `maximizer EXPR` | The best value with a choice that attains it. Of several, take the smallest position for the last declared unknown, then for the one before, and so on. |
+| `find EXPR` | The one value that all allowed choices share |
 
-When a space uses only explicit axes and `where` filters, the solver can
-also evaluate scalar operations on the outcomes. For example,
+Without an allowed choice, count and sum are zero and `minimizer` and
+`maximizer` give the kind `empty`. The other questions have no answer then.
+Counts are exact integers of any size and the other values are exact fractions.
+
+Expressions can use the operations of [closed calculations](#closed-operations-inside-a-request),
+with fractions, order statistics, rounding, remainders, divisors, roots of
+squares and determinants up to order 12. Every operation must be defined for
+every choice, also for those that a condition excludes. Otherwise the request
+stays unanswered. For example,
 
 ```sh
 nietslov construct '{"problem":"Space x,y in 0..3; where mod(x+y,3)=1; expectation max(x,y)"}'
 ```
 
-This returns 2. The solver collects the operands of the filters and
-target, compiles each shared polynomial once and retains the multiplicity
-of every distinct operand tuple. It then applies the scalar operations
-to each tuple. This step costs one additional work unit per tuple.
-Supported operations include absolute value, rational division, exact
-square root, floor, ceiling, order statistics and natural-number
-operations such as remainder and greatest common divisor.
+returns 2.
 
-Every operation must be defined throughout the sampling space, including
-positions excluded by a filter or a short-circuited disjunction. An
-undefined operation leaves the request unanswered. For this representation
-Lean checks domain conditions over the original position tuples in
-addition to the requested result.
+With up to eight names, lists of up to 64 values and no more than 1,024 bytes
+a space can contain declared objects, units and attributes. Every other space
+is read as one shared graph of expressions, in which each `let` is a node.
+It has up to 4,096 names, 65,536 comparisons, 65,536 nodes, 2 MiB of text and
+lists of up to 4,096 signed 64-bit integers. An expression can nest
+48 parentheses. A range `a..b` can be [longer than a list](#long-ranges).
 
-The native fold visits available positions directly. For total arithmetic
-and order statistics, it can discard a partial assignment as soon as a
-required polynomial comparison fails. It keeps all branches when an
-operation could be undefined. In either case it checks the original
-predicate on every surviving tuple.
+### How finite questions are answered
 
-The general fold uses at most eight bound positions and 64 entries per range or list
-with signed 32-bit integer values. Polynomial expressions use explicit
-multiplication, positive integer powers and constant divisors. The
-[model limits](#relational-models) apply after expansion. Each atomic
-condition uses one equation slot in a model. Spaces on explicit axes
-can instead collect the operands of up to 32 comparisons, including
-those in the requested probability. The compiled observation and its
-constraints share a cap of 128 coefficients and output slots. Axis
-exponents are limited to 64. Exhaustion gives `unknown`.
+One search answers all of these questions and their forms in a manifest. It
+knows no family of problems. It has these steps. A name in parentheses is that
+of a [rule](#the-rules-of-the-search) that a budget can leave out.
 
-Native verification repeats the finite fold. Lean evaluates the
-original expressions independently over positions, checking replacement
-and order by their indices. For independent axes the exporter lists at
-most 2,048 cumulative prefixes, trying early filters when the full
-product exceeds that. Beyond it, Lean checks [a table](#checking-a-table-in-lean) where one exists.
-Otherwise the replay work allowance limits the cumulative prefixes. A
-draw counts prefixes of distinct positions. A pick counts only increasing
-position tuples. Equal entries at different positions remain distinct. A
-compressed native result can require a larger replay allowance for
-positional export.
+1. **Read.** An unknown is a position in its list. A comparison becomes a sum
+   with one weight for each position, a table for two unknowns, or a formula.
+   Values that all have to differ are labels in one group. Unknowns with the
+   same conditions can become one.
+2. **Remove.** Take away positions that no allowed choice can use and
+   conditions that always hold. Labels that fit no complete assignment go as
+   well (`matching`). A condition that others imply is set aside (`spare`). It
+   still shortens lists and has no part in the choice of the next step.
+   Unknowns whose part is settled leave a factor. An unknown that only one
+   condition speaks of is summed out (`gather`).
+3. **Split.** Parts that share no condition are independent. Counts multiply,
+   totals combine, best values add.
+4. **Remember** (`memory`). Write each part down in an order that depends on its
+   shape alone. The complete description is the key of its answer. So a part
+   comes up again under other names, in another order or with its values shifted,
+   and still costs nothing. Parts with equal keys have equal answers because the
+   key is the part. What only the whole question implied about a part belongs to
+   its description too.
+5. **Branch.** Otherwise settle some unknowns in every possible way and go on
+   with what each choice leaves. Of unknowns that can trade places only one is
+   tried (`twins`). No order suits every question, so several ways take turns
+   with growing shares of the work. What one of them finds out about a part
+   stays true for the others.
+   - *The tightest condition first.* It is always there.
+   - *Along a line* (`line`). All choices settle the unknowns in the same order.
+     Of each choice only what it leaves of the conditions is kept. Choices that
+     leave the same go on as one. If all unknowns take different labels and only
+     the order of the labels counts, the remaining labels get new numbers after
+     every choice, and more choices leave the same (`ranks`).
+   - *By blocks* (`blocks`). This is for questions that only ask for different
+     labels. The
+     unknowns are cut into blocks. A table says for each block in how many ways
+     the labels can use its places, and the blocks are joined one after the
+     other. Exchanging labels, and trades of unknowns that keep all conditions,
+     make most of the cases on the way equal. A label that some unknowns cannot
+     take counts as one more unknown. Cases that leave a label more uses than
+     there is room for are dropped. A rough estimate picks the cut. It changes the
+     time and never the answer.
+   - *By shares* (`share`). This is for best values. Some questions stay the same when
+     their unknowns trade places. Take a few of them. Averaged over all such
+     trades, a choice spends on them exactly the share that their number has in
+     the whole. So some best choice spends at most that share there, and these
+     unknowns can be settled first.
 
-#### Counts with overlapping sums
+Some general facts shorten this.
+
+- Equations are combined until each has few terms (`short-rows`). If all labels
+  of a group are used up, their sum is known, which is one more equation. An
+  equation of the question gives way only to shorter ones that say the same. A
+  new one has to be much shorter than those it comes from.
+- For an equation with fewer choices than possible sums, list the sums of
+  either half and keep only values that some meeting pair needs (`halves`).
+- For a best value every condition gets a price for each unit it is broken by
+  (`prices`). Every unknown then takes its cheapest value on its own. No allowed
+  choice costs less than that sum. The prices are whole numbers, so the bound is
+  exact. The search looks just above this bound first, then further and further
+  (`raise`).
+- A sum over all choices is the sum of its parts, and so is an average
+  (`products`). The target is taken apart into products of expressions that each
+  read one unknown. Every factor goes along with its unknown. So a product needs
+  no unknown of its own, and what independent parts add up to multiplies. If the
+  target has several products, this way takes turns with carrying the target as
+  one number.
+- The size of a determinant is the product of the distances of each row from
+  the span of the rows before it (`volume`). This bounds what the free rows can
+  add, and some free row has at least the average share. Exchanging or negating
+  rows and columns changes no size, so one of each kind is enough.
+
+Every number on the way stays below 2⁵². Counts, totals and the products of a
+sum have no limit. If a question needs other larger numbers, the search visits
+all choices and calculates with exact fractions. `work`
+counts parts, listed choices and other steps in like units. `table_bytes`
+limits what steps 4 and 5 remember, which only saves time. With no memory at all
+the same answer comes later or not at all.
+
+Native replay repeats the search. An attaining choice is checked first, on the
+original expressions. Lean can check [a table](#checking-a-table-in-lean) or a
+short list of all choices. A search for a best value that stops early can still
+give [a bound](#bounds-from-a-stopped-search).
 
 ```sh
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j,k,l,m in 0..1; where a+b+c+d+e+f+g+h+j+k+l+m=5; count"}'
-nietslov run partial-sums --output totals
-nietslov verify --verifier lean - < totals/certificate0.json
+nietslov examples trees-on-five-points | jq .request | nietslov agent
+nietslov run finite-questions --output finite
 ```
 
-When a space cannot use the general reader, an independent-position
-`count` can use up to 128 variables, 512 comparisons and 16,384 input
-bytes. Supply one or more `where` filters joined by `&`. Compare sums of
-distinct variable names with signed 32-bit integers using `=`, `>=` or
-`<=`. Each list or range has at most 64 entries. Draws, picks, disjunctions
-and computed expressions remain subject to the general limits except for
-[balanced draws](#balanced-draws).
+The examples whose names speak of selections, covers, orders, words, draws,
+rectangles, sums and determinants are ordinary questions of this kind. So are
+the matching [studies](../experiments/README.md).
 
-The API orders each sum by declaration order and shares identical
-prefixes. At most 512 distinct partial sums may be needed. Once a sum
-has no future use the solver drops it. At each block boundary it adds
-the multiplicities of identical remaining sums using arbitrary precision.
-A block has at most 64 local assignments. Work counts each incoming
-state and each position tried while building a new local transition.
-The trace gives the cumulative number of states at block boundaries.
+#### Long ranges
 
-The certificate retains the original problem and exact count. Native
-verification recomputes the fold. Lean checks [a table](#checking-a-table-in-lean)
-of the original intervals and domain entries.
+```sh
+nietslov construct '{"problem":"Space n in 1..1000000; where mod(n^2,7)=2 & n<=600000; count"}'
+nietslov construct '{"problem":"Space n in 1..1000000000000; where gcd(n,30)=1; sum n"}'
+nietslov construct '{"problem":"Space x,y in 1..5000; where x<y & mod(x+y,3)=0; count"}'
+```
 
-#### Positive integer ranges and Vieta descent
+The answers are 171,428, then 133,333,333,332,666,666,666,668 and 4,165,834.
+A range can have more than 4,096 values. It is not listed. The engine cuts it
+until each piece is short, or until nothing in the question sees more of the
+unknown than a remainder (`repeat`). To find out, it follows every expression through the
+piece. It computes between which values the expression stays, and how fast it
+changes when the unknown moves by a multiple of the common period. Then a piece
+repeats itself if such steps change no condition. That is so for remainders, for
+`gcd` with a constant and for comparisons that hold or fail in the whole piece.
+A condition that always holds therefore costs nothing.
+
+One period stands for the whole piece.
+
+- A count takes it as often as it fits, and once more for the values left over.
+- A sum also needs how the target grows. If the target is a polynomial of
+  degree d along these steps, its sums over the first d + 1 periods determine
+  the sum over all of them.
+- For a best value the target has to rise or fall along the steps. Then the
+  first or the last period is enough. The engine skips pieces that cannot hold a
+  better value than the one it already has.
+
+If an unknown divides the long one, its values together can have a common
+period too long to list. Then that unknown is taken value by value (`cases`).
+
+A comparison of two long unknowns, such as `x<y`, changes along a line. The
+short pieces beside it are listed, so the work grows with the length of the
+range. An unknown over a long range cannot be part of `alike`. The field `index`
+of the trial says how many values were listed.
+
+#### Positive integer ranges and the other root
 
 ```sh
 nietslov construct '{"problem":"Space a,b,c in 1..96; where a^2+b^2+c^2=3*a*b*c; count"}'
 ```
 
-A `count` over three through eight independent positive integer ranges
-can exceed 64 entries per range when a mandatory equality reduces to
-the Markov–Hurwitz equation ∑ xᵢ² = k ∏ xᵢ with k a positive integer.
-The example counts 34 labeled triples. Adding `a<=b & b<=c` leaves
-seven. Endpoints are signed 32-bit integers. All other filters are
-checked on the labeled solutions. An equality inside a disjunction
-alone cannot generate the search. Ordinary input and model limits apply.
+A `count` over one through eight independent positive integer ranges can
+exceed 64 entries per range when a mandatory equality has every unknown
+squared, with a constant coefficient on its square that divides its other
+coefficients. The example counts 34 labeled triples. Adding `a<=b & b<=c`
+leaves seven. Endpoints are signed 64-bit integers. All other filters are
+checked on the solutions. An equality inside a disjunction alone cannot
+generate the search. Ordinary input and model limits apply.
 
-Sort a solution and call its last two coordinates y ≤ z. For each
-coordinate t, replacing it by the sum of all other squares divided
-by t gives the other positive integer root of its quadratic. Replacing
-a nonmaximum strictly exceeds the maximum. Only a unique maximum can
-decrease. Thus each sorted nonminimal tuple has exactly one smaller
-parent. Repeated coordinates generate the same child only once.
+Write the equation as A t² + B t + C = 0 in one unknown t, with B and C
+polynomials in the others. The two values of t add up to −B/A and multiply
+to C/A, so replacing t by the other value leads from one whole solution to
+another. A solution where some replacement is smaller and still inside the
+range steps down, and the sum of its coordinates falls, so every solution
+steps down to one where none does. Cutting the box finds all of those: a
+part goes when the equation's range over it excludes zero, or when for some
+unknown the sum or the product of the two values shows that the other value
+is smaller and still inside the range at every point of the part. It also goes
+when (B² − 4AC)/A², the square of the distance of the two values, is negative
+over the whole part, or has one value there that is not a square. When the
+equation and the ranges are the same for every order of the unknowns, only
+sorted parts are cut and the solutions found are put in every order. From
+them, every replacement that stays inside the ranges reaches the rest.
 
-At a minimal tuple let h be k times the product of the first n−2
-entries and S their square sum. Both roots of
-`t² − hy t + S + y²` must be at least y, with z the smaller one.
-Their sum and product imply h ≥ 3 and (h−2)y² ≤ S ≤ (n−2)y².
-This bounds the prefix product and y independently of the input
-ranges. From these finitely many roots, follow increasing replacements
-until the sorted upper bounds exclude the entire branch. Lower bounds
-and other filters affect only the final labelings.
+Work charges cut parts, solutions and replacements, and the solutions kept
+count towards `table_bytes`. Native verification recomputes the count. Lean
+does not follow the steps. It checks short ranges through
+[a table](#checking-a-table-in-lean).
 
-Work charges prefix visits, candidate y values, sorted tuples and
-partial labelings. Native verification recomputes the count. Lean does
-not follow the descent. It checks short ranges through [a table](#checking-a-table-in-lean).
-
-#### Maximum binary selections
-
-For `Space` with independent binary variables, the objective can be
-the sum of all variables. The [study](../experiments/binary_selections.rs)
-uses these restrictions, also shown by `binary_selections_example` in
-`nietslov describe construct`.
-
-* A sum of distinct variables can require at most one, at least one,
-  or exactly one. Pair conflicts give a graph of compatible choices.
-  A proper coloring bounds every clique from above. If a requirement
-  is still unmet, at least one of its remaining members must be used.
-  The search branches on the requirement with the fewest options.
-* A sum of distinct products of two variables can allow at most one.
-  Each pair must occur once, and the graph of products must split
-  into complete blocks. The solver prepares the valid subsets of each
-  block once. Selecting k members costs k(k−1)/2 product rows.
-  Balancing the remaining block sizes gives a lower bound on cost.
-  The search tries totals from largest to smallest and rejects any
-  repeated use of a row, conflict or unmet requirement.
-
-Limits are 128 variables, 128 lower bounds, 128 product rows and 12
-variables per product block. Other shapes can still use the finite
-expression solver. The table limit covers the incidence masks and
-block choices. The work limit covers preparation, search and the final
-check of the winning assignment against the original expressions.
-Native replay repeats this argument. Lean instead checks [a table](#checking-a-table-in-lean)
-of the selections, within its size limit.
-
-#### Affine caps
-
-When every comparison forbids selecting an entire triple in a binary
-maximum, a pair of vertices may determine the third. The solver checks
-each connected component for ternary affine coordinates. Starting from
-an arbitrary origin, it extends a basis using the inferred third points.
-It then checks every pair against the reconstructed coordinates. Missing
-lines, conflicting completions and nonaffine geometries prevent this
-reduction. Unrestricted positions contribute one each.
-
-Split the last coordinate into three parallel sections. A forbidden
-line is either inside one section or has one point in each. Section
-sizes can be sorted because permutations of the three labels preserve
-both cases. Translating the first two sections independently and the
-last by minus their sum preserves lines. A common invertible linear
-map sends a basis of the first section's span to initial coordinate
-vectors. This also covers lower-dimensional spans.
-
-The search tests total sizes in descending order. For each pair of
-sections the third must avoid every point completing a line across them.
-Search within the remaining points checks internal lines. A single
-search per dimension suffices for isomorphic components. The final
-assignment is checked against the original expressions. Native replay
-reconstructs the coordinates and the search. Lean instead checks
-[a table](#checking-a-table-in-lean) of the selections, within its size limit.
-
-The binary selection limits apply. A section must fit in fewer than
-32 bits. The largest supported component therefore has 81 points.
-Work covers the pair and section checks. The table limit covers the
-incidence and retained section masks. See `affine_caps_example` in
-`nietslov describe construct` and the [study](../experiments/affine_caps.rs).
-
-#### Complete graph incidence
-
-For a count over independent binary variables, sums of distinct names
-can identify edges. A candidate labeling must place every variable on
-one vertex pair, with exactly one variable per pair. Neither names nor
-the order of the constraints supply a proof. See `edge_counts_example`
-in `nietslov describe construct`.
-
-* If the total is n−1 and each nontrivial cut has a positive sum,
-  the selected edges form a spanning tree. The solver constructs every
-  cut from the vertex stars. It checks all other restrictions as exact
-  sums, with up to eight such marks, including marks on cuts. By the
-  [weighted matrix-tree theorem](https://web.stanford.edu/~lindrew/18.212.pdf#page=90)
-  the desired count is a coefficient of a Laplacian minor. A large
-  requested exponent can be replaced by its complement on n−1 edges.
-  The determinant expansion retains only degrees up to those requested.
-* To exclude a two-coloring, each of two families must forbid every
-  monochromatic clique of its size in its color. Co-occurrences
-  suggest stars. After checking the labeling, the solver verifies the
-  number of distinct supports and their vertex sets. It applies the
-  [Ramsey upper bound with the parity improvement](https://math.mit.edu/~apost/courses/18.204_2018/ramsey-numbers.pdf#page=4).
-  Only a contradiction permits disregarding further restrictions.
-
-This reduction accepts up to 2 MiB and 16,384 comparisons. It tries
-trees on 4–13 vertices and coloring exclusions on up to 22 vertices
-with clique sizes 3–8. Additional restrictions can prevent recognition.
-Work covers the incidence checks and coefficient computation. The table
-limit covers the degree masks and determinant table, capped at 2²²
-coefficients. The existing small folds retain precedence. Native
-verification repeats the reduction. Lean instead checks [a table](#checking-a-table-in-lean)
-of the edges, which only small graphs allow.
-See the [installed study](../experiments/edge_counts.rs).
-
-#### Weighted selections on a sphere
-
-For at least three sites with the same positive squared radius, require a
-binary selector per site by `b^2=b` over the reals. Each pair must have a
-squared distance at least `c*b_i*b_j` with common positive integer `c`.
-Maximize a positively weighted sum of all selectors, using integer weights.
-The engine matches coordinate axes and recovers which selector belongs
-to each point from all incident pairs. Repeated, missing or inconsistent
-pairs prevent this reduction.
-
-Normalize the required squared distance by the squared radius to get
-`g`. A selected set of size `m` can carry the largest `m` rewards in any
-order. Unselected sites may repeat a point. The certificate gives
-original coordinates and all selector values. Each coordinate is an
-integer multiple of one fixed square root per axis. This keeps the
-norms and pair distances rational. Native replay reconstructs the
-bound and witness. There is no Lean export.
-
-- For `g > 2`, all off-diagonal inner products are negative. An affine
-  dependence would give disjoint convex combinations with a common
-  value, whose squared norm would be negative. Thus `m <= d+1`. The
-  nonnegative squared norm of the sum gives `m(g-2) <= g`. A centered
-  simplex attains the smaller bound. Beyond the diameter one site fits.
-- For `g <= 2`, signed axes give up to `2d` sites. With
-  `s = 1-g/2`, an off-diagonal product `t` satisfies
-  `t^2 <= s + (s-1)t`. Sum and apply the trace bound
-  `tr(G^2) >= m^2/d` and the nonnegative sum of Gram entries to get
-  `m(1/d-s) <= g`. A bound that leaves room for more sites is insufficient.
-- For `g <= 1`, try a triangle and its antipodes in two dimensions,
-  or signed pairs of coordinate axes divided by the square root of two
-  in higher dimensions. Fitting every site proves optimality immediately.
-  At `g = 1` the circle bound follows by summing consecutive angles.
-  When a higher-dimensional contact bound is needed, the identity
-  `kissing_bound` records the dimension. The verifier assumes the
-  published optimality theorems for [three dimensions](https://arxiv.org/abs/math/0410324)
-  and [four dimensions](https://annals.math.princeton.edu/2008/168-1/p01).
-  It checks the reduction and attainment. It does not reprove those theorems.
-
-Other successful cases use `spherical_selection`. Unsupported separations,
-incomplete matches and exhausted budgets yield no proof from this method.
-See `active_sphere_example` in `nietslov describe construct` and the
-[installed study](../experiments/active_sphere.rs).
-
-#### Counts of order relations
-
-A binary space can encode a relation by one bit for each directed
-pair of distinct labels. Opposite bits must sum to at most one
-(or have zero product), or every opposite sum must be exactly one.
-Transitive closure requires every implication `x*y<=z`. The equivalent
-`x+y<=1+z` also works. The engine reconstructs the labels from directed
-triangles, checks every conclusion in both orientations, and requires
-all comparisons to be accounted for. Names and declaration order carry
-no information. The supported range is three through twelve labels.
-
-Total orders correspond to permutations. For partial orders,
-inclusion-exclusion over nonempty subsets of maximal elements removes
-at least three labels across successive selections. The engine counts
-extensions of the remaining orders by their downward closed subsets.
-It merges isomorphic bases using the least predecessor list over
-topological orders, retaining all label multiplicities. This is a
-count of labeled relations, including the empty relation when allowed.
-
-The table limit covers the retained levels, ideals and signed terms.
-Work covers recognition, canonical ordering, ideal generation and
-placement counts. Native replay recomputes the count. Lean checks small
-cases by listing the relations. See `order_relations_example` in
-`nietslov describe construct` and the [study](../experiments/order_relations.rs).
-
-#### Counts from row and column exclusions
-
-For independent finite positions sharing a set of distinct values,
-the count operation can identify a rectangle from pairwise inequalities.
-The longer side must equal the size of the value set, at most nine.
-The shorter side must have length at least two. The intersection of
-two adjacent cells’ closed neighborhoods gives a line. The engine
-recovers both axes and checks the entire inequality graph, including
-the absence of extra exclusions. Repeated inequalities are harmless.
-
-A row is a perfect matching of columns to available values. Remove
-one matching at a time. When every remaining edge must occur, choose
-one edge and move its matching first, restoring the possible orders
-in the count. Otherwise enumerate all next matchings. The result
-includes all labelings. To reuse a completion count, the engine must
-exhibit row and column permutations preserving every available edge.
-Distance profiles only narrow this search.
-
-Work covers reconstruction, matching branches, profile comparisons
-and permutation trials. Each retained table entry charges the profile,
-the remaining masks and the count. Exhaustion and arithmetic overflow
-produce no certificate. Native replay repeats the calculation. Lean
-instead checks [a table](#checking-a-table-in-lean) of the entries,
-within its size limit. See `latin_rectangles_example` in
-`nietslov describe construct` and the [study](../experiments/latin_rectangles.rs).
-
-#### Cycles through binary words
-
-For a finite binary count, sums of squared differences give Hamming
-distances. The engine can recover groups of coordinates belonging to
-one word when each pair is required to differ. It checks every axis
-matching, including consistency around cycles. Distance one must be
-required along a single cycle through all positions. Bit equalities
-can fix any subset of one word. All other constraints must be covered.
-
-The current mask fits all words of lengths two through five. Translate
-the selected word to zero and order the coordinate changes to search
-one representative per axis permutation. Multiply by the orderings and
-the allowed translations. Labels are retained, so reversing a traversal
-counts separately. Work covers reconstruction, visits and candidate
-steps. The search table stores one 32-bit neighbor mask per word.
-Native verification repeats the calculation. Lean checks small cases by
-listing the words. See `cyclic_words_example` in `nietslov describe construct` and the
-[installed study](../experiments/cyclic_words.rs).
-
-#### Counts with conditional choices
-
-Suppose disjoint groups of binary variables each sum to one. Then
-`a*x+b*y+c*z` is a Boolean lookup if `a+b+c=1`. Its value is the
-entry paired with the selected variable. An omitted entry gives zero.
-A term containing two different members of one group also vanishes.
-The solver tries both factors of the first term to recover a selector
-group. Multiple live entries for a single selector prevent this
-interpretation.
-
-An equality between two such sums becomes implications in both
-directions. Each true product on the left forces the entry chosen on
-the right, and conversely. Indexing the implications by their premises
-lets each new selection trigger just the relevant checks. Once these
-consequences are exhausted, the search branches on an unassigned group.
-Every branch fixes one distinct choice. A contradiction contributes zero.
-
-All variables must belong to exactly one group. The reduction supports
-up to 128 variables and 262,144 units for expanding sums and building
-the implication index. Existing small counts keep their earlier solver.
-If its frontier table cannot fit, propagation can use the remaining work
-and the released memory. For larger count inputs, up to 2 MiB, the full
-system must compile before admission. Table bytes cover the group masks
-and indexed implications. Work includes construction and all triggered
-rule scans. Incomplete searches give no count. Native replay reconstructs
-the implications. Lean instead checks [a table](#checking-a-table-in-lean)
-of the choices, within its size limit. See `conditional_choices_example`
-in `nietslov describe construct` and the [study](../experiments/conditional_choices.rs).
-
-#### Exact covers
-
-A binary position can represent a choice that meets several requirements.
-For example, in `Space a,b,c in 0..1; where a+b=1 & b+c=1; count`
-one may choose `b` alone or both `a` and `c`. When each distinct sum
-requires exactly one selection, the input can contain up to 4,096 binary
-positions, 128 distinct sums and 512 comparisons. For 257 or more
-positions the text limit rises from 16,384 bytes to 2 MiB. The same
-sum can have separate upper and lower bounds meeting at one. A name may
-occur only once per sum. Each domain contains zero and one exactly once.
-
-The solver groups choices covering the same requirements and retains
-their multiplicity. It factors disconnected groups and doubles the
-count for each unused position. Within a group it picks the uncovered
-requirement with the fewest compatible choices and branches on these
-choices. The remaining requirements determine all future choices.
-The table budget covers the incidence lists and up to 262,144 cached
-counts. Work charges visits and scans of candidate choices. Exhaustion
-never returns a partial count.
-
-Existing small folds retain precedence. An eligible prefix fold can
-also use this reduction if its table cannot fit. Native verification
-recomputes the count. Lean checks [a table](#checking-a-table-in-lean) of the
-positions, which large covers exceed.
-See the [installed study](../experiments/exact_covers.rs).
-
-#### Balanced draws
+### Shared definitions
 
 ```sh
-nietslov construct '{"problem":"Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t; count"}'
-nietslov run balanced-draws --output groups
-nietslov verify --verifier lean - < groups/certificate0.json
+nietslov library
+nietslov library shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
+echo '{"operation":"construct","problem":"Theory T:Tank; T.depth=4; find T.litres","include":[{"title":"Tanks","statements":["type Tank(litres:nonnegative,depth:positive)=litres=3*depth"]}]}' | nietslov agent
 ```
 
-The example counts 2,592 assignments. A single `draw` must use every
-position once. Use `where` and `&` to equate the sums directly or through a
-shared `let` sum. The equalities must connect all sums into one group.
-Each sum uses two to five distinct names. Positions
-with equal values remain distinguishable. The extended reader accepts
-at most 25 positions and 16,384 input bytes.
+The solver knows no shape, quantity, relation or unit by name. A caller
+declares them in the question, or includes files that do. The package
+comes with seven such files. `library` lists them with the words they define.
 
-The sums must partition the variables into equally sized groups, or
-form two such partitions with every group in the first meeting each
-group in the second exactly once. Up to two further sums may each meet
-every group in both partitions exactly once. The engine discovers this
-structure from membership. The total of the draw divided by the number
-of groups fixes the common sum. A nonintegral quotient gives count zero.
+| File | Defines |
+|---|---|
+| `shapes` | Lengths, areas and volumes of common figures and bodies |
+| `quantities` | Motion, work, mixtures, purchases and other pairs of amounts and rates |
+| `relations` | Relations between numbers and between points of the plane |
+| `units` | Units of length, area, volume, time, mass and speed |
+| `diagrams` | The number of fillings of a diagram of boxes that increase along rows and columns |
+| `maps` | Maps on orientable surfaces by edges and genus, with or without a marked half-edge |
+| `curves` | Rational curves in the plane and in space through general points and lines, and spaces of marked curves |
 
-The count includes all labelings. Two extra sums induce a relative
-permutation. Its cycle lengths determine which pairings are compatible
-and how many labelings each admits. The [table budget](#search-resources) limits the incidence index.
-Intersections larger than 256 candidates use a wider worker buffer.
-
-Work charges the total
-check, candidate subsets, ordered pairs in the incidence index, first
-partition nodes, local transversal sets, second partition extensions and
-candidate transversal pairs. Exhaustion returns `unknown`. The trace gives the number of eligible sets
-in `parameters` when indexed, and cumulative work in `index.states`.
-Lean independently sums over individual unused positions for up to nine
-positions. Larger counts return `Lean draw limit` on export.
-
-#### Certifying a draw reduction
+The last three hold tables for a manifest. `maps` states the
+[recursion of Carrell and Chapuy](https://arxiv.org/abs/1402.6300) and the
+[averages over cyclic quotients](https://www.mathnet.ru/PresentFiles/7556/nedela.pdf#page=37).
+`curves` states the recursions that follow from splitting curves with four
+marked points. These theorems are assumptions of a question that includes the file.
 
 ```sh
-nietslov describe draw_reduction
-nietslov draw_reduction '{"problem":"Space draw a,b,c,d,e,f,g,h,j from 1..9; let t=a+b+c; where d+e+f=t & g+h+j=t; count","check":true}'
-nietslov run draw-reductions --output reductions
+nietslov manifest maps.yaml --include maps
 ```
 
-`goal::draw_reduction(problem)` generates a `DrawReduction` for a
-balanced draw with an integral common sum. The result contains the
-original `problem`, forced `total`, number of eligible position subsets
-(`candidates`), symmetry group size (`multiplicity`) and Lean `source`.
-It accepts the same block shapes and subset limit as balanced draws.
-The search allows 65,536 nodes and selects a subgroup of at most 32
-permutations. It can fix blocks to meet this bound.
+`construct`, `manifest`, `compile_manifest`, `verify` and `lean_source`
+accept `include`, a list. An item is the name of a file that comes with
+the package or an object with the same fields as such a file.
+On the command line `--include` takes a name or the path of a JSON file.
+A request never makes Nietslov read a file. In Rust use `library::include`
+for a text and `Manifest::include` for a manifest.
 
-`DrawReduction::verify()` regenerates the source, checks all fields and
-runs Lean 4.37.1. Pass `check: true` over JSON to request this step.
-When `reduction_verified` is true the kernel has proved that the subsets
-are complete and duplicate-free, and that each compatible representative
-accounts for exactly `multiplicity` solutions. The proof also gives a
-recurrence for counting representatives. Its numerical value remains
-open. Use `verify` on an answer certificate for the separate count check.
+| Field | Content |
+|---|---|
+| `title` | One line that says what the file defines. Required. |
+| `statements` | `type`, `rel` and `unit` statements for a text question |
+| `given`, `definitions`, `tables` | The fields of a [manifest](#problem-manifests) with the same names |
 
-#### Checking the partition search
-
-```sh
-nietslov describe partition_proof
-nietslov partition_proof '{"problem":"Space draw a,b,c,d from [-1,-1,1,1]; let t=a+b; where c+d=t; count","scope":"count","check":true}'
-nietslov run partition-proofs --output partitions
-```
-
-`goal::partition_proof(problem, scope, budget)` returns a `PartitionProof`.
-The original draw must have an integral common sum. The source embeds
-its signed values and all blocks. The kernel checks a separate search
-over position subsets. It counts the two cover roles separately and
-assigns labels by refining the possible images of each block. This
-independently checks the mathematics behind the native shortcuts.
-
-| `PartitionScope` | JSON scope | What Lean checks | Success field |
-| --- | --- | --- | --- |
-| `Algorithm` | `algorithm` (default) | The partition recurrence counts every labeled solution exactly once. Its value remains unevaluated. | `algorithm_verified` |
-| `FirstPair` | `first_pair` | The exact `subtotal` with both unordered partitions fixed in their specified roles. Requires two covers. | `subtotal_verified` |
-| `Count` | `count` | The exact `count` for the whole draw. | `count_verified` |
-
-`first_pair` takes the first contributing pair in native search order.
-`partitions` and `transversals` use zero-based indices into the input
-values. The proof checks the complete transversal list and the subtotal
-for those partitions. The search order is outside the theorem.
-
-The default native budget is 16,384. Numerical requests accept the same
-[resource settings](#search-resources) as balanced draws. A generated numerical claim is unverified
-until `PartitionProof::verify()` succeeds. Set `check` to true to run the
-kernel through JSON. The budget limits native work only. Numerical proofs
-can use substantial memory. The ordinary 5 × 5 full count exceeded 16 GiB.
-For large problems, export the source and check it with a resource limit.
-The existing answer verifier retains its nine-position limit.
+Only the definitions that a question uses, and those that they need, become
+part of it. The certificate holds the complete question, so it replays
+without the files. A word that the question declares itself keeps its own
+meaning in the question. If an included definition needs that word with the
+meaning of its file, the request is refused. So are two included files that
+define one word differently.
+The definitions do not count toward the 1,024 characters of a text question.
+They may use another 15,360.
 
 ### Mathematical objects
 
 ```sh
-nietslov describe construct
-nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}'
+nietslov construct '{"problem":"Theory A,B:Motion; A.time=2; A.distance=30; A.speed=B.speed; B.distance=45; find B.time"}' --include quantities
 echo '{"operation":"construct","problem":"Theory type Gauge(x:real,y:real)=y=3*x+1; A,B:Gauge; A.x=2; B.x=A.y; find B.y"}' | nietslov agent
 ```
 
@@ -1626,15 +1578,12 @@ input and output. Connecting the first output to the second input gives
 a final reading of **22**.
 
 Use `goal::discover` or `construct`. Both accept
-`Theory DECL; FACT; ...; find EXPR`. The built-in definitions appear in
-`goal::THEORY_TYPES` and the `types` field of `describe construct`.
-Additional definitions in `goal::OBJECT_TYPES` appear under `objects`.
-An object name there is imported on first use unless already defined
-locally. Each entry uses the same syntax as a local definition without the
-leading `type `. These definitions specify the model's assumptions.
-For example, Motion has a strictly positive duration and nonnegative
-distance and speed. Use a scalar rate for signed change. Work in a
-single consistent system of units.
+`Theory DECL; FACT; ...; find EXPR`. Declare each type in the question
+or [include](#shared-definitions) a file that does. The files `shapes` and
+`quantities` define the common ones. These definitions specify the model's
+assumptions. For example, Motion has a strictly positive duration and
+nonnegative distance and speed. Use a scalar rate for signed change. Work in
+a single consistent system of units.
 
 - Bind names before use with `A,B:Rectangle` or `k:integer`. Scalar
   domains are `real`, `positive`, `nonnegative`, `integer` and
@@ -1643,8 +1592,8 @@ single consistent system of units.
 - Define a type with `type Name(field:Type,other:Type)=FACT&FACT`.
   Omit the equals sign and facts for a record with independent fields.
   Inside its definition only its own fields are visible. Types may nest.
-  A type must be used. Recursive instantiation and shadowing a built-in
-  type are rejected. Names are case sensitive and begin with a letter
+  A type must be used. Recursive instantiation and a second definition of
+  a type are rejected. Names are case sensitive and begin with a letter
   followed by letters or digits. Underscores separate field paths in
   the compiled model.
 - State simultaneous comparisons and equations. Use the scalar expression
@@ -1664,8 +1613,8 @@ including a satisfying instance for a determined result. Applicability
 of a type to the situation and the meaning of its defining equations
 remain assumptions.
 
-Limits include 1,024 bytes each for input and compiled model, 24 bytes
-per flattened field name, eight levels below each root, 128 objects
+Limits include 1,024 bytes each for the input without its definitions and
+for the compiled model, 24 bytes per flattened field name, eight levels below each root, 128 objects
 including scalar fields and 128 expanded facts. Model limits apply to
 the remaining unknowns and constraints. A determination can fail even
 when a value is unique, including when a polynomial factor remains
@@ -1674,8 +1623,8 @@ unresolved.
 ### Measured objects
 
 ```sh
-nietslov describe construct
-echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h"}' | nietslov agent
+echo '{"operation":"construct","problem":"Measure A:Motion; B:Motion; A=3 km; A=20 min; B.speed=A.speed; B=12 km; find B.time in h","include":["quantities","units"]}' | nietslov agent
+nietslov construct '{"problem":"Measure unit m; unit s; unit min=60 s; type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)=time=way*pace; P:Pace; P=200 m; P=5 min; find P.pace"}'
 ```
 
 The two journeys share a speed. The second takes **4/3 h**. Give each
@@ -1685,21 +1634,26 @@ a signed integer, decimal or fraction. Supply units on every literal or
 omit them throughout. An equality between fields requires matching
 dimensions. Omit a field name only when its dimension singles it out.
 A length alone cannot distinguish the side of a square from its perimeter.
-Fields ending in `OverPi` must always be named. They denote a quantity
-divided by π.
 
-The public catalog exposes `goal::MEASURE_TYPES` as `dimensions` and
-`goal::MEASURE_UNITS` as `units`. Each unit entry gives its spellings,
-axis (0 for length, 1 for time, 2 for mass), exponent, numerator and
-denominator of the scale before exponentiation in metres, seconds or
-kilograms. Thus one litre is (1/10 m)³. Use `cm^2`, `cm²` or
-`square centimetres` for area, and `/` or ` per ` for rates. An explicit
-`in UNIT` selects the output basis. Other axes use metres, seconds or
-kilograms. Without a requested unit, all observations must agree on one
-scale per axis.
+Units and dimensions come from the question or from an
+[included](#shared-definitions) file, here `units` and `shapes`.
 
-Use `Measure X:Cube; X.volume=8 L; find X.side in cm` to obtain
-**20 cm**. The clauses correspond to the formal fields. Lean checks
+- `unit m metre metres` declares a base unit and its other spellings.
+  `unit min minute=60 s` and `unit L litre=dm^3` declare multiples.
+  Up to eight base units give the axes.
+- A field takes its unit after its domain, as in
+  `type Pace(way:nonnegative m,time:positive s,pace:nonnegative s/m)`.
+  A field without one is a pure number. Add `named` to a field that must
+  always be named, as in `areaOverPi:positive m^2 named`.
+- Use `cm^2`, `cm²` or `square centimetres` for area, `*` between units, and
+  `/` or ` per ` for rates.
+
+An explicit `in UNIT` selects the output basis. Other axes use their base
+unit. Without a requested unit, all observations must agree on one scale
+per axis.
+
+With `shapes` and `units`, `Measure X:Cube; X.volume=8 L; find X.side in cm`
+gives **20 cm**. The clauses correspond to the formal fields. Lean checks
 the normalized equations and witnesses. Units and conversions are
 assumptions of that mathematical proof.
 
@@ -1718,7 +1672,7 @@ works through the agent transport.
 
 ```sh
 echo '{"operation":"construct","problem":"Model poly u 2; u[1]=3; u(0)=7; find u(4)-u(-4)"}' | nietslov agent
-nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}'
+nietslov construct '{"problem":"Model seq natural s 6=5|s(i-1)+2; positive x; rate(total(s),x,3); find x"}' --include relations
 nietslov construct '{"problem":"Model rel shear(A,k,B)=B.x=A.x+k*A.y&B.y=A.y; point U=3,7; point V=17,7; real k; shear(U,k,V); find k"}'
 ```
 
@@ -1736,11 +1690,16 @@ to the original wording, including units, object identity and domain.
 | `point A`, `point B=u,v` | Unknown or given point with coordinates `A.x`, `A.y`. |
 | `seq integer a 4=4,3,7,9` | Four entries in order. `a(1)` is first. `total(a)` and `avg(a)` require a complete sequence. |
 | `seq real b 6=1\|b(i-1)/2` | Initial terms before the bar, then the update for each remaining one-based index `i`. Terms may depend on earlier terms and scalar unknowns. Indices must be closed. |
+| `rel link(a,b,t)=a+2*b=t&a>0` | Relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
+
+The file `relations` defines these. [Include](#shared-definitions) it to use them.
+
+| Relation | Meaning |
+|---|---|
 | `rate(a,t,r)`, `ratio(a,b,c,d)` | Uniform amount over positive duration, or equal ratios with both divisors nonzero. |
 | `distance(A,B,d)`, `midpoint(A,B,M)`, `collinear(A,B,C)` | Nonnegative Euclidean distance, midpoint or collinearity. |
 | `parallel(A,B,C,D)`, `perpendicular(A,B,C,D)` | Directions of AB and CD, each with distinct endpoints. Parallel includes coincident lines. |
 | `turn(A,C,B)`, `translate(A,u,v,B)`, `reflectX(A,k,B)`, `reflectY(A,k,B)` | B is A after a counterclockwise quarter turn around C, a translation, a reflection across x = k or one across y = k. |
-| `rel link(a,b,t)=a+2*b=t&a>0` | Local relation defined by simultaneous comparisons separated by `&`. Uppercase initial parameters are points, lowercase are scalars. Only formal parameters are in scope. Each definition must be used. |
 
 Use `=`, `!=`, `<`, `<=`, `>` or `>=` for one comparison. Write
 multiplication explicitly. Division requires a nonzero constant divisor,
@@ -1795,146 +1754,62 @@ nietslov construct '{"problem":"Model natural u,v,w,t; u>0; v>0; w>0; u^2+2*v^2+
 nietslov run factored-search --output factored
 ```
 
-When a scalar `Model` extremum or an independent `Space` count or
-extremum exceeds the dense expression limit, `goal::discover` can
-keep a shared graph. Each `let` references its defining node. The
-optional `Discovery.factorization` reports variables, nodes, constraints
-after compression, the size of one complete pairwise `all_different`
-group, forced coordinates and the number of additive input terms.
-A graph can accompany `unknown`. Only a certificate supplies an answer.
+When a scalar `Model` extremum exceeds the dense expression limit,
+`goal::discover` can keep a shared graph. Each `let` references its
+defining node. A larger [finite space](#finite-spaces) is read as the same
+kind of graph. The optional `Discovery.factorization` reports variables,
+nodes, constraints after compression and the size of one complete pairwise
+`all_different` group. A graph can accompany `unknown`. Only a certificate
+supplies an answer.
 
-For a natural minimum, discovery also tries the graph after a dense
-attempt fails. It derives finite sublevel sets in two cases.
-
-- A target bounds the input coordinates from above. Each remaining
-  coordinate is fixed by an equation `f(inputs) = c*y^k` with positive
-  integral `c,k`. The search joins compatible tuples on their shared
-  inputs. It exhausts the first successful box before returning a minimum.
-- A sum of independent positive multiples of coordinate powers equals
-  a positive multiple of a target power. Each input coefficient and
-  exponent must be at least the corresponding target coefficient and
-  exponent. Nonnegativity then bounds each input by the target.
-  The solver indexes partial sums, looking for exact complements in
-  ascending target order.
-
-Both accept individual integral lower bounds.
-
-A weighted sum of three positive powers with a common exponent can use
-a smaller index. Suppose the coefficients (including the target's) are
-congruent and nonzero modulo a prime `p > 3` with `p - 1` dividing the
-exponent `k`. A least solution cannot have all four bases divisible by
-`p`, since division would give a smaller solution. Modulo `p`, each
-power is zero or one, so exactly two inputs are multiples of `p`.
-Discovery requires lower bounds that permit this division. It tries
-each inequivalent choice of the remaining input. For even powers, the
-same argument modulo four can also exclude even targets when all
-coefficients share one odd residue.
-
-For an isolated input `z`, the difference `D*t^k - C*z^k` must be
-divisible by `p^k`. Linked lists of equal residues generate those
-differences in increasing order for each target. The solver joins
-differences with the other two terms in disjoint value intervals. A
-full index triggers another batch in the same interval. Hash hits
-require exact equality. All orientations must be settled, even after
-a witness is found. Only a completed box advances `excluded_through`.
-Work charges setup, row visits, candidate pairs and collision checks.
-The table allowance covers the powers, links, cursors and join index.
+For a best value over whole numbers, discovery also tries the graph after a
+dense attempt fails. Ranges carried through every row, in both directions,
+bound each unknown once the value is bounded. If the ranges hold no point,
+the answer is empty. Otherwise a bound seven past the best value the rows
+allow leaves a [finite question](#how-finite-questions-are-answered), and so
+does a bound eight times as far, and so on. The first of these with an
+answer has the best value. A maximum moves down from the greatest value the
+rows allow in the same way, as in `maximum 5-2*v`. When the rows fix the best
+value but not every unknown, the search looks for a point with that value in
+growing boxes. A product that has to be zero, such as
+`(x^3-27)*(x^3-125)=0`, splits the question in two, at most eight times, and
+the better answer of the parts is the answer. A finite question lists at most
+65,536 values of each unknown. Where an unknown has more, an equation that
+holds it alone, as c·y^k beside terms without it, gives it as an exact root
+once the rest are known, where only one root can hold. The search then lists
+only the other unknowns, equation by equation (`join`), the one with the
+fewest unknowns still open first, and at most 4,194,304 choices for each. It
+remembers what each equation allows, sorted by the unknowns it shares with the
+ones before, and checks every equation as soon as its unknowns are known.
+Where an equation has more choices, the bound on the value grows in finer
+steps, halfway from the last one listed. A box where all equations together
+have at most 16,384 choices is listed this way first, before it becomes a
+finite question. A minimum that stops early reports in `excluded_through` the
+bound up to which every value is ruled out.
 
 ```sh
 nietslov construct '{"problem":"Model natural x,y,z,t; x>0; y>0; z>0; 16*x^4+26*y^4+31*z^4=t^4; minimum t","budget":{"work":350000,"table_bytes":65536}}'
 nietslov run power-windows --output windows
-```
-
-A third representation applies when the requested minimum is a shared
-value of several copies of `c*x^p + d*y^q` on disjoint pairs covering the
-natural variables. Coefficients and powers must be positive integers.
-The solver follows the equalities from the requested expression and
-reports the number of copies in `factorization.shared_images`. It merges
-the increasing rows once. Each emitted pair costs one unit. Only pairs
-at the current value can participate in a joint assignment. The original
-predicates decide whether a combination works, including whether pairs
-may repeat. Each tested assignment costs one unit. Row heads and current
-matches share the table allowance.
-
-```sh
 nietslov construct '{"problem":"Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; 2*a^2+b^3=2*c^2+d^3; minimum 2*a^2+b^3"}'
 nietslov run ordered-representations --output ordered
 ```
 
 A `sublevel` certificate
 contains an attaining assignment. Native verification checks the original
-equations and inequalities and repeats the search. Lean checks finite
-integer spaces without determinants through [a table](#checking-a-table-in-lean).
-Other graphs have no Lean export. Work charges each tuple evaluation and join
-visit, including the first dense attempt. The default budget is 16,384.
+equations and inequalities and repeats the search. An empty answer of such a
+search repeats the search of its box. There is no Lean export.
+Work charges every node and row in each round that narrows the ranges, the
+finite questions and the first dense attempt. The search equation by equation
+charges one unit for 1,024 steps: a listed choice, or a node worked out for an
+equation that is checked or solved. The default budget is 16,384.
 [Explicit limits](#search-resources) control discovery and native replay.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
 
-The graph accepts up to 2 MiB of input, 128 scalars in a model or
-256 in a finite space, and 65,536 comparisons. It supports integer
-constants, addition, subtraction, multiplication, positive integral
-powers up to 32, `max` and square determinants of order at most 12.
-Each independent axis has up to 4,096 signed 32-bit entries with
-multiplicity. Counts, probabilities, sums and expectations keep the
-16,384-byte and 512-comparison limits. The dense and specialized
-readers keep their existing limits.
-
-### Finding a finite frontier
-
-```sh
-nietslov construct '{"problem":"Space x in [-2,-2,3]; a,b,c,d,e,f,g,h,j,k,l,m,n,o in 0..1; let t=max(0,x^2-5); where x+a<4; probability t>0"}'
-```
-
-The answer is `1/5`. There are two copies of −2, each compatible
-with both values of a. Only one choice of a admits 3. The other
-axes have the same multiplicity in the numerator and denominator.
-
-Use `goal::discover_with_resources` in Rust, or send the
-`finite_frontier_example` from `describe construct` to the agent.
-The existing certificate stores the original question and the exact
-count or value. Native verification rebuilds the calculation.
-
-A short formula can still require too many polynomial coefficients.
-The reader checks the limit of 128 slots, one per output plus one per
-stored monomial, before committing to a coefficient table. If the
-expanded table is too wide, the engine can evaluate the same sum,
-expectation, event or extremum using its original factors. For example,
-the seven binary factors in `finite_product_example` expand to 128
-terms before the output slot.
-
-An ordinary `Space` with independent axes can also execute a shared
-integer graph while retaining its original expressions for Lean export.
-The compiler bounds the intermediates and aggregate before taking this
-path. It accepts total integer operations including minimum, maximum,
-absolute value and remainder of a nonnegative dividend by a positive
-constant. Partial operations and wider arithmetic retain their original
-evaluation and domain checks. Surrounding whitespace does not select
-an evaluator within the finite input limit.
-
-For a large constrained product the engine tries to forget each
-variable after its last use. It compares declaration order, expression
-order and a traversal of neighboring constraints. At each step the
-remaining comparisons and shared arithmetic determine which partial
-assignments have identical continuations. Counts add their multiplicities.
-Sums carry the total of the observable so far. Extrema keep the better
-partial value. Probabilities divide the count satisfying both the
-condition and event by the count satisfying the condition alone.
-Conditions may conjoin comparisons and parenthesized unions of integer
-equalities. A union counts an assignment once even if several equalities
-hold. An empty conditioning space has count and sum zero. Its conditional
-means, probabilities and extrema are undefined.
-
-This reduction applies to factored finite measurements, large constrained
-counts and extrema, and large additive extrema even without constraints.
-Ordinary counts dominated by local tests can merge prefixes even below
-16,384 tuples. Other small counts and extrema retain direct enumeration.
-Complete distinctness groups and determinants keep their own paths.
-A transition costs one work unit per distinct
-axis value and incoming state. Both live tables count toward the storage
-limit. There is no guarantee of a narrow frontier. An incomplete layer,
-a table limit or signed 128-bit overflow supplies no answer. A separate
-one-sided bound can still be available.
+The graph of a model accepts up to 2 MiB of input, 128 scalars and 65,536
+comparisons. It supports integer constants, addition, subtraction,
+multiplication, positive integral powers up to 32, `max` and square
+determinants of order at most 12.
 
 ### Checking a table in Lean
 
@@ -1964,7 +1839,9 @@ noncomputable def output : List Int :=
 
 `output` has one entry for every choice that meets the conditions. The
 theorem `certified` is a statement about this list. Repeated entries of a
-domain count separately.
+domain count separately. A draw adds the condition `[v0, v1, v2].Nodup`. If its
+list repeats a value, the unknowns are places in the list and `pick d0 v0` is
+the value at place `v0`. A `pick` asks for places in increasing order.
 
 | Answer | Theorem |
 | --- | --- |
@@ -1974,11 +1851,14 @@ domain count separately.
 | Probability | `Given.output ≠ [] ∧ (output.length : Rat) / Given.output.length = q`, where `Given` leaves out the event |
 | Maximum | `m ∈ output ∧ ∀ a ∈ output, a ≤ m` |
 | Maximizer | `gives x y = [m] ∧ ∀ a ∈ output, a ≤ m`, where `gives` is the same question at one choice |
+| One value for all choices | `z ∈ output ∧ ∀ a ∈ output, a = z` |
 | Nothing allowed | `output = []` |
 
 Two partial choices can share the rest of the calculation when every
 unfinished condition and the unfinished target have the same value so
-far. [`lean/Table.lean`](../lean/Table.lean) proves for all questions of
+far, and when every unfinished draw has used the same set of values. The set
+is one number with a bit for each value.
+[`lean/Table.lean`](../lean/Table.lean) proves for all questions of
 this form, in any order of the variables, that merging them changes no
 answer. The exported file writes one short function per variable. Lean
 checks that these functions are the table of the question above and then
@@ -1987,121 +1867,11 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions, determinants, joined points, loops and
+declared changes have no table. The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
-
-### Recovering a finite order
-
-A factored `Space` can ask for a minimum or maximum over a complete
-order or a directed tour without declaring its vertices. Use
-`goal::discover_with_resources` in Rust. For the CLI or agent, see
-`finite_order_example` under `nietslov describe construct`.
-
-The input axes must be binary, one zero and one one. The objective must
-be affine in the axes. The solver recovers incidence from constraints,
-independently of the names and declaration order.
-
-* For a total order, one axis represents each unordered pair. Two unit
-  inequalities per triple forbid the two cyclic orientations. For
-  instance, `a+b-c>=0 & a+b-c<=1` rules out the two cycles when the
-  three variables compare the first and second objects, the second
-  and third, and the first and third. Fix individual comparisons with
-  equalities. The reconstruction checks every forbidden corner and the
-  consistency of all edge orientations.
-* For a tour, one axis represents each directed edge between distinct
-  vertices. Outgoing and incoming sums at each vertex must be one.
-  Every proper nonempty subset must have an outgoing sum of at least
-  one. The engine reconstructs the two partitions of edges and checks
-  the complete family of cuts, including both directions.
-
-The supported sizes start at five objects. Edge sets must fit in 128
-bits. On each extension, the table retains a best cost for the visited
-set and, for a tour, its last vertex. Work charges affine traversal,
-cut checks and attempted extensions. Native verification reconstructs
-the order and repeats the optimization. Lean instead checks
-[a table](#checking-a-table-in-lean) of the edges, which only small orders
-and tours allow. Incomplete constraints may still admit a different finite
-search. Only completed searches can supply a value.
-
-### Joining equal sums with bounded storage
-
-```sh
-nietslov construct '{"problem":"Space x,y,z,w in 0..79; where x+y=z+w; count"}'
-```
-
-The [finite frontier](#finding-a-finite-frontier) reveals a useful special
-case. With three or four independent axes and one equality, the only
-quantity crossing an axis boundary may be the unfinished sum. Each axis
-can then contribute any checked integer expression of its own value.
-The engine evaluates these contributions once, orders them and combines
-ties. Pairing the longest list with the shortest leaves two sorted
-streams. For three axes one list is the singleton zero. A heap stores
-one head per row. Matching groups contribute the product of their
-multiplicities. Signed domains and repeated entries are allowed.
-
-This is a count reduction on the shared expression graph. Smaller
-enumerations and the dedicated prefix and dense readers keep their
-own paths. Work charges each axis entry and each pair removed from a
-stream. Storage includes the contribution lists and heap heads.
-On overflow or interruption no partial total is certified.
-Native verification rebuilds both streams. The Rust API is
-`goal::discover_with_resources`. The JSON request in `sum_stream_example`
-is available through `describe construct`.
-
-### Counting by symmetry and interval length
-
-For larger products, a finite count can use a different order of
-representatives. The axes must share the domain `1..m` with maximum
-`m`. Each comparison orders a word against a permutation of its
-coordinates. The offsets and sorted coefficients must match on the two
-sides. For weights in increasing order each weight must exceed
-`(m−1)` times the sum of all smaller weights. Thus one step at the
-first differing coordinate outweighs every possible change after it.
-This proves the same lexicographic order for expanded sums and nested
-products, including different scales or bases across comparisons.
-One common coordinate order must select minima throughout or maxima
-throughout. The solver checks group closure, transitivity and the
-action on the remaining axes.
-
-Integer inequalities are made strict before removing positive common
-factors. Bounded polynomial expansion includes determinant guards.
-On positive axes, affine factors with the same unsigned coefficients
-can be multiplied when each pair sums to a polynomial with nonnegative
-coefficients and at least one positive coefficient. At most one factor
-can then be nonpositive, including zero. The product has positive sign
-exactly when every factor is positive. Multiplying by the unsigned form
-preserves the sign and can expose a polynomial in squares.
-
-The solver looks for an invariant inequality `F = -K Z² + L Z + M > 0`,
-where `Z` is a label or its square and `K` is a positive multiple of
-another coordinate in the same representation. It verifies that
-`L² + 4 K M` is a positive multiple of two images of the other guard.
-On `F > 0` their signs agree. A connected graph of these identities
-proves that changing the orbit representative preserves the entire
-predicate. Every additional guard must be a proved positive expression,
-a duplicate or a member of this same orbit. The coefficients must also separate into two interchangeable
-blocks with at most one product interaction.
-
-Placing a maximum first leaves one interval of possible final labels
-per surviving block pair. Integer squares check its endpoints. Lexical
-comparisons clip this interval, using the remaining positions to decide
-equality at a tie. A completed scan sums the lengths. Native verification
-reconstructs the reduction and repeats the count. There is no Lean
-export for this path.
-
-Work covers graph setup, group composition, block construction and
-candidate block pairs. The table allowance covers retained block rows
-and labels. Above 16,384 tuples, increasing the work allowance to the
-product size keeps the interval scan eligible during discovery and
-replay. If the proof obligations fail, the ordinary product limit
-still applies. A stopped scan supplies no count. An independently
-verified bound may still be available.
-
-```sh
-nietslov run orbit-intervals --output bracelets
-```
 
 ### Attained bounds
 
@@ -2112,105 +1882,40 @@ echo '{"operation":"construct","problem":"Model real x; x>=-2; minimum x/3+7"}' 
 
 End a `Model` with at least one unknown with `minimum EXPR` or
 `maximum EXPR`. The same requests work through `goal::discover`.
-The result has goal `minimum` or `maximum`. An `extremum` answer contains
-the rational `value`, one attaining assignment in `example` and sparse
-`weights`. The first example returns 39 at (6, 5). Multiplying the two
-upper bounds by 9/5 and 2/5 gives exactly the desired upper bound.
+The result has goal `minimum` or `maximum`. The answer contains the exact
+`value`, one attaining assignment in `example` and a proof that no allowed
+assignment does better. It has one of three kinds.
 
-Each weight is a pair of a zero-based source index and a rational string.
-The sources in order are the nonzero equality residuals, then the
-positive and nonnegative conditions written with zero on the right.
-When the objective or a source contains products or higher powers,
-append each nonzero affine equality residual multiplied by each scalar
-variable, in equation order then variable order. Use the model's
-expanded declarations and internal variable order. Equality residuals
-use left minus right. Inequality weights must be nonnegative.
+* `bound` carries a [sum of squares and rows](#bounds-by-sums-of-squares).
+  This is the usual kind. The first example returns 39 at (6, 5).
+  Multiplying the two upper bounds by 9/5 and 2/5 gives exactly this value,
+  and the proof says so with
+  `{"rows":[2],"basis":["1"],"gram":[["9/5"]]}` and
+  `{"rows":[3],"basis":["1"],"gram":[["2/5"]]}`.
+* `extremum` names an `identity`. That is `critical` for
+  [one free coordinate](#one-free-coordinate) and `sublevel` for
+  [whole numbers](#integer-domains).
+* `algebraic_extremum` gives an irrational best value for one free
+  coordinate.
 
-The weighted sum equals objective minus value for a minimum and value
-minus objective for a maximum. Native verification checks this polynomial
-identity and evaluates every premise and the objective at the witness.
-Lean proves the inequality over an ordered field and checks an exact
-rational assignment including any integer or disequality conditions.
+Native verification checks the identity and evaluates every premise and the
+objective at the example. Lean proves the inequality over an ordered field
+and checks an exact rational assignment including any integer or
+disequality conditions.
 
-Nonlinear proofs specify an `identity`. Tangent bounds on active
-faces also carry nonnegative guard multipliers in `weights`.
-`tangent` supports an affine objective on a definite ellipsoid,
-including cross terms and affine sections. The engine solves for the
-contact point and factors the quadratic form into positive squares.
-The same factorization proves a minimum of a positive definite quadratic
-or a maximum of a negative definite quadratic subject to affine equalities.
-The stationary point must also satisfy the original guards. Closed
-affine inequalities can [select a boundary](#quadratic-bounds-on-affine-faces).
-`discriminant` bounds an affine function of the product of three
-coordinates when their sum and sum of pairwise products are fixed.
-It uses the squared product of pairwise differences. Both
-require an exact rational endpoint construction and an admissible
-witness. For example, `Model real x,y; 4*x^2+9*y^2=36; minimum 4*x`
-returns −12 at (−3,0).
-
-For a homogeneous quartic objective T with one quadratic equality
-B = r, r nonzero, the solver can propose a direction v with zero or one
-in each position. It checks the sign of B(v) against r. A minimum
-requires an exact proof that B(v)² T − T(v) B² is nonnegative everywhere.
-A maximum reverses the sign. This works over real coordinates, including
-individual nonnegativity conditions. The attainable point uses a shared
-scale sqrt(r/B(v)), or scales one linear block by r/B(v). Irrational
-coordinates in `example` use `sqrt(rational)`.
-
-- `ordered_gaps` replaces even powers with powers of squares. For
-  translation-invariant forms it can instead translate the least
-  coordinate to zero. It checks coefficients in all required orders
-  of the resulting coordinates, using one order when symmetry is proved.
-  Multiplying by the sum of the gaps can resolve a mixed sign. That sum
-  is positive away from the zero gap vector, where homogeneity applies.
-- `principal_minors` discovers a block making B linear and T quadratic
-  in that block. It proves all principal minors of the symmetric gap
-  matrix nonnegative using the same coordinate checks.
-
-Native replay reconstructs the direction from the attaining assignment
-and checks its exact scale, value and polynomial sign. Neither identity
-has a Lean exporter. Failure of a sufficient sign test leaves the bound open.
-
-```sh
-nietslov construct '{"problem":"Model real a,b,c,d,e; a^2+b^2+c^2+d^2+e^2=7; minimum a^4+b^4+c^4+d^4+e^4"}'
-```
-
-`symmetric_vertex` reduces a symmetric polynomial of degree at most six
-in three variables to a quadratic in their product when the first two
-elementary symmetric functions are known. The vertex must be the requested
-extremum and attainable at r, r + √d, r − √d with r the mean. The
-certificate includes those coordinates and checks the sign restrictions.
-
-`balanced_product` bounds a scaled and translated product of three
-nonnegative monomials with a fixed positive sum. Each has degree at most
-two. The solver constructs equality in the arithmetic–geometric mean
-inequality using the exponent matrix. It checks all three factors on a
-common square-root scale. This reduction requires three sign-restricted
-variables and a full-rank exponent matrix.
-
-`finite_image` substitutes a chain of polynomial definitions into a
-closing equation. It can remove factors forbidden by disequalities.
-If the observation satisfies a quadratic relation with two rational
-values, the optimum still needs a witness. This reduction uses a cubic
-factor shared with the selected level and coprime to every excluded
-condition. Repeated `root(...)` expressions in an example designate
-the same arbitrary real root of that cubic. The Lean theorem quantifies
-over ordered fields where every monic cubic has a root. As with the
-square-root property for radical witnesses, this real-field property
-is explicit in the theorem parameters.
+The rows may leave an unknown only a few values. In `Model real s,t;
+t=s^3+2*s; (t-4)*(t+1)*t=0; t!=0; minimum 2*t+3` t is −1 or 4. The minimum is
+1 at t = −1. There s is the real root of s³ + 2s + 1, which the example
+gives as an exact number `root([1, 2, 0, 1], lower, upper)`.
 
 For extrema on integer coordinates (including naturals) the reader rounds a
 one-variable affine inequality inward to its equivalent closed integer bound.
 For example, `n<6` and `2*n<=11` both yield `n<=5`. This step precedes the
-weighted proof.
+proof.
 
-The search treats distinct monomials as independent coordinates when
-deriving bounds. A relaxed endpoint must be attainable in the original
-model. Open endpoints, loose bounds, missing witnesses, unbounded
-objectives and exhausted resources can all give `unknown`. At most 128
-monomial coordinates and 256 bound pairs per elimination step are used
-within the shared budget. The solver spends work on coefficient entries,
-specializations, root searches and verification.
+The value must be attained at an allowed point. Open endpoints, missing
+witnesses, unbounded objectives and exhausted resources can all give
+`unknown`.
 
 #### One free coordinate
 
@@ -2234,18 +1939,18 @@ a rational coordinate is a fraction of degree one in it. An irrational cut
 then counts only as a limit. `Model rational x; (x^2-2)^2*(x-5)>=0; minimum
 x^2` has the minimum 25 at x = 5, because x = √2 is excluded.
 
-A rational optimum has kind `extremum`, the identity `critical` and no
-`weights`. Replay does not repeat the search. It evaluates the objective at
-the example and proves that the difference from the value keeps one sign
-under the conditions. Any other optimum has kind `algebraic_extremum`. The
-last minimum is 2√6 at x = √6/2. Its `value` and every entry of `example`
-are exact numbers:
+A rational optimum has kind `extremum` and the identity `critical`. Replay
+does not repeat the search. It evaluates the objective at the example and
+proves that the difference from the value keeps one sign under the
+conditions. Any other optimum has kind `algebraic_extremum`. The last minimum is 2√6 at x = √6/2. Its `value` and every entry of `example`
+are exact numbers. A fraction is text, such as `"3/2"`. Any other number has
+these fields:
 
 | Field | Contents |
 |---|---|
 | `closed` | A formula with a square root, or null. |
 | `polynomial` | Integer coefficients in ascending order. |
-| `lower`, `upper` | Rational ends. Exactly one root of the polynomial lies between them. Equal ends are the number itself. |
+| `lower`, `upper` | Rational ends. Exactly one root of the polynomial lies between them. |
 
 Replay derives an algebraic optimum again.
 
@@ -2265,15 +1970,17 @@ in t, modulo the polynomial of t. The interval is halved until that
 polynomial, the conditions and the divisors keep one sign on it. Where the difference vanishes faster than (s − t)², as for
 (x² − 2)² at x = √2, the reason is `turning point has no Lean export`. So
 it is where the conditions leave only a few irrational points, as
-b = a² − 2, a = b² − 2 and a ≠ b do. A
-polynomial of degree above 12, more than 32 cuts or more than 64 pieces in
+b = a² − 2, a = b² − 2 and a ≠ b do. A theorem about a whole unknown covers
+all real ones too, so x² − 3x with its best whole x = 1 has no export either.
+A polynomial of degree above 12, more than 32 cuts or more than 64 pieces in
 a subdivision give `Lean table limit`.
 
-Only this method accepts an objective that divides by an unknown expression.
-No divisor may vanish under the conditions, even if it cancels. The other
-coordinates must follow from the equations, with up to 16 coordinates in
-all, at most 512 terms and degree 64 after each step and 128 conditions. The
-work grows with the degree and with the length of the coefficients.
+The objective may divide by an unknown expression. No divisor may vanish
+under the conditions, even if it cancels. The other coordinates must follow
+from the equations, with up to 16 coordinates in all, at most 512 terms and
+degree 64 after each step and 128 conditions. The work grows with the degree
+and with the length of the coefficients. Quotients in several free
+coordinates need a [sum of squares](#bounds-by-sums-of-squares).
 
 An open question states the `reason`. The first five are final:
 
@@ -2294,7 +2001,7 @@ conditions leave no point, as in `Model real x; x^2<0; minimum 1/(x-x)`.
 
 ```sh
 nietslov construct '{"problem":"Image x*y given (x*y-1)*(x*y+2)=0"}'
-echo '{"operation":"construct","problem":"Given x^2=1, find all possible values of x"}' | nietslov agent
+echo '{"operation":"construct","problem":"Image x given x^2=1"}' | nietslov agent
 ```
 
 Use `goal::discover` or `construct` with `Image EXPR given EQUATIONS`.
@@ -2314,10 +2021,12 @@ provably nonzero monomial coefficient. A constant remainder still requires
 an admissible witness. A pure cube with a rational root determines its
 coordinate over ordered fields.
 
-For a complete autocorrelation on three to five coordinates, `Image` can
-factor the product of the coefficient polynomial and its reversal.
-This path requires distinct rational reciprocal pairs and rational scales.
-It checks both signs for every choice and returns the sorted image.
+`Image` first multiplies the observation by itself and rewrites every power
+with the equations, until the powers depend on each other. The roots of that
+dependence are the only possible values. For each of them the solver adds
+the value as another equation and looks for an assignment. If the powers stay
+independent it eliminates the other unknowns instead. For example,
+`Image b given a^2+b^2+c^2=101; a*b+b*c=54; a*c=8` gives −9, −6, 6 and 9.
 `nietslov run hidden-relations --output relations` exercises both paths.
 
 For unrestricted nonlinear equations, it first tries the original
@@ -2344,14 +2053,20 @@ sumᵢ hᵢ fᵢ = productⱼ (t − valueⱼ)^powersⱼ
 ```
 
 and checks every example against the original equations and observation.
+An optional `positive_factor`, a monic polynomial in t with ascending
+coefficients, also multiplies the right side. It must have no zero on
+the declared domain. Replay accepts nonnegative coefficients with a positive
+constant for a nonnegative observation, the same with only even powers for
+real unknowns, and for the image of one real unknown any polynomial whose
+exact count of real roots is zero.
 The exponents in `powers` belong to this identity. They carry no claim
 about the number of assignments. Lean checks the identity before using
 the givens, then proves coverage and existence for each reported value.
 Projection certificates have depth zero. Verification uses the supplied
 identity and examples without searching for them.
 
-This is a bounded search. Up to 64 rows, 512 terms per polynomial, total
-degree 64 and a final covering polynomial of degree at most 12 are
+This is a bounded search. Up to 64 rows, 4,096 terms per polynomial, total
+degree 64 and a final covering polynomial of degree at most 32 are
 supported. The budget counts term operations, specializations, root
 search and the closing arithmetic checks. Unresolved factors, missing
 rational witnesses and exhausted resources can all give `unknown`.
@@ -2467,7 +2182,7 @@ tests every link and reconstructs the complete image and final witnesses.
 For the finite plan the steps are empty and replay rebuilds the index.
 Omitting a case or supplying an extra step invalidates the certificate.
 
-Three real reductions also use an empty `steps` array. The `moments`
+One real reduction also uses an empty `steps` array. The `moments`
 plan takes the first n power sums of n variables for 2 ≤ n ≤ 4.
 For a sum of the same rational function of each variable, the power
 sums fix the multiset. The witness supplies every root including repeats.
@@ -2475,22 +2190,6 @@ Lean checks the annihilating polynomial and interpolates the function
 on its distinct roots, checking every denominator. A pole, an incomplete
 set of powers or failure to split the polynomial over the rationals
 prevents this reduction.
-
-For homogeneous quadratic forms set equal to constants, `square_forms`
-looks for independent signed sums of the coordinates whose squares follow
-from the equations and earlier products. This applies to two through four
-unrestricted real variables and polynomial targets of degree above two.
-Each step retains both signs of a positive rational square, takes zero
-once and excludes a negative square by order. Every admissible leaf must
-give the same answer and at least one must exist. Native replay reconstructs
-the basis and all branches. Lean proves the cases in the original variables.
-
-The `products` plan handles even powers with up to eight real variables.
-It recovers entries of the matrix M = xxᵀ by linear projection, then
-uses Mᵢⱼ Mₖₖ = Mᵢₖ Mⱼₖ at positive diagonal entries to determine more
-products. A consistent assignment with one square root per connected
-group must satisfy every original equation. Independent changes of sign
-within this construction preserve the reported even powers.
 
 Lean proves the original conclusion, including an assignment for each
 reported value. Polynomial covers use characteristic-zero fields. Targets
@@ -2606,7 +2305,7 @@ Percentages return exact rational values.
 nietslov construct '{"problem":"Evaluate rank([[2,4,0],[1,2,0],[0,0,3]])"}'
 nietslov construct '{"problem":"Compute inverse([[2,-1],[-4,2]])"}'
 nietslov construct '{"problem":"Evaluate $\\det\\begin{pmatrix} 3 & 4 \\\\ 2 & 5 \\end{pmatrix}$"}'
-echo '{"operation":"construct","problem":"Find the eigenvalues of [[2,1],[0,2]]"}' | nietslov agent
+echo '{"operation":"construct","problem":"Evaluate eigenvalues([[2,1],[0,2]])"}' | nietslov agent
 ```
 
 Use a rectangular list of nonempty rows. In the table, replace A with
@@ -2639,7 +2338,7 @@ scalar names in a single declaration. Give the trace, trace of the square
 and either the determinant or trace of the cube as rational constants
 in any order. In the latter case Newton's identities recover the determinant.
 Repeat the same matrix
-in each expression. Run `nietslov describe construct` for `trace_power_example`.
+in each expression, as in `nietslov examples trace-of-a-seventh-power`.
 From these three invariants the characteristic polynomial determines a
 third-order recurrence for all power traces. A companion matrix witnesses
 the givens. Lean proves the recurrence for arbitrary matrix entries and
@@ -2737,47 +2436,49 @@ a·x and |a·x| is at most a plus the largest absolute nonleading coefficient.
 `root_search` records this scale and radius, index states, candidates and
 remaining degree. The index accepts degrees through 12 and a radius under
 2⁶⁴. Work counts states, addressed candidates and exact division attempts.
-If a factor remains, `Solve` also tests whether a shift makes the polynomial
-even. Its two highest coefficients determine the only possible center.
-All odd coefficients must vanish after translation. The polynomial in the
-squared distance must split completely into positive rational roots.
-An unresolved factor still gives `unknown`. Native verification of
-rational roots uses exact division without
+Native verification of rational roots uses exact division without
 repeating the search. Lean checks the product identity, and for `Solve`
 also the equivalence between the equation and the stated solution set.
+`Factor` needs rational roots throughout. Any other factor gives the
+reason `unresolved factor`.
+
+### Real solutions
 
 ```sh
+nietslov construct '{"problem":"Solve x^5=x+1 over the reals"}'
 nietslov construct '{"problem":"Let g(z)=(z+2)^2-9. Solve g(g(w))=0 for w"}'
+nietslov construct '{"problem":"Solve abs(x-1)+abs(x-4)=5 over the reals"}'
+nietslov construct '{"problem":"Solve 1/x+1/(x+1)=1; x>0 over the reals"}'
 ```
 
-The optional `for w` must name the only variable of the equation. For
-`kind: square_preimages`, each pair [d,m] in `squares` denotes both
-center − √d and center + √d with multiplicity m per sign. The example
-returns center −2 and pairs [4,1] and [10,1]. Native replay multiplies the
-quadratic factors back in the original coordinate. Lean proves the exact
-factorization and both directions of the solution claim over any
-characteristic-zero field with square roots of nonnegative rationals,
-including the reals and the complex numbers.
+`Solve` finds every real solution in one unknown, whether or not it is
+rational. The equation may use `abs`, `min`, `max` and quotients that
+contain the unknown. More equations and comparisons can stand beside it.
+Each absolute value, minimum or maximum can go several ways, and every
+choice leaves polynomials with conditions on their signs. A condition can
+only change at a real root of its polynomial. The solver isolates all
+these roots between rationals, decides every sign there and keeps the
+roots that meet all conditions. A quotient has no value where its divisor
+is zero, so such a point is no solution even if the divisor cancels.
 
-`Solve abs(t^2-6)=abs(t) over the reals` returns `quadratic_branches`.
-Each [center,square] in `branches` contributes both center ± √square
-to the union. Both the sum and difference must be quadratic with real
-roots. A repeated value denotes one member of the solution set.
+The answer has `kind: real_roots`, the `variable` and its solutions in
+increasing order in `roots`. An empty list says that there are none. Each
+`value` is a fraction as text, or the only root of its `polynomial`, with
+coefficients from the constant upwards, between the rationals `lower` and
+`upper`. `closed` writes such a root with numbers and square roots where that
+is possible, such as `-2+sqrt(10)`. One polynomial equation alone also has the
+`multiplicity` of each root. The optional `for w` must name the only unknown.
 
-`Solve x^4-10*x^2+22=0` returns `nested_preimages`. Start at zero.
-For each entry d in `offsets`, replace every current value y by
-both signs of √(d + y). Finally add `center`. The offsets [3,5]
-give ±√(5 ± √3). The solver recovers monic quadratic layers from the
-coefficients, checks the complete product, and requires nondecreasing
-offsets at least two so all branches stay real. The current degree
-limit permits two or three layers. Both representations describe sets
-without multiplicities.
+Without a domain the complex numbers count as well, so all roots have to
+be real. Solutions that fill an interval give the reason `infinitely many
+solutions`. A declaration asks the same with one `real`, `positive` or
+`nonnegative` unknown and the goal `solve`.
 
-For a degree-eight polynomial in a shifted variable, `radical_pairs`
-describes two quadratic factors in the squared coordinate. Each [a,d]
-in `pairs` contributes `center ± √(a ± √d)` with independent signs.
-The engine uses a cubic resolvent to find the factors. Verification
-multiplies them back and checks a > 0 and 0 < d < a² for each pair.
+Native replay repeats the calculation from the original statement. Lean
+proves for every ordered field that a value meets all conditions exactly
+if it is one of the solutions. It takes the irrational ones as roots of
+their polynomials between the stated rationals, where a change of sign
+shows that the real numbers have them.
 
 ### Integer domains
 
@@ -2793,26 +2494,22 @@ coefficient ±1 fixes that variable from earlier choices. Lean proves the
 shorter enumeration gives exactly the original list, including when a
 forced value falls outside the range. This affects proof cost only.
 
-For a sum of three positive unit fractions equal to a positive rational,
-`Count` sorts the denominators a ≤ b ≤ c. For a right side m/n the bounds
-are ma ≤ 3n and (ma − n)b ≤ 2na. The remaining fraction forces c.
-The count restores distinct orders, including repeated denominators.
-Lean proves membership in the resulting list equivalent to the original
-predicate and checks its length and absence of duplicates.
-
-For four or more interchangeable unit fractions, each sorted section
-with k remaining terms of sum m/n has n/m < x ≤ kn/m for its least
-denominator. Cancel common factors after each subtraction. For the last
-pair x ≤ y, v = mx−n divides n² and lies in [1,n]. The complementary
-factor is my−n. Since gcd(m,n)=1, v ≡ −n modulo m forces the corresponding
-congruence for its complement. With n = PQ and coprime blocks, write
-v = ab for divisors a of P² and b of Q². Join Qa and −P(Q²/b) modulo m,
-then check the original interval including the previous denominator.
-Short intervals and low storage use direct enumeration. A run of length
-r divides the number of labelings by r!. Checked overflow and budget
-exhaustion leave the question open. Workers share the same work allowance.
-Work includes attempted denominators, trial divisions, stored or probed
-divisors and examined join entries. These counts have native replay only.
+For one sum of fractions w/x^k with a positive weight w and a power k for
+each unknown, equal to a positive number, `Count` over positive integers
+needs no bound in the question. Every term falls as its unknown grows, and
+some term is at least the average q/n of the n terms. So take each set of
+terms that are, with each of their finitely many values. The others stay
+below the average and must add up to what is left, which is the same
+question again with fewer terms and a cap. Unknowns of the same weight and
+power are interchangeable: one sorted choice stands for all its orders,
+the product of the unknowns left over the factorials of the runs of equal
+values. What is left depends only on how many of each kind remain, and is
+remembered within `table_bytes`. Several workers each take every few
+choices at the top and share the same work allowance. Work includes visited
+remainders and attempted values. Checked overflow and budget exhaustion
+leave the question open. When the rows prove a box, as for two terms, the
+box is listed instead and Lean can check it. Otherwise these counts have
+native replay only.
 The two- and three-coordinate paths keep their existing Lean proofs.
 
 For other counts, `over positive integers` shifts each coordinate by one before
@@ -2866,6 +2563,9 @@ external verifier's resources even when the counted index is small.
 
 ## Discovering infinite families
 
+This search belongs to the studies. A build without the `research` feature
+does not have it.
+
 ```sh
 nietslov construct '{"problem":{"sum":{"power":3,"terms":3,"value":2}}}'
 echo '{"operation":"construct","problem":{"run":{"power":3,"counts":[2,3,4,4,3,2]}}}' | nietslov agent
@@ -2914,7 +2614,8 @@ For comparison, `direct` disables the extra search, `nearest` tries the
 first feasible unit extension, `extend` continues through unit extensions
 and `blind` enumerates arbitrary extra counts within the same distance
 limits. Only `auto` moves signed terms. Rust callers can select these
-controls with `construction::discover_with` and `construction::Strategy`.
+controls with `discover_with` and `Strategy` in
+`experiments::tools::construction`.
 
 `rounds` records the base radius, observations retained, up to 16 example
 starts, histories tested for polynomials and recurrences, and the number of
@@ -2940,9 +2641,8 @@ sign and one-based index of a coordinate that grows strictly. Growth follows
 from a positive constant increment with all other coefficients nonnegative
 on the nonnegative state space. The unused field is zero.
 
-Rust callers use `construction::discover`, the `verify` and `lean_source`
-methods on `construction::Certificate`, `wire::{family_certificate, parse_family}`
-and `lean::verify_family`.
+Rust callers use `construction::{discover,Certificate}` and `verify_family`,
+`family_certificate` and `parse_family` in `experiments::tools`.
 Native replay checks polynomial identities without repeating discovery.
 Lean export requires a valid witness. The generated theorem proves the
 quantified claim directly. Rejected input to the exporter or failure of
@@ -3470,7 +3170,9 @@ determine every union. Give `probes` to choose another set of candidate
 seeds. Ties use the lowest bit mask. At completion `resolved[i]` contains
 the sites reachable from i. Several wirings can still agree on every answer.
 
-Rust's `sweep::successor_sweep` takes bit masks with bit i for site i.
+It belongs to the studies, so a build without the `research` feature does
+not have it. Rust's `experiments::tools::successors::successor_sweep` takes
+bit masks with bit i for site i.
 The CLI, agent and Python's `nietslov.successor_sweep` use lists of sites.
 The search can take exponential time and space. The [five studies](../experiments/sweeps.md)
 measure how many observations the choices save over complete runs.
@@ -3607,22 +3309,11 @@ it creates an evidence directory. Use matching builds from one revision.
 
 ### Further extremum certificates
 
-`construct` uses the ordinary model grammar for all bounds. Inspect
-`separation_example`, `sum_of_squares_example` and `polar_example` through
-`nietslov describe construct`. The extremum gives an exact value and an
-attaining assignment. Native replay reconstructs the reduction. Lean checks
-the original bound and existence. A finite search for a point never proves
-a global bound on its own.
-
-* `separation` treats the scaled squared Vandermonde of four real variables
-  with fixed sum and squared norm. The assignment can contain nested radicals.
-* `sum_of_squares` certifies homogeneous quartics on diagonal ellipsoids
-  when a rational trial point and an exact low-rank square decomposition agree.
-* `tangent` also handles linear observations on two equal-length orthogonal
-  vectors with a nonsingular rational polar factor.
-* For affine problems with many inequalities an active basis can supply the
-  same weighted identity as direct elimination. Strict inequalities and every
-  other domain restriction still hold at the returned point.
+`construct` uses the ordinary model grammar for all bounds. See
+`nietslov examples quartic-on-a-sphere` and `nietslov examples
+best-turn-of-a-frame`. The answer gives an exact value and an attaining assignment.
+Native replay reconstructs the reduction. Lean checks the original bound and
+existence. A finite search for a point never proves a global bound on its own.
 
 ### Determining a value from matching bounds
 
@@ -3636,305 +3327,114 @@ Here the equations alone leave x free. The first inequality gives x ≥ 5.
 The sum and the second inequality give x ≤ 5. The assignment (5, 5)
 satisfies the full model. The answer has kind `determined` and value 5.
 
-After an unresolved projection, a polynomial observation with a non-strict
-inequality can use the remaining search budget to prove both bounds.
-Weighted identities, tangent, discriminant and sum-of-squares proofs can
-participate. The two values must agree exactly and be attained. A missing
-bound, unequal values or an infeasible witness leaves the request open.
-The `bounds` composition plan has empty `steps`. Native replay reconstructs
-both bounds from the original question. Lean proves equality and checks
-an admissible assignment. Use `strategy: "direct"` to skip this fallback.
+The default search proves both bounds as
+[sums of squares](#bounds-by-sums-of-squares). The two values must agree
+exactly and be attained. A missing bound, unequal values or an infeasible
+witness leaves the request open. The certificate holds both proofs, and Lean
+checks the equality and an admissible assignment.
+`strategy: "direct"` only eliminates unknowns and leaves this question open.
 
-### Proving intermediate observations
+### Values that the rows fix together
 
 ```sh
 nietslov construct '{"problem":"Model real x,y; x^2+4*y^2=25; x*y=6; x>0; find x^3+8*y^3"}'
 nietslov run target-reductions --output reductions
 nietslov verify --verifier lean - < reductions/certificate0.json
+nietslov run backward-questions --output backward
 ```
 
-Here (3, 2) and (4, 3/2) are feasible. Their difference suggests x + 2y.
-Its square is 49. Since xy = 6 and x > 0, the other factor is positive.
-Only 7 survives, and the original cubic sum is 91.
+Here (3, 2) and (4, 3/2) are the only points. No single row fixes the asked
+expression, but together they leave only 91. The search proves the least and
+the largest value at once, or eliminates the other unknowns and excludes the
+roots that a condition rules out.
 
-After the existing methods leave a guarded polynomial target unresolved,
-`goal::discover` can ask intermediate questions and use proved equalities
-until no further progress is possible within the caller's work allowance.
-It follows variables through equations and comparisons connected to the
-target, even when a useful comparison mentions none of the requested
-variables. Candidates include expressions from those comparisons, combinations
-of linear or quadratic monomials suggested by exact feasible differences,
-and simple pairs of target coordinates. It skips shifts and rescalings of
-the same question. A constant nonzero product can transfer a sign between
-its factors, including through newly proved equations. Every attempt
-shares the original work budget. `strategy: "direct"` skips composition.
-
-`reduction_search` reports sample and candidate counts and how many proposed
-constants varied. A `counterexample` gives two feasible points and their
-different target values. When present, `same_on` gives an expression that
-cannot distinguish them. Disagreement rules out a constant target.
-It can coexist with a proved minimum or maximum. A failed search for
-disagreement establishes nothing.
-
-A certificate with plan `reductions` lists intermediate questions in
-`composition.reductions`. Each term is an exponent vector in declaration
-order paired with a rational coefficient string. Each question includes
-its value and either a projection identity or, when omitted, a requirement
-to reproduce matching attained bounds. Replay works forward using only
-earlier equalities. It derives signs from the model and checks the final
-projection or weighted bound and rational witness against all rows. A sign alone can suffice,
-in which case the list is omitted. Lean proves the answer under the original
-hypotheses and checks the example. Neither verifier uses sampled points.
-
-Guarded real `find` requests can use all 16 positions of the dense
-coordinate mask. The bounded integer and rational-function paths keep
-their own semantics. The search reserves half the remaining work for
-proofs and uses an integer slice radius equal to the integer square root
-of the sampling allowance. Candidate directions use all target axes.
-Each successful direction leaves the queue permanently. The engine
-stops on proof, disagreement for a fixed-value request, exhaustion or
-a pass without a new fact.
-The shared compiler and projection verifier still enforce their arithmetic
-and encoding limits. Equation order can affect how much work remains.
-
-For a guarded minimum or maximum left unresolved by the usual bounds,
-a proof that the expression is constant, together with a feasible point,
-proves either extremum. Both native and Lean replay the stronger equality.
+If the value stays open, `counterexample` may give two points that satisfy
+all rows, with the different `values` of the expression there. Then there is
+no single value to find. No `counterexample` proves nothing.
 
 ```sh
 nietslov construct '{"problem":"Model real x,y; x^2+y^2=25; x>=5; find y"}'
 nietslov construct '{"problem":"Model real x,y,z; x*y>=3; x*y<=3; z>=-1; z<=2; minimum x^2*y^2+z"}'
-nietslov run backward-questions --output backward
 ```
 
-The first query asks for y. Proving x = 5 first forces y = 0. In the
-second query the target varies. For a target T and a comparison G ≥ 0,
-the engine can cancel a shared term and ask whether T − λG is constant.
-Positive λ suggests a lower bound and negative λ an upper bound. Here
-G = z + 1 and λ = 1. Proving xy = 3 gives T − G = 8. The engine verifies
-the lower bound and checks attainment at (3, 1, −1). Replacing z ≥ −1
-with z > −1 makes 8 unattainable and leaves this minimum open.
+The first query asks for y. Only (5, 0) satisfies both rows, so y = 0. In the
+second query xy = 3 and the least z give 8, attained at (3, 1, −1). Replacing
+z ≥ −1 with z > −1 makes 8 unattainable and leaves this minimum open.
 
-A weighted endpoint after reductions has no final `projection`. Its
-`answer.weights` refer to the same bounds calculation after the proved
-equalities have been added. Replay checks each equality before adding it.
-Lean derives these steps locally from the original assumptions.
-
-### Bounding an integer search with adjacent fractions
+### Whole numbers and published theorems
 
 ```sh
 nietslov construct '{"problem":"Model natural u,v; v>1; u^2=1+15*v^2; maximum 5-2*v"}'
-```
-
-Here the first admissible pair is (31,8), giving −11. The `mediants`
-identity applies to two nonnegative integer coordinates when a
-normalized equation gives A U² − B V² = C with A,B positive integers,
-0 < C² ≤ AB, and U,V positive integer powers of the respective
-coordinates. To minimize, all nonconstant objective terms must have
-nonnegative coefficients. For maximization they must be nonpositive.
-Additional equations and filters are tested at each candidate.
-
-The axes are checked separately. For U,V positive, U/V lies within
-1/V² of √(B/A). Between adjacent fractions of determinant ±1, every
-interior integer pair is a positive integer combination of the
-endpoints. The mediant therefore has denominator s ≤ V. A distinct
-fraction cut off from the root by that mediant would differ from it
-by at least 1/(sV), which is impossible.
-
-On the high side the distance to the root is strictly below 1/(2V²).
-If the following mediant stayed on the same side its denominator would
-be at most 2V, again impossible. Invert the fractions for the low
-side. This permits one integer square root and whole continued
-fraction steps. Each direction has at most one possible common scale,
-recovered by an exact square test. Each power must lift exactly.
-
-At fixed C the two nonnegative coordinates increase together. Search
-stops when the next pair already bounds either coordinate of the best
-feasible point, or when the mediant equals the root. Hitting a work
-limit, the 16,384-step cap or the 1,024-bit direction limit before
-closure gives no certificate from this reduction. Native replay
-reconstructs the interval search. There is no Lean export.
-
-### Proving an integer projection is complete
-
-```sh
 nietslov construct '{"problem":"Model natural x,y; (x^3-27)*(x^3-125)=0; y=x^2+2; maximum 3*y-x"}'
-```
-
-A short list of solutions to a subsystem suffices if its size reaches a
-proved upper bound. The `complete_projection` identity records the rule,
-the coordinate index, and one or two distinct positive values in
-increasing order. In the example the expanded polynomial has two sign
-changes, and both 3 and 5 are roots. Each fixes y uniquely. The maximum
-of the original expression is 76.
-
-The reduction first proves nonnegative integrality of all coordinates.
-It searches for a coordinate x that determines every other coordinate
-through relations of the form b y^q = f(x), with b and q positive and
-f a polynomial with integer coefficients. Each lift uses every power
-of x. The result must divide exactly by b and the quotient must be an
-exact nonnegative qth power. More than one target term, products
-mixing coordinates or extra target coordinates cannot serve as a
-unique lift. The original equation remains a filter in every case.
-For example, when x(x−3) = 0 and y = x² + x, both (0,0) and (3,12)
-must be checked before certifying a maximum. An older certificate
-accepting the first point alone fails native replay.
-
-Four rules currently provide bounds on positive solutions.
-
-* `sign_changes` counts changes of sign in a univariate polynomial in x,
-  after collecting terms in degree order. Descartes' rule bounds the
-  number of positive roots by this count. The current representation
-  accepts one or two sign changes.
-* `quartic` uses [Akhtari, Theorem 1.1](https://arxiv.org/abs/0903.1742)
-  for a X⁴ − b Y² = 1 with a,b positive integers. There are at most two
-  positive pairs. The bound is one for b = 1 and nonsquare a > 2. A
-  right side of 2 also gives a bound of one for odd positive a,b.
-  See [Togbé and Yuan, Lemmas 2.1–2.3](https://web.math.pmf.unizg.hr/glasnik/46.2/46%282%29-04.pdf).
-  X and Y may themselves be positive integer powers of the coordinates.
-* `diophantine_triple` uses [Dujella, Theorem 1](https://dujella.github.io/pdf/pdeb1.pdf).
-  For integral k ≥ 2 at most one positive integer d makes all three
-  of (k−1)d+1, (k+1)d+1 and 4kd+1 squares. The pairwise products
-  of k−1, k+1, 4k plus one are k², (2k−1)² and (2k+1)². A repeated
-  element would require consecutive positive squares. The solver
-  recovers d = h x^p for a common positive integer h from the slopes.
-  It obtains a candidate by inverting a square, without using the
-  closed form of the extension.
-
-* `square_sum` bounds a transformed coordinate t = h x^p with positive
-  integers h,p. The engine reconstructs the scale and checks all
-  coefficients. The equation must imply t(t+1)(2t+1)/6 = r² y^(2q)
-  for a positive rational r and positive integer q. The left side is
-  integral, so a rational square here is an integer square. By
-  [Watson's square pyramid result](https://mathworld.wolfram.com/CannonballProblem.html)
-  at most two positive t qualify. The certificate stores two distinct
-  positive **t** values found by search. Replay checks both, then takes
-  only exact preimages under h x^p. A missing preimage eliminates just
-  that t. The search has to saturate the bound before that filtering.
-
-The probe stops at the caller's work limit or 16,384 candidate indices.
-A failed probe cannot establish absence or completeness. Native replay
-checks the theorem hypotheses and each submitted root directly. It
-also tests x = 0, and x = 1 to cover the possible zero second coordinate
-in a quartic. It lifts the candidates, applies every equation and guard,
-and recomputes the original objective on all surviving points. The
-published bounds are trusted mathematical inputs. There is no Lean
-export for these applications.
-
-### Which coordinates can be positive?
-
-```sh
 nietslov construct '{"problem":"Model natural a,b,c; a*b+c^2=0; maximum 7*a*b+3*c"}'
 ```
 
-For up to eight nonnegative integer coordinates the `support` identity
-can bound a polynomial by its constant term. In this example a product
-and a square are nonnegative, so both vanish. The reduction tests
-which sets of positive coordinates are possible. Such a set determines
-exactly which monomials vanish. A one-sided sum with a nonzero term
-cannot equal zero. Strict, weak and nonzero guards also exclude
-incompatible signs. Mixed signs alone cannot exclude a set.
+The engine knows no theorem about particular equations. The
+[factored search](#factored-search) answers these three from their rows
+alone: the first admissible pair (31,8) gives −11, the roots 3 and 5 give
+76, and a product and a square that sum to zero both vanish, so the best
+value is 0.
 
-When `fourth_powers` is true the proof also uses
-[Fermat's descent, Theorem 3.1](https://kconrad.math.uconn.edu/ross2007/descent.pdf#page=5).
-It excludes simultaneous positivity in U⁴ + V⁴ = W². After division by
-a common factor the integer coefficients and all variable exponents
-must themselves give the indicated powers. This result is a trusted
-input to native replay.
-
-For every remaining set, each nonconstant term that could improve
-the claimed optimum must vanish. The solver tries the zero-one
-representative for attainment and checks the original objective,
-equations and guards at an actual point. Failure to find a point
-leaves the claim open. This identity has no Lean export.
-
-### Eliminating positive ratios
+Some best values follow only from a published result about the equation,
+such as a bound on its solutions. The question then
+[assumes](#assumptions) that result, with its source as the name:
 
 ```sh
-nietslov construct '{"problem":"Model positive r,s,t,a,b,c; 2*r*(c+b)=a; s*(c+a)=b; 3*c=(b+a)*t; minimum 6*r+3*s+t"}'
+nietslov construct '{"problem":"Model natural x,y; 3*x^4-2*y^2=1; assume Bumby 1967: x<=3; maximum 4*x+y"}'
 ```
 
-For positive coordinates the system can solve for each auxiliary in
-`aᵢ tᵢ ∑ⱼ xⱼ = bᵢ xᵢ` with positive integer scales and a sum over distinct
-neighbors. It collects repeated terms in a positively weighted objective
-and allows an additive constant. The equations, summands and names need
-no prescribed order. Each numerator and each auxiliary must occur in
-exactly one definition, and the two sets must be disjoint.
+The statement is the published one about the equation, never the answer.
+For example:
 
-Within each component, the directed adjacency matrix A must have
-constant row and column sums d. The coefficients after elimination
-must also agree. Three arguments can certify ∑ xᵢ/(Ax)ᵢ ≥ n/d.
+* a X⁴ − b Y² = 1 with a,b positive has at most two positive pairs
+  ([Akhtari, Theorem 1.1](https://arxiv.org/abs/0903.1742)), and at most
+  one for b = 1 and nonsquare a > 2 or for a right side of 2 with odd a,b
+  ([Togbé and Yuan, Lemmas 2.1–2.3](https://web.math.pmf.unizg.hr/glasnik/46.2/46%282%29-04.pdf));
+* {k−1, k+1, 4k} extends to a Diophantine quadruple only by 16k³ − 4k
+  ([Dujella, Theorem 1](https://dujella.github.io/pdf/pdeb1.pdf));
+* the sum of the first t squares is a square only for t = 0, 1 or 24
+  ([Watson](https://mathworld.wolfram.com/CannonballProblem.html));
+* U⁴ + V⁴ = W² has no solution with U V ≠ 0
+  ([Fermat's descent, Theorem 3.1](https://kconrad.math.uconn.edu/ross2007/descent.pdf#page=5)).
 
-* When d = 1 the product of the ratios is one, so AM–GM applies.
-* Cauchy gives a lower bound of (∑ xᵢ)²/(xᵀAx). The solver checks
-  whether the quadratic form (∑ xᵢ)² − (n/d)xᵀAx has nonpositive
-  off-diagonal entries. Its symmetric matrix has zero row sums, so
-  it is a sum of nonnegative multiples of (xᵢ − xⱼ)².
-* For d = 2, the solver can instead recover a cyclic order. Each
-  unordered neighbor pair must be exactly the following two vertices.
-  The proof must visit every vertex once and close both initial edges.
-  This step uses [Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf)
-  for odd lengths 3–23 and even lengths 4–12. The inequality fails
-  in general outside those ranges.
+The search uses the statement like any other row, but the example of a best
+value must meet the original rows. The result, its certificate and every
+replay list the statement. The caller checks that it is the published one.
 
-The solver sets the sources equal, reconstructs the auxiliaries, and
-checks the entire original expression and all constraints. Native replay
-repeats these checks and the bound derivation. The identity
-`ratio_sum.shapiro` is true exactly when a component depends on the
-published theorem. This checks its hypotheses and trusts the theorem.
-There is no Lean export for these certificates.
-
-### Certifying determinant extrema
+### Published inequalities
 
 ```sh
-nietslov describe construct
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j,k,l,m,n,o,p,q in 0..1; maximum det([[a,b,c,d],[e,f,g,h],[j,k,l,m],[n,o,p,q]])"}'
-nietslov run determinant-bounds --output volume
+nietslov construct '{"problem":"Model positive a,b,c,d,p,q,r,s; p*(b+c)=a; q*(c+d)=b; r*(d+a)=c; s*(a+b)=d; minimum p+q+r+s"}'
+nietslov construct '{"problem":"Model positive a,b,c,d,e,f,p,q,r,s,t,u; p*(b+c)=a; q*(c+d)=b; r*(d+e)=c; s*(e+f)=d; t*(f+a)=e; u*(a+b)=f; assume Shapiro: p+q+r+s+t+u>=3; minimum p+q+r+s+t+u"}'
 ```
 
-This maximum is 3. An `extremum` answer with identity `determinant`
-gives an actual matrix by variable name. The finite model must have
-independent entries with a common binary or sign domain and no other
-constraints. Small products that fit the default work allowance keep
-the Cartesian search. Existing value-only certificates remain valid.
+The unknowns p to u stand for the fractions a/(b+c), b/(c+d) and so on. With
+four of them the search proves the least value 2 itself. With more it soon
+needs [squares](#bounds-by-sums-of-squares) that are too large. A published
+inequality can then take part as an [assumption](#assumptions). The search
+still has to find a point that reaches the bound, and proves everything else.
+In the second question that gives 3. The expression may also carry factors,
+constants or further terms: the assumed row is used like any other.
 
-The engine borders a binary matrix B with ones after replacing its
-entries by 1 − 2B. Row subtraction multiplies the absolute determinant
-by 2 per original row. Conversely, row and column sign changes normalize
-any sign matrix to this form. Swapping two rows gives either orientation.
+Some inequalities that serve such questions:
 
-For a sign matrix X of order n, every row inner product is n minus twice
-a Hamming distance. An odd row length allows row signs to force even
-distances. At even order, three pairwise distances have even sum and the
-first nonzero product of a new row can be made positive. These constraints
-preserve at least one ordering and choice of signs for every absolute
-determinant. The search chooses a lexicographically maximal lower triangle,
-ordering entries by magnitude and then sign. A transposition improving a
-prefix rules it out. Future rows cannot have a larger prefix than the
-current one.
-
-Row subtraction makes every determinant a multiple of 2^(n−1).
-Starting at Hadamard's bound, the search tries these multiples in
-descending order. For a leading principal Gram block of determinant D
-and adjugate A, appending inner products v gives the new determinant
-nD − vᵀAv. Every further extension multiplies it by at most n.
-Every remaining row has to pass that test against the same leading block,
-so its list of possible prefixes can be shared by all descendants.
-
-For a complete positive definite Gram matrix G, the determinant must be
-a square. To establish realizability, search for n sign columns satisfying
-Xᵀ adj(G) X = det(G) I. This implies XXᵀ = G. See
-[Orrick's work on Gram enumeration](https://arxiv.org/abs/math/0401179)
-for related methods. Native replay evaluates the submitted matrix in
-its original order, checks its domain and runs a single exclusion search
-above its absolute determinant. Search and replay both respect work and
-table limits. The existing one-sided bound can survive an interrupted
-search when enough work remains. Lean export is unavailable for this path.
+* The sum of xᵢ/(xᵢ₊₁ + xᵢ₊₂) around a ring of n positive numbers is at least
+  n/2 for odd n up to 23 and even n up to 12, and not in general beyond
+  ([Ando, Theorem 1.1](https://www.math.s.chiba-u.ac.jp/~ando/Shapiro.pdf)).
+* The squared entries of AB − BA add up to at most twice the product of those
+  of A and of B
+  ([Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf)).
+* For symmetric matrices, twice the squared entries of all AᵢAⱼ − AⱼAᵢ with
+  i < j add up to at most the square of the sum of all squared entries
+  ([Lu](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf)).
+* The permanent of a nonnegative n × n matrix whose rows and columns add up
+  to one is at least n!/nⁿ
+  ([Gurvits](https://arxiv.org/abs/0711.3496)).
 
 ### Quadratic bounds on affine faces
 
 ```sh
-nietslov describe construct | jq '.convex_faces_example' | nietslov agent
+nietslov examples nearest-point-in-a-corner | jq .request | nietslov agent
 nietslov run convex-faces --output faces
 ```
 
@@ -3943,57 +3443,33 @@ gᵢ(x) ≥ 0, minimize a positive definite quadratic or maximize a negative
 definite one. The example minimizes u² + v² subject to u + 2v ≥ 8 and
 u ≤ 1. Its value is 53/4 at (1, 7/2).
 
-The search starts with the equality constraints. If the stationary
-point violates any inequality, it adds the most negative gᵢ as an
-equality and solves the restricted problem. A `tangent` certificate
-lists the selected inequalities in `weights` as pairs of zero-based
-guard indices and nonnegative rational multipliers. The indices
-include domain guards in declaration order. Replay solves only
-the submitted section, checks all original constraints at the
-witness and recomputes every multiplier.
+The answer is a [sum of squares](#bounds-by-sums-of-squares) of the lowest
+degree. Let f be the objective for a minimum or its negative for a maximum.
+At the best point z some inequalities gᵢ are tight, and
 
-Let f be the objective for a minimum or its negative for a maximum.
-Write f(x) = xᵀHx + bᵀx + c. For the proposed witness z, stationarity
-gives 2Hz + b as a linear combination of the equality normals and
-the selected guard normals. At any feasible x the equality terms
-cancel. Each selected gᵢ vanishes at z, so
+    f(x) − f(z) = Σ squares + Σᵢ wᵢ gᵢ(x) + multiples of the equations
 
-    f(x) − f(z) = (x−z)ᵀH(x−z) + Σᵢ wᵢ gᵢ(x).
+with wᵢ ≥ 0. Every square is zero at z. A block with one row holds the weight
+of that row, here 7/2 and 3/2. A strict inequality that would have to be tight
+leaves the question open.
 
-Exact elimination proves H positive definite. Nonnegative wᵢ make
-this a global bound, and the witness attains it. Lean checks the
-polynomial identity, signs and attainment.
-
-The search follows one sequence of faces. Rescaling inequalities
-can change that sequence. It does not backtrack. A singular system,
-a wrong multiplier sign or insufficient work yields no proof by this
-route. The solver charges for each restricted system and guard scan.
-A structural check skips objectives with too few independent quadratic
-directions for definiteness.
-
-### Verifying rational tangent bounds in Lean
+### Verifying dense rational bounds in Lean
 
 ```sh
-nietslov describe construct | jq '.tangent_arithmetic_example' | nietslov agent
+nietslov examples quadratic-with-large-fractions | jq .request | nietslov agent
 nietslov run tangent-arithmetic --output tangent-proofs
 ```
 
-For a tangent bound, `Certificate::lean_source` first proves the
-polynomial identity without using the constraints. For rational
-multipliers it takes a common denominator D. Lean checks
-`1/d = (D/d) * (1/D)` for each divisor d, then normalizes the
-polynomial with one shared inverse. Each equality constraint cancels
-its own multiplier term. This preserves identical subexpressions
-inside the squares. The final inequality follows from the sign of
-each weight and nonnegativity of squares.
-
-The theorem still requires the bound for every admissible assignment
-and attainment at the submitted point. The proof limits are unchanged.
+Dense squares have long rational coefficients. The export clears every
+denominator first. Lean's kernel then multiplies polynomials with whole
+coefficients and compares them term by term, so the size of a proof grows
+with the number of terms. The theorem requires the bound for every admissible
+assignment and attainment at the submitted point.
 
 ### Certifying quadratic extrema on linear subspaces
 
 ```sh
-nietslov describe construct | jq '.quadratic_sections_example' | nietslov agent
+nietslov examples product-on-a-circle-of-a-sphere | jq .request | nietslov agent
 nietslov run quadratic-sections --output sections
 ```
 
@@ -4002,43 +3478,21 @@ The example maximizes `(3*b*c)^2` subject to `a+b=0` and
 summands have product at most one, attained when both equal one.
 The optimum is 9/2.
 
-For explicitly real variables, `goal::discover` can project a homogeneous
-quadratic objective and a single quadratic normalization onto the kernel
-of homogeneous linear equations. It searches for rational endpoints of
-the resulting matrix pencil. In the free coordinates, write the objective
-as xᵀAx and the normalization as xᵀBx = 1. For a minimum λ, native replay
-checks A − λB is positive semidefinite by exact square completion. A
-maximum reverses the sign. A zero pivot requires the entire remaining
-row to vanish. A rational direction with positive B norm must attain
-equality. Replay reconstructs every coordinate from the submitted free
-coordinates and checks the full witness. It never needs the candidate
-search or an assumption that all eigenvalues are rational.
-
-For the maximum of a squared form with B positive definite, Cauchy's
-inequality gives (xᵀAx)² ≤ xᵀAB⁻¹Ax. In this case the upper bound checks
-λB − AB⁻¹A. With T = B⁻¹A, equality on a direction v gives T²v = λv.
-For λ positive, choose w = ±Tv so vᵀBw ≥ 0. Then v + w/√λ is nonzero
-and is an eigenvector of T with eigenvalue ±√λ. Normalizing this
-vector attains λ in the **original** squared objective.
-
-The `normalized_extremum` answer contains exact rational strings for
-`value`, `direction` and `squared_norm` (the quadratic normalization
-evaluated on the direction). Vectors use the original variable names.
-Without `companion`, divide the direction by √squared_norm. With
-`companion`, add `companion / sqrt(value)` to the direction first and
-normalize the resulting vector using the original quadratic equation.
-These certificates support native replay. Lean export is unavailable.
+The [sum of squares](#bounds-by-sums-of-squares) starts with the same
+substitution, the step `solve`. What remains compares two quadratic forms. If
+the objective is xᵀAx and the row says xᵀBx = 1, then λ is the least value
+exactly when A − λB is positive semidefinite, and the certificate writes that
+matrix as squares. The square of a form needs degree four. The example of an
+irrational optimum names its roots, and Lean checks a rational value there.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
-For affine equalities and a definite quadratic objective, the existing
-tangent proof can apply directly, including its Lean export. Budget
-exhaustion or a missing rational endpoint leaves the question open.
+Budget exhaustion leaves the question open.
 
 ### Proving bounds from touching quadratic constraints
 
 ```sh
-nietslov describe construct | jq '.quadratic_contacts_example' | nietslov agent
+nietslov examples smallest-circle-around-three-points | jq .request | nietslov agent
 nietslov run quadratic-contacts --output contacts
 ```
 
@@ -4047,52 +3501,22 @@ and the center is the origin. All three constraints are tight. With
 weights 3/8, 5/16 and 5/16 their sum gives
 `t² − 25 ≥ x² + y²`. The requirement `t ≥ 0` removes the negative branch.
 
-For a dense model, `goal::discover` can seek the least coordinate r
-through an increasing affine minimum or a decreasing affine maximum.
-It recognizes positive multiples of
-`(r − aᵢ)² − ‖x − cᵢ‖² ≥ 0` from their coefficients. Here the squared
-norm has positive diagonal weights. State the radius restrictions
+So the constraints bound the square of the radius, not the radius. If a row
+says that the objective, or a growing affine expression in it, is not
+negative, the solver can bound the square of that expression. The step
+`square` names the row. With `u = c·objective + d ≥ 0` and c positive, a proof
+of `u² ≥ w²` with `w ≥ 0` gives `u ≥ w`. State the radius restrictions
 explicitly. Squaring a distance comparison alone can admit another branch.
 
-Within a common metric the engine tries affinely independent subsets
-with at most one more contact than spatial dimensions. Write a trial
-center as `c₀ + Σ uᵢ(cᵢ − c₀)` and let `t = r − a₀`. Subtracting the
-first contact equation from the others gives
-
-```text
-G u = b + t h
-Gᵢⱼ = ⟨cᵢ − c₀, cⱼ − c₀⟩
-hᵢ = aᵢ − a₀
-2 bᵢ = Gᵢᵢ − hᵢ²
-```
-
-Factor G once for both right sides. Substitute the resulting affine
-coordinates into `uᵀG u = t²`. Rational roots with positive barycentric
-weights give candidates. Search charges the subset, linear algebra and
-feasibility checks to the work budget. An irrational contact or exhausted
-search can leave the question open.
-
-An extremum with `identity: "contacts"` carries the original assignment
-and positive multipliers indexed by the model's normalized guard order,
-including domain declarations. Native replay skips the subset search.
-It checks all constraints at the point (R, X) and verifies that the
-selected inequalities vanish there. Their weighted polynomial sum must be
-
-```text
-(r − R)(r + R + b) − Σ dⱼ(xⱼ − Xⱼ)²,    dⱼ ≥ 0.
-```
-
-The guard sum is nonnegative on every feasible point. A proven lower
-bound H on r therefore suffices if `H = R` or `H + R + b > 0`. In the
-latter case the second factor is positive, forcing `r ≥ R`. The Lean
-export proves the bound over an ordered field and checks an exact rational
-assignment against the original model. The packaged experiment uses the
-pinned Lean toolchain. Discovery and native replay run without Lean.
+The rest is an ordinary [sum of squares](#bounds-by-sums-of-squares): the
+touching constraints with their weights and the squares of the distances to
+the center. An irrational radius is proved in the same way. Only its Lean
+export is missing.
 
 ### Proving affine bounds by duality
 
 ```sh
-nietslov describe construct | jq '.affine_duality_example' | nietslov agent
+nietslov examples least-mean-square-of-a-number | jq .request | nietslov agent
 nietslov run affine-duality --output moments
 ```
 
@@ -4100,660 +3524,255 @@ The example minimizes a second moment at mean 9/2 on the sites 0 to 11.
 Equal mass at 4 and 5 gives 41/2. Every integer site satisfies
 `i² ≥ 9i − 20`, so the same number is a lower bound.
 
-For an affine `Model` outside the dense reader, use the same
-`goal::discover_with_resources` API with a `minimum`, `maximum` or `find`
-query. The factored graph accepts real, positive and nonnegative
-coordinates, shared expressions, addition, subtraction and multiplication
-by integer literals. The affine search supports equalities and ordered
-comparisons. It splits each free real into a difference of two nonnegative
-coordinates. Subtract the right expression from the left, add a nonnegative
-slack for ≤ or subtract one for ≥, move the constant to the right, and
-negate rows with negative right sides. This gives `Ax = b, x ≥ 0`.
-Strict constraints are relaxed only for bounding.
+If the objective and all rows are affine, one linear program gives the value,
+a point that reaches it and the weight of every row. It runs first and may use
+the whole budget. The search walks from
+corner to corner in floating point. Then it solves the last corner in whole
+numbers and checks that no other one is better. If that check fails, a second
+walk takes every step exactly. The answer is a `bound` whose squares are the
+weights of the rows, so Lean can check it. Models may use real, positive and
+nonnegative coordinates and shared expressions. Strict rows only count at the
+example, which has to meet them.
 
-An exact two-phase simplex searches for a feasible point and a bound.
-For objective `c·x + d`, let `s` be 1 for a maximum or −1 for a minimum.
-An extremum with `identity: "linear"` carries a rational example and sparse
-`weights` in increasing, zero-based source row order. Native replay
-reconstructs the normalized rows and checks
-`Aᵀw ≥ s c` and `b·w = s (value − d)` directly. Multiplying the first
-inequality by the nonnegative coordinates proves the required bound.
-Substitution into the original graph checks attainment including every
-strict constraint. This check is independent of the simplex pivots.
+The same program handles rows with products as far as it can. It takes every
+product for an unknown of its own. A `find` over affine rows needs no such
+program. See [values that the rows fix together](#values-that-the-rows-fix-together).
 
-For `find`, the engine reuses the feasible basis to optimize the opposite
-direction. A `determined` certificate requires matching bounds and a legal
-example. Native replay recomputes both bounds. Neither path exports Lean.
-An unattained boundary point, unsupported expression or exhausted budget
-can leave a goal open even if a different witness exists.
-
-The work allowance covers row construction, matrix cells, scans, pivot
-updates, substitution and dual checks. The table allowance covers retained
-rational cells in the normalized system and, during optimization, the
-dictionary. Variable-length integer payloads and temporary storage are
-outside this figure. Replaying a linear extremum needs only the system.
-
-### Certifying inverse-power energy on a sphere
+### Bounds by sums of squares
 
 ```sh
-nietslov describe construct | jq '.energy_example' | nietslov agent
-nietslov run spherical-energy --output energies
-```
-
-The graph must recover a common positive squared radius R, an aligned
-coordinate system in dimension d, and every unordered pair exactly once.
-Each nonnegative auxiliary t satisfies `t^s * squared_distance = K` for
-a common K > 0 and s equal to one or two. The objective must sum powers
-of these variables exactly once with the same effective inverse-distance
-exponent k. Coincidence is impossible. After factoring out
-`(K/R)^(k/2)`, a pair at normalized inner product u costs
-`f(u) = (2−2u)^(−k/2)`.
-
-**Attainment.** Each diagonal block of size m has ones on its diagonal
-and off-diagonal entries −1/(m−1). Its eigenvalues are zero once and
-m/(m−1) with multiplicity m−1. Orthogonal blocks have zero cross entries.
-These data prove realizability whenever the sum of ranks is at most d.
-
-- For n ≤ d+1, the mean inner product is at least −1/(n−1) by the squared
-  norm of the sum. Convexity and monotonicity prove one block optimal.
-- For n = 2d, interpolate f at −1 and match its value and derivative at
-  zero. The quadratic lies below f since the remainder has the sign of
-  `f'''(ξ)(u+1)u²`. Its linear and quadratic coefficients are positive.
-  The sum of all Gram entries is nonnegative and their squared sum is at
-  least n²/d by Cauchy–Schwarz on the eigenvalues. The d blocks of size
-  two attain both bounds and all interpolation equalities.
-
-**Two blocks.** For n = d+2 and k = 1, try sizes p = floor(n/2) and
-q = n−p. This choice needs a global proof. Every feasible Gram matrix
-G has a zero-sum unit vector x in its kernel. For each pair set
-`w = C+B(x_i+x_j)+A x_i x_j`. Choose A, B and C by matching w to f'
-at the three proposed contact products, using the two-level vector x*
-with p entries a = √(q/(np)) and q entries b = −√(p/(nq)). Verify A < 0
-and C > 0. Put z = max(w,1/8)^(1/3). Minimizing f(u)−wu on [−1,1)
-gives `h(w) = z+w(1/(2z²)−1)`. The kernel equation and
-`1ᵀG1 ≥ 0` give the energy lower bound
-
-`H(x) = Σ_{i<j} h(w_ij) − (nC+A)/2`.
-
-The proposed blocks attain equality at x*. It suffices to show
-`max(H(x),H(−x)) ≥ H(x*)` for every zero-sum unit x. No classification
-of optimal configurations is assumed.
-
-**Global coverage.** Sort x. The ordered cone is generated by the n−1
-unit rays having a single step, since the nonnegative successive gaps
-give their coefficients before normalization. Bisecting an edge at the
-normalized sum of its rays covers the original cone by two cones. A cap
-of chord radius r < √2 containing the generators contains each normalized
-positive combination. Indeed, if y is the unit center and
-`y·v_i ≥ c = 1−r²/2 > 0` for all generators, then for any nonzero
-`v = Σ α_i v_i` with α_i ≥ 0, `y·v ≥ c Σ α_i ≥ c ‖v‖`.
-Center each trial cap
-at the normalized sum y of the current rays. Test both orientations.
-
-Let g be the gradient at y, λ = y·g, and P its projection onto the
-orthogonal complement of y and the all-ones vector. For δ = x−y of
-length t ≤ r, `y·δ = −t²/2`. Write `D_i=B+A y_i`. The weight changes
-are `D_i δ_j + D_j δ_i + A δ_i δ_j`. Their Euclidean norm over unordered
-pairs is at most `t(√2 ‖D‖ + |A|r/√2)` by Cauchy–Schwarz and
-`Σ_{i<j} δ_i²δ_j² ≤ t⁴/2`. Here `‖D‖²=A²+nB²`. The linear support
-applied to the quadratic weight changes costs at most
-`|A|(n−1)t²/2` because `|h'| ≤ 1`. The derivative h' is continuous
-at w = 1/8. Below it h'' vanishes and above it
-`|h''| = w^(−5/3)/3 ≤ 32/3`. Thus h' is 32/3-Lipschitz throughout.
-Taylor's inequality gives
-
-`H(x) ≥ H(y) − r‖Pg‖ − (r²/2) max(0, λ + |A|(n−1) + (32/3)(√2 ‖D‖ + |A|r/√2)²)`.
-
-Accept only strict separation from the proposed energy.
-
-**Equality caps.** At x*, g = B1+A x*. For an error δ of length t,
-the block sums are s and −s since δ sums to zero.
-Consequently `(a−b)s = x*·δ = −t²/2`.
-Put `U=B+Aa`, `V=B+Ab` and `ρ=r²/(4(a−b)²)`, so s² ≤ ρt².
-At contact h' equals 1/(p−1), 1/(q−1) or zero, respectively, on
-within-block and cross pairs. For each block I,
-`2 Σ_{i<j in I} δ_i δ_j = s²−‖δ_I‖²`. The first-order support
-terms, including the quadratic part of the weight change, therefore
-give a gain of at least
-
-`(t²/2)|A|[q/(q−1)−ρ(1/(p−1)+1/(q−1))]`.
-
-For a contact w₀ with endpoint derivatives D,E, bound |h''| by
-`M = max(1/8,w₀−r√(D²+E²)−|A|r²/2)^(−5/3)/3`.
-Call the three bounds L, N and X for the first block, second block and
-cross pairs. Summing the squares of the linear changes within and across
-blocks gives the coefficients
-
-```text
-P₁ = L U²(p−2) + X q V²
-P₂ = N V²(q−2) + X p U²
-S  = L U² + N V² − 2XUV
-```
-
-Indeed, for a block of size m, summing `(δ_i+δ_j)²` within it gives
-`(m−2)‖δ_I‖²+s²`. The cross terms sum to
-`qV²‖δ_first‖²+pU²‖δ_second‖²−2UVs²`.
-Since both within-block slopes of f lie strictly below f'(0),
-`(a−b)U = w_first−w_cross < 0` and
-`(a−b)V = w_cross−w_second > 0`. Thus S ≥ 0 and the substitution
-`s² ≤ ρt²` preserves an upper bound. Applying the triangle inequality
-to the curvature-weighted linear and quadratic changes shows that
-the total Taylor loss is at most
-`(t²/2)(√(max(P₁,P₂)+Sρ) + |A|r√(max(L,N,X)/2))²`.
-Halve r until the gain coefficient strictly exceeds this loss coefficient.
-The resulting cap includes equality itself. Reversing the sorted signs
-covers the opposite contact.
-
-All bounds use directed dyadic intervals with 36 fractional bits and
-integer roots. Ambiguous signs cannot close a region. Work charges
-graph recovery, n² for witness preparation and n² per visited cone.
-An incomplete cover yields no certificate. Native replay regenerates
-the cover, the value and the whole Gram matrix from the original model.
-Lean export is unavailable for this graph.
-
-### Certifying bounds on the next moment
-
-```sh
-nietslov describe construct | jq '.moment_quadrature_example' | nietslov agent
-nietslov run moment-quadrature --output quadrature
-```
-
-A real model can describe a probability measure by real sites xᵢ
-in a common closed interval [a,b] and nonnegative masses wᵢ.
-Specify the total mass one and all raw moments μⱼ = Σ wᵢ xᵢʲ
-through degree d−1. Ask for the minimum or maximum of μ_d for
-d ≥ 2. Use integral endpoints with a < b. A nonzero integer scale
-on each moment sum allows rational data with integral equations.
-The reader checks all pairings, powers, intervals and declarations.
-The example maximizes the second moment at mean one on [−2,3]
-and returns 7.
-
-**Reading the answer.** A `quadrature` answer includes the exact
-`value`, two polynomials `nodes` (F) and `numerator` (N) with rational
-coefficients in ascending order, and `slots` giving pairs of site and
-mass names. Assign the distinct real roots t of F in increasing order
-to successive slots. Each has mass N(t)/F′(t). Set any remaining
-sites to a with zero mass. For the example F(t) = t² − t − 6 and
-N(t) = t, giving sites −2 and 3 with masses 2/5 and 3/5.
-
-**The bound.** Write L for expectation on the supplied moments.
-Choose a monic polynomial h from this table.
-
-| Degree | Minimum | Maximum |
-|---|---|---|
-| Even | 1 | (t−a)(t−b) |
-| Odd | t−a | t−b |
-
-Put r = (d − deg h)/2. Discovery solves the r equations
-L(tʲ h g) = 0 for 0 ≤ j < r for a monic polynomial g of degree r.
-Only moments below degree d enter the linear system. The proposed
-node polynomial is F = h g. The monic degree-d polynomial Fg = h g²
-is nonnegative for a minimum and nonpositive for a maximum. Its
-expectation vanishes for a measure supported on F. Since the lower
-moments are fixed, this proves optimality once attainment is checked.
-
-**Attainment.** Replay uses the submitted F directly. It checks the
-degree, leading coefficient, required endpoint roots and available
-slots. For n = deg F, require the recurrence
-
-    μ_{j+n} = −Σ_{i=0}^{n−1} Fᵢ μ_{j+i}.
-
-It must agree with every supplied moment from degree n onward.
-Continue it through degree max(d, 2n−1), including the requested
-value. Form Hᵢⱼ = μ_{i+j} and Kᵢⱼ = μ_{i+j+1} for i,j < n.
-Exact symmetric elimination must prove H positive definite and
-K − aH and bH − K positive semidefinite.
-
-In the basis 1,t,…,tⁿ⁻¹ modulo F, let C multiply by t. The recurrence
-gives HC = K, so C is self-adjoint in the H inner product with
-spectrum in [a,b]. The constant vector is cyclic, hence all n roots
-are distinct and real. Its squared projections onto the eigenspaces
-give positive masses summing to μ₀ = 1. Their moments agree through
-degree n−1 by construction and thereafter by the recurrence.
-Lagrange interpolation gives their explicit values, with
-
-    Nⱼ = Σ_{i=0}^{n−1−j} F_{i+j+1} μᵢ.
-
-Insufficient slots, a singular discovery system, failed positivity
-or exhausted work give no conclusion from this method. The proof
-uses native verification. Lean export is unavailable for this identity.
-
-### Certifying a least-squares matrix fit
-
-```sh
-nietslov describe construct | jq '.rank_approximation_example' | nietslov agent
-nietslov run rank-approximation --output fits
-```
-
-Ask for the minimum of the sum of squared residuals of AB against
-a rectangular integer target T. A and B have independent, unrestricted
-real entries, inner dimension k, and at least two rows of A and two
-columns of B. The advertised rank-one example returns 25.
-
-Each residual is a dot product minus a constant, in either orientation.
-A zero target may be omitted. Within a corner cell the variables of a
-row share an incidence list, as do the variables of a column. Follow
-the pairings across that row and column to order the factors. Require
-distinct coordinates, one occurrence of every cell, and every pairing
-in every cell. These checks cover transposition, renaming and reordered
-terms. An incomplete rectangle or an inconsistent pairing cannot prove
-a bound.
-
-For discovery, pivot on the residual column with greatest squared norm.
-Project that direction out of every column and retain the coefficients.
-Try the transposed problem if necessary. This rational search may miss
-a best fit. The `rank_fit` identity carries the chosen orientation and
-an assignment to the original variables. Replay checks the original
-loss and a global bound independently of pivot selection.
-
-Let G = TTᵀ. A competing product has column space of dimension at
-most k. For the orthogonal projection Q onto that space, its squared
-loss is at least tr(G) − tr(QG). If λ ≥ 0 and R and R + λI − G
-are positive semidefinite, then
-
-    tr(QG) ≤ tr(QR) + λ tr(Q) ≤ tr(R) + kλ.
-
-For a submitted fit Z = AB, a zero loss is already optimal. Otherwise
-require the columns of A to be nonzero and mutually orthogonal. Set
-D = AᵀA and H = BBᵀ. A trial λ uses each diagonal entry minus
-the sum of absolute off-diagonal entries in the same row of HD,
-taking the minimum of these row differences. Exact symmetric
-elimination checks H − λD⁻¹ and R + λI − G, where
-
-    R = A(H − λD⁻¹)Aᵀ = ZZᵀ − λAD⁻¹Aᵀ.
-
-The first check proves R positive semidefinite. Since AD⁻¹Aᵀ has
-trace k, the resulting lower bound is tr(G) − tr(ZZᵀ). The submitted
-loss must equal this bound. A negative trial, failed matrix check
-or work stop gives no conclusion from this orientation. Native
-verification is available. Lean export is unavailable for this identity.
-
-### Certifying symmetric cubic extrema
-
-```sh
-nietslov describe construct | jq '.cubic_moments_example' | nietslov agent
+nietslov construct '{"problem":"Model real x,y; x^2+y^2=1; maximum x*y+x"}'
+nietslov examples largest-discriminant | jq .request | nietslov agent
 nietslov run cubic-moments --output cubics
 ```
 
-The factored reader groups signed products by their sorted triples of
-variables. Multiplicities and integer coefficients must agree across
-the entire polynomial. The two reductions below infer the coordinates
-from a real model. The example uses four centered variables with sum
-of squares 12 and returns 576.
+This is the general method for `minimum` and `maximum` over real unknowns.
+The objective and the rows may use products, powers, `det` and divisors that
+no allowed point makes zero. The whole objective may also be `minimum max(…)`,
+`maximum min(…)` or `minimum abs(…)`.
+Unknowns with at most eight values, such as `b^2=b`, may take part. The
+certificate is one identity between polynomials. For a minimum it reads
 
-**Centered spectra.** The `centered_trace` identity bounds the square
-of a sum of cubes under a zero sum and a prescribed positive integral
-sum of squares s. It also applies to the square of the trace of the
-cube of a real symmetric matrix A. In this case the two constraints
-specify tr(A) and the squared Frobenius norm. The diagonal is read
-from the linear row. The norm counts each off-diagonal variable twice.
-In tr(A³) the terms containing the square of such a variable identify
-its two endpoints. Replay requires the complete set of distinct edges,
-each diagonal cube once, each incident product three times and each
-triangle six times.
+    objective − value = Σ squares · inequality rows + Σ multiples · equations.
 
-By orthogonal diagonalization, the eigenvalues have the prescribed
-sum and sum of squares. Every feasible spectrum occurs on a diagonal
-matrix. The centered sphere is compact and the gradients of the two
-constraints are independent since s is positive. At each extremum
-of the unsquared sum of cubes, every entry solves the same quadratic
-3x² = a + bx. With multiplicities k and n−k the squared sum of cubes is
+Every term on the right is nonnegative at each allowed point, so the value is
+a lower bound. The `example` reaches it. A maximum uses the negative
+objective. Nothing in the certificate comes from floating point. The solver
+proposes numbers, exact arithmetic decides.
 
-    s³ (n − 2k)² / (n k (n − k)).
+**Reading the proof.** The answer has kind `bound`. Its `proof` is `squares`:
 
-This is greatest when k(n−k) is smallest, at k=1 or n−1. Multiplying
-(n−1, −1, …, −1) by √(s/(n(n−1))) attains it. The two-dimensional
-case has value zero.
+| Field | Contents |
+|---|---|
+| `squares` | Blocks with `rows`, `basis` and `gram`. A block is the product of the listed inequality rows times Σ Gᵢⱼ bᵢ bⱼ. `gram` holds the lower half of the positive semidefinite matrix G. |
+| `equations` | Pairs of an equation row and the polynomial that multiplies it. |
+| `steps` | Changes of the question before the identity, see below. |
+| `power` | The identity is multiplied by this power of one plus all squares. |
+| `hidden` | Values of the example for unknowns that stand for inverses of divisors or for a largest value. |
+| `divisors` | The least value of a divisor, or its largest if that is negative, with its own `proof`. Only for divisors that need it, see below. |
+| `averages` | Present for [points as a whole](#points-as-a-whole). |
 
-**Square coordinates.** The `cubic_support` identity substitutes
-zᵢ = xᵢ² and restores a final coordinate fixed at one. Up to a constant
-offset, the result must be a symmetric homogeneous cubic. The reader
-checks all three monomial orbits, with exponents (3), (2,1) and
-(1,1,1). The coefficient of the pure cubes fixes the constant offset.
+Rows count from zero, equations and inequalities apart, conditions of the
+declaration first. New rows follow in the order of the steps. Replay repeats
+each step on the original question.
 
-To check the sign on the nonnegative orthant, normalize the coordinate
-sum to one. Choose a minimizer or maximizer with fewest positive
-coordinates. Holding two of them at fixed sum leaves a symmetric
-cubic affine in their product. If they differ, the product can move
-in either direction. At an extremum the affine function must then be
-constant, so moving one coordinate to zero contradicts minimal support.
-Consequently all positive entries are equal. By homogeneity, for each
-support size k it suffices to check k ones and the remaining zeros.
-A bound requires the correct sign at every size and equality at some
-size. Permuting one of those ones onto the fixed coordinate gives an
-example, checked against the original expression.
+| Step | Effect |
+|---|---|
+| `opposite` | Two inequalities p ≥ 0 and −p ≥ 0 become an equation. |
+| `solve` | An equation gives one unknown, which leaves the question. |
+| `express` | The equations rewrite the objective. |
+| `inverse`, `root` | A new unknown stands for one over a row that is never zero, or for an irrational root. |
+| `turn` | Motions that keep the question make some unknowns zero. |
+| `slide` | Nothing changes along a direction, so one unknown becomes zero. |
+| `sort` | Unknowns that can change places ascend. |
+| `scale` | A sum of powers becomes one by a common factor. |
+| `shift` | The origin moves. |
+| `square` | A row grows with the objective. Its square is bounded instead. |
+| `vanish` | A sum of squares, rows and equations is zero everywhere, so each of its squares is zero. That gives new equations. |
+| `sign` | A row says that a product is positive, and one factor is. So the other one is too. That gives a new inequality. |
+| `floor` | Squares, rows and equations prove a first, lower bound. That gives a new inequality, which grows with the objective. |
+| `power` | Like `square`, for a higher power. |
 
-Replay reconstructs the identities and their canonical examples
-exactly. Incomplete orbits, insufficient work and failed attainment
-give no conclusion from the reduction. Both identities currently
-support native verification only.
+`vanish` finds equations that the inequalities hide. Of all points of the
+circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 
-### Certifying bounds on polynomial coefficients
+The last three serve sums that a product keeps from being small. With positive
+x and y and `x*y>=16` no sum of squares bounds x + y itself. The rows give
+x + y ≥ 0, and then the square has a proof:
+(x + y)² − 64 = (x − y)² + 4(xy − 16). So the least sum is 8. The power is the
+one that makes products of the rows as large as the objective, such as the
+third for `x*y*z>=8`.
+
+**Search.** Three attempts share the work.
+
+1. Given rows may add up to the bound with constant weights once the equations
+   have rewritten the products. An exact linear program finds the weights, for
+   models of any size. So a published inequality that is given as a row is used
+   as it stands.
+2. Programs of growing degree look for the squares in floating point. Exact
+   points that reach the numerical bound then tell where every square is zero.
+   That leaves a problem with an interior, which can be rounded. Symmetries,
+   motions, groups of unknowns that share rows and an equation basis keep the
+   programs small. At most 63 unknowns, 1,500 monomials and 1,500 rows per
+   program are tried.
+3. Models with many alike unknowns are treated like
+   [points as a whole](#points-as-a-whole).
+
+**Divisors.** Often the signs of the unknowns or the rows show directly that a
+divisor is never zero. With positive unknowns `a+b+c=1` does so for `1-a`, and
+`x*y>0` for `x`. Any other divisor needs a positive least value or a negative
+largest value of its own, as `x^2-x*y+y^2+1` or, on the circle
+`x^2+y^2=1`, `2-x`.
+
+**Irrational values.** The value and the example are exact numbers. They read
+`1/2 + 3/2*sqrt(5)`, or `1*root([-2,0,0,1], 1, 2)` for the root of −2 + t³
+between 1 and 2.
+
+**Whole numbers and fractions.** A bound for all real numbers also holds for
+whole numbers and for fractions. So `integer`, `natural` and `rational`
+unknowns may take part, but the `example` has to consist of such numbers.
 
 ```sh
-nietslov describe construct | jq '.coefficient_bounds_example' | nietslov agent
-nietslov run coefficient-bounds --output coefficients
+nietslov construct '{"problem":"Model integer x,y,z; x+y+z=9; maximum x*y+y*z+z*x"}'
 ```
 
-Consider a vector polynomial P(t) with coefficient vectors c₀ through
-cₙ. Prescribing its squared length F(t) gives 2n+1 equations. Each
-coefficient fₛ of F is the sum of cᵢ·cⱼ over i+j=s. The objective
-is the maximum squared length of one coefficient vector cₖ. Enter
-the equations as real `Model` constraints with both copies of each
-off-diagonal product. The example maximizes the squared length of
-the linear coefficient and returns 36.
+The answer is 27, at 3, 3 and 3. If only other real points reach the bound, as
+for `x+y+z=10`, the values have to be listed, or the bound is no answer.
 
-The factored reader needs no names or ordering conventions. An
-endpoint row contains only squares. Its pairing with degree j has
-j+1 terms per component. This recovers the positions up to reversal.
-The engine checks every row, product multiplicity and target term
-against the recovered convolution. It requires at least two real
-components, the complete system, nonnegative integer right hand
-sides and no additional restrictions.
+**Without a point.** A value that is only approached, or whose point was not
+found, is no answer. The proved bound then stands in
+[`partial`](#bounds-from-a-stopped-search).
 
-For discovery, split the even part of F into a square scale and
-factors a²+b²t² with positive integral a,b. The search first tries
-the slope implied by a repeated factor. Otherwise it tests divisors
-of the endpoint square roots under the work budget. The real and
-imaginary parts of the product of a+ibt give a candidate. The
-engine solves for a supporting form that vanishes on both lists
-of coefficients. Missing factors, a failed inequality or exhausted
-work yield no conclusion from this method.
+**Finding a value.** `find` accepts the same proof without squares when the
+equations fix the expression. Otherwise the least and the largest value can be
+proved separately, and `projection.identity` holds both proofs.
 
-A `hankel` identity carries an attaining example and rational
-multipliers in `weights`, indexed by the original rows. Replay
-substitutes the example into the original expression graph and
-checks the bound independently of factor search. Write yₛ for the
-multiplier of the equation at degree s. Form Hᵢⱼ = yᵢ₊ⱼ. For X
-the Gram matrix of the coefficient vectors,
+**Lean.** `lean_source` exports identities with a rational value whose steps
+are `opposite`, `solve`, `express`, `shift`, `slide`, `square`, `power`,
+`floor` or `vanish`.
+The theorem states the original question over any ordered field, with the real
+roots that the example needs as a premise. For whole numbers and fractions the
+field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
+[checker](../lean/Squares.lean), which proves once that such an identity gives
+a bound. The rest is the identity itself as data, and Lean's kernel computes
+that both sides agree. A change of coordinates, sorted unknowns, the sign of a
+factor, a common multiplier, averages and irrational numbers in the value or
+the squares give `no Lean export` with the reason. So does an example whose
+rows do not follow from the bounds of its roots.
 
-    Σ yₛ fₛ − ‖cₖ‖² = tr((H − eₖ eₖᵀ) X).
+Two more kinds of `proof` serve sums of many independent parts. `split`
+subtracts multiples of the rows until the rest falls apart into pieces without
+common unknowns, and shows that no piece is negative. An equation first
+shortens the other rows where it saves the most terms. `powers` balances the
+logarithmic slopes of a sum of powers. Lean checks neither, so a short search
+for squares comes before them.
 
-Exact symmetric elimination must prove H − eₖ eₖᵀ positive
-semidefinite. The trace is then nonnegative. The weighted value
-must equal the submitted value, and the example must attain it.
-Rotated examples may therefore verify. This identity has native
-verification only.
-
-### Certifying bounds by Gram projections
+### Points as a whole
 
 ```sh
-nietslov describe construct | jq '.gram_projections_example' | nietslov agent
-nietslov run gram-projections --output projections
+nietslov construct '{"problem":"Model points v[12] in 3; all i: norm2(v(i))=1; all i<j: distance2(v(i),v(j))>0; minimum sum(i<j: 1/distance2(v(i),v(j)))","budget":8000000}'
+nietslov run spherical-energy --output energies
+nietslov run spherical-designs --output designs
 ```
 
-Every answer includes a symmetric normalized Gram matrix G with
-unit diagonal. The shared check is G² = (n/r)G, where n is the
-number of points and r is a positive integer no larger than the
-available dimension d. Its only possible eigenvalues are 0 and n/r.
-The trace is n, so G is positive semidefinite of rank r. Entries
-can be rational or signed square roots of positive rationals. For
-exact products the engine groups radicals whose ratio is rational.
-Multiplying each group by its first radical turns its sum into
-integers after clearing the common denominator.
+A question about all points of a family, or all their pairs, needs no
+coordinates. The head names 3 to 1,024 points in dimension 2 to 64. Rows start
+with `all i:` or `all i<j:`. The terms are `norm2(v(i))`, `dot(v(i),v(j))` and
+`distance2(v(i),v(j))`, combined by polynomials and by divisors that a row
+keeps from zero. The goals are
 
-The engine recovers axes from complete coordinate matchings.
-Coordinates of the same point must remain distinct after following
-every matching. Native replay reconstructs the full bound and the
-canonical witness. The existing separation, energy and volume
-certificates keep their own checks. Lean export is unavailable for
-these Gram bounds.
+    minimum or maximum   sum(i: …), sum(i<j: …) and combinations of them
+    minimum              max(i<j: …)
+    maximum              min(i<j: …)
+    maximum              NUMBER*product(i<j: …), if the term is nonnegative
 
-**Sum of squared distances.** Require the same positive integer
-upper bound L on every pair's squared distance and exactly the
-same terms in the objective. For n ≥ 3 the coordinates of each
-point occur in a unique set of comparison rows. Order points by
-their first declared coordinate. With centered Gram matrix C,
-trace T and r = min(d, n−1), the sum of squared distances D over
-unordered pairs is nT. Expanding D² and using zero row sums gives
+`indicator(dot(v(i),v(j))=1/2)` counts pairs in a sum. The
+[manifest](#problem-manifests) has the same form with indexed families, see
+[large families of vectors](#large-families-of-vectors). A model that writes
+out all coordinates of such a question is recognised as well, if its points can
+change places.
 
-    L nT ≥ Σ D² = n Σ Cᵢᵢ² + T² + 2 tr(C²) ≥ 2(1 + 1/r)T².
+**Bound.** The proof speaks of one typical pair. Its identity holds on average
+over all pairs. Besides squares and rows it may use matrices of zonal
+polynomials. Their average over all pairs of points in this dimension is
+nonnegative by the addition theorem for spherical harmonics. `averages.tables`
+lists them by degree `zone`. This theorem is assumed. The rest is replayed.
+The identity may also use the row that the goal is no worse than the claimed
+value, because elsewhere the bound holds anyway. If the value needs roots, the
+identity names them as numbers that all pairs share, held by their equations,
+and proves that the goal less the value is at least zero.
 
-The last step uses Cauchy–Schwarz on the diagonal and on the
-nonzero eigenvalues. The upper bound Ln²r/(2(r+1)) follows,
-including T = 0. When r+1 divides n, repeat every vertex of a
-regular simplex equally often. The centered Gram is LrG/(2(r+1)).
-Distances squared are 0 or L.
+More than d + 1 points in d dimensions fall into two groups with a common
+mean (Radon's theorem). So if no dot product of two points is above c, then c
+is not negative. For example, five points on a sphere cannot all be more than
+90 degrees apart.
 
-**Sum of squared inner products.** Take n points with common
-positive integer squared norm R in norm-equation order. Require
-each diagonal once and every unordered pair twice. Cauchy–Schwarz
-on the eigenvalues gives a minimum of (nR)²/r for r = min(d,n).
-For n ≤ d take orthonormal directions. For n ≥ 2r build a matrix
-of unit columns with orthogonal rows of squared norm n/r. Fill
-each row with coordinate columns. A remaining fraction t uses two
-columns with entries √(t/2) in this row and ±√(1−t/2) in the next.
-Cross terms cancel, the next row has sufficient capacity and the
-last row has integral capacity. For r < n < 2r use the complementary
-projection of a construction with n−r rows. The Gram identity
-checks equality in the bound.
+**Example.** `points[0].products` is the matrix of dot products in declared
+order. Replay checks that it is positive semidefinite with the rank that the
+dimension allows, checks all rows and evaluates the goal. The goal pulls the
+points of the search. If none of the points it finds meets the rows of a pair,
+as when no dot product may be positive, those rows push too, harder and harder,
+where they break. Many bounds are known to be sharp only for arrangements with
+much symmetry. Some starts are therefore orbits of a group that moves the
+coordinates, k to u k + s modulo the dimension, with the multipliers u from
+one subgroup of the units. No points lie below a bound, so the search stops
+once it meets the bound of the lowest degree in floating point, such as 1/25
+for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
+The search for such arrangements can
+fail although the bound is right. Then the question stays open.
+There is no Lean export for averages.
 
-**Square of a signed sum of inner products.** Each unordered edge
-contributes one entire inner product with a consistent sign. For the
-symmetric signed adjacency matrix A with m edges, let D be the
-diagonal of A² as a diagonal matrix. Require positive degrees,
-constant product h of the endpoint degrees on each edge,
-A³ = λA for λ > 0, and (A²)ᵢⱼ = 0 on every edge.
+**Chosen points.** A model that writes out all coordinates may mark each
+point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.
+The best value takes the best weights of as many points as can be chosen
+together, `averages.chosen.count`. The example chooses that many and puts the
+others on top of a chosen one. Unless a row over all points limits the count,
+or every point that helps is chosen, `averages.chosen.margin` is a positive v
+and the identity says that −v is a sum of squares and tables for one more
+point, all chosen, without the rows over all points. Points with room to spare
+are moved to directions with rational coordinates. The search places as many
+points as may be chosen first, with half of its work: points that lie
+tightly, such as 24 directions 60 degrees apart in four dimensions, are often
+found only all together, and fewer are among them. Then it adds one point at a
+time.
 
-Then D⁻¹ᐟ² A D⁻¹ᐟ² = A/√h has operator norm √(λ/h). Applied
-to the coordinate columns weighted by D¹ᐟ², this bounds the absolute
-signed sum by mR√(λ/h), since the degree sum is 2m. The candidate
-G = D⁻¹ᐟ² (A² + √λ A) D⁻¹ᐟ² has entries ±√(λ/h) on edges.
-The engine requires the projection identity at integral rank m/λ
-before certifying the squared bound.
+**Rows that set one point apart.** A row that every real number meets, such
+as `x^2+1>0`, is left out before the points are read. A row that fixes one
+unknown at a number, such as `b4=1` or `x0=0`, is first left out too: the
+bound still holds without it, and the example must meet it. A fixed mark must
+have its value; among equal weights the fixed marks are chosen first. The
+points may turn about the origin, so one coordinate of one point may take any
+value that the length of the point allows. If only some rows are strict, such
+as `t<d01` beside `t<=d02`, that reading takes them as not strict. The bound
+still holds, and the example must meet them as written; two alike points may
+trade places for it. If that reading fails, the question is read with all its
+rows. Replay tries the same two readings.
 
-### Certifying volume bounds on a sphere
-
-```sh
-nietslov describe construct | jq '.gram_volumes_example' | nietslov agent
-nietslov run gram-volumes --output volumes
-```
-
-The example maximizes the squared area of a triangle on the unit
-circle. The result is 27/16. The same `gram_extremum` certificate
-used for separation gives the value and the matrix of inner products
-divided by the common squared radius R, in norm-equation order.
-
-The engine recovers n points in d real coordinates from disjoint norm
-equations with the same positive integer R. A maximum may have a positive
-integer divisor. The factored reader budgets each matrix row separately
-within the existing size and nesting limits. The engine requires a single
-consistent assignment of coordinates to axes across all entries, including
-any constraint on the sum. Extra restrictions invalidate this reduction.
-
-**Gram determinant.** For n ≤ d, the matrix G must contain every
-pairwise inner product. An optional equation specifies the squared
-norm H of the sum of the points as a nonnegative integer. In an
-orthonormal basis starting with the normalized all-ones vector,
-the first diagonal entry is q = H/n. The remaining entries on the
-diagonal sum to nR − q. Hadamard's inequality for positive semidefinite
-matrices and the arithmetic-geometric mean inequality give
-
-    det G ≤ q ((nR − q)/(n − 1))^(n − 1).
-
-The matrix with diagonal R and constant off-diagonal
-(H − nR)/(n(n − 1)) has eigenvalues q and (nR − q)/(n − 1)
-with multiplicities one and n − 1. Both are nonnegative for
-0 ≤ H ≤ n²R. It therefore exists in dimension d, satisfies the sum
-equation and attains equality. With no sum equation, Hadamard gives
-Rⁿ directly, attained by orthogonal vectors with H = nR.
-
-**Squared edge determinant.** For n = d + 1, each row subtracts the
-same vertex from a different vertex. Write E for the d by n matrix
-of these differences acting on point indices. Its row space is the
-orthogonal complement of ones. Since EEᵀ = I + 11ᵀ has determinant n,
-det(EGEᵀ) equals n times the determinant of the compression of G to
-that space. This compression is positive semidefinite with trace
-nR − H/n ≤ nR. Its eigenvalues give the bound n(nR/d)ᵈ for the
-squared determinant. The preceding constant-entry matrix with H = 0
-has rank d and attains it. Division by (d!)² gives squared simplex volume.
-
-Native replay recovers the axes, rebuilds the bound and attaining
-matrix and checks both against the certificate. These bounds have
-no Lean exporter.
-
-### Certifying optimal separation on a sphere
+### Bounds from a stopped search
 
 ```sh
-nietslov describe construct
-nietslov construct '{"problem":"Model real a,b,c,d,t; a^2+b^2=1; c^2+d^2=1; (a-c)^2+(b-d)^2>=t; maximum t"}'
-nietslov run spherical-distances --output distances
-```
-
-The example puts two points on a unit circle. The largest possible squared
-separation is 4. A `gram_extremum` answer contains the exact `value` and
-the normalized matrix `gram` of inner products in norm-equation order.
-For squared radius R and normalized inner product u, squared distance is
-2R(1 − u). This representation determines the configuration up to an
-orthogonal transformation. It also covers witnesses requiring radicals.
-
-The model must have n disjoint groups of d real coordinates with the same
-positive integer squared radius. Every pair must supply a sum of squared
-differences bounding the same target from above. Terms can be reordered
-and subtractions reversed. Edges to the first point label each axis.
-Other edges must agree and use each coordinate exactly once. A missing
-pair, an extra restriction or a mismatched axis invalidates this reduction.
-The target can be positive, nonnegative or real and can have a zero
-lower bound. Small dense models can fall back to the factored search
-after an unsuccessful direct attempt.
-
-For n ≤ d + 1 the squared norm of the sum of the unit vectors shows
-that some inner product is at least −1/(n−1). The centered simplex
-attains equality. For d + 1 < n ≤ 2d an affine dependence splits into
-equal convex combinations on disjoint supports. Taking their inner
-product shows that some pair has nonnegative inner product. Signed
-coordinate vectors attain zero as the largest off-diagonal entry.
-
-For n = d(d + 1) the search tries a fourth-degree bound. Write
-s = 1/√(d + 2), F(u) = (u + 1)(u + s)²(u − s), and let Mₖ sum
-the k-th powers of all ordered unit inner products, including the
-diagonal. Mₖ is the squared norm of the sum of the k-fold tensor powers.
-Cauchy–Schwarz against the identity gives M₂ ≥ n²/d. Contracting two
-indices of the cubic tensor gives M₃ ≥ M₁/d. The sum of the three
-pairings of four indices has squared norm 3d(d + 2) and inner product
-3n with the fourth tensor sum, so M₄ ≥ 3n²/(d(d + 2)). Consequently
-
-    Σ F(u) = M₄ + (1+s)(M₃ − s²M₁) + (s−s²)M₂ − s³n²
-           ≥ 2(1+s)n²/(d(d+2)) = n F(1).
-
-If every off-diagonal u were below s, all those terms would be
-nonpositive. Equality would force every such u to be −1 or −s,
-contradicting the affine-dependence argument. This is a special case
-of [polynomial bounds on spheres](https://arxiv.org/abs/math/0607446).
-
-To attain the bound, the engine searches for m = n/2 lines. It tries
-symmetric sign matrices S with zero diagonal and first row positive
-off the diagonal. It checks S² = (m−1)I + (m/d−2)√(d+2) S exactly.
-Then H = I + sS satisfies H² = (m/d)H. Symmetry and trace m give a
-positive semidefinite matrix of rank d. Taking both signs of each vector
-gives the full Gram matrix with largest off-diagonal entry s. The answer
-uses the positive root in strings such as `1/sqrt(5)`. Native replay
-checks the recorded signs, the full matrix and the exact value without
-enumerating alternatives. An exhausted search or missing construction
-leaves the maximum open. These certificates have no Lean export.
-
-### Composing exact searches and one-sided deductions
-
-```sh
-nietslov run composable-search --output search
-nietslov describe construct
-nietslov construct '{"problem":"Count 1/a+1/b+1/c+1/d=1 over positive integers"}'
-nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j in [-1,1]; minimum (a*b+c*d+e*f)^2+(g*h+j)^2","budget":128}' > open.json
+nietslov construct '{"problem":"Space a,b,c,d,e,f,g,h,j in [-1,1]; minimum (a*b+c*d+e*f)^2+(g*h+j)^2","budget":2}' > open.json
 jq '{certificate:.partial}' open.json | nietslov verify -
+nietslov run composable-search --output search
 ```
 
-The Rust entry points are `goal::discover_with_resources`,
-`Certificate::verify_with_resources` and `PartialBound::verify`. A partial
-bound has schema `nietslov/bound/v1`. Its native replay checks the steps
-against the original model and returns `scope: "bound"`. An unknown has
-no answer and no completed certificate. The optional `partial` field
-can hold a rigorous inequality without establishing attainment. The CLI
-and agent accept the same JSON requests.
+A search for a best value that runs out of work, or finds no point that reaches
+it, returns `unknown`, without an answer or certificate. The optional field
+`partial` then holds what is already settled. It gives the `problem`, the
+`direction` `lower` or `upper` and a `value` that no allowed choice passes, in
+the schema `nietslov/bound/v2`. It never says that the value is attained.
 
-- For ordered natural coordinates with distinct differences, the engine
-  tries windows of consecutive lags. The sum of t distinct positive
-  integers is at least t(t+1)/2. At lag j the sum telescopes to j times
-  the span less the distances of the first and last j points to their
-  respective endpoints. The 2(j−1) nonzero omitted distances are distinct
-  too. Replay checks the indicated window and all required comparisons.
-- Parity propagates through the expression graph. An even power of an odd
-  integer is at least one. Lower bounds add even when summands share axes.
-- Hadamard's inequality bounds a determinant by the product of row norms.
-  The alternative bordering places −1 in a new first row and column and
-  replaces every old entry x by 2x−1. Subtraction of the first row from
-  all others recovers 2A. Divide the resulting bound by 2 to the order of A.
-- A fixed maximum gives a difference of two Cartesian counts. When the
-  guards compare an injective positional encoding against a complete
-  permutation group, at most one assignment per orbit survives. Replay
-  checks closure and averages the fixed counts using the cycle counts.
-  Other constraints can still exclude entire orbits.
+- For a [finite space](#finite-spaces) it is what the search had ruled out when
+  its budget ended.
+- For a real minimum or maximum that no known point reaches, `squares` carries a
+  [sum of squares](#bounds-by-sums-of-squares). `minimum x` with `x*y=1` over
+  positive numbers gives the lower bound 0. If the bound itself has no short
+  proof, a slightly weaker one is reported.
 
-### Attaining a polynomial bound
-
-A `capacity` identity records the first equality of a partition. From the
-nonnegative coordinates, recover two crossing partitions with one variable
-in every intersection. Suppose n row sums equal s and column j sums to
-dⱼs, with dⱼ positive integers summing to n. Check that the objective
-selects one variable from every row and exactly dⱼ from column j.
-Distinctness and the multinomial count establish that every selection
-appears exactly once.
-
-Replace column j by dⱼ copies divided by dⱼs. The resulting square array
-has all margins one. The product of its row linear forms is stable since
-each form has positive real part on the open right half-plane. Weighted
-AM–GM gives capacity at least one, attained at the all-ones vector.
-[Gurvits' coefficient inequality](https://arxiv.org/abs/0711.3496)
-gives the product of ((k−1)/k)^(k−1) for k from n down to 2 as a lower
-bound on the multilinear coefficient. Undoing the copies multiplies this
-by sⁿ times the product of dⱼ^dⱼ/dⱼ!. The candidate xᵢⱼ = sdⱼ/n
-must attain that bound under the original constraints.
-
-A `spectral` identity records a block width. The verifier reshapes the
-slots of squared norms into square blocks and expands their alternating
-products AB−BA. It matches the target's bilinear squares, including signs,
-cancellations and multiplicities, against a submultiset of these entries.
-Extra squares in the dominating form are nonnegative.
-
-For a shared squared norm R, a rational equality example can exist even
-when a sparse pair requires irrational entries. In two blocks try the
-symmetric corners `[[t,t],[t,-t]]` and `[[t,-t],[-t,-t]]`, with all other
-entries zero and t² = R/8. The corners are perpendicular and traceless,
-their total squared norm is 8t² and the squared norm of their commutator
-is 32t⁴. Only an exact rational t is tried. The search substitutes each
-candidate into the original problem, checking repeated coordinates,
-all constraints and the actual objective. The bound proof stays the
-same. Small dense problems can retry the factored representation when
-a sum of squared bilinear forms was expanded away.
-
-For two blocks with individual squared norms r and s the bound is 2rs.
-For fixed A the linear operator B ↦ (AB−BA)ᵀ is skew-adjoint for the
-Frobenius inner product. A nonzero top singular value thus has at least
-two singular directions. With A = UΣVᵀ, write C = VᵀBV and D = UᵀBU.
-Choose a maximizing direction with C₁₁−D₁₁ = 0. For every other pair
-(i,j), (σᵢCᵢⱼ−σⱼDᵢⱼ)² ≤ r(Cᵢⱼ²+Dᵢⱼ²), since the two selected squared
-singular values sum to at most r, including when i=j>1. Summing proves
-the bound. See [Lu and Wenzel](https://lu.math.uci.edu/pdfs/publications/2016-2020/52.pdf).
-
-For symmetric blocks of total squared norm R, the bound is R²/2.
-Orthogonal mixing preserves the sum of squared alternating products and
-diagonalizes the blocks' Gram matrix. Drop zero blocks and normalize the
-rest to orthonormal directions with weights tᵢ summing to one after
-dividing by R. Maximize the weighted pair sum F over that simplex.
-Every positive coordinate has derivative 2F at a maximum. Diagonalize
-the direction of largest weight t, with eigenvalues λ of squared norm one.
-The sum of positive excesses of (λᵢ−λⱼ)² over one, i<j, is at most one.
-Indeed, for e pairs above one, each connected component has at most e+1
-vertices. Completing each component to a clique bounds its sum of squared
-differences by its size times the sum of squares there. Summing gives
-at most e+1. Subtract e. By orthonormality the other directions contribute
-at most t times that excess in total, so 2F ≤ (1−t)+t. Rescale by R².
-See [Lu's symmetric matrix inequality](https://lu.math.uci.edu/pdfs/publications/other-papers/0711.3510.pdf).
-
-The search tries supports of single terms and pairs of terms. Both
-identities require exact substitution into the original expression graph.
-The native verifier checks the selected orientation or width without
-repeating the choice search. These identities and partial bounds have
-no Lean exporter.
+Pass a partial bound as `certificate` to `verify`, with a `budget` if needed.
+The verifier checks the squares. Without them it searches again with that much
+work and accepts if it settles at least as much. The response has
+`scope: "bound"`. In Rust use `PartialBound::verify`. There is no Lean export.
 
 ### Quadratic extrema on a weighted simplex
 
@@ -4763,17 +3782,13 @@ nietslov run simplex-bounds --output simplex
 nietslov verify --verifier lean - < simplex/certificate0.json
 ```
 
-The public `construct` operation and Rust `goal::discover` return an
-`extremum` with identity `simplex_squares` when a stationary point on
-an edge beats all vertices, satisfies every original restriction and
-admits a global proof. The example gives 73/16 at (5/8, 3/8, 0).
-
-One affine equation must normalize all the nonnegative coordinates
-to a weighted sum of one with strictly positive weights. The objective
-may contain quadratic, linear and constant terms. A weighted sum of
-squares and a polynomial with nonnegative coefficients prove the gap
-on the entire simplex. If that decomposition fails, other strategies
-can still run within the remaining budget.
+The greatest value is 73/16 at (5/8, 3/8, 0), on an edge of the triangle. One
+unknown leaves the question with the equation. A square, zero at the best
+point, and products of the remaining inequalities with nonnegative factors
+[prove the bound](#bounds-by-sums-of-squares) on the whole triangle.
+A better point inside or a further row changes the identity but not the
+method. The same request answers `maximum x*y+y*z+z*x`, which is 1/3 at the
+center.
 
 ### Discovering what is fixed before naming a target
 
@@ -4801,416 +3816,27 @@ a(b + c) = 18. Neither b nor c has an individual value. In Rust, use
   inequalities. An inconsistent model, an unsupported domain or a missing
   proof yields `unknown`. An empty basis on a feasible model is a result.
 
-The `observables` plan proves containment by equality elimination and
-certified zero upper bounds on nonnegative expressions. The independent
+The `observables` plan first looks for a point that keeps every inequality
+above zero that can be. If one is zero there, weights of the other conditions
+prove that it is zero everywhere, and it counts as an equation. The independent
 feasible displacements prove that no linear relation is missing. Native
 replay reconstructs the basis and witnesses. Lean checks the equalities
 and the witnesses against the original constraints.
 
-For a polynomial `find` left open after matching bounds, the default search
-can use the same elimination in the remaining budget. It substitutes the
-dependent coordinates into the polynomial and requires an exact constant
-with an admissible assignment. It never extrapolates from sample values.
-The direct strategy skips this fallback.
+### Large families of vectors
 
-### Graph measures
+A manifest can declare a family of real vectors and speak of all of them, or of
+all pairs, without coordinates. Inspect `spherical_example` under `describe
+manifest`. Rows bind one index, or two with `i<j`, `i!=j` or no filter. The
+bound names, the direction of an inequality and the order of the arguments do
+not matter. If the rows and the goal use nothing but `norm2`, `dot`,
+`distance2` and `indicator`, a family with more than 640 products of
+coordinates is compiled to [points as a whole](#points-as-a-whole). Smaller
+families are written out.
 
-In a closed `goal.measure`, use one of the following domains with the
-listed constraints. See `cut_example` under `describe manifest`.
+The goals are sums over all vectors or pairs, the least largest value, the
+greatest smallest value and the greatest product of a term over all pairs.
+Reciprocal powers of distances, squared dot products and frequencies of one
+dot product are examples. The answer lists the dot products in declared order.
+A search without success proves nothing.
 
-| Domain | Conditions | Result |
-| --- | --- | --- |
-| `{"edge_sets":G}` | `"acyclic"` | All forests, including isolated vertices |
-| `{"edge_sets":G}` | `{"degree":2}` and `"connected"` | Undirected spanning cycles, counted as edge sets |
-| `{"edge_sets":G}` | `{"degree":2}` and `"acyclic"` | Spanning path families with prescribed external half-edges |
-| `{"paths":G}` | `"simple"` and `{"endpoints":[a,b]}` | Simple paths between distinct sites |
-| `{"colorings":{"graph":G,"colors":q}}` | `"proper"` | Labeled proper colorings |
-| `{"orientations":G}` | `"acyclic"` | Acyclic orientations |
-| `{"vertex_sets":G}` | `"probability":{"connected_sides":["west","east"]}` | Probability of a path between opposite sides under uniform site subsets |
-
-Graphs are simple. Specify `{"vertices":n,"edges":[[i,j],...]}`
-with one-based endpoints, or `{"grid":[rows,cols]}` with one-based
-sites. A list of absolute coordinate differences `absolute_steps`
-can replace unit grid adjacency. Explicit vertex lists use sites
-`[1,i]`. The triangular lattice on triples summing to s is
-`{"compositions":{"parts":3,"total":s},"adjacency":{"l1":2}}`.
-For path families on a grid, `boundary` specifies a starting half-edge
-`"clockwise_from":[[row,col],"side"]` and a nonempty binary pattern
-`repeat` around the perimeter, visiting both half-edges at each corner.
-Use north, east, south or west. Side events use the ordinary unit grid.
-The probability field goes on the measure. No quotient applies here.
-
-Each cut keeps only the component labels, equalities or paired ends
-required by later vertices. The representation needs at most 21 lanes,
-one more than the maximum edge span in the scan order. Proper colorings
-use inclusion-exclusion on incident edges. Acyclic orientations use
-Stanley's identity `(-1)^n P(-1)` for the chromatic polynomial P.
-Finite-width arithmetic is modular with a strict bound on the final
-integer derived from the domain. Larger counts use arbitrary precision.
-For `{"tilings":{"box":[r,c],"tiles":[[1,1],[1,2]],"permutations":true}}`
-the solver joins two half-board transfers on matching edge masks.
-Undeclared predicates, width limits and resource stops yield no proof.
-Native replay repeats the exact count. Lean export is unavailable.
-
-### Character measures
-
-Place the following objects under `goal.measure`. Inspect the complete
-schema and `character_example` under `describe manifest`. Only closed
-declarations are accepted.
-
-* `multiplicity` takes `of` and an array `in_tensor` of complex Specht
-  modules written as `{"specht":[...]}` with nonincreasing positive
-  parts of the same total. Native replay recomputes the character
-  inner product by Murnaghan–Nakayama. The compact bead diagram holds
-  64 positions. Checked intermediate character overflow stops the proof.
-* `dimension.invariants` takes a `tensor_power`, `free_lie` or nested
-  `homogeneous_functions` object with `degree` and `of`. Start from
-  `{"standard":{"sl":r}}` over the complex numbers. Use a single Lie
-  or tensor power or up to two polynomial functors. Alternating the
-  weights projects onto determinant powers. Lie weights use the
-  multigraded Witt formula.
-* Tensor powers also accept `{"irreducible":{"group":G,"dimension":D}}`
-  for a finite simple Dynkin type such as `"B3"`. Dimension must
-  identify a unique highest weight for the simply connected group.
-  The Weyl dimension formula bounds that search. After enumerating
-  its orbit, a remainder of at most the rank must be at weight zero.
-  Every other orbit spans the ambient space and has zero barycenter.
-  Larger unresolved remainders produce no proof. The two tensor
-  halves are decomposed using the Weyl alternant and paired by duality.
-* A domain `{"grassmannian":[r,n]}` accepts a list of independent
-  `{"general_flag":partition}` conditions on complex r-planes in
-  dimension n. Partitions fit in the rectangle with r rows and n−r
-  columns. Require at least the full codimension. Littlewood–Richardson
-  multiplication and complementary partitions give the intersection.
-* For `{"words":{"alphabet":{"transpositions":n},"length":k}}`, specify
-  one `{"product":{"cycles":[...]}}` with disjoint cycles on 1 through n.
-  Omitted letters are fixed. The optional `"transitive"` constraint
-  requires one orbit. Cut and join count ordered products equal to
-  the particular target. Component subtraction keeps cycles labeled.
-* On `{"permutations":n}`, `probability.all` accepts
-  `longest_increasing_at_most` and `longest_decreasing_at_most`.
-  Robinson–Schensted and the hook formula count both restrictions
-  simultaneously under the uniform law.
-
-All counts are exact. Resource exhaustion gives no certificate.
-These routes support native replay only.
-
-### Enumerative measures
-
-These are closed `goal.measure` declarations. See
-`enumeration_example` under `describe manifest`. The following
-theorem-based methods are implemented over exact integers and
-rationals. Native replay reconstructs the calculation. The mathematical
-theorems are assumptions of the methods and have no Lean proof here.
-
-* `domain.ideals.product` is a list of one to three nonnegative
-  chain lengths. The optional constraint `"symmetric"` requires
-  invariance under all coordinate permutations on equal axes.
-  Counting uses MacMahon's box product and
-  [Stembridge's theorem](https://www.sciencedirect.com/science/article/pii/S0001870885710237).
-* `domain.cellular_maps` declares a positive number of `edges`,
-  `genus` and `orientable:true`. Specify `constraints:["connected"]`
-  and `quotient:["orientation_preserving"]`. Loops and parallel
-  edges are allowed. The computation combines the
-  [Carrell–Chapuy recurrence](https://arxiv.org/abs/1402.6300) with
-  [cyclic quotients](https://www.mathnet.ru/PresentFiles/7556/nedela.pdf#page=37).
-  A reversed edge produces a half-edge. Convolution over cyclic
-  residues counts branch assignments satisfying Riemann–Hurwitz.
-  Divisor inversion enforces surjectivity.
-* `domain.curves` specifies `projective_space` of dimension at
-  least two, `degree` and `genus:0`. Require `"irreducible"` with
-  `general_points` or `general_linear_spaces` giving a `codimension`
-  of at least two and a `count`. General complex incidences must
-  give expected dimension zero. Genus-zero reconstruction uses the
-  two splittings of the four-pointed line and the divisor equation.
-  Equal conditions remain labeled throughout the recursion.
-* `dimension.cohomology` with `field:"Q"` and
-  `space.stable_curves` containing `genus:0` and at least three
-  labeled `marked` points requests total Betti number of the compact
-  space. The [stable tree decomposition](https://people.math.harvard.edu/~ctm/papers/home/text/papers/euler/euler.pdf)
-  uses the Euler characteristic of each open stratum and the
-  vanishing of odd cohomology.
-* `coefficients.given.gromov_witten` specifies the dimension of
-  `projective_space`, the degrees of the `hypersurfaces`, `genus:0`
-  and `marks:0`. The intersection must be a smooth Calabi–Yau
-  threefold. `coefficients.divisor_convolution.power` gives p in
-  `N(d) = sum(k | d, k^p a(d/k))`. The result is a at the positive
-  `coefficients.index`. The genus-zero mirror theorem supplies the
-  Yukawa series. The change to flat coordinates is triangular, followed
-  by Möbius inversion. The invariant alone makes no assertion about
-  the number of embedded curves.
-
-### Large uniform spherical families
-
-For real vector families exceeding the coordinate model's width the
-compiler can preserve the pair law directly. Inspect
-`spherical_example` under `describe manifest`. Declare one family
-with a common positive squared norm, one equation per vector, and a
-complete unordered pair binder. Reversing the index inequality or the
-arguments of a symmetric form preserves its meaning. An upper bound
-on inner products and a lower bound on squared distances describe the
-same restriction after normalization. Strict endpoints are preserved.
-
-Supported objectives are minimum sums of reciprocal positive integer
-powers of squared distances, maximum products of squared distances,
-minimum maximum squared inner product and maximum frequency of a
-specified inner product. The search generates finite reflection
-orbits and signed incidence constructions. Unsuccessful search proves
-nothing. The exact `gram_extremum` witness gives normalized inner
-products in declared order. Entries can involve `sqrt(5)`.
-
-For coherence, the trace inequality on the Gram matrix gives the lower
-bound. For a distribution, a sign-certified zonal polynomial forces
-discrete support and the vanishing moments determine multiplicities.
-For potentials, the solver checks the [sharp configuration
-theorem](https://arxiv.org/abs/math/0607446) or solves an exact
-nonnegative system for a polynomial minorant. The latter factors
-the gap into endpoint and double interior roots times a nonnegative
-Bernstein polynomial. Its remaining zonal coefficients must be
-nonnegative and carried by vanishing moments. The affine optimizer
-and this search share the same rational phase-one dictionary.
-The addition theorem and the sharp configuration theorem are
-mathematical assumptions. Native verification regenerates the bound
-and matrix. There is no Lean export for these proofs.
-
-### Finite transfers
-
-The `measure` goal can count a set by keeping only information needed to
-extend a partial object. These declarations describe the entire object.
-The native verifier rebuilds each transition from the bound input.
-
-* `domain.permutations` orders labels 1 through n, for n up to 128
-  (one bit per label). Each constraint binds three increasing positions
-  with `forall`, for example `"s<t<u"`. Its `require` is an affine
-  disequality in `p(s)`, `p(t)` and `p(u)`. Clearing denominators
-  must leave signed 64-bit coefficients. Multiple constraints intersect.
-  Deleting either endpoint of a label interval preserves validity.
-  Intersect both projected graphs of possible prefixes and check
-  every triple containing both omitted labels at the middle insertion.
-  Any remaining path from empty to full satisfies every condition.
-  Intervals share one graph when all equations are translation invariant.
-* `domain.tilings` also accepts three integral box dimensions, a single
-  unit-cross-section bar and `permutations: true`. For nonunit bars
-  the median side must be the bar length. In a layer, transverse bars in
-  orthogonal directions intersect. A blocked row excludes the crossing
-  direction until the layer is clear. Group equal residual lengths,
-  choose the horizontal rows with binomial multiplicities and accept only
-  a clear final boundary.
-* A `domain.product` of two identical
-  `{"perfect_matchings":{"subsets":{"of":n,"size":2}}}` factors on
-  1 through n admits `"noncrossing_each"` and optionally
-  `"connected_union"` in `constraints`. Each factor is drawn on its
-  own side of the line. A balanced bracket word records which exposed
-  endpoints are linked. The connected case forbids any early loop.
-  The current representation supports 1 through 62 sites and uses
-  at most four choices per site with exact 128-bit multiplicities.
-
-### Maximum selections
-
-For a binary family with a sum objective and forbidden triples,
-Nietslov can derive a bound on each translated subinterval. This
-requires equality of the restrictions obtained by removing either
-endpoint and shifting the labels. Adding a label increases the optimum
-by at most one. Every improvement uses both endpoints. Prior optima
-give minimum spans for every smaller number of chosen points. Search
-enforces those spans and excludes each completion of a forbidden pair.
-It checks the attaining assignment against every original row.
-
-For a cyclic group use `goal.measure` with
-`domain.vertex_sets.cayley`, a positive `cyclic` order, and
-`differences` given by a list of residues or `"nonzero_squares"`.
-The relation must be symmetric and loop-free. Request `maximum:"size"`
-with `constraints:["clique"]` or `constraints:["independent"]`.
-Translation fixes the first vertex. Unit multipliers must preserve the
-complete difference set before they can identify second vertices. On
-each remaining common neighborhood, independent color classes bound
-every prefix of the branching order. Native replay reconstructs the
-bound and checks attainment. See `cyclic_example` in the research build.
-
-### Rectangular covering systems
-
-Minimum binary selections admit a further reduction when their rows
-give exactly the closed neighborhoods of a rectangular array along the
-two axes and the two diagonals. The compiler checks all rows after
-collecting signed terms, including the integer threshold. The objective
-must be the sum of all variables. Only verified systems can exceed the
-ordinary 256-axis frontier limit. Two boundary tokens per row and
-column, with the corners counted once, must fit in a 128-bit set.
-
-On an h by w array, k choices leave at least h−k empty rows and w−k
-empty columns. If both counts are at least two, the outside rectangle of
-empty lines has at least 2(h+w−2k)−4 intersections on its boundary.
-Each chosen site reaches at most four through its diagonals. At equality
-all selected rows and columns are distinct and every diagonal hit is
-required. For each possible outside rectangle, each internal row can
-use its two boundary tokens together by placing a point, or separately
-by diagonal hits. The same holds for columns. Each outside line must
-receive a point. Exact cover enumerates the remaining possibilities
-and checks every interior site. Reflection about either axis preserves
-the entire incidence system, so only one orientation is required.
-
-A placement search can establish attainment. Failed moves never
-establish impossibility. When needed, complete branching on an uncovered
-site must finish before raising the bound. The original constraints and
-objective are evaluated again on the final placement. Resource
-exhaustion yields no certificate.
-
-### Overlapping rectangular partitions
-
-With the same finite alphabet in every cell, pairwise inequalities and
-`count` can describe a full square of side n with one occurrence of
-each symbol per row, column and rectangular block. The Latin rectangle
-reader supports up to nine symbols. The two block side lengths must
-multiply to n. To validate the decomposition, intersect closed
-neighborhoods, recover the axes from singleton intersections, and
-verify the complete partition product and every adjacency. Neither
-cell labels nor alphabet order determine the geometry.
-
-After transposition if needed, a block has r rows and c columns with
-r ≥ c. In a band of r rows, each block partitions the alphabet among
-its columns. The existing Latin rectangle matching recursion counts
-the row arrangements. Normalize one partition by relabeling symbols.
-Within its stabilizer, swapping symbols inside parts, swapping parts,
-and permuting the other blocks preserve the number of completions.
-Sum orbits with their exact sizes and restore the ordered columns.
-For two or three bands, the last column sets are forced once the
-preceding bands have been chosen. Native replay repeats the count.
-
-### Normalized lattice volume
-
-Request `{"volume":"normalized_lattice"}` on nonnegative real variables
-with complete equal row and column sums. The two positive integral
-margins may differ. The coefficient reader recovers two partitions of
-the coordinates, with each pair meeting once, and checks their totals.
-Equations may be reordered and rescaled. The coordinate order and
-choice of matrix or indexed declaration are immaterial. Each side
-has length 2 through 16, subject to polynomial, table and work limits.
-Partial counts require a proved 128-bit bound. An unsupported width
-or incomplete calculation yields no certificate.
-
-The output assigns volume one to a unimodular simplex in the induced
-affine lattice. The dimension is (h−1)(w−1). Divide both margins by
-their common factor to obtain primitive margins w/g and h/g, where
-g = gcd(h,w). The incidence matrix is totally unimodular. Ehrhart
-reciprocity converts negative dilations into counts of positive tables.
-Subtracting the all-ones matrix lowers the dilation by g. This supplies
-the other half of the samples for a full finite difference of order
-equal to the dimension. Finally restore the common scale to that power.
-
-Each additional row is a product of prefix sums on the column totals,
-restricted to the required total degree. An adjacent prefix operation
-applied to equal coordinates has binomial multiplicities. Store one
-entry per sorted tuple and update in descending rank. Complementary
-totals join the two halves with the number of distinct permutations
-of that tuple. Native verification recomputes the count and difference.
-The geometric theorems are assumptions. There is no Lean export.
-
-### Finite ideals in products of chains
-
-In `goal.measure`, use `domain.ideals.product` with one to four
-`"natural"` entries and a single constraint `{"size":n}` for an
-unsigned byte n. An ideal contains every point coordinatewise below
-each of its points. Coordinates are labelled. The empty ideal counts
-once. This complements finite boxes with a symmetry constraint.
-
-The second slice B has at most half the prescribed size. For each B,
-the first slice contains B and every later slice lies inside it.
-Count these two independent parts by excess above their lower bounds.
-Apply the same cut to the first slice, where the first row contains the
-union of two floors. The product of the three series gives the number
-of completions at the required degree. Sorting the bounding lengths
-of B saves repeated work. Only distinct permutations of lengths are
-restored, so a tie never assumes that the shape itself is symmetric.
-This uses the interior-slice idea of [Bal](https://arxiv.org/abs/2611.34737).
-Native replay recomputes the slices. Insufficient work, table space
-or integer width stops the count without a certificate.
-
-### Partitions of simple edges
-
-A measure with `domain.partitions` accepts a complete pair set
-`{"subsets":{"of":6,"size":2}}` or a graph with `vertices` and
-one-based `edges`. Specify one condition, either
-`{"every_part":{"degree":1}}` (all vertices present in every matching)
-or `{"every_part":{"clique":3}}` (each part is a triangle).
-Vertices retain their labels and there is no ordering of the parts.
-For families of three-element subsets, a
-`{"codegree":{"order":2,"value":1}}` constraint says that every pair
-appears exactly once. It compiles to the same triangle partition.
-
-The part covering a fixed edge is unique. For triangles all the parts
-at a vertex biject with ways to pair its neighbors along available edges.
-Remove the resulting parts and recurse on the residual graph. Twin
-vertices give equal continuations by transposition. Equal fingerprints
-only select candidates for an exact isomorphism check. Only a complete
-adjacency-preserving bijection permits reuse. The implementation uses
-16-bit vertex sets and checked 128-bit counts. Native replay repeats
-the decomposition, with no Lean export.
-
-### Forbidden subsequences
-
-For `domain.permutations` from zero through 63, a constraint of the
-form `{"avoids":[8,1,6]}` excludes every subsequence whose entries
-have the indicated relative order. The ranks are distinct integers
-and need not be consecutive. All exclusions apply simultaneously.
-
-Monotone exclusions constrain the two extremal dimensions of a
-tableau. Other exclusions can be checked on each appended element.
-For a rise followed by an inversion above the rise and then a new
-maximum, reversal and order duality give equivalent counts. This
-family has a smaller representation based on
-[Conway, Guttmann and Zinn-Justin](https://arxiv.org/abs/1709.01248).
-
-Maintain the chosen values in consecutive blocks below the largest
-unchosen value. Track the earliest block ending a rise of each
-required length. Appending a value improves only the first minimum
-ending at or above its gap. The other minima move with their blocks.
-If the value is above a completed rise, the gaps between that minimum
-and this value become unavailable until all larger values are used.
-Choosing there earlier would force the forbidden subsequence. These
-intervals nest because the minimum can only decrease.
-
-One link ends at each block. At an exposed gap the two sides of an
-insertion can either join an adjacent block or leave a gap. A left
-join removes the adjacent link. A right join moves the neighboring
-openings to the threshold, because all these gaps must wait until
-the intervening larger values are gone. At the high end a right join
-discards the new maximum. Each completed sequence of joins determines
-all gap lengths uniquely in reverse. Rank the balanced words by ballot
-numbers and the ordered minima by binomial coefficients. Sum exact
-multiplicities between consecutive layers. Unsupported widths,
-overflow and resource stops return no certificate. Replay is native.
-
-### Closed chains across a symmetric cut
-
-For a degree-two connected edge set the graph itself can admit a
-shorter interface than a sweep by edge span. The split requires an
-involutive symmetry exchanging equal halves, each containing an
-interior vertex, and at most sixteen terminals per half. It verifies
-that symmetry on every edge. Each half fits in a 32-bit mask. The
-crossing edges must split into independent components packable in
-two groups of at most eight terminals per side. Retain the sweep for
-other graphs and when the two sides of the separator together fit
-in a single packed cut. To amortize a dense degree index, the planner
-uses connected halves where every terminal touches the interior and
-the mean crossing degree exceeds two. These criteria only select the
-algorithm. Both algorithms count exactly the same spanning cycles.
-
-The restriction of a spanning cycle to either half is a path cover.
-An interior vertex has degree two. Each boundary vertex needs zero,
-one or two crossing edges. A path between degree-one vertices matters
-only through its endpoints. Count those pairings with multiplicity,
-rejecting a cycle wholly within a half or the crossing edges. This
-uses the path structure idea in [McKay](https://users.cecs.anu.edu.au/~bdm/papers/knights.pdf).
-
-For each residual degree vector, join path ends alternately by fixed
-paths and free links. Starting at the least terminal forces the first
-path and avoids counting the reversed traversal twice. Store the
-number of compatible completions for every link matching. On each
-compatible crossing, contract the other half. A premature cycle
-contributes zero. The remaining pairing indexes the table. The two
-halves can exchange roles. A second simultaneous reflection is used
-only if it also preserves every edge. Restore the exact orbit sizes.
-
-Native verification repeats the calculation. The workers share the
-work budget and retain separate tables charged against one memory
-limit. There is no Lean export for the split.

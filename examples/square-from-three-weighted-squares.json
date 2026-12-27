@@ -1,0 +1,13 @@
+{
+  "title": "Least square that is u^2+2v^2+3w^2",
+  "source": "Counted one by one.",
+  "problem": "Model natural u,v,w,t; u>0; v>0; w>0; u^2+2*v^2+3*w^2=t^2; minimum t",
+  "expected": "3",
+  "changed": [
+    {
+      "change": "5 times the last square",
+      "problem": "Model natural u,v,w,t; u>0; v>0; w>0; u^2+2*v^2+5*w^2=t^2; minimum t",
+      "expected": "4"
+    }
+  ]
+}

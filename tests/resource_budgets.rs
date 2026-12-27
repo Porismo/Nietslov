@@ -4,16 +4,21 @@ use nietslov::{
 };
 use serde_json::json;
 
+#[path = "common/worked.rs"]
+mod worked;
+
 #[test]
 fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
     let spec = api::specification("construct").unwrap();
     let mut request = spec["resource_example"].clone();
     let d = execute(&request).unwrap();
-    assert_eq!(d["work"], 22620);
+    // Far below the 12^4 choices.
+    let work = d["work"].as_u64().unwrap();
+    assert!((1..1000).contains(&work));
     assert_eq!(d["answer"]["value"], "20735");
     let mut check = json!({"operation":"verify","certificate":d["certificate"],"budget":d["work"]});
     assert_eq!(execute(&check).unwrap()["valid"], true);
-    check["budget"] = json!({"work":22619});
+    check["budget"] = json!({"work":work - 1});
     assert_eq!(execute(&check).unwrap_err(), "budget exhausted");
     check["budget"] = request["budget"].clone();
     check["certificate"]["answer"]["value"] = json!("0");
@@ -40,19 +45,21 @@ fn caller_controls_replay_and_unknown_is_distinct_from_invalid() {
 
 #[test]
 fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
-    let spec = api::specification("construct").unwrap();
-    for name in [
-        "resource_example",
-        "factored_example",
-        "partial_sums_example",
-        "balanced_draws_example",
-        "extended_budget_example",
+    // A descent has to keep the solutions it has seen. The growing search
+    // and the search over finite lists only remember what they could find
+    // again.
+    for (name, needed) in [
+        ("markov-triples", true),
+        ("four-right-triangles-in-a-ring", false),
+        ("square-from-three-weighted-squares", false),
+        ("largest-base-twelve-number", false),
+        ("five-of-twelve", false),
+        ("magic-squares-from-a-draw", false),
     ] {
-        let q = spec[name]["problem"].as_str().unwrap();
+        let q = &*worked::question(name);
         let mut limits = Resources::with_work(25000);
         let full = discover_with_resources(q, limits);
         let bytes = full.resources.unwrap().peak_table_bytes;
-        assert!(bytes > 0);
         let c = full.certificate.unwrap();
         limits.table_bytes = bytes;
         assert!(c.verify_with_resources(limits).unwrap());
@@ -63,6 +70,15 @@ fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
                 .answer,
             c.answer
         );
+        if !needed {
+            limits.table_bytes = 0;
+            let bare = discover_with_resources(q, limits);
+            assert_eq!(bare.resources.unwrap().peak_table_bytes, 0);
+            assert_eq!(bare.certificate.unwrap().answer, c.answer, "{name}");
+            assert!(c.verify_with_resources(limits).unwrap());
+            continue;
+        }
+        assert!(bytes > 0);
         limits.table_bytes -= 1;
         let short = discover_with_resources(q, limits);
         assert!(short.certificate.is_none(), "{name}");
@@ -83,44 +99,59 @@ fn retained_storage_is_shared_within_each_box_and_reusable_across_boxes() {
 }
 
 #[test]
-fn decoding_keeps_the_first_colliding_prefix_and_unequal_lower_bounds() {
-    let q = "Model natural a,b,c,d; a>1; b>0; c>0; a^3+b^3+c^3=d^3; minimum d";
-    let c = discover(q, 16384).certificate.unwrap();
-    assert!(c.verify());
-    let Answer::Extremum { example, value, .. } = c.answer else {
-        panic!()
-    };
-    assert_eq!(value, "6");
-    assert_eq!(
-        [&example["a"], &example["b"], &example["c"]].map(String::as_str),
-        ["4", "5", "3"]
-    );
+fn the_example_keeps_unequal_lower_bounds_at_every_table_size() {
+    let cube = |x: u64| x.pow(3);
+    for (least, expected) in [(2, 6), (6, 9)] {
+        let q = format!(
+            "Model natural a,b,c,d; a>{}; b>0; c>0; a^3+b^3+c^3=d^3; minimum d",
+            least - 1
+        );
+        // Independent enumeration of the least sum of three positive cubes
+        // that is a cube, with the first coordinate at least `least`.
+        let control = (1..30u64).find(|&d| {
+            (least..d)
+                .any(|a| (1..d).any(|b| (1..d).any(|c| cube(a) + cube(b) + cube(c) == cube(d))))
+        });
+        assert_eq!(control, Some(expected));
+        let mut found = vec![];
+        for table_bytes in [32 * 1024 * 1024, 0] {
+            let limits = Resources {
+                table_bytes,
+                ..Resources::with_work(16384)
+            };
+            let proof = discover_with_resources(&q, limits).certificate.unwrap();
+            assert!(proof.verify_with_resources(limits).unwrap());
+            let Answer::Extremum { example, value, .. } = &proof.answer else {
+                panic!()
+            };
+            assert_eq!(value, &expected.to_string());
+            let [a, b, c, d] = ["a", "b", "c", "d"].map(|k| example[k].parse::<u64>().unwrap());
+            assert!(a >= least && b > 0 && c > 0);
+            assert_eq!((cube(a) + cube(b) + cube(c), d), (cube(d), expected));
+            found.push(proof.answer.clone());
+        }
+        // The same first example whether or not parts are remembered.
+        assert_eq!(found[0], found[1]);
+    }
 }
 
 #[test]
-fn oversized_products_have_exact_costs_without_visiting_tuples() {
+fn unknowns_that_nothing_reads_cost_one_visit_each() {
     let names = (0..100)
         .map(|i| format!("x{i}"))
         .collect::<Vec<_>>()
         .join(",");
     let q = format!("Space {names} in 0..1; maximum (100+x0)^32");
-    let d = discover_with_resources(&q, Resources::with_work(usize::MAX));
-    assert_eq!(d.work, 0);
-    assert_eq!(d.reason.as_deref(), Some("finite product exceeds budget"));
-    assert_eq!(
-        d.resources.unwrap().required_work.unwrap(),
-        (1u128 << 100).to_string()
-    );
+    let d = discover_with_resources(&q, Resources::default());
+    assert!(d.work < 200);
+    let value = nietslov::Nat::from(101u8).pow(32).to_string();
+    assert_eq!(d.certificate.unwrap().answer, Answer::Value { value });
 }
 
 #[test]
-fn partition_generation_and_lean_export_accept_native_limits() {
-    let q = api::specification("partition_proof").unwrap()["example"]["problem"].clone();
-    let mut proof = json!({"operation":"partition_proof","problem":q,"scope":"count","budget":{"table_bytes":0}});
-    assert_eq!(execute(&proof).unwrap_err(), "table budget exhausted");
-    proof["budget"] = json!({"workers":1});
-    assert_eq!(execute(&proof).unwrap()["count"], "8");
-    let c = discover(q.as_str().unwrap(), 16384).certificate.unwrap();
+fn lean_export_accepts_native_limits() {
+    let q = &*worked::question("magic-squares-from-a-draw");
+    let c = discover(q, 16384).certificate.unwrap();
     let mut lean = json!({"operation":"lean_source","certificate":c,"budget":{"work":0}});
     assert_eq!(execute(&lean).unwrap_err(), "budget exhausted");
     lean["budget"] = json!({"workers":2});
@@ -133,9 +164,7 @@ fn partition_generation_and_lean_export_accept_native_limits() {
 
 #[test]
 fn workers_share_one_counter_even_at_the_last_unit() {
-    let q = api::specification("construct").unwrap()["balanced_draws_example"]["problem"]
-        .as_str()
-        .unwrap();
+    let q = &*worked::question("magic-squares-from-a-draw");
     let d = discover(q, 16384);
     for workers in [1, 2, 32] {
         let mut limits = Resources {
@@ -153,5 +182,35 @@ fn workers_share_one_counter_even_at_the_last_unit() {
         let short = discover_with_resources(q, limits);
         assert!(short.certificate.is_none());
         assert_eq!(short.work, limits.work);
+    }
+}
+
+#[test]
+fn the_reported_work_finds_the_answer_again() {
+    // Other methods come before each of these proofs and take their share.
+    for (q, proof) in [
+        (
+            "Model positive a,b,c,d,e; a*b*c*d*e=1; minimum a+b+c+d+e",
+            json!("powers"),
+        ),
+        (
+            "Model positive p,q,r,s,a,b,c,d; a*p=b+c+d; b*q=a+c+d; c*r=a+b+d; d*s=a+b+c; minimum p+q+r+s",
+            json!("split"),
+        ),
+        (
+            "Model positive a,b,c,d; a+b+c+d=4; maximum (a*b*c*d)^2",
+            json!("inner"),
+        ),
+        (
+            "Model positive x,y,z; x*z+y*z>=8; minimum x+y+z",
+            json!("levels"),
+        ),
+    ] {
+        let d = discover(q, 16_384);
+        let c = d.certificate.unwrap_or_else(|| panic!("{q}"));
+        let own = &serde_json::to_value(&c.answer).unwrap()["proof"];
+        assert!(*own == proof || own.get(proof.as_str().unwrap()).is_some(), "{q}: {own}");
+        let again = discover(q, d.work).certificate;
+        assert_eq!(again.unwrap_or_else(|| panic!("{q}")).answer, c.answer);
     }
 }

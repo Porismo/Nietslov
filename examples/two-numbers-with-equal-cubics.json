@@ -1,0 +1,13 @@
+{
+  "title": "Two different numbers at which two cubics agree",
+  "source": "Dividing by r-t gives r^2+r*t+t^2=3 and then r+t=1, so the numbers are 2 and -1.",
+  "problem": "Model real r,t; r!=t; r^3-3*r=t^3-3*t; r^3+r^2-4*r=t^3+t^2-4*t; find (r^4-t^4)^2",
+  "expected": "225",
+  "changed": [
+    {
+      "change": "their product",
+      "problem": "Model real r,t; r!=t; r^3-3*r=t^3-3*t; r^3+r^2-4*r=t^3+t^2-4*t; find r*t",
+      "expected": "-2"
+    }
+  ]
+}

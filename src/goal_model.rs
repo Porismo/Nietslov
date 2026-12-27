@@ -2,14 +2,22 @@
 //! simultaneous polynomial constraints. Domains restrict witnesses. A direct
 //! guard may also exclude a factor of a proved covering polynomial.
 use super::{binary, list, scalar, Check, Expr, Goal, Problem, Reader, LIMIT, Q, SYNTAX};
-use crate::{goal::Answer, polynomial::Terms, Int, Result};
+use crate::{
+    goal::{
+        rules::{may, Rule},
+        squares::{self, Monomial, Poly, Statement},
+        Answer,
+    },
+    polynomial::Terms,
+    Int, Result,
+};
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
-#[path = "goal_bounds.rs"]
-pub(super) mod bounds;
 #[path = "goal_critical.rs"]
 mod critical;
+#[path = "goal_equation.rs"]
+pub(in crate::goal) mod equation;
 #[path = "goal_feasible.rs"]
 mod feasible;
 #[path = "goal_integers.rs"]
@@ -20,11 +28,10 @@ mod observables;
 mod parameter;
 #[path = "goal_real.rs"]
 mod real;
-#[path = "goal_reductions.rs"]
-mod reductions;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;
+pub(in crate::goal) use real::real_roots;
 
 const INVALID: &str = "invalid model declaration";
 const DOMAIN: &str = "model domain violation";
@@ -162,10 +169,10 @@ pub(super) fn read_expr(
         definitions: &[],
         symbols: Some(symbols),
         checks,
-        left: if matches!(mode, super::ReadMode::Shared | super::ReadMode::Terms) {
-            256
-        } else {
-            48
+        left: match mode {
+            super::ReadMode::Terms => 4096,
+            super::ReadMode::Shared => 256,
+            _ => 48,
         },
         mode,
     };
@@ -179,12 +186,87 @@ pub(super) fn read_expr(
     Ok(e)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Test {
     Positive,
     Nonnegative,
     Nonzero,
     Integer,
+}
+
+impl Problem {
+    /// The question as polynomials, if its unknowns are real numbers.
+    pub(in crate::goal) fn statement(&self) -> Option<Statement> {
+        // Every field is named here, so that no condition is left out. The
+        // target of a quotient is only its numerator.
+        let Problem {
+            real_coordinates: _,
+            rational,
+            space: None,
+            periodic: None,
+            sum: None,
+            matrix: None,
+            calculus: None,
+            finite: None,
+            positive_rows: None,
+            quotient: None,
+            objective: None,
+            clauses: _,
+            unit: _,
+            interpretation: _,
+            checks: _,
+            original: _,
+            guards,
+            task,
+            target: Some((_, terms, den)),
+            vars,
+            rows,
+        } = self
+        else {
+            return None;
+        };
+        let known = matches!(task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        if !known || vars.len() > squares::WIDTH {
+            return None;
+        }
+        let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
+            let mut p = Poly::default();
+            for (m, c) in terms {
+                if m.iter().sum::<usize>() > squares::DEGREE as usize {
+                    return None;
+                }
+                let mut k = Monomial::ONE;
+                for (i, n) in m.iter().enumerate().filter(|x| *x.1 > 0) {
+                    k = k.times(Monomial::power(i, *n as u32));
+                }
+                p.add(k, Q::new(c.clone(), den.clone()));
+            }
+            Some(p)
+        };
+        let mut s = Statement {
+            names: vars.clone(),
+            ..Statement::default()
+        };
+        s.objective = poly(terms, den)?.scaled(&squares::sign(*task));
+        for (terms, den) in rows {
+            s.equal.push(poly(terms, den)?);
+        }
+        let fractions = (0..vars.len()).filter(|i| rational >> i & 1 == 1);
+        s.exact = fractions.map(|i| (i, false)).collect();
+        for g in guards {
+            let p = poly(&g.terms, &g.den)?;
+            match g.test {
+                Test::Integer => s.exact.push((g.whole()?, true)),
+                Test::Nonzero => s.apart.push(p),
+                _ => {
+                    s.least.push(p);
+                    s.strict.push(matches!(g.test, Test::Positive));
+                }
+            }
+        }
+        let known = s.exact.is_empty() || may(Rule::Relaxation);
+        known.then(|| s.trimmed())
+    }
 }
 
 pub(in crate::goal) struct Guard {
@@ -195,6 +277,16 @@ pub(in crate::goal) struct Guard {
 }
 
 impl Guard {
+    /// The condition as an expression that is compared with zero or whole.
+    pub(super) fn stated(&self) -> (&Expr, &'static str) {
+        let op = match self.test {
+            Test::Positive => ">",
+            Test::Nonnegative => ">=",
+            Test::Nonzero => "!=",
+            Test::Integer => "whole",
+        };
+        (&self.expr, op)
+    }
     pub(super) fn comparison(a: Expr, op: &str, b: Expr) -> Self {
         let expr = if op.starts_with('<') {
             binary('-', b, a)
@@ -217,6 +309,32 @@ impl Guard {
     pub(super) fn compile(&mut self, n: usize) -> Result<()> {
         (self.terms, self.den) = self.expr.compile(n)?;
         Ok(())
+    }
+
+    /// Whether the condition holds at every point.
+    fn idle(&self) -> bool {
+        let terms = |sign: i32| -> Vec<squares::rows::Term> {
+            let powers = |m: &[usize]| {
+                let used = m.iter().enumerate().filter(|x| *x.1 > 0);
+                used.map(|(i, k)| (i, *k as u32)).collect()
+            };
+            let number = |c: &Int| Q::new(c * sign, self.den.clone());
+            self.terms
+                .iter()
+                .map(|(m, c)| (powers(m), number(c)))
+                .collect()
+        };
+        let holds = squares::rows::holds;
+        match self.test {
+            Test::Positive => holds(&terms(1), true),
+            Test::Nonnegative => holds(&terms(1), false),
+            Test::Nonzero => holds(&terms(1), true) || holds(&terms(-1), true),
+            Test::Integer => false,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.test == other.test && self.den == other.den && self.terms == other.terms
     }
 
     pub(in crate::goal) fn cancellable(&self) -> Option<&Terms> {
@@ -255,6 +373,24 @@ impl Guard {
             Test::Nonnegative => q >= &Q::zero(),
             Test::Nonzero => !q.is_zero(),
             Test::Integer => q.is_integer(),
+        }
+    }
+    /// The expression that is not negative, positive if true, or else not
+    /// zero. A whole number is no such row.
+    pub(in crate::goal) fn row(&self) -> Option<(&Expr, Option<bool>)> {
+        let strict = match self.test {
+            Test::Positive => Some(true),
+            Test::Nonnegative => Some(false),
+            Test::Nonzero => None,
+            Test::Integer => return None,
+        };
+        Some((&self.expr, strict))
+    }
+    /// The unknown that has to be a whole number, if this says no more.
+    pub(in crate::goal) fn whole(&self) -> Option<usize> {
+        match (&self.test, &self.expr) {
+            (Test::Integer, Expr::Variable(i)) => Some(*i),
+            _ => None,
         }
     }
     pub(in crate::goal) fn claim(&self) -> String {
@@ -481,6 +617,19 @@ impl Problem {
             .join(" ∧ ")
     }
 
+    pub(in crate::goal) fn order_claim(&self) -> String {
+        let mut guards = self
+            .guards
+            .iter()
+            .filter(|g| !matches!(g.test, Test::Integer))
+            .map(|g| g.claim().replace("Rat", "K"))
+            .collect::<Vec<_>>();
+        if guards.is_empty() {
+            guards.push("True".into())
+        }
+        guards.join(" ∧ ")
+    }
+
     pub(in crate::goal) fn admissible(&self, point: &[Q], left: &mut usize) -> Result<bool> {
         for g in &self.guards {
             *left = left
@@ -491,6 +640,33 @@ impl Problem {
             .guards
             .iter()
             .all(|g| g.holds(&(Self::evaluate_terms(&g.terms, point) / &g.den))))
+    }
+
+    /// Whether a condition fails as soon as unknown `j` has its value, the
+    /// last one that the condition waits for.
+    pub(in crate::goal) fn breaks(
+        &self,
+        point: &[Option<Q>],
+        j: usize,
+        left: &mut usize,
+    ) -> Result<bool> {
+        for g in &self.guards {
+            let powers = || g.terms.iter().map(|(m, _)| m);
+            let known = |m: &Vec<usize>| m.iter().zip(point).all(|(k, x)| *k == 0 || x.is_some());
+            if powers().all(|m| m.get(j).is_none_or(|k| *k == 0)) || !powers().all(known) {
+                continue;
+            }
+            *left = left
+                .checked_sub(g.terms.len() + 1)
+                .ok_or("budget exhausted")?;
+            let x: Vec<Q> = (point.iter().take(self.vars.len()))
+                .map(|x| x.clone().unwrap_or_default())
+                .collect();
+            if !g.holds(&(Self::evaluate_terms(&g.terms, &x) / &g.den)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(in crate::goal) fn admits_optional(
@@ -567,23 +743,6 @@ impl Problem {
     }
 }
 
-// One definition per relation, regardless of which inputs are observed.
-// Capitals are points. Bodies are conjunctions in the same scalar language
-// as user definitions. No lookup is keyed by a question or answer.
-const LIBRARY:&[&str]=&[
-    "rate(a,t,r)=t>0&a=t*r",
-    "ratio(a,b,c,d)=b!=0&d!=0&a*d=b*c",
-    "midpoint(A,B,M)=2*M.x=A.x+B.x&2*M.y=A.y+B.y",
-    "distance(A,B,d)=d>=0&d^2=(A.x-B.x)^2+(A.y-B.y)^2",
-    "collinear(A,B,C)=(B.x-A.x)*(C.y-A.y)=(B.y-A.y)*(C.x-A.x)",
-    "translate(A,u,v,B)=B.x=A.x+u&B.y=A.y+v",
-    "turn(A,C,B)=B.x-C.x=C.y-A.y&B.y-C.y=A.x-C.x",
-    "reflectX(A,k,B)=A.x+B.x=2*k&B.y=A.y",
-    "reflectY(A,k,B)=A.y+B.y=2*k&B.x=A.x",
-    "parallel(A,B,C,D)=(B.x-A.x)*(D.y-C.y)=(B.y-A.y)*(D.x-C.x)&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0",
-    "perpendicular(A,B,C,D)=(B.x-A.x)*(D.x-C.x)+(B.y-A.y)*(D.y-C.y)=0&(A.x-B.x)^2+(A.y-B.y)^2>0&(C.x-D.x)^2+(C.y-D.y)^2>0",
-];
-
 fn call(s: &str) -> Result<(&str, &str)> {
     let (f, tail) = s.trim().split_once('(').ok_or(INVALID)?;
     Ok((name(f)?, tail.strip_suffix(')').ok_or(INVALID)?))
@@ -596,6 +755,7 @@ struct Model<'a> {
     rational: u64,
     names: Vec<String>,
     symbols: Symbols,
+    // Parameters, conditions and whether the relation is still unused.
     definitions: BTreeMap<&'a str, (&'a str, &'a str, bool)>,
     constraints: Vec<Expr>,
     guards: Vec<Guard>,
@@ -679,14 +839,11 @@ impl<'a> Model<'a> {
         Err("expected model comparison".into())
     }
 
-    fn define(&mut self, s: &'a str, required: bool) -> Result<()> {
+    fn define(&mut self, s: &'a str) -> Result<()> {
         let (head, body) = s.split_once('=').ok_or(INVALID)?;
         let (id, params) = call(head)?;
         if self.symbols.contains_key(id)
-            || self
-                .definitions
-                .insert(id, (params, body, required))
-                .is_some()
+            || self.definitions.insert(id, (params, body, true)).is_some()
         {
             return Err(INVALID.into());
         }
@@ -695,7 +852,9 @@ impl<'a> Model<'a> {
 
     fn apply(&mut self, s: &str) -> Result<()> {
         let (f, actual) = call(s)?;
-        let entry = self.definitions.get_mut(f).ok_or("undefined relation")?;
+        let entry = self.definitions.get_mut(f).ok_or_else(|| {
+            format!("undefined relation {f}, declare it or include a file that does")
+        })?;
         entry.2 = false;
         let (params, body, _) = *entry;
         let mut args = list::fragments(actual);
@@ -798,7 +957,7 @@ impl<'a> Model<'a> {
             None => s.split_once(' ').unwrap_or((s, "")),
         };
         match head {
-            "rel" => self.define(rest, true),
+            "rel" => self.define(rest),
             "poly" => self.polynomial(rest),
             "seq" => self.sequence(rest),
             "let" => {
@@ -895,6 +1054,12 @@ impl<'a> Model<'a> {
                 return Err(DOMAIN.into());
             }
         }
+        let mut guards: Vec<Guard> = vec![];
+        for g in self.guards {
+            if n == 0 || !(g.idle() || guards.iter().any(|h| h.same(&g))) {
+                guards.push(g);
+            }
+        }
         Ok(Problem {
             task,
             real_coordinates: n != 0 && self.reals == n,
@@ -905,7 +1070,7 @@ impl<'a> Model<'a> {
             target,
             objective: None,
             checks: self.checks,
-            guards: self.guards,
+            guards,
             interpretation: None,
             clauses: vec![],
             unit: None,
@@ -994,9 +1159,6 @@ fn statements(body: &str) -> Result<(Model<'_>, &str)> {
         return Err(SYNTAX.into());
     }
     let mut m = Model::default();
-    for def in LIBRARY {
-        m.define(def, false)?;
-    }
     let (facts, goal) = body.rsplit_once(';').ok_or(INVALID)?;
     m.wide_projection = goal.trim().starts_with("find ");
     for s in facts.split(';') {

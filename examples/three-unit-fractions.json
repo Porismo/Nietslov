@@ -1,0 +1,13 @@
+{
+  "title": "Ordered ways to write 1 as a sum of three unit fractions",
+  "source": "Counted one by one.",
+  "problem": "Count 1/u+1/v+1/w=1 over positive integers",
+  "expected": "10",
+  "changed": [
+    {
+      "change": "the sum is 1/2",
+      "problem": "Count 1/u+1/v+1/w=1/2 over positive integers",
+      "expected": "46"
+    }
+  ]
+}

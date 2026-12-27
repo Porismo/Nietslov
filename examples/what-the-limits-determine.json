@@ -1,0 +1,23 @@
+{
+  "title": "All sums that three limits determine",
+  "source": "Worked out by hand.",
+  "problem": "Model real a,b,c; a+b+c=9; a>=3; b+c>=6; observables",
+  "expected": {
+    "kind": "observables",
+    "variables": ["a", "b", "c"],
+    "basis": [[["1", "0", "0"], "3"], [["0", "1", "1"], "6"]],
+    "free_columns": [2]
+  },
+  "changed": [
+    {
+      "change": "other limits",
+      "problem": "Model real a,b,c; a+b+c=9; a>=4; b+c>=5; observables",
+      "expected": {
+        "kind": "observables",
+        "variables": ["a", "b", "c"],
+        "basis": [[["1", "0", "0"], "4"], [["0", "1", "1"], "5"]],
+        "free_columns": [2]
+      }
+    }
+  ]
+}

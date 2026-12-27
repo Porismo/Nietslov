@@ -1,0 +1,13 @@
+{
+  "title": "Least number that is twice a square plus a cube in two ways",
+  "source": "Counted one by one.",
+  "problem": "Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; 2*a^2+b^3=2*c^2+d^3; minimum 2*a^2+b^3",
+  "expected": "99",
+  "changed": [
+    {
+      "change": "a square plus a cube",
+      "problem": "Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; a^2+b^3=c^2+d^3; minimum a^2+b^3",
+      "expected": "17"
+    }
+  ]
+}

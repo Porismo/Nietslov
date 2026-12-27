@@ -1,5 +1,5 @@
 //! Two overlapping inequalities on ordered triples. Enumerate the
-//! original permutations independently, without using the prefix graph.
+//! original permutations independently.
 use crate::{
     goal::{Answer, Resources},
     manifest::Manifest,
@@ -32,11 +32,16 @@ pub fn study() -> Result<Value> {
     let mut cases = vec![];
     for n in 2..=8 {
         let v = direct(&mut (1..=n).collect::<Vec<_>>(), 0);
-        let input = Manifest::from_value(&json!({"version":1,"goal":{"measure":{
-            "domain":{"permutations":n},
-            "constraints":[{"forall":"a<b<c","require":"p(a)+p(b)!=p(c)+1"},
-                           {"forall":"i<j<k","require":"p(j)-p(k)!=2"}]
-        }}}))?;
+        let ordered = |rule: &str| json!({"forall":{"a":"I","b":"I","c":"I"},"where":"a<b & b<c","require":rule});
+        let rules = if n > 2 {
+            vec![ordered("p(a)+p(b)!=p(c)+1"), ordered("p(b)-p(c)!=2")]
+        } else {
+            vec![]
+        };
+        let input = Manifest::from_value(&json!({"version":1,"given":{"I":format!("1..{n}")},
+            "unknowns":{"p":{"type":"function","from":"I","to":"I","sampling":"draw"}},
+            "constraints":rules,
+            "goal":{"count":"p"}}))?;
         let limits = Resources::with_work(1_000_000);
         let r = input.discover_with_resources(limits)?;
         let mut proof = r.certificate().ok_or("no order proof")?;

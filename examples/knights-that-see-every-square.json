@@ -1,0 +1,18 @@
+{
+  "title": "Fewest knights that stand on or attack every square of a 9 by 9 board",
+  "source": "Known from tables of dominating knights: 12 for 8 by 8, 14 for 9 by 9, 16 for 10 by 10.",
+  "manifest": {
+    "version": 1,
+    "given": {"n": 9, "N": "1..n"},
+    "unknowns": {"x": {"type": "function", "from": ["N", "N"], "to": "0..1"}},
+    "constraints": [
+      {
+        "forall": {"r": "N", "c": "N"},
+        "require": "sum(a in N, b in N where ((a-r)^2+(b-c)^2)*((a-r)^2*(b-c)^2-4)=0: x(a,b))>=1"
+      }
+    ],
+    "goal": {"minimum": "sum(a in N, b in N: x(a,b))"}
+  },
+  "expected": "14",
+  "changed": [{"change": "8 by 8", "set": {"n": 8}, "expected": "12"}]
+}

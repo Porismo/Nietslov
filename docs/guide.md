@@ -31,12 +31,14 @@ This leaves out the published experiments and the worked examples of the interfa
 | List every possible value | [Which answers are possible when the hidden state varies?](#which-answers-are-possible-when-the-hidden-state-varies) |
 | Find a witness inside strict bounds | [Does a solution satisfy every condition?](#does-a-solution-satisfy-every-condition) |
 | Take an expectation over a finite draw | [What survives when outcomes are grouped?](#what-survives-when-outcomes-are-grouped) |
+| Count arrangements, connections and kinds | [How many ways are there?](#how-many-ways-are-there) |
 | Use irrational witnesses | [Can an exact integer answer require irrational inputs?](#can-an-exact-integer-answer-require-irrational-inputs) |
 | Minimize a value reached in two ways | [Can the same value occur twice?](#can-the-same-value-occur-twice) |
 | Count integer solutions without a given bound | [Can the equation itself limit the search?](#can-the-equation-itself-limit-the-search) |
 | Solve congruences over long ranges | [How much of a billion integers must we examine?](#how-much-of-a-billion-integers-must-we-examine) |
 | Certify an attained minimum or maximum | [How far can the observation go?](#how-far-can-the-observation-go) |
 | Minimize a function of one unknown | [Where does a function turn?](#where-does-a-function-turn) |
+| Find a best value over many real unknowns | [Can squares prove a best value?](#can-squares-prove-a-best-value) |
 | Prove that an equation has no whole solution | [Which remainder rules out every solution?](#which-remainder-rules-out-every-solution) |
 | Settle an answer despite several cases | [Can several possible values force one answer?](#can-several-possible-values-force-one-answer) |
 | Describe a null space or a determinant | [What can a matrix tell us about all solutions?](#what-can-a-matrix-tell-us-about-all-solutions) |
@@ -97,7 +99,7 @@ ones supplied, represents repeated products once and checks the result
 against the original request. A [small expression language](reference.md#asking-for-a-mathematical-result)
 specifies the task. Unrecognized requests return `unknown`.
 [Search resources](reference.md#search-resources) let callers set total work,
-table storage and parallel draw workers independently.
+table storage and parallel workers independently.
 
 Run `nietslov run goal-discovery --output goals` with Lean 4.37.1 to
 replay [the experiment](../experiments/README.md#which-quantity-is-determined)
@@ -182,11 +184,29 @@ nietslov construct '{"problem":"Model real x,y,z; x^2+y^2+z^2=14; x*y+y*z=8; x*z
 nietslov run certified-reductions --output reductions
 ```
 
+## What if the question is a recursion or an average?
+
+```sh
+echo '{"version":1,"tables":{"T":{"indices":["n"],"rules":[{"where":"n<0","value":0},{"where":"n=0","value":1},{"value":"T(n-1)+T(n-3)"}]}},"goal":{"evaluate":"T(30)"}}' | nietslov manifest -
+echo '{"version":1,"unknowns":{"x":{"uniform":[0,1]},"y":{"uniform":[0,1]}},"goal":{"expectation":"(x-y)^2"}}' | nietslov manifest -
+nietslov run given-rules --output rules
+```
+
+The first question fills a strip of 30 cells with pieces of one and three
+cells. Its [table](reference.md#tables-given-by-rules) says how an entry
+follows from earlier ones. Nietslov works out the entries that the answer
+needs and finds 58,425. The second question asks for the average squared
+distance of two [random](reference.md#averages-over-random-unknowns) points
+on a segment of length one, which is exactly 1/6. Certificates hold the rules
+and the laws, and replay works out everything again.
+The [experiment](../experiments/README.md#rules-and-laws-that-a-question-brings)
+compares 27 such questions with direct lists.
+
 ## Which value follows from the relationships?
 
 ```sh
-nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}'
-nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}'
+nietslov construct '{"problem":"Model positive r,t; rate(18,4,r); rate(27,t,r); find t"}' --include relations
+nietslov construct '{"problem":"Model real d; point P=2,0; point R=5,4; distance(P,R,d); find d"}' --include relations
 nietslov run relational-models --output models
 nietslov verify --verifier lean - < models/certificate24.json
 ```
@@ -198,7 +218,9 @@ excludes −5. The certificate accounts for both factors and shows that
 the remaining value is attainable.
 
 A [model](reference.md#relational-models) can combine named relations,
-domains, unknown polynomials and finite recurrences. The caller supplies
+domains, unknown polynomials and finite recurrences. The solver knows no
+relation by name. Here `rate` and `distance` come from a
+[definition file](reference.md#shared-definitions) that the question includes. The caller supplies
 the mathematical statement. The solver searches for a representation
 that determines the requested value. The [experiment](../experiments/README.md#which-relationships-determine-an-observation)
 varies which quantities are given and which one is requested.
@@ -218,15 +240,40 @@ when the remaining choices and expressions agree. It keeps the number
 of ways to reach each state.
 
 For the sum of eight six-sided dice, the [experiment](../experiments/README.md#which-assignments-have-identical-continuations)
-compares 189 states with a separate enumeration of 1,679,616 ordered
+compares the merged calculation with a separate enumeration of 1,679,616 ordered
 outcomes. The [same API](reference.md#finite-spaces) measures a constrained
 space by count, probability, expectation, sum, minimum or maximum.
+
+## How many ways are there?
+
+```sh
+nietslov construct '{"problem":"Space a,b,c,d,f in 0..1; probability joined([1,4],1-2 if a=1,2-4 if b=1,1-3 if c=1,3-4 if d=1,2-3 if f=1)"}'
+nietslov construct '{"problem":"Space a,b,c,d in 1..3; alike (a,b,c,d),(a,d)(b,c); count"}'
+echo '{"version":1,"unknowns":{"f":{"type":"function","from":"1..6","to":"1..6"}},"constraints":[{"forall":{"i":"1..6"},"require":"f(f(i))=f(i)"}],"goal":{"count":"f"}}' | nietslov manifest -
+nietslov run finite-questions --output finite
+```
+
+Five roads connect four towns and each is open with probability one half.
+The first question asks how likely it is that open roads [lead](reference.md#joined-points-and-loops)
+from town 1 to town 4. The answer is **1/2**. The second counts bracelets of
+four beads in three colors. Turned and mirrored bracelets are
+[declared to be alike](reference.md#counting-up-to-declared-changes), which
+leaves **21**. In the third an unknown function
+[chooses its own index](reference.md#entries-chosen-by-an-unknown). There are
+**1,057** functions on six points for which a second step changes nothing.
+
+[One method](reference.md#how-finite-questions-are-answered) answers them. It
+splits a question into parts that share no condition and remembers each part
+by its shape, so equal parts are settled once. The
+[experiment](../experiments/README.md#can-one-method-answer-finite-questions-of-every-kind)
+compares 166 questions of 21 kinds with independent calculations and changes
+each question to see that the answer changes only when it should.
 
 ## Can one definition work in every direction?
 
 ```sh
-nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}'
-nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}'
+nietslov construct '{"problem":"Theory R:Rectangle; R.width=7; R.height=3; find R.area"}' --include shapes
+nietslov construct '{"problem":"Theory R:Rectangle; R.area=21; R.height=3; find R.width"}' --include shapes
 nietslov run definition-closure --output definitions
 ```
 
@@ -240,8 +287,8 @@ checks both directions against explicit simultaneous equations.
 ## Which quantity did the question ask for?
 
 ```sh
-nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}'
-nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}'
+nietslov construct '{"problem":"Measure S:Square; S.area=900 cm^2; find S.side in m"}' --include shapes --include units
+nietslov construct '{"problem":"Measure A:Motion; A=3 km; A=20 min; find A in m/s"}' --include quantities --include units
 nietslov run measured-objects --output measurements
 ```
 
@@ -334,9 +381,9 @@ nietslov construct '{"problem":"Model natural a,b,c,d; a>0; b>0; c>0; d>0; a<c; 
 nietslov run ordered-representations --output ordered
 ```
 
-Nietslov finds 99 at (6, 3) and (7, 1). It discovers that both sides
-compute the same function and [orders its values](reference.md#factored-search)
-to exclude every smaller possibility. The [experiment](../experiments/ordered_representations.rs)
+Nietslov finds 99 at (6, 3) and (7, 1). A bound on the value bounds every
+unknown, so a [growing search](reference.md#factored-search) can exclude
+every smaller possibility. The [experiment](../experiments/ordered_representations.rs)
 also tests how ordering real coordinates can certify a sharp bound.
 
 ## Can the equation itself limit the search?
@@ -379,7 +426,8 @@ Nietslov finds **205**, attained at (8, 2). It derives an identity
 expressing the objective minus 205 as a multiple of the given equality
 plus six times the unused margin 16 − ab. Every feasible point therefore
 scores at least 205. Change `<=` to `<` and the value can be approached
-but never reached. The solver withholds an answer.
+but never reached. The solver then withholds an answer and returns the
+proved bound as `partial`.
 The [experiment](../experiments/README.md#which-bounds-on-the-observation-can-be-attained)
 also uses inequalities to select among possible roots.
 
@@ -402,6 +450,29 @@ polynomial and two rational numbers around it. The
 [experiment](../experiments/README.md#can-ordinary-questions-be-settled-without-a-special-method)
 compares 1,129 questions of this and the next kind with independent answers.
 
+## Can squares prove a best value?
+
+```sh
+nietslov construct '{"problem":"Model real a,b,c; a^2+b^2+c^2=6; a+b+c=0; maximum a^2*b+b^2*c+c^2*a"}'
+nietslov construct '{"problem":"Model points v[12] in 3; all i: norm2(v(i))=1; all i<j: distance2(v(i),v(j))>0; minimum sum(i<j: 1/distance2(v(i),v(j)))"}'
+nietslov run coefficient-bounds --output coefficients
+```
+
+The first maximum is **6**. A square is never negative, so it is enough
+to write 6 minus the objective as a sum of squares plus multiples of the
+two equations. Nietslov searches for such an identity with floating point,
+rounds it and [keeps it only if it holds exactly](reference.md#bounds-by-sums-of-squares).
+It also names a point that reaches the bound. Its coordinates are the
+roots of x³ − 3x + 1.
+
+The second question asks how twelve points on a sphere keep the sum of
+their reciprocal squared distances small. The answer is **39**, reached
+by the corners of an icosahedron. The proof speaks of
+[one typical pair](reference.md#points-as-a-whole) and never needs
+coordinates. The
+[experiment](../experiments/README.md#can-squares-prove-a-sharp-bound-on-one-coefficient)
+asks for bounds in systems with up to 27 unknowns.
+
 ## Which remainder rules out every solution?
 
 ```sh
@@ -414,6 +485,22 @@ A cube leaves the remainder 0, 1 or 8, and three of these never add up to
 4. The second equation has solutions, and the answer is one of them, x = −3
 and y = 1. The [search](reference.md#integer-points) alternates between
 points and moduli, since it cannot know which of the two exists.
+
+## What if the answer rests on a published theorem?
+
+```sh
+echo '{"version":1,"unknowns":{"x":"natural","y":"natural"},"constraints":["9*x*(x+1)*(2*x+1)=6*y^2"],"assume":[{"name":"Watson 1918","statement":"x<=24"}],"goal":{"maximum":"x+y"}}' | nietslov manifest -
+```
+
+The equation says 1² + 2² + … + x² = (y/3)². Watson proved in 1918 that
+such a sum is a square only for x = 1 and x = 24. Nietslov does not prove
+the theorem. The declaration [assumes](reference.md#assumptions) it under
+its source's name. The answer **234**, at (24, 210), lists the assumption
+and so does its certificate. The replay demands the same list. A point of
+the equation itself must reach the value, so an assumption never becomes
+the answer on its own. An assumption that contradicts the conditions
+would make every answer provable, so the result warns when only the
+assumptions leave nothing.
 
 ## Can several possible values force one answer?
 

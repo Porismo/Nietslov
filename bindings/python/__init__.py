@@ -11,6 +11,8 @@ __all__ = [
     "Decoder",
     "certify",
     "compile_manifest",
+    "library",
+    "rules",
     "manifest",
     "construct",
     "reduce",
@@ -140,27 +142,37 @@ def reduce(branches=None, through=None, depth=None, *, extra=None, budget=None,
     return _call("reduce", **locals())
 
 
-def construct(problem, *, budget=None, strategy=None):
+def library(name=None):
+    """List the shared definition files, or read one."""
+    return _call("library", name=name)
+
+
+def rules():
+    """List the general rules that a search uses."""
+    return _call("rules")
+
+
+def construct(problem, *, budget=None, strategy=None, include=None):
     """Solve an explicit mathematical request or discover a power-sum family."""
     return _call("construct", **locals())
 
 
-def compile_manifest(manifest):
+def compile_manifest(manifest, *, budget=None, include=None):
     """Check a declaration and inspect its coordinates without search."""
-    return _call("compile_manifest", manifest=manifest)
+    return _call("compile_manifest", **locals())
 
 
-def manifest(manifest, *, budget=None):
+def manifest(manifest, *, budget=None, include=None):
     """Compile and solve one formal mathematical declaration."""
     return _call("manifest", **locals())
 
 
-def verify(certificate, *, verifier="native", manifest=None, budget=None):
+def verify(certificate, *, verifier="native", manifest=None, budget=None, include=None):
     """Check a proof, optionally binding it to a submitted declaration."""
     return _call("verify", **locals())
 
 
-def lean_source(certificate, *, manifest=None, budget=None):
+def lean_source(certificate, *, manifest=None, budget=None, include=None):
     """Return a self-contained Lean proof file."""
     return _call("lean_source", **locals())
 

@@ -1,0 +1,13 @@
+{
+  "title": "Pairs up to a million with x^2+y^2+1=3xy",
+  "source": "The pairs are neighbours among the Fibonacci numbers with odd index, 1, 2, 5, 13 and so on, and the pair (1,1).",
+  "problem": "Space x,y in 1..1000000; where x^2+y^2+1=3*x*y; count",
+  "expected": "29",
+  "changed": [
+    {
+      "change": "pairs up to a thousand",
+      "problem": "Space x,y in 1..1000; where x^2+y^2+1=3*x*y; count",
+      "expected": "15"
+    }
+  ]
+}
