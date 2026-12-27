@@ -5,7 +5,8 @@
 //! and studies of this repository, and the answer of the last revision with
 //! such methods (4c90d09). Where the words for it are gone, `ask` holds the
 //! same question in the words of today. A published theorem that such a method
-//! relied on is now an assumption that the question states.
+//! relied on is now an assumption that the question states. Ten answers with a
+//! root in the denominator are written in the form of today, `3 + 1/4*sqrt(2)`.
 use super::examples::{all, same};
 use crate::{execute, goal::DEFAULT_BUDGET, Result};
 use serde::Deserialize;
@@ -21,6 +22,7 @@ struct Question {
     /// The same question in other words.
     #[serde(default)]
     ask: Value,
+    /// The budget for the search and for the replay, where the default is too small.
     work: Option<usize>,
     /// Why no rule answers it.
     open: Option<String>,
@@ -56,7 +58,11 @@ impl Question {
             let answer = &found["answer"];
             return Err(format!("the answer is {answer}, not {}", self.answer));
         }
-        let replay = execute(&json!({"operation": "verify", "certificate": certificate}))?;
+        let mut check = json!({"operation": "verify", "certificate": certificate});
+        if let Some(work) = self.work {
+            check["budget"] = json!({ "work": work });
+        }
+        let replay = execute(&check)?;
         if replay["valid"] != true {
             return Err("the certificate does not replay".into());
         }

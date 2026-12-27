@@ -48,6 +48,9 @@ published theorem that no certificate proved or named. The question now states
 that theorem as an assumption, and the certificate repeats it. The report
 counts both kinds and lists every question that stays open, with the reason.
 
+All 847 keep their answer: 438 in the same words, 294 in other words and 115
+with a stated theorem. Of these, 21 need more than the default budget.
+
 ## Shared integer impossibility declarations
 
 Run `nietslov run impossible-manifests --output results` anywhere with the
@@ -330,28 +333,28 @@ kind. It splits a question into parts and remembers each part by its shape.
 It answers all 182.
 
 It visits far fewer cases, but each one costs more. The studies of the removed
-solvers ask the same questions as before. The table gives processor seconds
-for a whole study, with startup, replay and altered answers, on one core of an
-Apple M1 Max, and the work of all its questions.
+solvers ask the same questions as before, and they take longer. The table gives
+processor seconds for a whole study, with startup, replay and altered answers,
+on an Apple M1 Max that had other work as well.
 
-| Study | Seconds | Work |
+| Study | Before | Now |
 | --- | ---: | ---: |
-| cycle-seams | 1.15 → 71.35 | 23,159,925 → 1,212,687 |
-| affine-caps | 1.37 → 19.37 | 466,408,336 → 177,084 |
-| exact-covers | 0.32 → 8.76 | 17,445,318 → 18,548 |
-| binary-selections | 0.12 → 7.02 | 175,618 → 23,648 |
-| conditional-choices | 0.61 → 6.46 | 130,627,452 → 82,766 |
-| sum-streams | 0.07 → 5.24 | 379,458 → 92,262 |
-| determinant-bounds | 1.15 → 2.81 | 290,445,148 → 100,467 |
-| edge-counts | 0.07 → 2.37 | 147,171 → 23,761 |
-| order-relations | 0.09 → 1.47 | 15,611 → 11,143 |
-| block-arrays | 0.03 → 1.06 | 35,789 → 5,336 |
-| cyclic-words | 0.04 → 1.01 | 22,679 → 4,737 |
-| finite-orders | 0.12 → 0.61 | 74,150 → 969 |
-| finite-frontiers | 0.05 → 0.52 | 82,138 → 3,184 |
-| rank-gaps | 0.04 → 0.50 | 641,269 → 5,362 |
-| latin-rectangles | 0.04 → 0.28 | 777,536 → 824 |
-| orbit-intervals | 0.05 → 0.21 | 11,222 → 977 |
+| cycle-seams | 1.2 | 31.3 |
+| exact-covers | 0.3 | 18.8 |
+| affine-caps | 1.4 | 16.0 |
+| sum-streams | 0.1 | 8.0 |
+| binary-selections | 0.1 | 6.6 |
+| determinant-bounds | 1.2 | 2.6 |
+| edge-counts | 0.1 | 1.7 |
+| order-relations | 0.1 | 1.6 |
+| conditional-choices | 0.6 | 1.2 |
+| rank-gaps | 0.0 | 1.2 |
+| cyclic-words | 0.0 | 1.0 |
+| block-arrays | 0.0 | 0.9 |
+| finite-orders | 0.1 | 0.6 |
+| finite-frontiers | 0.1 | 0.4 |
+| latin-rectangles | 0.0 | 0.2 |
+| orbit-intervals | 0.1 | 0.2 |
 
 ## Can transitivity recover a labeled order?
 
@@ -3329,11 +3332,11 @@ certificate natively and asks for its Lean source. A refusal must contain
 `no Lean export` or be `Lean table limit`, and `verify` with the `lean`
 verifier must repeat it.
 
-The 150 examples give 148 certificates. Lean source exists for 109. One
-table exceeds the limit and 38 certificates have native replay only. Before
-[tables had proofs](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table)
-there were 138 examples and 83 with Lean source. All seven examples added
-since then for [ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
+The worked examples give 67 certificates. Lean source exists for 53, and 14
+have native replay only. On 4c90d09 there were 143 certificates, 103 of them
+with Lean source. The list is shorter now, because special cases are
+[examples](../examples) of their own. All seven examples for
+[ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
 have it, and so does `impossible_example` of `manifest`. On d3467e4 only
 the long sum had it. The other seven were refused with
 `turning point has no Lean export` (3),
