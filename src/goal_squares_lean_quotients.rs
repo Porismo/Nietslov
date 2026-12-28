@@ -467,7 +467,8 @@ impl Question {
         }
         says.extend(self.integral().map(|x| format!("({x})")));
         says.extend(self.claims.iter().map(|c| c.flat.clone()));
-        let (target, best) = (self.target.flat(&self.names)?, self.best.text(&[])?);
+        let names = &self.numbers.names;
+        let (target, best) = (self.target.flat(names)?, self.best.text(names)?);
         says.push(format!("{target} = {best}"));
         let given = self.claims.len();
         let hs = (0..inverses.len()).map(|i| format!("h{}", given + i));

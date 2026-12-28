@@ -226,7 +226,7 @@ fn a_sign_follows_only_from_another_sign() {
     }
     let q = "Model real x,y; x>=0; x<=1; x*y>=0; minimum y";
     assert!(!holds(q, false, "0", 1, 0, json!([[3]])));
-    let q = "Model real x,y; x>0; x*y>=1; minimum x+y";
+    let q = "Model real x,y; x>0; x*y>=1; minimum x+y+(x-y)^2";
     let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
     let refusal = "a bound from the sign of a factor has no Lean export";
     assert_eq!(c.lean_source().unwrap_err(), refusal);

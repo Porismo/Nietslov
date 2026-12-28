@@ -139,7 +139,10 @@ fn an_altered_step_is_refused_before_lean() {
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
     let c = solved(&json!({"operation":"construct",
         "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
-    assert_eq!(refusal(&c), "an irrational best value has no Lean export");
+    assert_eq!(
+        refusal(&c),
+        "a proof with irrational numbers has no Lean export"
+    );
     // The proof of this one is a plain identity.
     let c = solved(&worked::request("products-with-a-given-sum"));
     assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));
