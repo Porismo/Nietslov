@@ -36,6 +36,15 @@ fn certificates_bind_the_objective_and_attaining_assignment() {
 }
 
 #[test]
+fn the_value_may_be_a_product_of_roots_of_the_example() {
+    // The example has the roots of 2 and of 10.
+    let q = "Model real x,y,z; x^2+y^2+z^2=1; maximum x*y+2*y*z";
+    let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "0 + 1/2*sqrt(5)"));
+    assert!(c.verify());
+}
+
+#[test]
 fn directions_and_signs_are_not_interchangeable() {
     for h in 2..6 {
         let q =
@@ -84,7 +93,12 @@ fn coalesce_bounded_summands_without_expanding_oversized_products() {
     let c = discover(p, DEFAULT_BUDGET).certificate.unwrap();
     assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="-853"));
     assert!(c.verify());
-    let oversized = p.replace(")^2", ")^3");
+    let c = discover(&p.replace(")^2", ")^3"), DEFAULT_BUDGET)
+        .certificate
+        .unwrap();
+    assert!(matches!(&c.answer,Answer::Bound{value,..} if value=="11 + -10368*sqrt(3)"));
+    // With one more term the product is not all that counts.
+    let oversized = p.replace(")^2", ")^3+a");
     assert!(discover(&oversized, DEFAULT_BUDGET).certificate.is_none());
 }
 

@@ -533,7 +533,7 @@ impl Many {
         if task == Goal::Determine || !other.is_empty() || !self.holds(example, points)? {
             return Ok(false);
         }
-        let mut field = Field::default();
+        let mut field = named([proof])?;
         let value = field.read(value)?;
         if let Some(choice) = &self.chosen {
             let Some(value) = rational(&value) else {
@@ -975,7 +975,7 @@ fn check_short(
 ) -> Result<Problem> {
     let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
-    let mut field = Field::default();
+    let mut field = named(proofs)?;
     let x = example_point(&p, example, &proof.hidden, &mut field)?;
     let value = field.read(value)?.scaled(&sign(p.task));
     // An identity without squares bounds the expression on both sides.
@@ -999,6 +999,18 @@ fn check_short(
         valid = s.proves(field, &value.scaled(&-Q::one()), other, left)?;
     }
     valid.then_some(p).ok_or_else(|| BAD.into())
+}
+
+/// The roots that some proofs name, in this order. They come before those of
+/// a value or an example, which would else be products of these.
+fn named<'a>(proofs: impl IntoIterator<Item = &'a Squares>) -> Result<Field> {
+    let mut field = Field::default();
+    for step in proofs.into_iter().flat_map(|p| &p.steps) {
+        if let Step::Root { number } = step {
+            field.read(number)?;
+        }
+    }
+    Ok(field)
 }
 
 /// The values of all unknowns, the hidden ones last.
