@@ -309,7 +309,8 @@ theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind
 theorem wide {a b : K} (h : a < b) : 0 ≤ b - a := by grind
 theorem level {a b : K} (h : a = b) : a - b = 0 := by grind
 theorem rise {a b : K} (h : a < b) : 0 < b - a := by grind
-theorem back {a b : K} (e : a = b) (h : 0 ≤ a) : 0 ≤ b := e ▸ h
+theorem back {a b c : K} (e : a = b) (h : 0 ≤ a - c) : 0 ≤ b - c := e ▸ h
+theorem still {a b c : K} (e : a = b) (h : a - c = 0) : b - c = 0 := e ▸ h
 
 variable {c : Nat → K} {a b : Tree}
 /-- A number is positive if some multiple is at least another positive number. -/

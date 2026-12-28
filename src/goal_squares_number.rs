@@ -20,6 +20,7 @@ const TALLEST: usize = 8;
 struct Root {
     text: String,
     polynomial: Vec<Poly>,
+    between: (Q, Q),
     // With FINE binary digits.
     near: Interval,
 }
@@ -379,6 +380,7 @@ impl Field {
         self.roots.push(Root {
             text,
             polynomial,
+            between: (lower.clone(), upper.clone()),
             near,
         });
         Some(self.roots.len() - 1)
@@ -451,6 +453,16 @@ impl Field {
     /// The coefficients of the equation of a root.
     pub fn equation(&self, i: usize) -> &[Poly] {
         &self.roots[i].polynomial
+    }
+
+    /// The bounds that tell a root from the others of its polynomial. The
+    /// nonnegative square root needs no upper one.
+    pub fn between(&self, i: usize) -> (&Q, Option<&Q>) {
+        let Root { text, between, .. } = &self.roots[i];
+        (
+            &between.0,
+            (!text.starts_with("sqrt(")).then_some(&between.1),
+        )
     }
 
     /// Rational numbers with this many binary digits, close below and above

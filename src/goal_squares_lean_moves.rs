@@ -275,8 +275,9 @@ impl Writer {
             });
         }
         for (row, (p, from)) in s.equal.iter().zip(&known.zero).enumerate() {
-            // An equation that a step solved says nothing more.
-            if from.is_none() || p.is_zero() {
+            // An equation that a step solved says nothing more, and one of a
+            // root is not about the point.
+            if from.is_none() || p.is_zero() || self.roots.values().any(|r| *r == row) {
                 continue;
             }
             let own = p.primitive();
@@ -305,9 +306,6 @@ impl Writer {
         }
         let (k, known) = (self.claims.len(), self.known()?);
         let lists = self.lists(&known)?;
-        let mut gain = self.stage.s.objective.clone();
-        gain.add(Monomial::ONE, -&self.aim.worth);
-        let aim = tree(&gain, 0);
         let trees = lists.each_ref().map(|l| {
             let trees: Vec<_> = l.iter().map(|x| x.tree.data()).collect();
             format!("[{}]", trees.join(", "))
@@ -321,18 +319,19 @@ impl Writer {
         let point = known.point();
         let new = match step {
             Step::Scale { powers, sum } => {
-                self.scaled(&known, (powers, sum), (&point, &trees, &proofs), &aim)?
+                self.scaled(&known, (powers, sum), (&point, &trees, &proofs))?
             }
-            Step::Sort { unknowns } => {
-                self.sorted(&lists, unknowns, (&point, &trees, &proofs), &gain)?
-            }
+            Step::Sort { unknowns } => self.sorted(&lists, unknowns, (&point, &trees, &proofs))?,
             _ => return Err(BAD.into()),
         };
         self.script += &format!("    obtain ⟨y{k}, q{k}⟩ := {}\n", new.theorem);
-        let names: Vec<_> = (0..self.names.len())
-            .map(|i| format!("(y{k} {i})"))
-            .collect();
-        self.restate(&known, gain, &aim, &names)?;
+        // The roots stay what they are.
+        let count = self.numbers.known.from;
+        let mut names = self.texts();
+        for (i, name) in names[..count].iter_mut().enumerate() {
+            *name = format!("(y{k} {i})");
+        }
+        self.restate(&known, &names)?;
         // Every row becomes a claim about the new point.
         let mut least = vec![None; self.stage.s.least.len()];
         let mut equal = vec![None; self.stage.s.equal.len()];
@@ -357,10 +356,15 @@ impl Writer {
         }
         let all: Vec<_> = (k..self.claims.len()).map(|c| format!("h{c}")).collect();
         let all = all.join(" ");
-        for (i, name) in self.names.iter_mut().enumerate() {
+        for (i, name) in self.names[..count].iter_mut().enumerate() {
             if let Some(name) = name {
                 *name = format!("x{k}_{i}");
                 self.script += &format!("    generalize y{k} {i} = {name} at {all} ⊢\n");
+            }
+        }
+        for row in self.roots.values() {
+            if let Source::Row(i) = self.sources[*row] {
+                equal[*row] = self.equal[i].clone();
             }
         }
         self.sources = (0..equal.len()).map(Source::Row).collect();
@@ -368,52 +372,60 @@ impl Writer {
         self.stage.apply(step.clone(), left)
     }
 
-    /// From now on this is to be shown, at the point with these names.
-    fn restate(&mut self, known: &Known, gain: Poly, aim: &Tree, names: &[String]) -> Result<()> {
+    /// From now on the bound is to be shown at the point with these names. The
+    /// objective has the same value there.
+    fn restate(&mut self, known: &Known, names: &[String]) -> Result<()> {
         let (k, at, fixed) = (self.claims.len(), self.places.len(), self.aim.fixed);
-        let (by, degree) = measure(aim, &[]);
-        let proof = if fixed {
-            format!("(q{k}.2.2.2.2.symm.trans g{k})")
-        } else {
-            format!("(back q{k}.2.2.2.2 g{k})")
-        };
+        let mut poly = self.stage.s.objective.clone();
+        let objective = tree(&poly, 0);
+        poly.combine(&self.aim.worth, &-Q::one());
+        let aim = Tree::both('-', &objective, &tree(&self.aim.worth, 0));
+        let (by, degree) = measure(&aim, &[]);
+        let how = if fixed { "still" } else { "back" };
         let row = vec![Some(Row {
-            tree: aim.data(),
-            proof,
+            tree: format!("gain{k}"),
+            proof: format!("r{k}"),
             by: by.into(),
             degree,
-            poly: gain,
+            poly,
         })];
         let mut from = Known {
             names: known.names.clone(),
             ..Known::default()
         };
         let (mut squares, mut zeros) = (vec![], vec![]);
-        let own = aim.text(names)?;
-        let text = if fixed {
+        let says = |own: &str| match fixed {
+            true => format!("{own} = (0 : K)"),
+            false => format!("(0 : K) ≤ {own}"),
+        };
+        if fixed {
             from.zero = row;
             zeros.push(Zeros {
                 by: Poly::constant(Q::one()),
                 rows: vec![0],
             });
-            format!("{own} = (0 : K)")
         } else {
             from.least = row;
             squares.push(part(0, Q::one()));
-            format!("(0 : K) ≤ {own}")
-        };
+        }
         let Aim { tree, since, .. } = &self.aim;
         let (by, degree) = after(tree, &self.places[*since..], self.names.len());
         let old = Self::present(&self.aim.name, *since, at);
         let shown = from.show(&old, (&by.into(), degree), &squares, &zeros, fixed)?;
         self.script += &format!(
-            "    suffices g{k} : {text} by\n      have g := {} {shown}\n      exact g\n",
+            "    suffices g{k} : {} by
+      have r{k} : {} := {how} q{k}.2.2.2.2 g{k}
+      have g := {} {shown}
+      exact g
+",
+            says(&aim.text(names)?),
+            says(&format!("gain{k}.val {}", from.point())),
             self.aim.how
         );
         self.data += &format!("def gain{k} : Tree := {}\n", aim.data());
         self.aim = Aim {
             name: format!("gain{k}"),
-            tree: aim.clone(),
+            tree: aim,
             since: at,
             fixed,
             how: "",
@@ -428,7 +440,6 @@ impl Writer {
         known: &Known,
         (powers, sum): (&BTreeMap<String, i32>, &[String]),
         (point, trees, proofs): (&str, &str, &str),
-        aim: &Tree,
     ) -> Result<Renewed> {
         let all = sum.iter().map(|n| self.index(n));
         let all = all.collect::<Result<Vec<_>>>()?;
@@ -462,7 +473,7 @@ impl Writer {
                 "scaled {point} [{}] {trees} {} {} (by decide +kernel) {above} {proofs}",
                 weights.join(", "),
                 total.data(),
-                aim.data()
+                tree(&self.stage.s.objective, 0).data()
             ),
             rows: vec![(total, one, Kind::Equal, String::new())],
         })
@@ -475,17 +486,17 @@ impl Writer {
         lists: &Lists,
         unknowns: &[String],
         (point, trees, proofs): (&str, &str, &str),
-        gain: &Poly,
     ) -> Result<Renewed> {
+        let s = &self.stage.s;
         let all = unknowns.iter().map(|n| self.index(n));
         let all = all.collect::<Result<Vec<_>>>()?;
-        let (mut moves, mut rows, mut most) = (vec![], vec![], gain.degree().max(1));
+        let (mut moves, mut rows) = (vec![], vec![]);
+        let mut most = s.objective.degree().max(1);
         for (j, pair) in all.windows(2).enumerate() {
             let mut g: Vec<_> = (0..self.names.len()).collect();
             g.swap(pair[0], pair[1]);
             let mut to = vec![];
             for (l, rows) in lists.iter().enumerate() {
-                let s = &self.stage.s;
                 let of = if l == 2 { &s.equal } else { &s.least };
                 let mut places = vec![];
                 for x in rows {
@@ -508,7 +519,7 @@ impl Writer {
             theorem: format!(
                 "sorted {point} {} {all:?} {trees} {} [{}] (by decide +kernel) {proofs}",
                 most + 1,
-                tree(gain, 0).data(),
+                tree(&s.objective, 0).data(),
                 moves.join(", ")
             ),
             rows,

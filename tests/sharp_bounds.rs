@@ -118,13 +118,13 @@ fn every_kind_of_row_has_a_lean_proof() {
             "roots [",
         ),
         (
-            "Model positive x,y; x*y>=16; minimum x+4*y",
-            "16",
-            "have h3 : (0 : K) ≤ ",
+            "Model positive x,y,z; x*y+y*z+z*x>=12; minimum x+y+z",
+            "6",
+            "have h4 : (0 : K) ≤ ",
         ),
         (
-            "Model positive x,y,z; x*y*z>=8; minimum x+y+z",
-            "6",
+            "Model positive x,y,z; x*y*z+x^3>=2; x<=y; y<=z; minimum x+y+z",
+            "3",
             ".pow ",
         ),
         (
@@ -166,8 +166,8 @@ fn every_change_of_the_point_has_a_lean_proof() {
         ),
         // The factor comes after an unknown that was solved for.
         (
-            "Model positive a,b; a>=2*b; real t; t*b=a; minimum t",
-            "2",
+            "Model positive a,b,c; c=a+b; a>=2*b; real t; t*c=a; minimum t",
+            "2/3",
             ":= scaled ",
         ),
         (
@@ -189,6 +189,29 @@ fn every_change_of_the_point_has_a_lean_proof() {
             value,
             "{q}"
         );
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn an_irrational_best_value_is_named_before_the_question() {
+    for (q, value, part) in [
+        (
+            "Model positive x,y,z; x*y+y*z+z*x>=1; minimum x+y+z",
+            "0 + 1*sqrt(3)",
+            "∃ z0 : K, ((0 : K) ≤ z0 ∧ (z0 ^ (2 : Nat)) = (3 : K)) ∧",
+        ),
+        (
+            "Model real x,y; x+y>=0; x^3+3*x^2*y+3*x*y^2+y^3>=2; minimum x+y",
+            "0 + 1*root([-2, 0, 0, 1], 161/128, 323/256)",
+            "z0 ≤ (323/256 : K) ∧ (z0 ^ (3 : Nat)) = (2 : K)",
+        ),
+    ] {
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        let answer = serde_json::to_value(&c.answer).unwrap();
+        assert_eq!(answer["value"], value, "{q}");
         assert!(c.lean_source().unwrap().contains(part), "{q}");
         assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }

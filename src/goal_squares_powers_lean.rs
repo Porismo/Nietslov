@@ -245,16 +245,19 @@ pub(in crate::goal) fn lean(
     let (p, s) = long(question, left)?.ok_or(BAD)?;
     let mut field = Field::default();
     let x = example_point(&p, point, &proof.hidden, &mut field)?;
-    let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
-    let question = Question::new(&p, &s.exact, best, left)?;
+    let best = field.read(best)?;
+    if rational(&best).is_none() {
+        return Err(refused("an irrational best value"));
+    }
+    let question = Question::new(&p, &s.exact, (&field, best), left)?;
     if x.len() != question.names.len() || x.len() != s.names.len() {
         return Err(refused("a bound with hidden unknowns"));
     }
-    let shown = example(&question, &field, &x, left)?;
+    let shown = example(&question, &x, left)?;
     let large = sign(p.task).is_negative();
     let part = bound(&question, large, s, &mut field, x, proof, left)?;
     let roots = if field.len() == 0 { "" } else { ROOTS };
-    theorem(&question, &shown, &part, &[CHECKER], roots)
+    theorem(&question, &shown, &part, &[CHECKER], roots, left)
 }
 
 fn bound(
@@ -376,7 +379,7 @@ fn bound(
     } else {
         "(.sub objective best)"
     };
-    let whole_target = Tree::both('-', &question.target, &Tree::number(&question.worth));
+    let whole_target = Tree::both('-', &question.target, &question.best);
     let (unit, degree_target) = after(&whole_target, places, 2 * n);
     let unit = Q::from_integer(unit);
     let up = if large { -&unit } else { unit.clone() };
