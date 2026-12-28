@@ -191,11 +191,10 @@ pub(in crate::goal) enum Plan {
 }
 impl Plan {
     /// The work of a replay without a limit of its own. A certificate can
-    /// claim anything, so the replay has to end, within minutes. A unit is a
-    /// single step for steps and about ten thousand of them otherwise.
+    /// claim anything, so the replay has to end, within minutes.
     pub(in crate::goal) fn replay_budget(&self) -> usize {
         match self {
-            Self::Steps(_) => 100_000_000_000u64.min(usize::MAX as u64) as usize,
+            Self::Steps(_) => 100_000_000,
             Self::Axes(_) | Self::Factored(_) => 1 << 22,
         }
     }

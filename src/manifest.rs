@@ -434,7 +434,7 @@ impl Manifest {
 
 /// Limits for reading a declaration on its own.
 const COMPILING: goal::Resources = goal::Resources {
-    work: 1 << 26,
+    work: 1 << 16,
     table_bytes: 1 << 28,
     workers: None,
     without: goal::Rules::NONE,

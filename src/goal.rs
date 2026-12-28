@@ -37,6 +37,7 @@ pub use squares::{
 };
 #[path = "goal_resources.rs"]
 mod resources;
+pub(crate) use resources::GRAIN;
 pub use resources::{ResourceUsage, Resources};
 #[path = "goal_roots.rs"]
 mod roots;

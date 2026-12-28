@@ -1694,7 +1694,7 @@ impl Compiler {
     }
 }
 
-/// The text of a declaration, with the steps and bytes that its rules used.
+/// The text of a declaration, with the work and the bytes that its rules used.
 pub(super) fn declaration(
     d: &Declaration,
     coordinates: Option<&mut Vec<Coordinate>>,

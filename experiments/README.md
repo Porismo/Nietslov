@@ -49,7 +49,7 @@ that theorem as an assumption, and the certificate repeats it. The report
 counts both kinds and lists every question that stays open, with the reason.
 
 All 847 keep their answer: 438 in the same words, 294 in other words and 115
-with a stated theorem. Of these, 21 need more than the default budget.
+with a stated theorem. Of these, 6 need more than the default budget.
 
 ## Shared integer impossibility declarations
 
@@ -3270,15 +3270,15 @@ the objects themselves: falling lists, lists that use every value, pairings
 of factors, orders of numbers, signs and moves of a king. Where the solver can
 also search the same objects, the study asks for that too and records both
 amounts of work. Every proof is replayed within exactly its own work. One
-step less, a reversed list of rules and a changed answer must all fail.
+unit less, a reversed list of rules and a changed answer must all fail.
 
-Rules pay off when the lists grow. For lists of three places that use two
-values the search takes 8 steps and the table 257. For seven places and four
-values the search takes 16,384 and the table 936. The 3,972,999,029,388
-partitions of 200 take 687,619 steps, and no list could reach them. A law
-given by its averages is not always the better question. The sixth power of
-a sum of eight signs takes 25,817 steps, while the search keeps only the sum
-and takes 72. The study needs only the installed CLI.
+Rules pay off when the lists grow. The three falling lists of two numbers
+with the sum 4 take two units either way. For the 23 lists of four numbers
+with the sum 10 the search takes 25 units and the table 3. The
+3,972,999,029,388 partitions of 200 take 673 units, and no list could reach
+them. A law given by its averages helps too. The sixth power of a sum of
+eight signs takes 27 units, and 62 when a search draws the signs. The study
+needs only the installed CLI.
 
 ### Transportation sections
 

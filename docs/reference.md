@@ -807,7 +807,7 @@ questions share can hold such rules, see [Shared definitions](#shared-definition
 
 Working out entries is part of `work`, and the kept entries are part of
 `table_bytes`. The search gets the rest. `compile_manifest` takes the
-same `budget` and allows 67,108,864 steps and 256 MiB without one. The
+same `budget` and allows 65,536 units and 256 MiB without one. The
 compiled problem shows the numbers. Replay starts from the declaration
 and works out every used entry again.
 
@@ -1195,7 +1195,9 @@ The numeric form sets work alone and preserves the existing response shape.
 An object adds `resources` with the effective limits, `peak_table_bytes`,
 `workers_used` and `rules`, the names of the rules that the search asked. The top-level `work` gives the charged units. A limit is an
 allowance. Completed searches and unsupported representations can stop early.
-Automatic scheduling stays serial below one million remaining units. An
+In sums of squares, tables given by rules and counts of fraction sums, one unit
+stands for 1,024 small steps, such as an operation on two numbers.
+Automatic scheduling stays serial below 65,536 remaining units. An
 explicit worker limit also enables parallel scheduling on smaller counts.
 
 Storage accounts for entry sizes, retained row data and integer magnitudes.
@@ -1223,8 +1225,8 @@ and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
 in `verify` or `lean_source`. With no replay request the defaults are
 16,384 units for ordinary goals, 4,194,304 for finite questions and 100
-billion for sums of reciprocals, whose units are much smaller. So even a
-false claim ends within minutes. Explicit limits override all of them. An
+million for counts of fraction sums. So even a false claim ends within
+minutes. Explicit limits override all of them. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
@@ -3638,6 +3640,10 @@ a proof: (x + y + z)² − 36 = ½(x − y)² + ½(y − z)² + ½(z − x)² +
 products of the rows as large as the objective, such as the third for
 `x^3+x*y*z>=2`. Rows with one product only, such as `x*y>=16`, belong to the
 [sums of powers](#bounds-on-sums-of-powers), which come first.
+
+The inverse of a divisor with products of unknowns gets its sign by `sign`
+before the search starts. For positive numbers this settles the least
+(a² + b² + c² + d²)/(ab + bc + cd + da), which is 1.
 
 **Search.** Three attempts share the work.
 

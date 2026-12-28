@@ -194,15 +194,15 @@ fn the_reported_work_finds_the_answer_again() {
             json!("powers"),
         ),
         (
-            "Model positive p,q,r,s,a,b,c,d; a*p=b+c+d; b*q=a+c+d; c*r=a+b+d; d*s=a+b+c; minimum p+q+r+s",
+            "Model positive p,q,r,s,a,b,c,d; p*(b+c+d)=a; q*(a+c+d)=b; r*(a+b+d)=c; s*(a+b+c)=d; minimum p+q+r+s",
             json!("split"),
         ),
         (
-            "Model positive a,b,c,d; a+b+c+d=4; maximum (a*b*c*d)^2",
+            "Model real a,b,c,d,e,f; a^2+b^2+c^2+d^2+e^2+f^2=6; maximum (a*b*c*d*e*f)^2",
             json!("inner"),
         ),
         (
-            "Model positive x,y,z; x*z+y*z>=8; minimum x+y+z",
+            "Model nonnegative a,b,c,d,e,f,g,h; a+b+c+d+e+f+g+h=8; maximum a*b*c*d*e*f*g*h",
             json!("levels"),
         ),
     ] {

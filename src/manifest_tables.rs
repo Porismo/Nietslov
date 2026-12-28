@@ -2,7 +2,7 @@
 //! it is first needed and then remembered, so a table needs no size.
 //! Rules become code for a small stack machine. A long chain of entries grows
 //! a list on the heap, never the stack of the program.
-use super::{goal, Entry, Names, Result, Table};
+use super::{goal, goal::GRAIN, Entry, Names, Result, Table};
 use crate::{Int, Rational as Q};
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -643,7 +643,9 @@ pub(super) struct Tables {
     memo: Vec<HashMap<Box<[i64]>, Option<Num>>>,
     /// Only a proof has to list the entries.
     order: Option<Order>,
+    /// Units of work and bytes.
     limits: (usize, usize),
+    /// The steps that are left.
     work: usize,
     bytes: usize,
     peak: usize,
@@ -653,7 +655,7 @@ impl Tables {
     pub(super) fn new(work: usize, bytes: usize) -> Self {
         Self {
             limits: (work, bytes),
-            work,
+            work: work.saturating_mul(GRAIN),
             ..Self::default()
         }
     }
@@ -682,9 +684,9 @@ impl Tables {
         Ok(())
     }
 
-    /// The steps and the largest number of bytes used so far.
+    /// The units of work and the largest number of bytes used so far.
     pub(super) fn used(&self) -> (usize, usize) {
-        (self.limits.0 - self.work, self.peak)
+        (self.limits.0 - self.work / GRAIN, self.peak)
     }
 
     /// Expand a polynomial. Its steps count against the same budget.

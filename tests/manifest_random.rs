@@ -201,7 +201,7 @@ fn long_expansions_stop_at_the_limits() {
         .collect();
     let f = format!("({})^12", names.join("+"));
     let m = read(json!({"unknowns":laws,"goal":{"expectation":f}}));
-    let short = m.discover(100_000).unwrap();
+    let short = m.discover(100).unwrap();
     assert!(short.certificate().is_none());
     assert_eq!(short.result.reason.as_deref(), Some("budget exhausted"));
     assert_eq!(m.compile().unwrap_err(), "expression limit");

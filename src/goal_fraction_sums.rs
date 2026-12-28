@@ -6,7 +6,7 @@
 //! Unknowns of the same weight and power are interchangeable, so what is
 //! left depends only on how many of each remain.
 use super::{Answer, Expr, Goal, Problem, Result, Q};
-use crate::goal::resources::{Credit, Pool};
+use crate::goal::resources::{Credit, Pool, GRAIN};
 use crate::goal::ResourceUsage;
 use num_integer::{Integer, Roots};
 use num_traits::{One, Signed, ToPrimitive};
@@ -85,7 +85,8 @@ impl Sum {
         usage.workers_used = lanes;
         let room = usage.limits.table_bytes / lanes;
         let peak = AtomicUsize::new(0);
-        let count = Pool::run(lanes, left, |lane, credit| {
+        let mut steps = left.saturating_mul(GRAIN);
+        let count = Pool::run(lanes, &mut steps, |lane, credit| {
             let mut c = Count {
                 kinds: &self.kinds,
                 memo: HashMap::new(),
@@ -101,6 +102,7 @@ impl Sum {
             peak.fetch_add(c.used, Relaxed);
             r
         });
+        *left = steps / GRAIN;
         usage.table(peak.into_inner())?;
         Ok(Answer::Count {
             count: count?.to_string(),

@@ -6,6 +6,7 @@ use super::{
     input,
     rules::{may, Rule},
     Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection, DEFAULT_BUDGET,
+    GRAIN,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
@@ -96,8 +97,6 @@ pub use tied::CrowdSum;
 pub use typical::{AverageTable, Averages};
 
 const BAD: &str = "invalid sum of squares";
-/// One unit of work stands for this many operations on coefficients.
-const GRAIN: usize = 1024;
 /// Steps in floating point for one operation on exact coefficients.
 pub(in crate::goal) const FAST: usize = 128;
 /// A question with at most this many unknowns looks for a direct proof first.
