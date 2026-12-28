@@ -461,3 +461,31 @@ fn many_equations_have_the_solutions_a_list_has() {
     }
     assert!(none > 20, "{none}");
 }
+
+/// Lists that rise, fall or do neither, by their order and in full.
+#[test]
+fn the_order_of_a_list_says_what_all_of_it_says() {
+    let mut d = Dice(13);
+    for turn in 0..3000 {
+        let n = 1 + d.roll(128);
+        let mut xs: Vec<i64> = (0..n).map(|_| d.roll(40) as i64 - 20).collect();
+        if turn % 3 < 2 {
+            xs.sort_unstable();
+        }
+        if turn % 3 == 1 {
+            xs.reverse();
+        }
+        let list = List::from(&xs[..]);
+        let set = |of: Vec<usize>| of.iter().fold(0, |m: Mask, i| m | 1 << i);
+        let m = set((0..n).filter(|_| d.roll(3) > 0).collect());
+        let own: Vec<i64> = bits(m).map(|i| xs[i]).collect();
+        let low = own.iter().min().map_or(i64::MAX, |x| *x);
+        let high = own.iter().max().map_or(i64::MIN, |x| *x);
+        assert_eq!(list.ends(m), (low, high), "{xs:?} {m}");
+        let rhs = d.roll(44) as i64 - 22;
+        for op in [Op::AtMost, Op::Equal, Op::Differ] {
+            let good = set(bits(m).filter(|&i| op.holds(xs[i], rhs)).collect());
+            assert_eq!(op.within(&list, m, rhs), good, "{op:?} {rhs} {xs:?} {m}");
+        }
+    }
+}

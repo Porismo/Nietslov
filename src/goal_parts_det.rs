@@ -697,7 +697,7 @@ impl Ask {
                     if st.gain[i].is_some() {
                         return None;
                     }
-                    super::ends(xs, st.dom[i])
+                    xs.ends(st.dom[i])
                 }
                 _ => return None,
             });

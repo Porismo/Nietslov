@@ -224,6 +224,34 @@ impl Line {
         }
     }
 
+    /// The same for two unknowns, from the positions of the second that go
+    /// with each one of the first.
+    fn table(&mut self, base: [Mask; 2], with: impl Fn(usize) -> Mask) -> u32 {
+        let [rows, width] = base.map(wide);
+        let mut ok = vec![0u64; (rows * width).div_ceil(64)];
+        let (mut some, mut full) = (false, true);
+        for p in bits(base[0]) {
+            let m = with(p) & base[1];
+            some |= m != 0;
+            full &= m == base[1];
+            let (word, shift) = (p * width / 64, p * width % 64);
+            let (low, rest) = (m << shift, m >> 1 >> (127 - shift));
+            let words = [low as u64, (low >> 64) as u64, rest as u64];
+            for (o, w) in ok[word..].iter_mut().zip(words) {
+                *o |= w;
+            }
+        }
+        self.toil += 2 * (base[0].count_ones() * base[1].count_ones()) as usize;
+        match (some, full) {
+            (false, _) => NONE,
+            (_, true) => ALL,
+            _ => self.put(
+                Left::List([rows as u8, width as u8].into(), ok.into()),
+                rows,
+            ),
+        }
+    }
+
     /// What these terms leave of a condition on their sum.
     fn sum(&mut self, tail: u32, rest: i64, op: Op) -> u32 {
         if tail == GONE {
@@ -248,14 +276,12 @@ impl Line {
             return c;
         }
         let c = if t.count == 1 {
-            let (xs, base) = (t.xs.clone(), t.base);
-            let keep = bits(base).filter(|&p| op.holds(xs[p], rest));
-            let m = keep.fold(0, |m, p| m | 1 << p);
+            let (m, base) = (op.within(&t.xs, t.base, rest), t.base);
             self.unary(m, base)
         } else {
             let u = &self.tails[t.next as usize];
             let (xs, ys, base) = (t.xs.clone(), u.xs.clone(), [t.base, u.base]);
-            self.list(&base, |at| op.holds(xs[at[0]] + ys[at[1]], rest))
+            self.table(base, |p| op.within(&ys, base[1], rest - xs[p]))
         };
         self.sums.insert((tail, rest), c);
         self.bytes += 48;
@@ -454,12 +480,11 @@ impl Line {
         let at = |v: u32| scope.binary_search(&v).unwrap();
         let ways = own.iter().fold(1usize, |n, &m| n.saturating_mul(wide(m)));
         let c = match con {
+            Con::Pair(p) if p.a < p.b => self.table([own[0], own[1]], |a| p.with(a)),
             Con::Pair(p) => {
-                let swap = p.a > p.b;
-                self.list(&own, |i| {
-                    let (a, b) = if swap { (i[1], i[0]) } else { (i[0], i[1]) };
-                    p.ok.get(a).is_some_and(|m| m >> b & 1 == 1)
-                })
+                let back = p.back();
+                let with = |b| back.get(b).copied().unwrap_or(0);
+                self.table([own[0], own[1]], with)
             }
             Con::Row(r) => {
                 let mut terms: Vec<_> = r.terms.iter().collect();
@@ -530,7 +555,7 @@ impl Line {
         if let Some(&t) = self.tail_ids.get(&key) {
             return t;
         }
-        let (lo, hi) = super::ends(xs, base);
+        let (lo, hi) = xs.ends(base);
         let (count, ends) = match self.tails.get(next as usize) {
             Some(t) => (t.count + 1, (t.ends.0 + lo, t.ends.1 + hi)),
             None => (1, (lo, hi)),

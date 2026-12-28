@@ -956,7 +956,7 @@ impl<'a> Reader<'a> {
                         None => {
                             let mut steps = self.steps(&[(1, i)])?;
                             let (last, v) = (steps.len() as u32 - 1, q.sizes.len() as u32);
-                            steps.push(Step::Read(v, [0, -1].into()));
+                            steps.push(Step::Read(v, [0, -1][..].into()));
                             steps.push(Step::Sum(0, vec![(1, last), (1, last + 1)]));
                             q.forms.push(Form::new(Op::Equal, 0, steps));
                             q.sizes.push(2);

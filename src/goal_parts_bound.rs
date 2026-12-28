@@ -11,7 +11,9 @@ const PACE: i128 = 256;
 /// Larger parts are searched without it.
 const ENTRIES: usize = 1 << 18;
 
-/// The part as prices see it: rows and what each value adds to them.
+/// The part as prices see it: rows and what each value adds to them. The
+/// lists are kept from one part to the next.
+#[derive(Default)]
 pub(super) struct Floor {
     /// Unknown `i` has the spots `from[i]..from[i + 1]`.
     from: Vec<u32>,
@@ -20,175 +22,187 @@ pub(super) struct Floor {
     /// The entries of spot `k` end at `ends[k]`.
     ends: Vec<u32>,
     entries: Vec<(u32, i64)>,
-    rows: Vec<Line>,
+    /// The right side of each row, whether its sum may also be too small, and
+    /// what a unit of it costs.
+    rhs: Vec<i64>,
+    both: Vec<bool>,
+    price: Vec<i64>,
     most: i64,
     /// All costs are multiples of it.
     grain: i64,
     /// Nothing costs more.
     pub(super) top: i64,
-}
-struct Line {
-    rhs: i64,
-    /// The sum may also be too small.
-    both: bool,
-    price: i64,
+    /// The entries as they are met, with the spot first.
+    met: Vec<(u32, u32, i64)>,
+    over: Vec<i64>,
+    kept: Vec<i64>,
 }
 
 impl Floor {
-    /// None: no condition has a price here.
-    pub(super) fn new<'a, W: Weight + 'a>(
+    fn row(&mut self, rhs: i64, both: bool, price: i64) {
+        self.rhs.push(rhs);
+        self.both.push(both);
+        self.price.push(price);
+    }
+
+    /// Take up a part. None: no condition has a price here.
+    pub(super) fn read<'a, W: Weight + 'a>(
+        &mut self,
         dom: &[Mask],
         gain: &[Option<Rc<Vec<W>>>],
         cons: impl Iterator<Item = &'a Con>,
         pairs: impl Iterator<Item = &'a Rc<Pair>>,
         at: impl Fn(u32) -> usize,
-    ) -> Option<Self> {
-        // For each unknown and position the rows it is in.
-        let mut near: Vec<Vec<Vec<(u32, i64)>>> = (dom.iter())
-            .map(|m| vec![vec![]; m.count_ones() as usize])
-            .collect();
-        let index = |i: usize, p: usize| (dom[i] & ((1 << p) - 1)).count_ones() as usize;
-        let mut rows = vec![];
-        let (mut size, mut heft) = (0usize, 0i64);
+    ) -> Option<()> {
+        self.rhs.clear();
+        self.both.clear();
+        self.price.clear();
+        self.from.clear();
+        self.met.clear();
+        let mut spots = 0;
+        self.from.push(0);
+        for m in dom {
+            spots += m.count_ones();
+            self.from.push(spots);
+        }
+        let mut heft = 0i64;
         for c in cons {
+            let first = self.rhs.len() as u32;
             match c {
                 Con::Row(r) if r.op != Op::Differ => {
-                    let s = rows.len() as u32;
                     let mut rhs = r.rhs;
                     for (v, xs) in &r.terms {
                         let i = at(*v);
-                        let low = bits(dom[i]).map(|p| xs[p]).min()?;
-                        rhs -= low;
-                        let mut top = 0;
-                        for (k, p) in bits(dom[i]).enumerate() {
+                        let (low, top) = xs.ends(dom[i]);
+                        if low > top {
+                            return None;
+                        }
+                        for (k, p) in (self.from[i]..).zip(bits(dom[i])) {
                             if xs[p] != low {
-                                near[i][k].push((s, xs[p] - low));
-                                top = top.max(xs[p] - low);
-                                size += 1;
+                                self.met.push((k, first, xs[p] - low));
                             }
                         }
-                        heft = heft.checked_add(top)?;
+                        rhs -= low;
+                        heft = heft.checked_add(top - low)?;
                     }
                     heft = heft.checked_add(rhs.abs())?;
-                    rows.push(Line {
-                        rhs,
-                        both: r.op == Op::Equal,
-                        price: r.price.get(),
-                    });
+                    self.row(rhs, r.op == Op::Equal, r.price.get());
                 }
                 Con::Group(g) => {
                     // Every label is taken at most once.
-                    let first = rows.len() as u32;
-                    let mut used = vec![0u32; g.labels];
+                    self.over.clear();
+                    self.over.resize(g.labels, 0);
                     for (v, xs) in &g.terms {
                         let i = at(*v);
-                        for (k, p) in bits(dom[i]).enumerate() {
-                            used[xs[p] as usize] += 1;
-                            near[i][k].push((first + u32::from(xs[p]), 1));
-                            size += 1;
+                        for (k, p) in (self.from[i]..).zip(bits(dom[i])) {
+                            self.over[xs[p] as usize] += 1;
+                            self.met.push((k, first + u32::from(xs[p]), 1));
                         }
                     }
-                    let tight = used.iter().filter(|n| **n > 0).count() == g.terms.len();
+                    let tight = self.over.iter().filter(|n| **n > 0).count() == g.terms.len();
                     heft = heft.checked_add((g.terms.len() + g.labels) as i64)?;
-                    rows.extend(used.iter().map(|n| Line {
-                        rhs: i64::from(*n > 0),
-                        both: tight && *n > 0,
-                        price: 0,
-                    }));
+                    for l in 0..g.labels {
+                        let used = self.over[l] > 0;
+                        self.row(used.into(), tight && used, 0);
+                    }
                 }
                 _ => {}
             }
-            if size > ENTRIES {
+            if self.met.len() > ENTRIES {
                 return None;
             }
         }
         for p in pairs {
             let (a, b) = (at(p.a), at(p.b));
-            for i in bits(dom[a]) {
+            for (k, i) in (self.from[a]..).zip(bits(dom[a])) {
                 let bad = dom[b] & !p.with(i);
                 if bad == 0 {
                     continue;
                 }
-                let s = rows.len() as u32;
-                near[a][index(a, i)].push((s, 1));
-                bits(bad).for_each(|j| near[b][index(b, j)].push((s, 1)));
-                size += 1 + bad.count_ones() as usize;
+                let s = self.rhs.len() as u32;
+                self.met.push((k, s, 1));
+                for j in bits(bad) {
+                    let k = self.from[b] + (dom[b] & ((1 << j) - 1)).count_ones();
+                    self.met.push((k, s, 1));
+                }
                 heft += 3;
-                rows.push(Line {
-                    rhs: 1,
-                    both: false,
-                    price: 0,
-                });
+                self.row(1, false, 0);
             }
-            if size > ENTRIES {
+            if self.met.len() > ENTRIES {
                 return None;
             }
         }
-        if rows.is_empty() || heft >= ROOM / UNIT / 8 {
+        if self.rhs.is_empty() || heft >= ROOM / UNIT / 8 {
             return None;
         }
-        let mut f = Self {
-            from: vec![0],
-            place: vec![],
-            cost: vec![],
-            ends: vec![],
-            entries: Vec::with_capacity(size),
-            rows,
-            most: ROOM / heft.max(1),
-            grain: 0,
-            top: 0,
-        };
+        self.most = ROOM / heft.max(1);
+        (self.grain, self.top) = (0, 0);
+        self.place.clear();
+        self.cost.clear();
         let mut all = 0i64;
-        for (i, near) in near.iter().enumerate() {
+        for (&m, gain) in dom.iter().zip(gain) {
             let (mut top, mut most) = (0, None);
             let mut first = None;
-            for (p, near) in bits(dom[i]).zip(near) {
-                let cost = match &gain[i] {
+            for p in bits(m) {
+                let cost = match gain {
                     Some(g) => g[p].cost()?,
                     None => 0,
                 };
                 top = top.max(cost.abs());
                 most = most.max(Some(cost));
-                f.grain = super::gcd(f.grain, cost - *first.get_or_insert(cost));
-                f.place.push(p as u8);
-                f.cost.push(cost);
-                f.entries.extend(near);
-                f.ends.push(f.entries.len() as u32);
+                self.grain = super::gcd(self.grain, cost - *first.get_or_insert(cost));
+                self.place.push(p as u8);
+                self.cost.push(cost);
             }
             all = all.checked_add(top)?;
-            f.top += most.unwrap_or(0);
-            f.from.push(f.place.len() as u32);
+            self.top += most.unwrap_or(0);
         }
         if all >= ROOM / UNIT {
             return None;
         }
-        f.cost.iter_mut().for_each(|c| *c *= UNIT);
-        Some(f)
+        self.cost.iter_mut().for_each(|c| *c *= UNIT);
+        // Put the entries spot by spot.
+        self.ends.clear();
+        self.ends.resize(spots as usize, 0);
+        self.met.iter().for_each(|e| self.ends[e.0 as usize] += 1);
+        let mut sum = 0;
+        for e in &mut self.ends {
+            sum += *e;
+            *e = sum - *e;
+        }
+        self.entries.clear();
+        self.entries.resize(self.met.len(), (0, 0));
+        for &(k, r, a) in &self.met {
+            let end = &mut self.ends[k as usize];
+            self.entries[*end as usize] = (r, a);
+            *end += 1;
+        }
+        Some(())
     }
 
     pub(super) fn size(&self) -> usize {
-        self.entries.len() + self.place.len() + self.rows.len()
+        self.entries.len() + self.place.len() + self.rhs.len()
     }
 
-    /// The floor at the present prices. `over` receives how much each row is
-    /// broken by the cheapest values.
-    fn low(&self, over: &mut [i64]) -> i64 {
+    /// The floor at the present prices, and how much each row is broken by the
+    /// cheapest values.
+    fn low(&mut self) -> i64 {
         let mut low = 0;
-        for (o, r) in over.iter_mut().zip(&self.rows) {
-            *o = -r.rhs;
-            low -= r.price * r.rhs;
+        self.over.clear();
+        for (rhs, price) in self.rhs.iter().zip(&self.price) {
+            self.over.push(-rhs);
+            low -= price * rhs;
         }
         let mut from = 0;
-        for i in 1..self.from.len() {
+        for spots in self.from.windows(2) {
             // An unknown that has left the question.
-            if self.from[i - 1] == self.from[i] {
+            if spots[0] == spots[1] {
                 continue;
             }
             let mut best = (i64::MAX, 0, 0);
-            for k in self.from[i - 1]..self.from[i] {
+            for k in spots[0]..spots[1] {
                 let to = self.ends[k as usize];
-                let near = &self.entries[from as usize..to as usize];
-                let c = self.priced(k as usize, near);
+                let c = self.priced(k as usize, from, to);
                 if c < best.0 {
                     best = (c, from, to);
                 }
@@ -196,34 +210,30 @@ impl Floor {
             }
             low += best.0;
             for &(r, a) in &self.entries[best.1 as usize..best.2 as usize] {
-                over[r as usize] += a;
+                self.over[r as usize] += a;
             }
         }
         low
     }
-    fn priced(&self, k: usize, near: &[(u32, i64)]) -> i64 {
-        (near.iter()).fold(self.cost[k], |c, &(r, a)| {
-            c + self.rows[r as usize].price * a
-        })
+    fn priced(&self, k: usize, from: u32, to: u32) -> i64 {
+        let near = &self.entries[from as usize..to as usize];
+        (near.iter()).fold(self.cost[k], |c, &(r, a)| c + self.price[r as usize] * a)
     }
 
     /// Raise the prices of broken rows and lower the others, for as long as
     /// that lifts the floor. Stop once it is above `goal`.
     pub(super) fn climb(&mut self, goal: i64, rounds: usize) -> (i64, usize) {
-        let mut over = vec![0; self.rows.len()];
         let mut best = i64::MIN;
-        let mut kept: Vec<i64> = vec![];
         // The part of the way to the goal that one step tries to go.
         let (mut pace, mut stale) = (PACE, 0);
         let mut used = 0;
         for _ in 0..rounds {
             used += 1;
-            let low = self.low(&mut over);
+            let low = self.low();
             if low > best {
                 best = low;
                 stale = 0;
-                kept.clear();
-                kept.extend(self.rows.iter().map(|r| r.price));
+                self.kept.clone_from(&self.price);
                 if low > goal {
                     break;
                 }
@@ -235,33 +245,36 @@ impl Floor {
                     if pace == 0 {
                         break;
                     }
-                    self.rows
-                        .iter_mut()
-                        .zip(&kept)
-                        .for_each(|(r, k)| r.price = *k);
+                    self.price.copy_from_slice(&self.kept);
                     continue;
                 }
             }
-            let live = |r: &Line, o: i64| r.both || o > 0 || r.price > 0;
-            let norm: i128 = (self.rows.iter().zip(&over))
-                .filter(|(r, &o)| live(r, o))
-                .map(|(_, &o)| i128::from(o) * i128::from(o))
-                .sum();
+            let (mut norm, mut wide) = (0i128, 0);
+            for ((&o, &both), &price) in self.over.iter().zip(&self.both).zip(&self.price) {
+                if both || o > 0 || price > 0 {
+                    norm += i128::from(o) * i128::from(o);
+                }
+                wide = wide.max(o.abs());
+            }
             if norm == 0 {
                 break;
             }
             let gap = i128::from(goal) + i128::from(UNIT) - i128::from(low);
-            for (r, &o) in self.rows.iter_mut().zip(&over) {
-                let step = pace * gap * i128::from(o) / (PACE * norm);
-                let most = i128::from(self.most);
-                let price = (i128::from(r.price) + step).clamp(-most, most) as i64;
-                r.price = if r.both { price } else { price.max(0) };
+            let (up, down) = (pace * gap, PACE * norm);
+            // Short numbers are divided much faster.
+            let short = up.abs() * i128::from(wide) < 1 << 62 && down < 1 << 62;
+            let most = self.most;
+            for ((&o, &both), price) in self.over.iter().zip(&self.both).zip(&mut self.price) {
+                let step = if short {
+                    up as i64 * o / down as i64
+                } else {
+                    let far = i128::from(2 * most);
+                    (up * i128::from(o) / down).clamp(-far, far) as i64
+                };
+                *price = (*price + step).clamp(if both { -most } else { 0 }, most);
             }
         }
-        self.rows
-            .iter_mut()
-            .zip(&kept)
-            .for_each(|(r, k)| r.price = *k);
+        self.price.copy_from_slice(&self.kept);
         (best, used)
     }
 
@@ -287,8 +300,8 @@ impl Floor {
             let spots = self.from[i - 1] as usize..self.from[i] as usize;
             cost.clear();
             for k in spots.clone() {
-                let to = self.ends[k] as usize;
-                cost.push(self.priced(k, &self.entries[from..to]));
+                let to = self.ends[k];
+                cost.push(self.priced(k, from, to));
                 from = to;
             }
             let least = cost.iter().min().copied().unwrap_or(0);
@@ -309,7 +322,7 @@ impl Floor {
         for c in cons {
             match c {
                 Con::Row(r) if r.op != Op::Differ => {
-                    r.price.set(self.rows[at].price);
+                    r.price.set(self.price[at]);
                     at += 1;
                 }
                 Con::Group(g) => at += g.labels,
