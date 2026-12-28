@@ -23,7 +23,7 @@ fn respect_original_coordinates_and_guards() {
     let p = q["problem"].as_str().unwrap();
     let c = prove(p, "2", DEFAULT_BUDGET);
     assert_eq!(json!(c), execute(q).unwrap()["certificate"]);
-    assert!(c.lean_source().is_err());
+    assert!(c.lean_source().is_ok());
     prove(
         &p.replace("(x0-x1)^2+(y0-y1)^2>=b", "b<=(y1-y0)^2+(x0-x1)^2"),
         "2",
