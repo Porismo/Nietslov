@@ -67,7 +67,7 @@ impl Compiler {
         }
         let size = averages.iter().map(|a| a.terms.len()).sum::<usize>();
         if size * (tops.len() + 1) > EXPONENTS {
-            return Err("Lean average limit".into());
+            return Err("Lean table limit".into());
         }
         let laws = (tops.iter())
             .map(|(id, &top)| {

@@ -4,8 +4,7 @@
 //! exactly these choices, that no change leaves a kind and that from every
 //! choice some change leads closer.
 use super::{
-    finish, table, Answer, Graph, Problem, Question, Rc, Result, Term, Total, KINDS, LIMIT,
-    MISSING, WORK,
+    finish, table, Answer, Graph, Problem, Question, Rc, Result, Term, Total, KINDS, LIMIT, WORK,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -47,7 +46,9 @@ fn digits(q: &Question) -> Result<Vec<(i64, i128)>> {
     let all = q.domains.iter().map(|d| digit(&d.of));
     // A choice of places does not say which values are chosen.
     match q.values.iter().all(Option::is_none) {
-        true => all.collect::<Option<_>>().ok_or_else(|| MISSING.into()),
+        true => all
+            .collect::<Option<_>>()
+            .ok_or_else(|| "an empty list has no Lean export".into()),
         false => Err("a count up to changes of a list with equal values has no Lean export".into()),
     }
 }
@@ -143,8 +144,8 @@ pub(super) fn proof(graph: &Graph, p: &Problem, answer: &Answer) -> Result<Strin
         (code, kind, far)
     });
     let entries = entries.collect::<Vec<_>>();
-    let mut source = graph.theory(KINDS);
-    source += &q.emit(&program);
+    let mut source = graph.theory(&[KINDS]);
+    source += &q.tabulate(&program);
     // For each unknown the old one that it takes over, and what is renamed.
     let change = |c: &Vec<(usize, Vec<usize>)>| {
         let mut out = vec![String::new(); n];

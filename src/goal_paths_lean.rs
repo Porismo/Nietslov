@@ -2,8 +2,10 @@
 //! may keep of the chosen pairs only which points they join, and that a
 //! point leaves once no open pair touches it. The same steps are taken here
 //! with numbers, so that the size of the table is known.
-use super::{super::paths::Paths, Graph, Id, Node, Rc, Result, Step, Term, Test, MISSING};
+use super::{super::paths::Paths, Graph, Id, Node, Rc, Result, Step, Term, Test};
 use crate::Nat;
+
+const CHOSEN: &str = "pairs chosen in this way have no Lean export";
 
 /// When a pair of points is chosen.
 pub(super) enum Event {
@@ -112,7 +114,7 @@ impl Event {
         };
         let (op, a, b) = match *at(id) {
             Node::Binary(op @ ('<' | '>'), a, b) => (op, a, b),
-            _ => return Err(MISSING.into()),
+            _ => return Err(CHOSEN.into()),
         };
         let found = match *at(b) {
             Node::Binary('-', one, x) if op == '>' && is(a, 0) && is(one, 1) => {
@@ -129,8 +131,8 @@ impl Event {
             return Ok(match test(a, op, b)? {
                 t if t.left.known() && t.right.known() => {
                     let row = t.row().filter(|r| r.rest.is_empty());
-                    let row = row.ok_or(MISSING)?;
-                    Self::Known(row.rel.holds(row.sum.value(0, &[]).ok_or(MISSING)?))
+                    let row = row.ok_or(CHOSEN)?;
+                    Self::Known(row.rel.holds(row.sum.value(0, &[]).ok_or(CHOSEN)?))
                 }
                 t => Self::Test(t),
             });
