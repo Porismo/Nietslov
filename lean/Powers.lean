@@ -27,9 +27,9 @@ def parts (s : Side) : Nat := s.foldr (fun t n => t.2.1 + n) 0
 def over (c : Nat) (big : List Nat) (s : Side) : Items := s.map fun t => (t.1, c * t.2.1, t.2.2, big)
 def items (rows : Rows) : Items := rows.flatMap fun r => over r.1 r.2.2.1 r.2.2.2
 
-/-- The product of all quotients is one. -/
+/-- All powers cancel in the product of all quotients. -/
 def even (l : Items) : Bool :=
-  l.all (fun t => decide (0 < t.1 ∧ 0 < t.2.1)) && (decide (upper l = lower l) && decide (load Prod.fst l = load Prod.snd l))
+  l.all (fun t => decide (0 < t.1 ∧ 0 < t.2.1)) && decide (load Prod.fst l = load Prod.snd l)
 /-- The numbers of a row add up to its first term. -/
 def full (rows : Rows) : Bool := rows.all fun r => decide (count r.2.2.2 = r.1 * r.2.1)
 
@@ -228,27 +228,59 @@ theorem spread_whole (zs : List K) (h : All (fun z => 0 < z) zs) : (l : Items) �
         Semiring.natCast_pow, Semiring.natCast_pow]
       grind
 
-theorem balance (zs : List K) (h : All (fun z => 0 < z) zs) (l : Items) (e : even l = true) :
-    ((amount l : Nat) : K) ≤ worth zs l := by
+theorem total_scale (s : K) : (l : List K) → total (l.map (s * ·)) = s * total l
+  | [] => by show (0 : K) = s * 0; grind
+  | a :: l => by
+      have := total_scale s l
+      show s * a + total (l.map (s * ·)) = s * (a + total l)
+      grind
+theorem whole_scale (s : K) : (l : List K) → whole (l.map (s * ·)) = s ^ l.length * whole l
+  | [] => by show (1 : K) = s ^ 0 * 1; rw [Semiring.pow_zero]; grind
+  | a :: l => by
+      have := whole_scale s l
+      show s * a * whole (l.map (s * ·)) = s ^ (l.length + 1) * (a * whole l)
+      rw [Semiring.pow_succ, this]; grind
+
+/-- The first quotients are scaled so that the product is one. -/
+theorem balance (zs : List K) (h : All (fun z => 0 < z) zs) (aim l : Items) (e : even (aim ++ l) = true) {s : K} (p : 0 < s)
+    (w : s ^ amount aim * ((upper (aim ++ l) : Nat) : K) = ((lower (aim ++ l) : Nat) : K)) :
+    ((amount aim + amount l : Nat) : K) ≤ s * worth zs aim + worth zs l := by
   simp only [even, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at e
-  obtain ⟨g, e1, e2⟩ := e
-  rw [← spread_total zs h l g, ← spread_length zs l]
-  refine means _ _ rfl ?_ ?_
-  · intro a ha
+  obtain ⟨g, e⟩ := e
+  have g1 : Sound aim := fun a ha => g a (by simp [ha])
+  have g2 : Sound l := fun a ha => g a (by simp [ha])
+  have here : (l : Items) → Sound l → ∀ a ∈ spread zs l, 0 < a := by
+    intro l g a ha
     obtain ⟨t, ht, ha⟩ := List.mem_flatMap.mp ha
     rw [(List.mem_replicate.mp ha).2]
     have := g t ht
     exact over_pos (OrderedRing.mul_pos (cast_pos this.2) (mono_pos zs h _)) (OrderedRing.mul_pos (cast_pos this.1) (mono_pos zs h _))
-  · have h1 := spread_whole zs h l g
+  rw [← spread_total zs h aim g1, ← spread_total zs h l g2, ← total_scale, ← total_app, ← spread_length zs aim, ← spread_length zs l]
+  refine means _ _ (by rw [List.length_append, List.length_map]) ?_ ?_
+  · intro a ha
+    rcases List.mem_append.mp ha with ha | ha
+    · obtain ⟨b, hb, rfl⟩ := List.mem_map.mp ha
+      exact OrderedRing.mul_pos p (here aim g1 b hb)
+    · exact here l g2 a ha
+  · have h1 := spread_whole zs h (aim ++ l) g
     have h2 : (l : Items) → Sound l → 0 < lower l := fun l => by
       induction l with
       | nil => intro _; exact Nat.one_pos
       | cons t l ih =>
         intro g
         exact Nat.mul_pos (Nat.pow_pos (g t (by simp)).1) (ih fun a ha => g a (by simp [ha]))
-    have h3 := OrderedRing.mul_pos (cast_pos (K := K) (h2 l g)) (mono_pos zs h (load Prod.snd l))
-    rw [e1, e2] at h1
-    have : whole (spread zs l) = 1 := by grind
+    have h3 := OrderedRing.mul_pos (cast_pos (K := K) (h2 _ g)) (mono_pos zs h (load Prod.snd (aim ++ l)))
+    have h4 : spread zs (aim ++ l) = spread zs aim ++ spread zs l := List.flatMap_append
+    rw [e, h4, whole_app] at h1
+    rw [whole_app, whole_scale, spread_length]
+    have : s ^ amount aim * whole (spread zs aim) * whole (spread zs l) = 1 := by
+      generalize whole (spread zs aim) = a at *
+      generalize whole (spread zs l) = b at *
+      generalize s ^ amount aim = t at *
+      generalize mono zs (load Prod.snd (aim ++ l)) = m at *
+      generalize ((lower (aim ++ l) : Nat) : K) = x at *
+      generalize ((upper (aim ++ l) : Nat) : K) = y at *
+      grind
     rw [this]; exact Std.le_refl _
 
 def sum (zs : List K) (s : Side) : K := s.foldr (fun t e => ((t.2.1 : Nat) : K) * mono zs t.2.2 + e) 0
@@ -298,12 +330,14 @@ theorem worth_items (zs : List K) (h : All (fun z => 0 < z) zs) :
       · have := OrderedRing.mul_pos (a := worth zs (over r.1 r.2.2.1 r.2.2.2) - ((r.1 : Nat) : K) * ((r.2.1 : Nat) : K)) (by grind) h2
         grind
 
-/-- Items that balance the rows are worth at least their number. -/
+/-- Items that balance the rows are worth at least their number, up to the scale. -/
 theorem rest (zs : List K) (h : All (fun z => 0 < z) zs) (aim : Items) (rows : Rows) (g : All (Holds zs) rows)
-    (f : full rows = true) (e : even (aim ++ items rows) = true) : ((amount aim : Nat) : K) ≤ worth zs aim := by
-  have h1 := balance zs h _ e
+    (f : full rows = true) (e : even (aim ++ items rows) = true) {s : K} (p : 0 < s)
+    (w : s ^ amount aim * ((upper (aim ++ items rows) : Nat) : K) = ((lower (aim ++ items rows) : Nat) : K)) :
+    ((amount aim : Nat) : K) ≤ s * worth zs aim := by
+  have h1 := balance zs h _ _ e p w
   have h2 := worth_items zs h rows f g
-  rw [amount_app, worth_app, Semiring.natCast_add] at h1
+  rw [Semiring.natCast_add] at h1
   grind
 
 /-- Expressions for such terms in the unknowns of a list. -/
@@ -470,38 +504,102 @@ theorem side (vs : List Nat) (t : Tree) (B w o : Nat) (big : List Nat) (s : Side
   show sum (among c vs) s ≤ ((o : Nat) : K) * mono (among c vs) big
   grind
 
-/-- The terms of the objective add up to at least their numbers. -/
-theorem fewest (vs : List Nat) (d : Tree) (B n : Nat) (aim : Side) (rows : Rows)
-    (h : equal B (.add (.mul (.num (n + 1 : Nat)) d.whole) (.num (count aim : Nat))) (all vs aim) = true)
-    (f : full rows = true) (e : even (over 1 [] aim ++ items rows) = true)
-    (pos : All (fun z => 0 < z) (among c vs)) (g : All (Holds (among c vs)) rows) : 0 ≤ d.val c := by
-  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole + run c (Expr.num (count aim : Nat)) = run c (all vs aim) := equal_eq c h
-  have h2 := rest _ pos _ rows g f e
-  have h3 := worth_over (among c vs) 1 [] (mono_pos _ pos []) aim
-  rw [amount_over] at h2
-  rw [mono_nil, Semiring.natCast_one] at h3
-  rw [all_eq, number c (count aim)] at h1
-  exact val_nonneg (part_nonneg (n := n) (by grind))
+/-- A number without a divisor has the power q, and the power n of it is b / a. -/
+def meets (r : Tree) (e q n a b : Nat) : Bool := decide (r.by = 1 ∧ 0 < n ∧ e * (n / e) = n ∧ q ^ (n / e) * a = b)
 
-/-- One product is at most this number. -/
-theorem greatest (vs : List Nat) (d : Tree) (B n a b : Nat) (big : List Nat) (rows : Rows)
-    (h : equal B (.add (.mul (.num (n + 1 : Nat)) d.whole) (term a vs big)) (.num (b : Nat)) = true)
-    (f : full rows = true) (e : even ((a, b, [], big) :: items rows) = true)
+theorem meets_eq {r : Tree} {e q n a b : Nat} (h : meets r e q n a b = true) (w : (Tree.pow r e).val c = (Tree.num q).val c) :
+    run c r.whole = r.val c ∧ 0 < ((n : Nat) : K) ∧ r.val c ^ n * ((a : Nat) : K) = ((b : Nat) : K) := by
+  simp only [meets, decide_eq_true_eq] at h
+  have h1 : r.val c ^ e = ((q : Nat) : K) := Eq.trans w (number c q)
+  refine ⟨?_, cast_pos h.2.1, ?_⟩
+  · rw [r.clear c, h.1, Semiring.natCast_one, Semiring.one_mul]
+  · rw [← h.2.2.1, pow_twice, h1, ← Semiring.natCast_pow, ← Semiring.natCast_mul, h.2.2.2]
+
+/-- The terms of the objective add up to at least the number r. -/
+theorem fewest (vs : List Nat) (d r : Tree) (B n e q : Nat) (aim : Side) (rows : Rows)
+    (h : equal B (.add (.mul (.num (n + 1 : Nat)) d.whole) r.whole) (all vs aim) = true) (f : full rows = true)
+    (b : even (over 1 [] aim ++ items rows) = true)
+    (k : meets r e q (count aim) (lower (over 1 [] aim ++ items rows)) (count aim ^ count aim * upper (over 1 [] aim ++ items rows)) = true)
+    (p : (Tree.num 0).val c < r.val c) (w : (Tree.pow r e).val c = (Tree.num q).val c)
     (pos : All (fun z => 0 < z) (among c vs)) (g : All (Holds (among c vs)) rows) : 0 ≤ d.val c := by
-  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole + run c (term a vs big) = run c (Expr.num (b : Nat)) := equal_eq c h
-  have h2 : ((a + 0 : Nat) : K) ≤ ((b : Nat) : K) * (mono (among c vs) [] / mono (among c vs) big) + 0 :=
-    rest _ pos [(a, b, [], big)] rows g f e
-  have h3 := mono_pos _ pos big
-  rw [mono_nil, Nat.add_zero] at h2
-  rw [term_eq, number c b] at h1
-  have h4 := OrderedRing.mul_nonneg (a := ((b : Nat) : K) * (1 / mono (among c vs) big) - ((a : Nat) : K)) (by grind) (Std.le_of_lt h3)
-  have h5 : (((b : Nat) : K) * (1 / mono (among c vs) big) - ((a : Nat) : K)) * mono (among c vs) big
-    = ((b : Nat) : K) - ((a : Nat) : K) * mono (among c vs) big := by
-    generalize ((a : Nat) : K) = x at *
-    generalize ((b : Nat) : K) = y at *
+  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole + run c r.whole = run c (all vs aim) := equal_eq c h
+  have ⟨h2, h3, h4⟩ := meets_eq c k w
+  have h5 : 0 < r.val c := by have : (Tree.num 0).val c = (0 : K) := run_zero c; grind
+  have h6 := worth_over (among c vs) 1 [] (mono_pos _ pos []) aim
+  rw [mono_nil, Semiring.natCast_one] at h6
+  rw [all_eq, h2] at h1
+  have h7 := over_pos h3 h5
+  have h8 : ((count aim : Nat) : K) / r.val c * r.val c = ((count aim : Nat) : K) := by grind
+  have h9 := rest _ pos _ rows g f b h7 (by
+    rw [amount_over]
+    rw [Semiring.natCast_mul, Semiring.natCast_pow] at h4
+    have h9 := CommSemiring.mul_pow (((count aim : Nat) : K) / r.val c) (r.val c) (count aim)
+    have h10 := pow_pos h5 (count aim)
+    rw [h8] at h9
+    generalize (((count aim : Nat) : K) / r.val c) ^ count aim = x at *
+    generalize r.val c ^ count aim = y at *
+    generalize ((count aim : Nat) : K) ^ count aim = z at *
+    grind)
+  rw [amount_over] at h9
+  have h10 : sum (among c vs) aim = worth (among c vs) (over 1 [] aim) := by grind
+  refine val_nonneg (part_nonneg (n := n) ?_)
+  rw [← h10] at h9
+  generalize ((count aim : Nat) : K) / r.val c = x at *
+  by_cases h11 : r.val c ≤ sum (among c vs) aim
+  · grind
+  · have := OrderedRing.mul_pos h7 (b := r.val c - sum (among c vs) aim) (by grind)
     grind
-  rw [h5] at h4
-  exact val_nonneg (part_nonneg (n := n) (by grind))
+
+/-- One product is at most the number r. -/
+theorem greatest (vs : List Nat) (d r : Tree) (B n e q a m : Nat) (big : List Nat) (rows : Rows)
+    (h : equal B (.add (.mul (.num (n + 1 : Nat)) d.whole) (term (a + 1) vs big)) r.whole = true) (f : full rows = true)
+    (b : even ((m, m, [], big) :: items rows) = true)
+    (k : meets r e q m (upper ((m, m, [], big) :: items rows)) ((a + 1) ^ m * lower ((m, m, [], big) :: items rows)) = true)
+    (p : (Tree.num 0).val c < r.val c) (w : (Tree.pow r e).val c = (Tree.num q).val c)
+    (pos : All (fun z => 0 < z) (among c vs)) (g : All (Holds (among c vs)) rows) : 0 ≤ d.val c := by
+  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole + run c (term (a + 1) vs big) = run c r.whole := equal_eq c h
+  have ⟨h2, h3, h4⟩ := meets_eq c k w
+  have h5 : 0 < r.val c := by have : (Tree.num 0).val c = (0 : K) := run_zero c; grind
+  have h6 := mono_pos _ pos big
+  rw [term_eq, h2] at h1
+  have h7 := cast_pos (K := K) (Nat.succ_pos a)
+  have h8 := over_pos h5 h7
+  have h9 : r.val c / ((a + 1 : Nat) : K) * ((a + 1 : Nat) : K) = r.val c := by grind
+  have h10 : ((m + 0 : Nat) : K) ≤ r.val c / ((a + 1 : Nat) : K) * (((m : Nat) : K) * (mono (among c vs) [] / mono (among c vs) big) + 0) :=
+    rest _ pos [(m, m, [], big)] rows g f b h8 (by
+      show (r.val c / ((a + 1 : Nat) : K)) ^ m * _ = _
+      rw [Semiring.natCast_mul, Semiring.natCast_pow] at h4
+      have h10 := CommSemiring.mul_pow (r.val c / ((a + 1 : Nat) : K)) ((a + 1 : Nat) : K) m
+      have h11 := pow_pos h7 m
+      rw [h9] at h10
+      show (r.val c / ((a + 1 : Nat) : K)) ^ m * ((upper ((m, m, [], big) :: items rows) : Nat) : K) = ((lower ((m, m, [], big) :: items rows) : Nat) : K)
+      generalize (r.val c / ((a + 1 : Nat) : K)) ^ m = x at *
+      generalize r.val c ^ m = y at *
+      generalize ((a + 1 : Nat) : K) ^ m = z at *
+      grind)
+  rw [mono_nil, Nat.add_zero] at h10
+  refine val_nonneg (part_nonneg (n := n) ?_)
+  have h11 : ((m : Nat) : K) * mono (among c vs) big ≤ r.val c / ((a + 1 : Nat) : K) * ((m : Nat) : K) := by
+    have h12 := OrderedRing.mul_nonneg (a := r.val c / ((a + 1 : Nat) : K) * (((m : Nat) : K) * (1 / mono (among c vs) big) + 0) - ((m : Nat) : K)) (by grind) (Std.le_of_lt h6)
+    have h13 : 1 / mono (among c vs) big * mono (among c vs) big = 1 := by grind
+    generalize r.val c / ((a + 1 : Nat) : K) = x at *
+    generalize 1 / mono (among c vs) big = y at *
+    generalize ((m : Nat) : K) = z at *
+    generalize mono (among c vs) big = u at *
+    have h14 : (x * (z * y + 0) - z) * u = x * z * (y * u) - z * u := by grind
+    rw [h13] at h14
+    grind
+  generalize r.val c / ((a + 1 : Nat) : K) = x at *
+  generalize ((a + 1 : Nat) : K) = y at *
+  generalize ((m : Nat) : K) = z at *
+  generalize mono (among c vs) big = u at *
+  have h12 : u ≤ x := by
+    by_cases h12 : u ≤ x
+    · exact h12
+    · have := OrderedRing.mul_pos h3 (b := u - x) (by grind)
+      grind
+  have h13 := OrderedRing.mul_nonneg (Std.le_of_lt h7) (b := x - u) (by grind)
+  grind
 end
 end
 end Nietslov.Powers

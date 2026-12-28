@@ -15,7 +15,7 @@ use crate::{
             },
             long,
             number::{rational, Field},
-            polynomial::{Poly, Ring, Term},
+            polynomial::{Monomial, Poly, Ring, Term},
             sign,
             wide::Wide,
             Statement, BAD, GRAIN,
@@ -23,7 +23,7 @@ use crate::{
     },
     Rational as Q, Result,
 };
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CHECKER: &str = include_str!("../lean/Powers.lean");
@@ -160,7 +160,7 @@ fn side_of<'a>(all: impl Iterator<Item = (&'a Term, &'a Q)>, of: &[usize]) -> St
 }
 
 /// A row that is used: its number, and what its terms are worth at the best
-/// point, times its weight.
+/// point, times its weight, as parts of the best value.
 struct Used {
     row: usize,
     whole: Q,
@@ -177,12 +177,11 @@ struct Turned {
 impl Turned {
     /// The proof that both changes of the unknowns undo each other, and what
     /// the unknowns are from there on.
-    fn script(&self, names: &[String]) -> Result<Part> {
+    fn script(&self, names: &[String], count: usize) -> Result<Part> {
         let Self { places, back, .. } = self;
         if places.is_empty() {
             return Ok(Part::default());
         }
-        let count = names.len() / 2;
         let old: Vec<_> = (0..count).map(|i| (i, names[i].clone())).collect();
         let context = at(&old);
         let mut script = String::new();
@@ -246,9 +245,6 @@ pub(in crate::goal) fn lean(
     let mut field = Field::default();
     let x = example_point(&p, point, &proof.hidden, &mut field)?;
     let best = field.read(best)?;
-    if rational(&best).is_none() {
-        return Err(refused("an irrational best value"));
-    }
     let question = Question::new(&p, &s.exact, (&field, best), left)?;
     if x.len() != question.names.len() || x.len() != s.names.len() {
         return Err(refused("a bound with hidden unknowns"));
@@ -270,7 +266,8 @@ fn bound(
     left: &mut usize,
 ) -> Result<Part> {
     let n = x.len();
-    let mut names = question.names.clone();
+    let (mut names, roots) = question.numbers.all();
+    let base = names.len();
     names.extend((0..n).map(|i| format!("w{i}")));
 
     // Rows of degree one that take the place of unknowns.
@@ -288,14 +285,15 @@ fn bound(
         for (i, p) in rows() {
             at[*i] = field.value(p, &x, left)?;
         }
+        x.extend((0..base - n).map(Poly::unknown));
         x.extend(at);
-        let back = rows().map(|(i, p)| (n + i, tree(p, 0))).collect();
+        let back = rows().map(|(i, p)| (base + i, tree(p, 0))).collect();
         let by: Turn = by
             .iter()
             .map(|(i, p)| {
                 (
                     *i,
-                    p.renamed(|j| if by.contains_key(&j) { n + j } else { j }),
+                    p.renamed(|j| if by.contains_key(&j) { base + j } else { j }),
                 )
             })
             .collect();
@@ -303,8 +301,8 @@ fn bound(
         (new, Turned { by, places, back })
     };
     let Turned { by, places, .. } = &turned;
-    let to = |i: usize| if by.contains_key(&i) { n + i } else { i };
-    let own = (0..n).map(|i| by.get(&i).cloned().unwrap_or_else(|| Wide::unknown(i)));
+    let to = |i: usize| if by.contains_key(&i) { base + i } else { i };
+    let own = (0..base).map(|i| by.get(&i).cloned().unwrap_or_else(|| Wide::unknown(i)));
     let own: Vec<Wide> = own.collect();
     let after_turn = |name: &str| {
         if places.is_empty() {
@@ -313,10 +311,11 @@ fn bound(
             format!("(.after {name} turn)")
         }
     };
-    let mut used: Vec<_> = (0..n).map(|i| (to(i), names[to(i)].clone())).collect();
+    let used = (0..n).map(|i| (to(i), names[to(i)].clone()));
+    let mut used: Vec<_> = used.chain(roots.iter().cloned()).collect();
     used.sort();
 
-    let start = turned.script(&names)?;
+    let start = turned.script(&names, n)?;
     let mut w = Writer {
         context: at(&used),
         names,
@@ -328,7 +327,7 @@ fn bound(
     let zero = |t: &Tree| matches!(t, Tree::Number(n) if n.is_zero());
     let claims = question.claims.iter().chain(&question.inverses);
     for (k, c) in claims.enumerate() {
-        let (by, degree) = after(&c.tree, places, 2 * n);
+        let (by, degree) = after(&c.tree, places, base + n);
         let by = Q::from_integer(by);
         let form = whole(&value(&c.tree, &own, left)?, &by);
         let (tree, h) = (after_turn(&format!("row{k}")), question.path(k));
@@ -373,34 +372,34 @@ fn bound(
     }
     w.signs();
 
-    // The objective and its best value.
+    // The terms of the objective and the number that they reach.
     let gain = if large {
         "(.sub best objective)"
     } else {
         "(.sub objective best)"
     };
     let whole_target = Tree::both('-', &question.target, &question.best);
-    let (unit, degree_target) = after(&whole_target, places, 2 * n);
+    let (unit, degree_target) = after(&whole_target, places, base + n);
     let unit = Q::from_integer(unit);
     let up = if large { -&unit } else { unit.clone() };
-    let aim = whole(&value(&whole_target, &own, left)?, &up);
+    let (mut aim, mut height) = (Wide::default(), Poly::default());
+    for (m, c) in value(&whole_target, &own, left)?.0 {
+        if m.iter().all(|x| (n..base).contains(&x.0)) {
+            let own = m.iter().map(|(r, k)| Monomial::power(r - n, *k));
+            height.add(own.fold(Monomial::ONE, |m, n| m.times(n)), c * &up);
+        } else {
+            aim.0.insert(m, c * &up);
+        }
+    }
     let aims = super::aims(&aim).ok_or(BAD)?;
-    let irrational = || refused("a bound between irrational terms");
-    let mut worth = |c: &Q, m: &Term| -> Result<Poly> {
-        field.value(&Wide([(m.clone(), c.abs())].into()), &x, left)
-    };
-    let number = |p: &Poly| rational(p).ok_or_else(irrational);
-    let mut most = degree_target.max(1);
-    let mut numbers = vec![];
-    let values = aims.iter().map(|(m, c)| number(&worth(c, m)?));
-    let values = values.collect::<Result<Vec<_>>>()?;
     let largest = aims[0].1.is_negative();
-    let share = if largest {
-        aims[0].1.abs() / &values[0]
-    } else {
-        Q::one()
-    };
-    numbers.extend(values.iter().cloned());
+    if !largest {
+        height = height.scaled(&-Q::one());
+    }
+    let over = field.inverse(&height).ok_or(BAD)?;
+    let mut most = degree_target.max(1);
+    let shares = parts(field, &aims, &x, &over, left)?;
+    let mut numbers = shares.clone();
 
     // The rows that press there, as one term and the others.
     let mut all = vec![];
@@ -416,17 +415,9 @@ fn bound(
         });
         let (i, by) = found.ok_or_else(|| refused("a row of another form"))?;
         let own = sided(&w.rows[i].form, false).ok_or(BAD)?;
-        let by = weight.scaled(&(&unit * &share / by));
-        let mut part = |(m, c): (&Term, &Q)| -> Result<Q> {
-            let v = field.value(&Wide([(m.clone(), c.abs())].into()), &x, left)?;
-            number(&field.product(&v, &by, left)?)
-        };
-        let whole = part(own.one)? / own.one.1;
-        let parts = own
-            .rest
-            .iter()
-            .map(|t| part(*t))
-            .collect::<Result<Vec<_>>>()?;
+        let by = field.product(&weight.scaled(&(&unit / by)), &over, left)?;
+        let whole = parts(field, &[own.one], &x, &by, left)?.remove(0) / own.one.1;
+        let parts = parts(field, &own.rest, &x, &by, left)?;
         numbers.push(whole.clone());
         numbers.extend(parts.iter().cloned());
         let degrees = own.rest.iter().map(|t| degree(t.0));
@@ -438,13 +429,21 @@ fn bound(
         });
     }
     let times = Q::from_integer(common(&numbers));
-    let bits = |n: &Q| (n * &times).to_integer().to_u64();
-    let size = numbers
-        .iter()
-        .map(|n| bits(n).map(|n| n * u64::from(64 - n.leading_zeros())));
-    if size.sum::<Option<u64>>().is_none_or(|n| n > BITS) {
-        return Err(refused("a bound with numbers of this length"));
-    }
+
+    // Its first rational power, without a divisor after scaling.
+    let (mut e, mut power) = (1, height.clone());
+    let power = loop {
+        if let Some(q) = rational(&power) {
+            break q;
+        }
+        if times <= Q::from_integer(e.into()) {
+            return Err(refused("a bound between irrational terms"));
+        }
+        power = field.product(&power, &height, left)?;
+        e += 1;
+    };
+    let scale = Q::from_integer(power.denom().clone());
+    let power = power * num_traits::pow(scale.clone(), e as usize);
 
     // The unknowns that take part have to be above zero.
     let mut vs: BTreeSet<usize> = aim.uses();
@@ -454,14 +453,26 @@ fn bound(
     if vs.iter().any(|i| !w.above.contains_key(i)) {
         return Err(refused("the sign of an unknown"));
     }
-    let mut data = format!("open Nietslov.Powers\ndef own : List Nat := {vs:?}\n");
+    let [number, above, equal] =
+        question
+            .numbers
+            .power(&used, ("height", &height.scaled(&scale)), (e, &power), left)?;
+    let mut data = format!(
+        "open Nietslov.Powers\ndef own : List Nat := {vs:?}\ndef height : Tree := {number}\n"
+    );
+    // Digits of the products that Lean multiplies out.
+    let bits = |q: &Q| q.numer().bits();
+    let mut size = Q::from_integer((bits(&times) + bits(&power)).into()) * &times;
     let (mut lines, mut holds) = (vec![], "no_rows".to_string());
     for u in all.iter().rev() {
         let row = &w.rows[u.row];
         let own = sided(&row.form, false).ok_or(BAD)?;
+        let (c, o, big) = (&u.whole * &times, own.one.1, powers(own.one.0, &vs));
+        for (n, t) in u.parts.iter().zip(&own.rest) {
+            size += n * &times * Q::from_integer((bits(&(n * &times)) + bits(&(t.1 * &c))).into());
+        }
         let parts = u.parts.iter().zip(&own.rest);
         let parts = side(parts.map(|(n, t)| (n * &times, t.1.abs(), t.0)), &vs);
-        let (c, o, big) = (&u.whole * &times, own.one.1, powers(own.one.0, &vs));
         let size = (most.max(row.degree)) + 1;
         holds = format!(
             "(row (side {} own {} {size} {c} {o} {big} {parts} (by decide +kernel) {}) {holds})",
@@ -471,22 +482,48 @@ fn bound(
     }
     lines.reverse();
     data += &format!("def used : Rows := [{}]\n", lines.join(", "));
-    let own = format!("{} own {} {}", w.context, after_turn(gain), most + 1);
-    let checks = "(by decide +kernel) (by decide +kernel) (by decide +kernel)";
-    let pos = proofs(&vs, &w.above);
-    let last = &times - Q::one();
+    for (n, t) in shares.iter().zip(&aims) {
+        size += n * &times * Q::from_integer((bits(&(n * &times)) + bits(&(t.1 * &scale))).into());
+    }
+    if size > Q::from_integer(BITS.into()) {
+        return Err(refused("a bound with numbers of this length"));
+    }
+    let own = format!(
+        "{} own {} height {} {} {e} {power}",
+        w.context,
+        after_turn(gain),
+        most + 1,
+        &scale - Q::one()
+    );
+    let checks = ["(by decide +kernel)"; 4].join(" ");
+    let checks = format!("{checks} ({above}) ({equal}) {}", proofs(&vs, &w.above));
     let shown = if largest {
-        let (a, b) = (aims[0].1.abs() * &times, &values[0] * &times);
-        let big = powers(aims[0].0, &vs);
-        format!("greatest {own} {last} {a} {b} {big} used {checks} {pos} {holds}")
+        let (by, big) = (aims[0].1.abs() * &scale - Q::one(), powers(aims[0].0, &vs));
+        format!("greatest {own} {by} {times} {big} used {checks} {holds}")
     } else {
-        let parts = aims.iter().zip(&values);
-        let parts = parts.map(|((m, c), v)| (v * &times, *c * &times, *m));
+        let parts = aims.iter().zip(&shares);
+        let parts = parts.map(|((m, c), n)| (n * &times, *c * &scale, *m));
         data += &format!("def aim : Side := {}\n", side(parts, &vs));
-        format!("fewest {own} {last} aim used {checks} {pos} {holds}")
+        format!("fewest {own} aim used {checks} {holds}")
     };
     Ok(Part {
         data: start.data + &data,
         script: format!("{}    have g := le ({shown})\n    exact g\n", w.script),
     })
+}
+
+/// What these terms are worth at the best point, times a number.
+fn parts(
+    field: &Field,
+    all: &[(&Term, &Q)],
+    x: &[Poly],
+    by: &Poly,
+    left: &mut usize,
+) -> Result<Vec<Q>> {
+    let one = |(m, c): &(&Term, &Q)| {
+        let v = field.value(&Wide([((*m).clone(), c.abs())].into()), x, left)?;
+        let part = field.product(&v, by, left)?;
+        rational(&part).ok_or_else(|| refused("a bound between irrational terms"))
+    };
+    all.iter().map(one).collect()
 }

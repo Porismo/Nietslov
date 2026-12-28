@@ -958,6 +958,7 @@ impl Numbers {
 
     /// Roots of the best value as the theorem describes them, and the proofs.
     fn facts(&self, left: &mut usize) -> Result<(Vec<String>, Vec<String>)> {
+        let stated = |proof: &str| format!("(by have g := {proof}; exact g)");
         let (mut texts, mut shown, roots) = (vec![], vec![], self.point(&[]));
         for r in (0..self.bounds.len()).filter(|r| self.bounds[*r].is_some()) {
             let (low, high) = self.field.between(r);
@@ -972,7 +973,13 @@ impl Numbers {
                 ));
                 let gap = Tree::both('-', &b, &a);
                 let own = (&gap.data()[..], &gap);
-                shown.push(self.claim(own, Kind::Least(false), &roots, &[], left)?);
+                shown.push(stated(&self.claim(
+                    own,
+                    Kind::Least(false),
+                    &roots,
+                    &[],
+                    left,
+                )?));
             }
             let d = self.field.equation(r).len() as u32 - 1;
             let mut rest = Poly::default();
@@ -988,7 +995,7 @@ impl Numbers {
             ));
             let gap = Tree::both('-', &a, &b);
             let own = (&gap.data()[..], &gap);
-            shown.push(self.claim(own, Kind::Equal, &roots, &[], left)?);
+            shown.push(stated(&self.claim(own, Kind::Equal, &roots, &[], left)?));
         }
         Ok((texts, shown))
     }
@@ -1217,6 +1224,33 @@ impl Numbers {
         all.into_iter().chain(roots).collect()
     }
 
+    /// The names of the unknowns and of the roots that are there.
+    pub(super) fn all(&self) -> (Vec<String>, &[(usize, String)]) {
+        (self.names.clone(), &self.known.names)
+    }
+
+    /// A number of the roots as a tree, and proofs that it is above zero and
+    /// has this power. They call it `name`, among unknowns with these names.
+    pub(super) fn power(
+        &self,
+        names: &[(usize, String)],
+        (name, number): (&str, &Poly),
+        (e, q): (u32, &Q),
+        left: &mut usize,
+    ) -> Result<[String; 3]> {
+        let mut own = self.further();
+        own.known.names = names.to_vec();
+        let (number, roots) = (tree(number, self.known.from), own.point(&[]));
+        let above = Tree::both('-', &number, &Tree::Number(Int::zero()));
+        let text = format!("(.sub {name} (.num 0))");
+        let above = own.claim((&text, &above), Kind::Least(true), &roots, &[], left)?;
+        let power = Tree::Power(number.clone().into(), e);
+        let power = Tree::both('-', &power, &Tree::number(q));
+        let text = format!("(.sub (.pow {name} {e}) (.num ({q} : Nat)))");
+        let power = own.claim((&text, &power), Kind::Equal, &roots, &[], left)?;
+        Ok([number.data(), above, power])
+    }
+
     /// How an expression compares with zero at such a point.
     fn claim(
         &self,
@@ -1352,7 +1386,7 @@ impl Question {
             quotients: rows.quotients,
             factors: vec![],
             target: rows.target.ok_or(BAD)?,
-            best: tree(&worth, count),
+            best: tree(&worth, names.len()),
             worth,
             numbers,
             task: p.task,
