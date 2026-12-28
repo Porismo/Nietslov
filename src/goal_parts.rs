@@ -154,6 +154,8 @@ pub(super) fn small(n: i64) -> bool {
 }
 /// The first turn of a way to go on.
 const SLICE: usize = 1 << 12;
+/// So far into the first one a short look along a line is worth it.
+const LOOK: usize = 1 << 8;
 /// So many bytes a part that is remembered takes besides its name.
 const KEPT: usize = 96;
 /// More choices than this are not listed to find the sums they have.
@@ -1289,6 +1291,12 @@ pub(super) struct Solver<'a, W> {
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
+    /// How far this question is along a line, and what it may cost.
+    line: Option<Box<(State<W>, Option<i64>, Track<W>)>>,
+    /// When the search by cases pauses for a look along it, and what that has
+    /// found.
+    pause: usize,
+    found: Option<W>,
     memo: Map<Box<[u8]>, Known<W>>,
     net: name::Net,
     classes: name::Classes,
@@ -1316,6 +1324,9 @@ impl<'a, W: Weight> Solver<'a, W> {
             place: vec![GONE; count],
             first: vec![],
             whole: None,
+            line: None,
+            pause: usize::MAX,
+            found: None,
             memo: Map::default(),
             net: name::Net::default(),
             classes: name::Classes::default(),
@@ -1574,20 +1585,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let mut shared = None;
+        self.set_out(&st, None);
         loop {
             for (way, free) in name::TURNS {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, None, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
                 let result = loop {
@@ -1601,9 +1609,8 @@ impl<'a, W: Weight> Solver<'a, W> {
                         result => break result,
                     }
                 };
-                if !result.as_ref().is_err_and(|e| e == TURN) {
-                    self.stop = usize::MAX;
-                    return result;
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             slice *= 2;
@@ -1613,35 +1620,57 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// No way of going on suits every question. They take turns, each longer
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
-        let mut slice = SLICE;
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let (mut slice, mut shared) = (SLICE, None);
+        self.set_out(&st, cap);
         let mut ways = [name::CASES, name::LINE, name::SHARE];
         loop {
             for way in ways {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, cap, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
-                match self.solve(st.clone(), cap, None) {
-                    Err(e) if e == TURN => {}
-                    result => {
-                        self.stop = usize::MAX;
-                        return result;
-                    }
+                let result = self.solve(st.clone(), cap, None);
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             ways.reverse();
             slice *= 2;
         }
+    }
+
+    /// Get ready to go along a line.
+    fn set_out(&mut self, st: &State<W>, cap: Option<i64>) {
+        let ready = || Box::new((st.clone(), cap, Track::New));
+        self.line = may(Rule::Line).then(ready);
+        (self.held, self.pause) = (0, self.steps + LOOK);
+    }
+
+    /// Go along the line for a turn of this length.
+    fn line(&mut self, slice: usize) -> Result<Option<W>> {
+        let Some(mut line) = self.line.take() else {
+            return Ok(None);
+        };
+        let found = self.along(&line.0, line.1, &mut line.2, slice);
+        self.line = Some(line);
+        found
+    }
+
+    /// What a turn has found, if it is the last one.
+    fn ended(&mut self, result: Result<W>) -> Result<Option<W>> {
+        let result = match result {
+            Err(e) if e == TURN => Ok(self.found.take()),
+            result => result.map(Some),
+        };
+        if !matches!(result, Ok(None)) {
+            self.stop = usize::MAX;
+        }
+        result
     }
 
     /// Start the turn of a way with the question as it sees it, if it can
@@ -1674,6 +1703,15 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
         let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
         self.spend(1 + size / 256)?;
+        if self.steps > self.pause {
+            let (before, stop) = (self.steps, self.stop);
+            self.pause = usize::MAX;
+            self.found = self.line(LOOK / 3 * 2)?;
+            if self.found.is_some() {
+                return Err(TURN.into());
+            }
+            self.stop = stop.saturating_add(self.steps - before);
+        }
         let sound = self.tidy(&mut st, cap, changed);
         let toil = std::mem::take(&mut self.toil);
         self.spend(toil)?;
