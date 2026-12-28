@@ -110,7 +110,9 @@ fn rational_product_uses_no_root_hypothesis() {
     )
     .certificate
     .unwrap();
-    assert!(!c.lean_source().unwrap().contains("squares :"));
+    let source = c.lean_source().unwrap();
+    let theorem = source.split("theorem certified").nth(1).unwrap();
+    assert!(!theorem.contains("roots :") && !theorem.contains("squares :"));
     assert!(nietslov::lean::verify_goal(&c).unwrap());
 }
 
