@@ -6,7 +6,7 @@ use super::{
     scalar::{Extension, Rationals, Scalars},
     steps::{Stage, Step},
     typical::symmetric,
-    SquareBlock, Squares, Statement, BAD,
+    Kept, SquareBlock, Squares, Statement, BAD,
 };
 use crate::{
     goal::{
@@ -1612,11 +1612,13 @@ pub(in crate::goal) struct Question {
 
 impl Question {
     /// The rows and the objective in the order in which the question lists
-    /// them. `exact` names the unknowns that are whole numbers or fractions.
-    pub fn new(
+    /// them. `exact` names the unknowns that are whole numbers or fractions,
+    /// and `kept` has proofs about divisors.
+    fn new(
         p: &Problem,
         exact: &[(usize, bool)],
         (field, worth): (&Field, Poly),
+        kept: &[Kept],
         left: &mut usize,
     ) -> Result<Self> {
         let count = p.vars.len();
@@ -1687,7 +1689,7 @@ impl Question {
             names,
             count,
         };
-        out.signs(rows.factors, left)?;
+        out.signs(rows.factors, kept, left)?;
         Ok(out)
     }
 

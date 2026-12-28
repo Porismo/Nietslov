@@ -3676,9 +3676,10 @@ whose rows do not follow from the bounds of its roots.
 **Quotients in Lean.** The theorem keeps every quotient as the question states
 it and says that no divisor is zero. For `x+y=1` and positive unknowns the
 bound of `1/x+4/y` reads `v0 ≠ 0 ∧ v1 ≠ 0 ∧ 9 ≤ 1/v0 + 4/v1`. The rows prove
-the signs of the divisors first. Then every quotient becomes a product with
-an inverse. A divisor whose sign does not follow from the rows in a few steps
-is a premise of the bound instead.
+the signs of the divisors first, or the bound that the certificate has for a
+divisor does. Then every quotient becomes a product with an inverse. A divisor
+is a premise of the bound instead if its sign takes more than a few steps from
+the rows and its own bound needs steps or irrational numbers.
 
 Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without

@@ -347,6 +347,17 @@ fn a_bound_on_quotients_has_a_lean_proof() {
             "2",
             "undone_pos ",
         ),
+        // The certificate has a bound for the divisor, so it is no premise.
+        (
+            "Model real x,y; x^2+y^2=1; maximum 1/(x*y-3)",
+            "-2/7",
+            "= (1 : K)) → ((v0 * v1) - (3 : K)) ≠ (0 : K) ∧ ",
+        ),
+        (
+            "Model real x,y; minimum (x+y)/(x^2-x*y+y^2+1)",
+            "-1",
+            "undone (high ",
+        ),
         // Whole numbers live in a field of fractions.
         (
             "Model natural x,y; x>=1; y>=1; minimum (x+y)^2/(x*y)",

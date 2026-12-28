@@ -197,7 +197,13 @@ impl<'a> Claimed<'a> {
 
 impl Asked<'_> {
     pub fn question(&self, field: &Field, left: &mut usize) -> Result<Question> {
-        Question::new(&self.problem, &self.exact, (field, self.best.clone()), left)
+        let kept = match &self.how {
+            // The first proof holds the divisors.
+            How::Squares(s, proofs) => s.kept(proofs.first().map_or(&[], |p| &p.divisors))?,
+            _ => vec![],
+        };
+        let worth = (field, self.best.clone());
+        Question::new(&self.problem, &self.exact, worth, &kept, left)
     }
 
     pub fn proof(&self, field: &Field, left: &mut usize) -> Result<Proof> {

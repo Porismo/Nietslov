@@ -5,7 +5,7 @@ use super::{
     lend,
     number::Field,
     point::{Dice, Finder},
-    spend, Poly, Squares, Statement, GRAIN, SPENT,
+    spend, Poly, Squares, Statement, BAD, GRAIN, SPENT,
 };
 use crate::{Rational as Q, Result};
 use num_traits::One;
@@ -22,6 +22,15 @@ const SHARE: usize = 64 * GRAIN;
 pub struct Divisor {
     pub value: String,
     pub proof: Squares,
+}
+
+/// A divisor, or minus a divisor, as an objective that is at least this
+/// positive value.
+pub(super) struct Kept<'a> {
+    pub s: Statement,
+    pub field: Field,
+    pub value: Poly,
+    pub proof: &'a Squares,
 }
 
 impl Statement {
@@ -124,30 +133,42 @@ impl Statement {
         Ok(Some(out))
     }
 
-    /// Replay these proofs, one for each open divisor.
-    pub fn divides(&mut self, proofs: &[Divisor], left: &mut usize) -> Result<bool> {
-        let open = std::mem::take(&mut self.open);
-        if open.len() != proofs.len() {
-            return Ok(false);
+    /// What these proofs say, one for each open divisor.
+    pub(super) fn kept<'a>(&self, proofs: &'a [Divisor]) -> Result<Vec<Kept<'a>>> {
+        if self.open.len() != proofs.len() {
+            return Err(BAD.into());
         }
-        for (d, by) in open.iter().zip(proofs) {
+        let own = |(d, by): (&Poly, &'a Divisor)| {
             let mut field = Field::default();
             let value = field.read(&by.value)?;
             let sign = match field.sign(&value) {
                 Some(Ordering::Greater) => Q::one(),
                 Some(Ordering::Less) => -Q::one(),
-                _ => return Ok(false),
+                _ => return Err(BAD.into()),
             };
-            let s = self.about(d.scaled(&sign));
-            let proof = &by.proof;
+            Ok(Kept {
+                s: self.about(d.scaled(&sign)),
+                field,
+                value: value.scaled(&sign),
+                proof: &by.proof,
+            })
+        };
+        self.open.iter().zip(proofs).map(own).collect()
+    }
+
+    /// Replay these proofs.
+    pub fn divides(&mut self, proofs: &[Divisor], left: &mut usize) -> Result<bool> {
+        for own in self.kept(proofs)? {
+            let proof = own.proof;
             if !proof.hidden.is_empty()
                 || !proof.divisors.is_empty()
                 || proof.averages.is_some()
-                || !s.proves(field, &value.scaled(&sign), proof, left)?
+                || !own.s.proves(own.field, &own.value, proof, left)?
             {
                 return Ok(false);
             }
         }
+        self.open.clear();
         Ok(true)
     }
 }
