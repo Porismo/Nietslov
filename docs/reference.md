@@ -1930,10 +1930,18 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. Fractions, other functions and determinants have no table. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions and determinants have no table.
+The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
+
+If the conditions only say that unknowns differ, apart from conditions
+about a single unknown, values are interchangeable as long as the same
+open unknowns may still take them. [`lean/Colours.lean`](../lean/Colours.lean)
+proves this, and counts with one step for all such values. The exporter
+uses it for colourings, Latin squares and draws if it takes Lean less time
+than a table. The question and the theorem stay the same.
 
 [Joined points and loops](#joined-points-and-loops) are stated as
 `Joined directed points (chosen pairs)` and `LoopFree directed (chosen

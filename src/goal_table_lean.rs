@@ -3,6 +3,8 @@
 //! never changes a count, a sum or an optimum. An export states the question
 //! in full and writes the table as one small function per choice. The kernel
 //! checks that these functions are the table of that question, then runs them.
+#[path = "goal_colours_lean.rs"]
+mod colours;
 #[path = "goal_alike_lean.rs"]
 mod kinds;
 #[path = "goal_paths_lean.rs"]
@@ -15,6 +17,7 @@ use crate::{
     goal::{input::Problem, Answer, Goal},
     Int, Nat, Rational, Result,
 };
+use colours::Colours;
 use indexmap::IndexMap;
 use links::{Link, Net, Open};
 use rounds::{Long, Tail};
@@ -24,6 +27,7 @@ const THEORY: &str = include_str!("../lean/Table.lean");
 const PATHS: &str = include_str!("../lean/Paths.lean");
 const KINDS: &str = include_str!("../lean/Kinds.lean");
 const RANGES: &str = include_str!("../lean/Ranges.lean");
+const COLOURS: &str = include_str!("../lean/Colours.lean");
 const LIMIT: &str = "Lean table limit";
 const MISSING: &str = "factored search has no Lean export";
 const SEVERAL: &str = "several long ranges have no Lean export";
@@ -39,6 +43,65 @@ const SIZE: usize = 1 << 14;
 const PLAN: usize = 262_144;
 // Values up to this size name themselves in a set of used values.
 const NAMED: u64 = 1 << 10;
+
+/// Keep nearby comparisons together. Prefer an unknown that releases the most
+/// chosen neighbors, then one that opens the fewest new ones. If the open
+/// unknowns fall into parts, `part` finishes the smallest one first.
+fn adjacent(near: &[BTreeSet<usize>], part: bool) -> Vec<usize> {
+    let n = near.len();
+    let mut used = vec![false; n];
+    let mut unseen = near.iter().map(BTreeSet::len).collect::<Vec<_>>();
+    let mut touched = vec![0i32; n];
+    let mut order = vec![];
+    while order.len() < n {
+        let parts = match part {
+            true => parts(near, &used, &touched),
+            false => vec![(false, 0, 0); n],
+        };
+        let next = (0..n).filter(|&j| !used[j]).min_by_key(|&j| {
+            let closed = near[j].iter().filter(|&&k| used[k] && unseen[k] == 1);
+            let opened = near[j].iter().filter(|&&k| !used[k] && touched[k] == 0);
+            let closed = Reverse(closed.count());
+            let new = touched[j] == 0;
+            (parts[j], new, closed, -touched[j], opened.count(), j)
+        });
+        let Some(j) = next else { break };
+        used[j] = true;
+        for &k in &near[j] {
+            unseen[k] -= 1;
+            touched[k] += 1;
+        }
+        order.push(j);
+    }
+    order
+}
+
+/// For each open unknown whether nothing touches its part, how large the part
+/// is, and its first member.
+fn parts(near: &[BTreeSet<usize>], used: &[bool], touched: &[i32]) -> Vec<(bool, usize, usize)> {
+    let mut out = vec![None; near.len()];
+    for first in 0..near.len() {
+        if used[first] || out[first].is_some() {
+            continue;
+        }
+        let mut part = vec![first];
+        out[first] = Some((true, 0, first));
+        let mut at = 0;
+        while let Some(&j) = part.get(at) {
+            at += 1;
+            for &k in near[j].iter().filter(|&&k| !used[k]) {
+                if out[k].is_none() {
+                    out[k] = Some((true, 0, first));
+                    part.push(k);
+                }
+            }
+        }
+        let new = part.iter().all(|&j| touched[j] == 0);
+        part.iter()
+            .for_each(|&j| out[j] = Some((new, part.len(), first)));
+    }
+    out.into_iter().map(Option::unwrap_or_default).collect()
+}
 
 /// A list of the question and its number.
 struct List {
@@ -403,6 +466,31 @@ struct Program {
     end: Option<i128>,
     // What the last stage starts from, if its range is long.
     tail: Option<Tail>,
+    // The units that Lean needs for it.
+    cost: usize,
+}
+
+/// How the number of choices is found.
+enum Way {
+    Table(Program),
+    Colours(Colours),
+}
+
+impl Way {
+    /// The proof that `output` has as many entries as were found.
+    fn counted(&self, name: &str) -> String {
+        match self {
+            Way::Table(_) => format!("(count {})", table(name, "counting")),
+            Way::Colours(_) => format!("{name}counted"),
+        }
+    }
+
+    fn theory(&self) -> &'static str {
+        match self {
+            Way::Table(_) => "",
+            Way::Colours(_) => COLOURS,
+        }
+    }
 }
 
 /// The numbers and the sets of used values that a partial result keeps.
@@ -743,6 +831,7 @@ impl Question<'_> {
             width,
             end: holds.then_some(value),
             tail,
+            cost: 0,
         })
     }
 
@@ -786,11 +875,12 @@ impl Question<'_> {
         let mut limit = WORK;
         let mut best = None;
         for order in self.orders() {
-            let Some(program) = self.compile(&order) else {
+            let Some(mut program) = self.compile(&order) else {
                 continue;
             };
             if let Some((spent, total)) = self.run(&program, limit) {
                 limit = spent.saturating_sub(1);
+                program.cost = spent;
                 best = Some((program, total));
             }
         }
@@ -805,7 +895,7 @@ impl Question<'_> {
     }
 
     // Orders in which to choose the values. Try the declared one first.
-    fn orders(&self) -> [Vec<usize>; 3] {
+    fn orders(&self) -> Vec<Vec<usize>> {
         // An expression may accumulate a sum in a different order than
         // either the declarations or the comparisons suggest.
         let mut walk = vec![];
@@ -819,20 +909,26 @@ impl Question<'_> {
         walk.extend(&declared);
         let mut seen = vec![false; declared.len()];
         walk.retain(|&j| !std::mem::replace(&mut seen[j], true));
-        let near = self.adjacent().unwrap_or_else(|| declared.clone());
-        let mut all = [declared, walk, near];
-        if let Some(Long { axis, .. }) = self.long {
-            for order in &mut all {
+        let near = self.neighbors();
+        let near = near
+            .iter()
+            .flat_map(|near| [false, true].map(|part| adjacent(near, part)));
+        let mut all: Vec<Vec<usize>> = vec![];
+        for mut order in [declared, walk].into_iter().chain(near) {
+            if let Some(Long { axis, .. }) = self.long {
                 order.retain(|&j| j != axis);
                 order.push(axis);
+            }
+            if !all.contains(&order) {
+                all.push(order);
             }
         }
         all
     }
 
-    // Keep nearby comparisons together. Prefer an axis that releases the
-    // most existing neighbors, then one that opens the fewest new ones.
-    fn adjacent(&self) -> Option<Vec<usize>> {
+    // The unknowns that share a comparison with each, if there are not too
+    // many to look at all pairs for every choice.
+    fn neighbors(&self) -> Option<Vec<BTreeSet<usize>>> {
         let n = self.domains.len();
         let mut near = vec![BTreeSet::<usize>::new(); n];
         let tests = self.tests.iter().map(|t| {
@@ -848,28 +944,9 @@ impl Question<'_> {
                 near[j].extend(ids.iter().filter(|&&k| k != j));
             }
         }
-        // Each choice looks at all pairs.
         let pairs = near.iter().map(BTreeSet::len).sum::<usize>();
         PLAN.checked_sub(n.checked_mul(n + pairs)?)?;
-        let mut used = vec![false; n];
-        let mut unseen = near.iter().map(BTreeSet::len).collect::<Vec<_>>();
-        let mut touched = vec![0i32; n];
-        let mut order = vec![];
-        while order.len() < n {
-            let j = (0..n).filter(|&j| !used[j]).min_by_key(|&j| {
-                let closed = near[j].iter().filter(|&&k| used[k] && unseen[k] == 1);
-                let opened = near[j].iter().filter(|&&k| !used[k] && touched[k] == 0);
-                let closed = Reverse(closed.count());
-                (touched[j] == 0, closed, -touched[j], opened.count(), j)
-            })?;
-            used[j] = true;
-            for &k in &near[j] {
-                unseen[k] -= 1;
-                touched[k] += 1;
-            }
-            order.push(j);
-        }
-        Some(order)
+        Some(near)
     }
 
     fn conditions(&self) -> String {
@@ -923,8 +1000,8 @@ impl Question<'_> {
         Some(out)
     }
 
-    // The question in full, the same question as data, and its table.
-    fn emit(&self, program: &Program) -> String {
+    // The question in full and the same question as data.
+    fn declare(&self, order: &[usize]) -> String {
         let mut out = String::new();
         for list in &self.lists {
             writeln!(out, "def d{} : List Int := {:?}", list.id, list.of).unwrap();
@@ -987,44 +1064,61 @@ noncomputable def output : List Int := among numbers",
                 boxed("after", &mut (l.axis + 1..all.end));
             }
         }
-        let short = program.order.iter().copied().filter(|&j| !is_long(j));
-        boxed("order", &mut { short });
+        boxed("order", &mut order.iter().copied().filter(|&j| !is_long(j)));
         writeln!(out, "def groups : List (List Nat) := {:?}", self.groups).unwrap();
-        writeln!(out, "def deal : List Nat := {:?}", program.deal).unwrap();
         let tests = self.tests.iter().map(Test::data).collect::<Vec<_>>();
         writeln!(out, "def tests : List Test := [{}]", tests.join(",\n  ")).unwrap();
-        let plain = self.nets.is_empty();
-        if !plain {
+        if !self.nets.is_empty() {
             let nets = self.nets.iter().map(Net::data).collect::<Vec<_>>();
             writeln!(out, "def nets : List Net := [{}]", nets.join(",\n  ")).unwrap();
         }
+        if self.digits.is_none() {
+            writeln!(out, "def target : Term := {}", self.target.data()).unwrap();
+            let (long, name, all) = match self.long {
+                Some(l) => (
+                    " (long : List Int)",
+                    "among long",
+                    format!("outputs (before ++ ({}, long) :: after)", l.axis),
+                ),
+                None if self.nets.is_empty() => ("", "output", "outputs box".into()),
+                None => ("", "output", "linked box nets".into()),
+            };
+            writeln!(
+                out,
+                "theorem reads{long} :
+    {name} = {all} groups tests target := by kernel_rfl"
+            )
+            .unwrap();
+        }
+        out
+    }
+
+    // The question and how the choices are counted.
+    fn emit(&self, way: &Way) -> String {
+        match way {
+            Way::Table(program) => self.tabulate(program),
+            Way::Colours(found) => format!(
+                "{}def values : List Int := {:?}
+theorem counted : output.length = {} :=
+  Nietslov.Colours.colours (vals := values) (order := order) reads (by decide +kernel)\n",
+                self.declare(&found.order),
+                found.values,
+                found.count
+            ),
+        }
+    }
+
+    // The question and its table.
+    fn tabulate(&self, program: &Program) -> String {
+        let mut out = self.declare(&program.order);
+        let is_long = |j: usize| self.long.is_some_and(|l| l.axis == j);
+        let list = |j: usize| format!("d{}", self.domains[j].id);
+        writeln!(out, "def deal : List Nat := {:?}", program.deal).unwrap();
+        let plain = self.nets.is_empty();
         let theorem = if plain { "table" } else { "linked_table" };
         let (listed, steps) = match &self.digits {
-            None if self.long.is_some() => {
-                let long = self.long.map_or(0, |l| l.axis);
-                writeln!(
-                    out,
-                    "def target : Term := {}
-theorem reads (long : List Int) :
-    among long = outputs (before ++ ({long}, long) :: after) groups tests target := by kernel_rfl",
-                    self.target.data()
-                )
-                .unwrap();
-                ("output", String::new())
-            }
+            None if self.long.is_some() => ("output", String::new()),
             None => {
-                let all = if plain {
-                    "outputs box"
-                } else {
-                    "linked box nets"
-                };
-                writeln!(
-                    out,
-                    "def target : Term := {}
-theorem reads : output = {all} groups tests target := by kernel_rfl",
-                    self.target.data()
-                )
-                .unwrap();
                 let steps = format!(
                     "({theorem} s (order := order) (deal := deal) reads (by decide +kernel))"
                 );
@@ -1199,19 +1293,23 @@ impl Graph {
         if !self.alike.is_empty() && !self.is_long() {
             return kinds::proof(self, p, answer);
         }
-        let all = self.question(p, None, p.task != Goal::Count)?;
-        let (question, program, total) = &all;
+        // Without a choice, or if only their number matters, the target does not.
+        let shares = matches!(self.measure, Some(Measure::Probability(_)));
+        let valued = p.task != Goal::Count && *answer != Answer::Empty && !shares;
+        let all = self.question(p, None, valued)?;
+        let (question, way, total) = &all;
         let total = total.as_ref();
         let count = total.map_or(Int::ZERO, |t| t.count.clone());
         let wrong = || "answer does not follow".to_string();
-        let mut source = self.theory("");
+        let mut more = way.theory();
+        let mut source = String::new();
         let value = |value: String| Answer::Value { value };
         let mut point_text = String::new();
         // The first line of a proof fixes the numbers that the table gives.
         let (claim, proof, expected) = match (p.task, self.measure) {
             (Goal::Count, _) => (
                 format!("output.length = {count}"),
-                format!("count {}", table("", "counting")),
+                way.counted(""),
                 Answer::Count {
                     count: count.to_string(),
                 },
@@ -1219,14 +1317,15 @@ impl Graph {
             (_, Some(Measure::Probability(first))) => {
                 let (given, plan, whole) = self.question(p, Some(first), false)?;
                 let whole = whole.ok_or_else(wrong)?.count;
+                more = more.max(plan.theory());
                 writeln!(source, "namespace Given\n{}end Given", given.emit(&plan)).unwrap();
                 let q = Rational::new(count.clone(), whole.clone());
                 (
                     format!("Given.output ≠ [] ∧ (output.length : Rat) / Given.output.length = {q}"),
                     format!(
-                        "ratio (b := {whole}) (a := {count}) (count {})\n    (count {}) (by decide) (by decide +kernel)",
-                        table("Given.", "counting"),
-                        table("", "counting")
+                        "ratio (b := {whole}) (a := {count}) {}\n    {} (by decide) (by decide +kernel)",
+                        plan.counted("Given."),
+                        way.counted("")
                     ),
                     value(q.to_string()),
                 )
@@ -1269,14 +1368,11 @@ impl Graph {
                     if !self.witness {
                         return Err(wrong());
                     }
-                    source += &question.emit(program);
+                    source += &question.emit(way);
                     return finish(
-                        source,
+                        self.theory(more) + &source,
                         "output = []",
-                        &format!(
-                            "List.eq_nil_of_length_eq_zero (count {})",
-                            table("", "counting")
-                        ),
+                        &format!("List.eq_nil_of_length_eq_zero {}", way.counted("")),
                         (Answer::Empty == *answer).then_some(()).ok_or_else(wrong),
                     );
                 };
@@ -1320,10 +1416,10 @@ impl Graph {
                 }
             }
         };
-        source += &question.emit(program);
+        source += &question.emit(way);
         source += &point_text;
         finish(
-            source,
+            self.theory(more) + &source,
             &claim,
             &proof,
             (expected == *answer).then_some(()).ok_or_else(wrong),
@@ -1335,10 +1431,30 @@ impl Graph {
         p: &'a Problem,
         given: Option<usize>,
         valued: bool,
-    ) -> Result<(Question<'a>, Program, Option<Total>)> {
+    ) -> Result<(Question<'a>, Way, Option<Total>)> {
         let mut question = self.stated(p, given, valued)?;
-        let (program, total) = question.plan()?;
-        Ok((question, program, total))
+        let plan = question.plan();
+        let limit = match &plan {
+            Ok((program, _)) => program.cost,
+            Err(e) if e == LIMIT => colours::WORK,
+            Err(_) => 0,
+        };
+        let found = if valued {
+            None
+        } else {
+            question.colours(limit)
+        };
+        if let Some(found) = found {
+            let total = (found.count > Int::ZERO).then(|| Total {
+                count: found.count.clone(),
+                sum: found.count.clone(),
+                low: 1,
+                high: 1,
+            });
+            return Ok((question, Way::Colours(found), total));
+        }
+        let (program, total) = plan?;
+        Ok((question, Way::Table(program), total))
     }
 
     fn theory(&self, more: &str) -> String {

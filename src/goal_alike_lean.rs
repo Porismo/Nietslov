@@ -144,7 +144,7 @@ pub(super) fn proof(graph: &Graph, p: &Problem, answer: &Answer) -> Result<Strin
     });
     let entries = entries.collect::<Vec<_>>();
     let mut source = graph.theory(KINDS);
-    source += &q.emit(&program);
+    source += &q.tabulate(&program);
     // For each unknown the old one that it takes over, and what is renamed.
     let change = |c: &Vec<(usize, Vec<usize>)>| {
         let mut out = vec![String::new(); n];
