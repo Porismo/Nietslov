@@ -49,7 +49,7 @@ that theorem as an assumption, and the certificate repeats it. The report
 counts both kinds and lists every question that stays open, with the reason.
 
 All 847 keep their answer: 438 in the same words, 294 in other words and 115
-with a stated theorem. Of these, 3 need more than the default budget.
+with a stated theorem. Of these, 2 need more than the default budget.
 
 ## Shared integer impossibility declarations
 
