@@ -3,6 +3,7 @@
 //! the share that their number has in the whole. So some cheapest choice
 //! spends at most that share there, and these unknowns can be settled first.
 use super::{
+    find,
     name::{Classes, Net},
     Con, List, Op, Rc, Result, Row, Solver, State, Weight, BOUND, GONE,
 };
@@ -10,14 +11,6 @@ use num_integer::Integer;
 
 /// So many drawings are named to find the trades of one question.
 const TRIES: usize = 128;
-
-fn find(root: &mut [u32], mut i: u32) -> u32 {
-    while root[i as usize] != i {
-        root[i as usize] = root[root[i as usize] as usize];
-        i = root[i as usize];
-    }
-    i
-}
 
 impl Net {
     /// Which of these unknowns can a trade carry to each other that keeps the

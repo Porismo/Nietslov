@@ -154,6 +154,10 @@ pub(super) fn small(n: i64) -> bool {
 }
 /// The first turn of a way to go on.
 const SLICE: usize = 1 << 12;
+/// So far into the first one a short look along a line is worth it.
+const LOOK: usize = 1 << 8;
+/// So many bytes a part that is remembered takes besides its name.
+const KEPT: usize = 96;
 /// More choices than this are not listed to find the sums they have.
 const MEET: i64 = 1 << 20;
 /// So often the prices of conditions are improved.
@@ -1279,6 +1283,9 @@ struct Known<W> {
     steps: usize,
 }
 
+/// A question, what it may cost, and how far it is along a line.
+type Along<W> = Box<(State<W>, Option<i64>, Track<W>)>;
+
 pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
@@ -1287,7 +1294,13 @@ pub(super) struct Solver<'a, W> {
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
-    memo: Map<Box<[u8]>, Known<W>>,
+    line: Option<Along<W>>,
+    /// When the search by cases pauses for a look along it, and what that has
+    /// found.
+    pause: usize,
+    found: Option<W>,
+    memo: Map<Rc<[u8]>, Known<W>>,
+    drawn: name::Drawn,
     net: name::Net,
     classes: name::Classes,
     floor: Floor,
@@ -1314,7 +1327,11 @@ impl<'a, W: Weight> Solver<'a, W> {
             place: vec![GONE; count],
             first: vec![],
             whole: None,
+            line: None,
+            pause: usize::MAX,
+            found: None,
             memo: Map::default(),
+            drawn: name::Drawn::default(),
             net: name::Net::default(),
             classes: name::Classes::default(),
             floor: Floor::default(),
@@ -1336,8 +1353,10 @@ impl<'a, W: Weight> Solver<'a, W> {
         self.usage.proved = low.map(|v| (BoundDirection::Lower, v.into()));
     }
 
+    /// What does not suffice is used up too. Units that stay behind mean that
+    /// the search came to its end.
     fn spend(&mut self, n: usize) -> Result<()> {
-        *self.left = self.left.checked_sub(n).ok_or(EXHAUSTED)?;
+        *self.left = std::mem::take(self.left).checked_sub(n).ok_or(EXHAUSTED)?;
         self.steps += n;
         if self.steps > self.stop {
             return Err(TURN.into());
@@ -1476,7 +1495,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             return Some((false, 0));
         }
         let goal = b.goal(cap - 1);
-        let (low, rounds) = b.climb(goal, ROUNDS);
+        let (low, rounds) = b.climb(goal, ROUNDS, true);
         b.keep(cons());
         let toil = (b.size() * rounds) >> 14;
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
@@ -1553,7 +1572,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         if read.is_none() || !may(Rule::Prices) {
             return least().sum();
         }
-        let (low, rounds) = b.climb(b.goal(b.top), rounds);
+        let (low, rounds) = b.climb(b.goal(b.top), rounds, false);
         b.keep(p.cons.iter());
         self.toil += (b.size() * rounds) >> 14;
         b.up(low)
@@ -1570,20 +1589,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let mut shared = None;
+        self.set_out(&st, None);
         loop {
             for (way, free) in name::TURNS {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, None, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
                 let result = loop {
@@ -1597,9 +1613,8 @@ impl<'a, W: Weight> Solver<'a, W> {
                         result => break result,
                     }
                 };
-                if !result.as_ref().is_err_and(|e| e == TURN) {
-                    self.stop = usize::MAX;
-                    return result;
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             slice *= 2;
@@ -1609,35 +1624,57 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// No way of going on suits every question. They take turns, each longer
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
-        let mut slice = SLICE;
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let (mut slice, mut shared) = (SLICE, None);
+        self.set_out(&st, cap);
         let mut ways = [name::CASES, name::LINE, name::SHARE];
         loop {
             for way in ways {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, cap, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
-                match self.solve(st.clone(), cap, None) {
-                    Err(e) if e == TURN => {}
-                    result => {
-                        self.stop = usize::MAX;
-                        return result;
-                    }
+                let result = self.solve(st.clone(), cap, None);
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             ways.reverse();
             slice *= 2;
         }
+    }
+
+    /// Get ready to go along a line.
+    fn set_out(&mut self, st: &State<W>, cap: Option<i64>) {
+        let ready = || Box::new((st.clone(), cap, Track::New));
+        self.line = may(Rule::Line).then(ready);
+        (self.held, self.pause) = (0, self.steps + LOOK);
+    }
+
+    /// Go along the line for a turn of this length.
+    fn line(&mut self, slice: usize) -> Result<Option<W>> {
+        let Some(mut line) = self.line.take() else {
+            return Ok(None);
+        };
+        let found = self.along(&line.0, line.1, &mut line.2, slice);
+        self.line = Some(line);
+        found
+    }
+
+    /// What a turn has found, if it is the last one.
+    fn ended(&mut self, result: Result<W>) -> Result<Option<W>> {
+        let result = match result {
+            Err(e) if e == TURN => Ok(self.found.take()),
+            result => result.map(Some),
+        };
+        if !matches!(result, Ok(None)) {
+            self.stop = usize::MAX;
+        }
+        result
     }
 
     /// Start the turn of a way with the question as it sees it, if it can
@@ -1661,14 +1698,24 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.stop = usize::MAX;
             *shared = Some(self.shared(plain)?);
         }
-        // Where it applies, it is the most likely to settle a long search.
-        self.stop = self.steps + if slice > SLICE { 4 * slice } else { slice };
+        // Where it applies, it is the most likely to settle a long search. One
+        // long turn costs less than two that begin anew.
+        self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
         Ok(shared.as_ref().unwrap().as_ref())
     }
 
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
         let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
         self.spend(1 + size / 256)?;
+        if self.steps > self.pause {
+            let (before, stop) = (self.steps, self.stop);
+            self.pause = usize::MAX;
+            self.found = self.line(LOOK / 3 * 2)?;
+            if self.found.is_some() {
+                return Err(TURN.into());
+            }
+            self.stop = stop.saturating_add(self.steps - before);
+        }
         let sound = self.tidy(&mut st, cap, changed);
         let toil = std::mem::take(&mut self.toil);
         self.spend(toil)?;
@@ -1706,13 +1753,6 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn split(&mut self, st: State<W>, total: &mut W) -> Vec<State<W>> {
         let n = st.vars.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
-        fn find(root: &mut [u32], mut i: u32) -> u32 {
-            while root[i as usize] != i {
-                root[i as usize] = root[root[i as usize] as usize];
-                i = root[i as usize];
-            }
-            i
-        }
         let mut used = vec![false; n];
         for c in st.cons.iter().filter(|c| !c.implied()) {
             let mut head = None;
@@ -1833,21 +1873,30 @@ impl<'a, W: Weight> Solver<'a, W> {
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
         });
-        let key: Option<Box<[u8]>> = if small.is_some() || !may(Rule::Memory) {
+        let key: Option<Rc<[u8]>> = if small.is_some() || !may(Rule::Memory) {
             self.classes.rank.clear();
             None
         } else {
             self.spend(self.net.size() / 1024)?;
-            self.net.name(&mut self.classes, None, &[]);
-            if let Some(k) = self.memo.get(&self.classes.key[..]) {
-                let v = k.value.cost();
-                if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
-                    self.hits += 1;
-                    let over = !k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c);
-                    return Ok(if over { W::none() } else { k.value.clone() });
-                }
+            // The same drawing as before still has its name.
+            let old = self.drawn.find(&self.net);
+            if let Some(w) = old.as_ref().and_then(|key| self.known(key, cap)) {
+                return Ok(w);
             }
-            Some(self.classes.key[..].into())
+            self.net.name(&mut self.classes, None, &[]);
+            match old {
+                None => {
+                    let key: Rc<[u8]> = self.classes.key[..].into();
+                    let all = self.usage.limits.table_bytes;
+                    let free = all.saturating_sub(self.live + self.held);
+                    self.drawn.keep(key.clone(), free.min(all / 16));
+                    if let Some(w) = self.known(&key, cap) {
+                        return Ok(w);
+                    }
+                    Some(key)
+                }
+                old => old,
+            }
         };
         let before = self.steps;
         let step = |i: u32| self.first[st.vars[i as usize] as usize];
@@ -1907,6 +1956,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         Ok(total)
     }
 
+    /// What was found out about the part with this name, if that is enough.
+    fn known(&mut self, key: &[u8], cap: Option<i64>) -> Option<W> {
+        let k = self.memo.get(key)?;
+        let past = cap.zip(k.value.cost()).is_some_and(|(c, v)| v >= c);
+        if !k.exact && !past {
+            return None;
+        }
+        self.hits += 1;
+        Some(if past { W::none() } else { k.value.clone() })
+    }
+
     /// Does every condition stay the same when the two change places?
     fn alike(&self, st: &State<W>, i: u32, j: u32) -> bool {
         let (i, j) = (i as usize, j as usize);
@@ -1948,25 +2008,27 @@ impl<'a, W: Weight> Solver<'a, W> {
             })
     }
 
-    // The table is a memory aid. When it is full, forget what was cheapest
-    // to find.
-    fn store(&mut self, key: Box<[u8]>, value: W, exact: bool, steps: usize) {
-        let bytes = |k: &[u8]| k.len() + 96;
-        let size = bytes(&key);
-        let limit = self.usage.limits.table_bytes - self.held;
-        if size > limit / 4 {
-            return;
-        }
-        if self.live + size > limit {
+    /// Forget the parts that took the least work until the others fit.
+    fn shrink(&mut self, limit: usize) {
+        while self.live > limit {
             let mut costs: Vec<usize> = self.memo.values().map(|k| k.steps).collect();
             let mid = costs.len() / 2;
             let (_, &mut line, _) = costs.select_nth_unstable(mid);
             self.memo.retain(|_, k| k.steps > line);
-            self.live = self.memo.keys().map(|k| bytes(k)).sum();
-            if self.live > limit / 2 {
-                self.memo.clear();
-                self.live = 0;
-            }
+            self.live = self.memo.keys().map(|k| k.len() + KEPT).sum();
+        }
+    }
+
+    // The table is a memory aid. When it is full, forget what was cheapest
+    // to find.
+    fn store(&mut self, key: Rc<[u8]>, value: W, exact: bool, steps: usize) {
+        let size = key.len() + KEPT;
+        let limit = self.usage.limits.table_bytes - self.held - self.drawn.bytes;
+        if size > limit / 4 {
+            return;
+        }
+        if self.live + size > limit {
+            self.shrink(limit / 2);
         }
         let known = Known {
             value,
@@ -1976,8 +2038,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         if self.memo.insert(key, known).is_none() {
             self.live += size;
         }
-        let _ = self.usage.table(self.live + self.held);
+        let _ = self.usage.table(self.live + self.held + self.drawn.bytes);
     }
+}
+
+/// The one that stands for all that are tied to this one.
+fn find(root: &mut [u32], mut i: u32) -> u32 {
+    while root[i as usize] != i {
+        root[i as usize] = root[root[i as usize] as usize];
+        i = root[i as usize];
+    }
+    i
 }
 
 /// Put a pair in its place. Two about the same unknowns become one.
