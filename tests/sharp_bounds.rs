@@ -300,12 +300,18 @@ fn an_irrational_best_value_is_named_before_the_question() {
         (
             "Model real x,y; x^2+y^2=1; maximum x*y+x",
             "0 + 3/4*sqrt(3)",
-            "(gap low0)",
+            "gap low0",
         ),
         (
             "Model real x,y; x^4+y^4=1; maximum x+y",
             "0 + 1*sqrt(0 + 2*sqrt(2))",
-            "(gap high1)",
+            "gap high1",
+        ),
+        // The polynomial falls where it is zero, and that is below zero.
+        (
+            "Model real x,y; x^2+4*y^2=1; maximum x*y-2*y+x^2",
+            "0 + -1*root([-1879/1280, -13/5, 11/40, 12/5, 1], -379/256, -189/128)",
+            "z0 ≤ (-189/128 : K) ∧ ",
         ),
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();

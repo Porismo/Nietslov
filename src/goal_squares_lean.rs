@@ -630,11 +630,22 @@ impl Writer {
         Ok(known)
     }
 
-    /// The row that says what a root is.
-    fn equation(&self, r: usize) -> usize {
-        let own = |s: &Source| matches!(s, Source::Root(k) if *k == r);
-        let named = self.sources.iter().position(own);
-        named.unwrap_or(self.stage.s.equal.len() + r)
+    /// A multiple of the equation of a root. A row of the statement may be a
+    /// multiple of it already.
+    fn equation(&self, mut own: Zeros) -> Result<Zeros> {
+        let root = own.rows[0];
+        let named = |s: &Source| matches!(s, Source::Root(k) if *k == root);
+        let equal = &self.stage.s.equal;
+        own.rows = vec![match self.sources.iter().position(named) {
+            None => equal.len() + root,
+            Some(at) => {
+                let row = self.numbers.known.zero[root].as_ref().ok_or(BAD)?;
+                let more = ratio(&self.numbers.named(&row.poly), &equal[at]);
+                own.by = own.by.scaled(&more.ok_or(BAD)?);
+                at
+            }
+        }];
+        Ok(own)
     }
 
     /// The squares and the multiples of equations in an identity.
@@ -687,15 +698,13 @@ impl Writer {
         for r in rows {
             factor = factor.product(least.get(*r).ok_or(BAD)?, left)?;
         }
-        let (mut squares, mut zeros) = self.numbers.completed((&factor, basis), gram, left)?;
+        let (mut squares, zeros) = self.numbers.completed((&factor, basis), gram, left)?;
         for own in &mut squares {
             let bounds = own.rows.iter().map(|r| least.len() + r);
             own.rows = rows.iter().copied().chain(bounds).collect();
         }
-        for own in &mut zeros {
-            own.rows = vec![self.equation(own.rows[0])];
-        }
-        Ok((squares, zeros))
+        let zeros = zeros.into_iter().map(|own| self.equation(own));
+        Ok((squares, zeros.collect::<Result<_>>()?))
     }
 
     fn replace(&mut self, i: usize, by: Tree) {
@@ -1010,10 +1019,10 @@ impl Writer {
             let power =
                 (1..self.stage.power).try_fold(least.clone(), |p, _| p.product(&least, left));
             let taken = self.numbers.reduce(power?, left)?.1;
-            zeros.extend(taken.into_iter().map(|z| Zeros {
-                by: self.numbers.named(&z.by).scaled(&-Q::one()),
-                rows: z.rows.iter().map(|r| self.equation(*r)).collect(),
-            }));
+            for own in taken {
+                let by = self.numbers.named(&own.by).scaled(&-Q::one());
+                zeros.push(self.equation(Zeros { by, ..own })?);
+            }
         }
         let known = self.known()?;
         let (at, start) = match &self.turned {
@@ -1454,7 +1463,8 @@ impl Numbers {
             poly.add(Monomial::ONE, end);
             self.known.least[2 * r + i] = Some(Row {
                 tree: own.data(),
-                proof: format!("(gap {name}{r})"),
+                // Lean compares the numbers last, when it knows the row.
+                proof: format!("(by exact gap {name}{r})"),
                 by: measure(&own, &[]).0.into(),
                 degree: 1,
                 poly,
