@@ -300,43 +300,51 @@ impl Points {
     }
 }
 
-/// Groups of maps k -> k u + s modulo d of the places of the coordinates, one
-/// for each cyclic subgroup of the units u. Their orbits hold all n points:
-/// large ones, and one small orbit of points that the multiplications fix.
-/// Largest first.
-fn groups(n: usize, d: usize) -> Vec<Vec<usize>> {
-    let mut groups = vec![];
+/// Groups of maps of the places of the coordinates. The places fall into
+/// blocks of m, and in every block alike place k goes to k u + s modulo m,
+/// with the multipliers u from one cyclic subgroup of the units. Their orbits
+/// hold all n points: large ones, and one small orbit of points that the
+/// multiplications fix. Largest first.
+fn groups(n: usize, d: usize) -> Vec<(usize, Vec<usize>)> {
+    let mut groups: Vec<(usize, Vec<usize>)> = vec![];
     if n > d {
-        for unit in 2..d {
-            let mut powers = vec![1];
-            while powers.last() != Some(&0) && powers.len() < d {
-                let next = powers.last().unwrap() * unit % d;
-                if next == 1 {
-                    break;
+        for m in (3..=d).filter(|m| d % m == 0) {
+            for unit in 2..m {
+                let mut powers = vec![1];
+                while powers.last() != Some(&0) && powers.len() < m {
+                    let next = powers.last().unwrap() * unit % m;
+                    if next == 1 {
+                        break;
+                    }
+                    powers.push(next);
                 }
-                powers.push(next);
-            }
-            let whole = powers.len() < d && powers.last().unwrap() * unit % d == 1;
-            let same =
-                |g: &Vec<usize>| powers.iter().all(|p| g.contains(p)) && g.len() == powers.len();
-            // Large orbits, and one small orbit of points that the
-            // multiplications fix.
-            let size = d * powers.len();
-            if whole && !groups.iter().any(same) && n >= size && [0, d].contains(&(n % size)) {
-                groups.push(powers);
+                let whole = powers.len() < m && powers.last().unwrap() * unit % m == 1;
+                let same = |g: &(usize, Vec<usize>)| {
+                    g.0 == m && g.1.len() == powers.len() && powers.iter().all(|p| g.1.contains(p))
+                };
+                let size = m * powers.len();
+                if whole && !groups.iter().any(same) && n >= size && [0, m].contains(&(n % size)) {
+                    groups.push((m, powers));
+                }
             }
         }
     }
-    groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    groups.sort_by_key(|(m, g)| std::cmp::Reverse((m * g.len(), *m)));
     groups
 }
 
 /// The start of one search on a sphere: random points, or orbits of random
 /// points under the maps of one group.
-fn start(n: usize, d: usize, radius: f64, powers: Option<&[usize]>, dice: &mut Dice) -> Points {
+fn start(
+    n: usize,
+    d: usize,
+    radius: f64,
+    group: Option<&(usize, Vec<usize>)>,
+    dice: &mut Dice,
+) -> Points {
     let random =
         |count: usize, dice: &mut Dice| (0..count).map(|_| dice.normal()).collect::<Vec<f64>>();
-    let Some(powers) = powers else {
+    let Some((m, powers)) = group else {
         let x = random(n * d, dice);
         return Points {
             x,
@@ -345,26 +353,28 @@ fn start(n: usize, d: usize, radius: f64, powers: Option<&[usize]>, dice: &mut D
             orbits: None,
         };
     };
+    let m = *m;
+    let place = |k: usize, u: usize, s: usize| k / m * m + (k % m * u + s) % m;
     let mut x = vec![];
     let mut o = Orbits {
         seeds: vec![],
         maps: vec![],
     };
     while x.len() < n * d {
-        let small = n * d - x.len() == d * d;
+        let small = n * d - x.len() == m * d;
         let mut p = random(d, dice);
         if small {
             // The average over the multiplications.
             p = (0..d)
-                .map(|k| powers.iter().map(|u| p[k * u % d]).sum())
+                .map(|k| powers.iter().map(|u| p[place(k, *u, 0)]).sum())
                 .collect();
         }
         let first = x.len() / d;
         let by = &powers[..if small { 1 } else { powers.len() }];
-        o.seeds.push((first, by.len() * d));
+        o.seeds.push((first, by.len() * m));
         for u in by {
-            for s in 0..d {
-                let map: Vec<usize> = (0..d).map(|k| (k * u + s) % d).collect();
+            for s in 0..m {
+                let map: Vec<usize> = (0..d).map(|k| place(k, *u, s)).collect();
                 x.extend(map.iter().map(|k| p[*k]));
                 o.maps.push((first, map));
             }
@@ -908,22 +918,30 @@ impl<'a> Seeker<'a> {
     }
 
     /// Starts that a group permutes cost little, since only one point of
-    /// each orbit moves on its own. Given a floor, a few of them come first,
-    /// and they count only once one of them meets it.
+    /// each orbit moves on its own: as many of them as an orbit holds points
+    /// on average cost about as much as two random starts. Given a floor,
+    /// that many starts of each group come first, the groups in turn, and
+    /// they count only once one of them meets it.
     fn shapes(&mut self, stop: f64, left: &mut usize) -> Result<bool> {
         let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
         let groups = groups(n, d);
+        let orbits =
+            |(m, g): &(usize, Vec<usize>)| n / (m * g.len()) + usize::from(n % (m * g.len()) == *m);
+        let starts: Vec<usize> = groups.iter().map(|g| n / orbits(g)).collect();
         let mut dice = Dice::new(2);
-        for k in 0..4 * groups.len() {
-            let powers = &groups[k % groups.len()];
-            let mut p = start(n, d, self.radius, Some(powers), &mut dice);
-            let pull = k % self.plain;
-            p.settle(&self.soft[pull], 1500, left)?;
-            let before = self.found.len();
-            if self.measure(&p, pull)? && self.found[before].total < stop {
-                return Ok(true);
+        let mut k = 0;
+        for round in 0..starts.iter().copied().max().unwrap_or(0) {
+            for (group, _) in groups.iter().zip(&starts).filter(|g| round < *g.1) {
+                let mut p = start(n, d, self.radius, Some(group), &mut dice);
+                let pull = k % self.plain;
+                k += 1;
+                p.settle(&self.soft[pull], 1500, left)?;
+                let before = self.found.len();
+                if self.measure(&p, pull)? && self.found[before].total < stop {
+                    return Ok(true);
+                }
+                self.found.truncate(before);
             }
-            self.found.truncate(before);
         }
         Ok(false)
     }
@@ -933,10 +951,10 @@ impl<'a> Seeker<'a> {
         // After two random starts come two that one group permutes.
         let groups = groups(n, d);
         let k = self.tries;
-        let powers = groups
+        let group = groups
             .get(k / 4 % groups.len().max(1))
             .filter(|_| k % 4 >= 2);
-        let mut p = start(n, d, self.radius, powers.map(|g| &g[..]), &mut self.dice);
+        let mut p = start(n, d, self.radius, group, &mut self.dice);
         let pulls = if self.pushing {
             self.plain..self.soft.len()
         } else {
@@ -1295,25 +1313,26 @@ mod tests {
 
     #[test]
     fn a_walk_of_the_first_points_of_orbits_is_a_walk_of_all_points() {
-        // 28 points in 7 dimensions: orbits of 21 and 7 points under the maps
-        // k -> u k + s with u in 1, 2, 4.
+        // 15 points in 6 dimensions: orbits of 6, 6 and 3 points under the
+        // maps k -> u k + s with u in 1, 2 of two blocks of 3 places alike.
+        assert!(groups(15, 6).contains(&(3, vec![1, 2])));
         let pull = Pull::new(1.0, |t| Some(t.powi(4) + 0.3 * t)).unwrap();
-        let mut p = start(28, 7, 1.0, Some(&[1, 2, 4]), &mut Dice::new(5));
+        let mut p = start(15, 6, 1.0, Some(&(3, vec![1, 2])), &mut Dice::new(5));
         p.normal();
         let all = |p: &Points| Points {
             x: p.x.clone(),
-            d: 7,
+            d: 6,
             radius: 1.0,
             orbits: None,
         };
         let mut whole = all(&p);
-        let (mut own, mut every) = (vec![0.0; 2 * 7], vec![0.0; 28 * 7]);
+        let (mut own, mut every) = (vec![0.0; 3 * 6], vec![0.0; 15 * 6]);
         let (e, f) = (p.energy(&pull, &mut own), whole.energy(&pull, &mut every));
         assert!((e - f).abs() <= 1e-9 * f.abs(), "{e} {f}");
         let first: Vec<usize> = p.moving();
-        assert_eq!(first, [0, 21]);
+        assert_eq!(first, [0, 6, 12]);
         for (k, i) in first.iter().enumerate() {
-            let miss = (0..7).map(|j| (own[k * 7 + j] - every[i * 7 + j]).abs());
+            let miss = (0..6).map(|j| (own[k * 6 + j] - every[i * 6 + j]).abs());
             assert!(miss.fold(0.0, f64::max) <= 1e-9);
         }
         let size = dot(&every, &every);
