@@ -18,7 +18,7 @@ use crate::{
     Int, Rational as Q, Result,
 };
 use num_integer::Integer;
-use num_traits::{One, Pow, Signed, Zero};
+use num_traits::{One, Signed, Zero};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 #[path = "goal_inner_climb.rs"]
@@ -244,26 +244,6 @@ fn solve(
 }
 
 impl Graph {
-    fn constants(&self) -> Vec<Option<Q>> {
-        let mut out: Vec<Option<Q>> = vec![];
-        for node in &self.nodes {
-            let get = |i: &Id| out[*i].clone();
-            out.push(match node {
-                Node::Num(n) => Some(Q::from_integer((*n).into())),
-                Node::Binary(op, a, b) => get(a).zip(get(b)).and_then(|(a, b)| match op {
-                    '+' => Some(a + b),
-                    '-' => Some(a - b),
-                    '*' => Some(a * b),
-                    '/' if !b.is_zero() => Some(a / b),
-                    _ => None,
-                }),
-                Node::Power(a, k) if *k <= 64 => get(a).map(|a| Pow::pow(a, *k)),
-                _ => None,
-            });
-        }
-        out
-    }
-
     /// Whether the signs of the unknowns keep an expression from being negative.
     fn plus(&self, id: Id) -> bool {
         let mut out: Vec<bool> = vec![];

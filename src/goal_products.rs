@@ -12,6 +12,12 @@ const TERMS: usize = 1 << 10;
 const STEPS: usize = 1 << 14;
 /// No expression is taken to a higher power.
 const POWER: u32 = 1 << 10;
+/// Constant parts with longer numbers are left to the search.
+const BITS: u64 = 1 << 16;
+
+fn bits(q: &Q) -> u64 {
+    q.numer().bits() + q.denom().bits()
+}
 
 /// Expressions with at most one unknown, each to a power.
 pub(super) type Factors = BTreeMap<Id, u32>;
@@ -42,31 +48,58 @@ impl Graph {
         on
     }
 
+    /// The exact value of each part without unknowns, unless it is long.
+    pub(super) fn constants(&self) -> Vec<Option<Q>> {
+        let mut out: Vec<Option<Q>> = Vec::with_capacity(self.nodes.len());
+        for n in &self.nodes {
+            let x = |i: &Id| out[*i].as_ref();
+            let v = match n {
+                Node::Num(n) => Some(Q::from_integer((*n).into())),
+                Node::Binary(op, a, b) => x(a).zip(x(b)).and_then(|(a, b)| match op {
+                    '+' => Some(a + b),
+                    '-' => Some(a - b),
+                    '*' => Some(a * b),
+                    '/' if !b.is_zero() => Some(a / b),
+                    _ => None,
+                }),
+                Node::Power(a, k) => x(a)
+                    .filter(|a| bits(a) * u64::from(*k) <= BITS)
+                    .map(|a| a.pow(*k as i32)),
+                _ => None,
+            };
+            out.push(v.filter(|v| bits(v) <= BITS));
+        }
+        out
+    }
+
     /// The target as a sum of products. Is there one with several unknowns?
     pub(super) fn products(&self) -> Option<(BTreeMap<Factors, Q>, bool)> {
         let on = self.depends();
-        if !on[self.target].1 {
-            return None;
-        }
-        let number = |i: Id| matches!(self.nodes[i], Node::Num(_));
+        let fixed = self.constants();
         let open = |i: Id| {
             let by = |n: &Node| match n {
-                Node::Binary('*', a, b) => number(*a) || number(*b),
-                Node::Binary('/', _, b) => number(*b),
+                Node::Binary('*', a, b) => fixed[*a].is_some() || fixed[*b].is_some(),
+                Node::Binary('/', _, b) => fixed[*b].is_some(),
                 _ => false,
             };
             on[i].1 || by(&self.nodes[i])
         };
         let mut sum = Sum::default();
+        // Constant parts go into the coefficient, however large they are.
         let put = |sum: &mut Sum, mut of: Factors, mut k: Q| {
-            of.retain(|&i, p| match &self.nodes[i] {
-                Node::Num(n) => {
-                    k *= Q::from_integer((*n).into()).pow(*p as i32);
+            of.retain(|&i, p| match &fixed[i] {
+                Some(c) if bits(c) * u64::from(*p) <= BITS => {
+                    k *= c.pow(*p as i32);
                     false
                 }
                 _ => *p > 0,
             });
-            let place = match of.keys().rev().copied().find(|&i| open(i)) {
+            // A sum on its own is the sum of its parts, even in one unknown.
+            let lone = |i: Id| {
+                let sum = matches!(self.nodes[i], Node::Binary('+' | '-', ..));
+                sum && of.len() == 1 && of[&i] == 1
+            };
+            let place = match of.keys().rev().copied().find(|&i| open(i) || lone(i)) {
                 Some(i) => {
                     let p = of.remove(&i).unwrap();
                     sum.open.entry((i, p, of))
@@ -95,9 +128,9 @@ impl Graph {
                     put(&mut sum, with(&[(b, 1), (i, p - 1)]), other);
                 }
                 Node::Binary('*', a, b) => put(&mut sum, with(&[(a, p), (b, p)]), k),
-                Node::Binary('/', a, b) => match self.nodes[b] {
-                    Node::Num(n) if n != 0 => {
-                        let by = Q::from_integer(n.into()).pow(p as i32);
+                Node::Binary('/', a, b) => match &fixed[b] {
+                    Some(c) if !c.is_zero() && bits(c) * u64::from(p) <= BITS => {
+                        let by = c.pow(p as i32);
                         put(&mut sum, with(&[(a, p)]), k / by);
                     }
                     _ => return None,

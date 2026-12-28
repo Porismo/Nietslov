@@ -1433,7 +1433,8 @@ Some general facts shorten this.
   read one unknown. Every factor goes along with its unknown. So a product needs
   no unknown of its own, and what independent parts add up to multiplies. If the
   target has several products, this way takes turns with carrying the target as
-  one number.
+  one number. Constant parts go into the coefficients exactly. A target too
+  large to carry goes this way even if it reads only one unknown.
 - The size of a determinant is the product of the distances of each row from
   the span of the rows before it (`volume`). This bounds what the free rows can
   add, and some free row has at least the average share. Exchanging or negating
