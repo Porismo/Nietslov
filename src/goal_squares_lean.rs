@@ -37,6 +37,8 @@ mod pieces;
 mod points;
 #[path = "goal_squares_lean_quotients.rs"]
 mod quotients;
+#[path = "goal_squares_lean_rank.rs"]
+mod rank;
 #[path = "goal_squares_lean_signs.rs"]
 mod signs;
 use quotients::Factor;
@@ -366,9 +368,20 @@ impl Known {
         zeros: &[Zeros],
         fixed: bool,
     ) -> Result<String> {
+        self.at(&self.point(), tree, size, (squares, zeros), fixed)
+    }
+
+    /// The same for other values of the unknowns.
+    fn at(
+        &self,
+        point: &str,
+        tree: &str,
+        size: (&Q, u64),
+        (squares, zeros): (&[Square], &[Zeros]),
+        fixed: bool,
+    ) -> Result<String> {
         let mut used = Default::default();
         let own = self.data(size, squares, zeros, &mut used)?;
-        let point = self.point();
         let (equal, second) = Self::rows(&self.zero, &used[1]);
         let (size, squares, zeros) = (own.size, own.squares, own.zeros);
         Ok(if fixed {
@@ -1536,6 +1549,14 @@ impl Numbers {
             squares,
             zeros,
         })
+    }
+
+    /// A proof that a number is not negative.
+    fn above(&self, own: &str, tree: &Tree, left: &mut usize) -> Result<String> {
+        let (least, roots) = (Kind::Least(false), self.point(&[]));
+        let c = self.compared(tree, least, &roots, &[], left)?;
+        let size = (&c.size.0, c.size.1);
+        self.known.show(own, size, &c.squares, &c.zeros, false)
     }
 
     /// The same as a proof.

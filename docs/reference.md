@@ -3701,6 +3701,14 @@ which stands in `weights`. In Lean the inner bounds are theorems of their own.
 ones, and [another](../lean/Determinant.lean) proves the inequality for
 determinants from its expansion by rows.
 
+The kind `rank` serves the squared distance from a table of numbers to a
+product of two thin tables with r columns each. The nearest such product keeps
+the r widest directions of the given table. Replay checks that what it misses
+lies at right angles to them. The squares of the widths are at least `cut` for
+the directions that it keeps and at most `cut` for all others. In Lean
+[one theorem](../lean/Rank.lean) takes r directions off the given columns, one
+after the other, and bounds what each of them can take away.
+
 ### Bounds on sums of powers
 
 ```sh

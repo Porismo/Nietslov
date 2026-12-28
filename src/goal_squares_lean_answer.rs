@@ -1,16 +1,16 @@
 //! The theorem that an answer stands for: the question, an example with the
 //! best value, and the proof that no other value is better.
 use super::{
-    example, inner, moves, pieces, points, refused, value, Bounded, Goal, Part, Question, Side,
-    BAD, CHECKER, LIMIT, OPTIONS, ORDERED, ROOTS,
+    example, inner, moves, pieces, points, rank, refused, value, Bounded, Goal, Part, Question,
+    Side, BAD, CHECKER, LIMIT, OPTIONS, ORDERED, ROOTS,
 };
 use crate::{
     goal::{
         input::Parts,
         squares::{
-            crowd::Crowd, draft, example_point, long, number::Field, polynomial::Poly,
-            powers::lean as powers, sign, steps::Step, wide::Wide, Balance, Squares, Statement,
-            GRAIN,
+            crowd::Crowd, draft, example_point, fit, long, number::Field, polynomial::Poly,
+            powers::lean as powers, rank::Fit, sign, steps::Step, wide::Wide, Balance, Squares,
+            Statement, GRAIN,
         },
         Certificate, PointTable, Problem,
     },
@@ -35,6 +35,7 @@ pub(in crate::goal) enum By<'a> {
     Powers(&'a Balance),
     Split(&'a [(usize, String)]),
     Inner(&'a [Vec<String>], &'a [Certificate]),
+    Rank(&'a str),
 }
 
 /// The same as polynomials, with all numbers in one field.
@@ -55,6 +56,7 @@ pub(super) enum How<'a> {
     /// The last part is the square root that the numbers share.
     Pieces(Statement, Box<Parts>, Poly),
     Inner(inner::Inner<'a>),
+    Rank(Box<Fit>, Poly),
 }
 
 /// The proof of a bound for the question that it answers.
@@ -96,7 +98,7 @@ impl<'a> Claimed<'a> {
                     c.claimed()?.ok_or(BAD)?.roots(field)?;
                 }
             }
-            By::Powers(_) | By::Split(_) => {}
+            By::Powers(_) | By::Split(_) | By::Rank(_) => {}
         }
         Ok(())
     }
@@ -151,6 +153,16 @@ impl<'a> Claimed<'a> {
                 })
             }
             By::Inner(weights, bounds) => inner::read(self, (weights, bounds), field, left),
+            By::Rank(cut) => {
+                let (problem, own) = fit(self.text, left)?.ok_or(BAD)?;
+                Ok(Asked {
+                    exact: vec![],
+                    best: field.read(self.value)?,
+                    x: example_point(&problem, self.example, &[], field)?,
+                    problem,
+                    how: How::Rank(Box::new(own), field.read(cut)?),
+                })
+            }
         }
     }
 }
@@ -201,6 +213,12 @@ impl Asked<'_> {
                 new(own.question, part, scale.into_iter().collect())
             }
             How::Inner(own) => own.proof(self, field, left)?,
+            How::Rank(fit, cut) => {
+                let question = self.question(field, left)?;
+                let weights = fit.weights(field, &self.x, cut, left)?;
+                let part = rank::bound(&question, fit, weights, left)?;
+                new(question, part, vec![rank::CHECKER])
+            }
         };
         if roots && out.question.exact {
             // Fractions do not have the roots that the theorem would assume.

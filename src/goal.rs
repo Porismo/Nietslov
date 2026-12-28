@@ -1788,6 +1788,7 @@ impl Certificate {
                     BoundProof::Powers(balance) => By::Powers(balance),
                     BoundProof::Split { weights } => By::Split(weights),
                     BoundProof::Inner { weights, bounds } => By::Inner(weights, bounds),
+                    BoundProof::Rank { cut } => By::Rank(cut),
                     _ => return Ok(None),
                 };
                 (&value[..], example, &points[..], proof)
