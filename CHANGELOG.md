@@ -6,6 +6,18 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-28
+
+All of these came with [#PR](https://github.com/Porismo/Nietslov/pull/PR).
+
+- Sums of powers of positive unknowns have [a method of their own](docs/reference.md#bounds-on-sums-of-powers), the rule `powers`. The least x + y + z with `x*y*z>=x+y+z` is 3√3, and the least a + 1/((a − b)(b − c)c) for falling numbers above zero is 4. Neither had an answer within the default budget before. Most of these answers take fewer than twenty units of `work`, and Lean checks them.
+- The inverse of a positive divisor gets its sign before the search for squares starts. The least (a² + b² + c² + d²)/(ab + bc + cd + da) of positive numbers takes 22 units, where the default budget used to end without an answer.
+- Finding the exact point that meets a bound takes less work. A closed chain of six weighted fractions takes 5,020 units instead of 494,963.
+- A question is read with a fixed share of the budget, so a larger budget never loses an answer to a long product. The largest (x₁ + … + x₁₂)¹⁶ on a sphere takes 1,177 units instead of 15,718.
+- `verify` accepts a best value that is a product of the roots in its example, such as ½√5 for the largest x·y + 2·y·z on the unit sphere. It used to refuse the certificate of that right answer.
+- One unit of `work` stands for 1,024 small steps in [tables given by rules](docs/reference.md#tables-given-by-rules) and in counts of [fraction sums](docs/reference.md#integer-domains) too, as in sums of squares. The same budget reaches much further there. Reported amounts of `work` are smaller.
+- The search for [points as a whole](docs/reference.md#points-as-a-whole) moves only the first point of each orbit in symmetric starts, and it tries such starts first. 276 lines at one angle in 23 dimensions take 11,012 units instead of 513,927. The starts may also move blocks of coordinates alike. So 176 lines in 22 dimensions and 126 in 21 now meet the bound 1/25.
+
 ### 2026-12-27
 
 All of these came with [#172](https://github.com/Porismo/Nietslov/pull/172).
