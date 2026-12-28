@@ -1,39 +1,16 @@
 //! Lean proofs of counts, sums and optima found by merging partial results.
 //! The theorem speaks about a list of all choices in the original question.
-use nietslov::{execute, lean};
+use nietslov::execute;
 use serde_json::{json, Value};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
 
-fn space(problem: &str) -> Value {
-    json!({"operation":"construct","problem":problem})
-}
+#[path = "common/proofs.rs"]
+mod proofs;
+use proofs::{accepts, answer, certified, rejects, solved, source, space};
 
 fn optimizer(goal: &str, constraints: Value) -> Value {
     json!({"operation":"manifest","manifest":{"version":1,
         "unknowns":{"x":"-2..3","y":"0..5"},"constraints":constraints,
         "goal":{goal:"x^2+y^2"}}})
-}
-
-fn solved(request: &Value) -> Value {
-    let found = execute(request).unwrap();
-    assert_eq!(found["status"], "found", "{request}: {}", found["reason"]);
-    found["certificate"].clone()
-}
-
-fn source(certificate: &Value) -> Result<String, String> {
-    let reply = execute(&json!({"operation":"lean_source","certificate":certificate}))?;
-    Ok(reply.as_str().unwrap().into())
-}
-
-// The answer sits deeper in the certificate of a manifest.
-fn answer(certificate: &mut Value) -> &mut Value {
-    match certificate.get("proof").is_some() {
-        true => &mut certificate["proof"]["answer"],
-        false => &mut certificate["answer"],
-    }
 }
 
 // Sixteen switches of which one is on. Each choice then counts 16 times and
@@ -235,7 +212,8 @@ fn a_draw_remembers_only_which_values_are_used() {
     let values = proof(&format!("Space draw a,b,c,d,e,f,g from -3..3; {rest}"));
     for part in [
         "def d0 : List Int := [-3, -2, -1, 0, 1, 2, 3]\n",
-        "  only ([v0, v1, v2, v3, v4, v5, v6].Nodup) <|\n  only (v0 + v1 + v2 = v3 + v4 + v5) <|\n",
+        "  only ([v0, v1, v2, v3, v4, v5, v6].Nodup) <|\n",
+        "  only (v0 + v1 + v2 = v3 + v4 + v5) <|\n",
         "def groups : List (List Nat) := [[0, 1, 2, 3, 4, 5, 6]]\n",
         "  apart s.none 0 v fun u0 =>\n",
         "  free s.none u0 v <|\n",
@@ -295,21 +273,20 @@ fn sets_of_used_values_give_the_answers_of_the_search() {
 
 #[test]
 fn a_question_too_large_for_lean_is_refused() {
-    let names: Vec<_> = (0..120).map(|i| format!("x{i}")).collect();
-    let pairs = |step| {
-        let pair = names.iter().zip(names.iter().skip(step));
-        pair.map(|(a, b)| format!("{a}+{b}<=1")).collect::<Vec<_>>()
-    };
+    // Cells of a square of side 12, no two of them side by side.
+    let name = |i: usize| format!("x{i}");
+    let names: Vec<_> = (0..144).map(name).collect();
+    let right = (0..144).filter(|i| i % 12 < 11).map(|i| (i, i + 1));
+    let pairs = right.chain((0..132).map(|i| (i, i + 12)));
+    let pairs = pairs.map(|(i, j)| format!("x{i}+x{j}<=1"));
     let wide = format!(
-        "Space {} in 0..1; where {} & {} & {}; maximum {}",
+        "Space {} in 0..1; where {}; maximum {}",
         names.join(","),
-        pairs(1).join(" & "),
-        pairs(2).join(" & "),
-        pairs(3).join(" & "),
+        pairs.collect::<Vec<_>>().join(" & "),
         names.join("+")
     );
     let deep = "Space a,b,c in 1..96; where a^2+b^2+c^2=3*a*b*c; count";
-    for (question, field, expected) in [(wide.as_str(), "value", "30"), (deep, "count", "34")] {
+    for (question, field, expected) in [(wide.as_str(), "value", "72"), (deep, "count", "34")] {
         let mut c = solved(&space(question));
         assert_eq!(answer(&mut c)[field], expected);
         let native = execute(&json!({"operation":"verify","certificate":c}));
@@ -318,25 +295,11 @@ fn a_question_too_large_for_lean_is_refused() {
     }
 }
 
-fn accepts(source: &str) -> bool {
-    let mut child = Command::new("lean")
-        .env("ELAN_TOOLCHAIN", lean::TOOLCHAIN.trim())
-        .args(["-DwarningAsError=true", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let sent = child.stdin.take().unwrap().write_all(source.as_bytes());
-    let status = child.wait().unwrap();
-    sent.is_ok() && status.success()
-}
-
 #[test]
 #[ignore = "requires pinned Lean"]
 fn lean_accepts_every_kind_of_table() {
-    for (c, claim) in every_kind() {
-        let request = json!({"operation":"verify","verifier":"lean","certificate":c});
-        assert_eq!(execute(&request).unwrap()["valid"], true, "{claim}");
+    for (c, _) in every_kind() {
+        certified(&c);
     }
 }
 
@@ -363,8 +326,7 @@ fn lean_accepts_draws_and_rejects_altered_groups() {
         ("= [[0, 1]]\n", "= [[0, 1, 1]]\n"),
         ("free s.none u0 v <|", "free s.none 0 v <|"),
     ] {
-        assert!(source.contains(part), "{part}: {source}");
-        assert!(!accepts(&source.replace(part, change)), "{change}");
+        rejects(&source, part, change);
     }
 }
 
@@ -385,7 +347,6 @@ fn lean_rejects_an_altered_table() {
         ("s.over d1 fun v", "s.over d0 fun v"),
         ("def order : Box := [(0, d0)", "def order : Box := [(0, d1)"),
     ] {
-        assert!(source.contains(part), "{part}: {source}");
-        assert!(!accepts(&source.replace(part, change)), "{change}");
+        rejects(&source, part, change);
     }
 }

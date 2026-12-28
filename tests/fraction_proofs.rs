@@ -5,10 +5,10 @@ use nietslov::{
     goal::{discover, Answer, Certificate, Resources},
     lean,
 };
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
+
+#[path = "common/proofs.rs"]
+mod proofs;
+use proofs::{accepts, rejects};
 
 const WORK: usize = 1_000_000;
 
@@ -83,19 +83,6 @@ fn a_long_search_is_refused() {
     assert_eq!(c.lean_source().unwrap_err(), "Lean table limit");
 }
 
-fn accepts(source: &str) -> bool {
-    let mut child = Command::new("lean")
-        .env("ELAN_TOOLCHAIN", lean::TOOLCHAIN.trim())
-        .args(["-DwarningAsError=true", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let sent = child.stdin.take().unwrap().write_all(source.as_bytes());
-    let status = child.wait().unwrap();
-    sent.is_ok() && status.success()
-}
-
 #[test]
 #[ignore = "requires pinned Lean"]
 fn lean_accepts_counts_and_rejects_altered_ones() {
@@ -119,7 +106,6 @@ fn lean_accepts_counts_and_rejects_altered_ones() {
         ),
         ("(ms := [2, 1, 1])", "(ms := [1, 1, 1])"),
     ] {
-        assert!(source.contains(part), "{part}: {source}");
-        assert!(!accepts(&source.replace(part, change)), "{change}");
+        rejects(&source, part, change);
     }
 }
