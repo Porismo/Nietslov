@@ -2,19 +2,15 @@
 //! of them. Averaged over all such trades, a choice spends on them exactly
 //! the share that their number has in the whole. So some cheapest choice
 //! spends at most that share there, and these unknowns can be settled first.
-use super::{name::Net, Con, List, Op, Rc, Result, Row, Solver, State, Weight, BOUND, GONE};
+use super::{
+    find,
+    name::{Classes, Net},
+    Con, List, Op, Rc, Result, Row, Solver, State, Weight, BOUND, GONE,
+};
 use num_integer::Integer;
 
 /// So many drawings are named to find the trades of one question.
 const TRIES: usize = 128;
-
-fn find(root: &mut [u32], mut i: u32) -> u32 {
-    while root[i as usize] != i {
-        root[i as usize] = root[root[i as usize] as usize];
-        i = root[i as usize];
-    }
-    i
-}
 
 impl Net {
     /// Which of these unknowns can a trade carry to each other that keeps the
@@ -41,6 +37,7 @@ impl Net {
         }
         type Named = (Box<[u8]>, Vec<u32>);
         let mut leads: Vec<(u32, Option<Named>)> = vec![];
+        let mut classes = Classes::default();
         for &v in who {
             let e = pick[v as usize];
             let same = |l: u32| color[l as usize] == color[e as usize];
@@ -61,18 +58,22 @@ impl Net {
             }
             *tries -= 1;
             pay()?;
-            let (key, rank) = self.name(Some(e), &marks);
+            let named = |c: &mut Classes, e: u32| {
+                self.name(c, Some(e), &marks);
+                (Box::from(&c.key[..]), c.rank.clone())
+            };
+            let (key, rank): Named = named(&mut classes, e);
             let mut order = vec![0; rank.len()];
             rank.iter()
                 .enumerate()
                 .for_each(|(i, &r)| order[r as usize] = i);
             let mut met = false;
-            for (l, named) in leads.iter_mut().filter(|l| same(l.0)) {
-                if named.is_none() {
+            for (l, lead) in leads.iter_mut().filter(|l| same(l.0)) {
+                if lead.is_none() {
                     pay()?;
-                    *named = Some(self.name(Some(*l), &marks));
+                    *lead = Some(named(&mut classes, *l));
                 }
-                let (old, seat) = named.as_ref().unwrap();
+                let (old, seat) = lead.as_ref().unwrap();
                 let to = |i: usize| order[seat[i] as usize];
                 if *old == key && (0..marks.len()).all(|i| marks[i] == marks[to(i)]) {
                     // The same drawing twice, so this trade keeps it.
@@ -166,7 +167,8 @@ impl<W: Weight> Solver<'_, W> {
             if last == 0 || step.iter().filter(|&&s| s == last).count() < 2 {
                 continue;
             }
-            let net = self.net(&p);
+            let mut net = Net::default();
+            net.draw(&p, &self.place);
             let who: Vec<u32> = (0..n as u32).collect();
             let top = last;
             while last > 0 {

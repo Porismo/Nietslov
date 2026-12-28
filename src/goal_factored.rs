@@ -29,6 +29,7 @@ pub(in crate::goal) mod inner;
 mod listing;
 #[path = "goal_multipliers.rs"]
 mod multipliers;
+pub(in crate::goal) use multipliers::{Above, Parts, Poly as SurdPoly, Shown, Sum};
 #[path = "goal_partial.rs"]
 mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};
@@ -40,7 +41,7 @@ mod products;
 mod ranges;
 #[path = "goal_rows_lean.rs"]
 mod rows_lean;
-pub(in crate::goal) use rows_lean::Tree;
+pub(in crate::goal) use rows_lean::{Divided, Tree};
 #[path = "goal_signs.rs"]
 mod signs;
 #[path = "goal_table_lean.rs"]
@@ -744,9 +745,6 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
         };
         if let Some((ids, domain)) = declaration {
             for id in ids.split(',') {
-                if !finite && names.len() >= crate::goal::MODEL_AXES {
-                    return Err(LIMIT.into());
-                }
                 let var = g.nodes.insert_full(Node::Var(names.len())).0;
                 register(&mut symbols, id, var)?;
                 names.push(id.trim().to_owned());
@@ -951,6 +949,12 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
+    /// Whether no unknown has to be a whole number.
+    pub(in crate::goal) fn real(&self) -> bool {
+        let real = |d: &Domain| matches!(d, Domain::Real | Domain::Nonnegative | Domain::Positive);
+        self.domains.iter().all(real)
+    }
+
     /// The question as polynomials over the reals, if it is one and no divisor
     /// needs a proof that it is never zero.
     pub(in crate::goal) fn statement<P: Ring + Terms>(

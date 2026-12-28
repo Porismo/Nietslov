@@ -80,6 +80,8 @@ struct Compiler {
     /// The values that a coordinate can take, where these are few.
     reach: BTreeMap<String, Rc<[i64]>>,
     laws: Names<Law>,
+    /// The averages of the question, if a proof needs them.
+    averages: Option<Vec<random::Average>>,
     used: IndexSet<String>,
     complete_sequence: Option<String>,
     visits: usize,
@@ -1694,7 +1696,7 @@ impl Compiler {
     }
 }
 
-/// The text of a declaration, with the steps and bytes that its rules used.
+/// The text of a declaration, with the work and the bytes that its rules used.
 pub(super) fn declaration(
     d: &Declaration,
     coordinates: Option<&mut Vec<Coordinate>>,
@@ -1715,6 +1717,40 @@ pub(super) fn declaration(
     }
     let used = c.tables.borrow().used();
     Ok((text, used))
+}
+
+/// A proof in Lean that starts from the rules of the tables and the laws of
+/// the random unknowns, not from the numbers that they lead to. `question`
+/// proves the compiled problem.
+pub(super) fn lean(
+    d: &Declaration,
+    limits: goal::Resources,
+    answer: &goal::Answer,
+    question: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    let mut c = Compiler {
+        tables: tables::Tables::new(limits.work, limits.table_bytes)
+            .in_order()
+            .into(),
+        averages: Some(vec![]),
+        ..Compiler::default()
+    };
+    let text = lower(&mut c, d, None)?;
+    let averages = c.averages.take().unwrap_or_default();
+    if !averages.is_empty() {
+        let proof = c.lean_averages(&text, &averages, answer)?;
+        return match d.tables.values().any(|t| !t.rules.is_empty()) {
+            true => c.tables.into_inner().lean_with(&proof),
+            false => Ok(proof),
+        };
+    }
+    let tables = c.tables.into_inner();
+    if let (Goal::Evaluate(s), Some(v)) = (&d.goal, text.strip_prefix("Evaluate ")) {
+        if let Some(proof) = tables.lean(s, v)? {
+            return Ok(proof);
+        }
+    }
+    tables.lean_with(&question()?)
 }
 
 fn lower(

@@ -1,0 +1,13 @@
+{
+  "title": "Total of 2^52 times one of twelve digits whose sum is below 50",
+  "source": "An independent program counts the other eleven digits by their sum and multiplies by 2^52.",
+  "problem": "Space a,b,c,d,e,f,g,h,j,k,m,n in 0..9; where a+b+c+d+e+f+g+h+j+k+m+n<50; sum 4503599627370496*a",
+  "expected": "5282439378930272007104757760",
+  "changed": [
+    {
+      "change": "the average with the weight 10^18",
+      "problem": "Space a,b,c,d,e,f,g,h,j,k,m,n in 0..9; where a+b+c+d+e+f+g+h+j+k+m+n<50; expectation 1000000000000000000*a",
+      "expected": "234587432987000000000000000000/65485699209"
+    }
+  ]
+}

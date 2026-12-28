@@ -6,6 +6,24 @@ What changed, newest first. Dates are those of the merge.
 
 ## Unreleased
 
+### 2026-12-28
+
+All of these came with [#174](https://github.com/Porismo/Nietslov/pull/174).
+
+- Sums of powers of positive unknowns have [a method of their own](docs/reference.md#bounds-on-sums-of-powers), the rule `powers`. The least x + y + z with `x*y*z>=x+y+z` is 3√3, and the least a + 1/((a − b)(b − c)c) for falling numbers above zero is 4. Neither had an answer within the default budget before. Most of these answers take fewer than twenty units of `work`, and Lean checks them.
+- The inverse of a positive divisor gets its sign before the search for squares starts. The least (a² + b² + c² + d²)/(ab + bc + cd + da) of positive numbers takes 22 units, where the default budget used to end without an answer.
+- Finding the exact point that meets a bound takes less work. A closed chain of six weighted fractions takes 5,020 units instead of 494,963.
+- A question is read with a fixed share of the budget, so a larger budget never loses an answer to a long product. The largest (x₁ + … + x₁₂)¹⁶ on a sphere takes 1,177 units instead of 15,718.
+- `verify` accepts a best value that is a product of the roots in its example, such as ½√5 for the largest x·y + 2·y·z on the unit sphere. It used to refuse the certificate of that right answer.
+- One unit of `work` stands for 1,024 small steps in [tables given by rules](docs/reference.md#tables-given-by-rules) and in counts of [fraction sums](docs/reference.md#integer-domains) too, as in sums of squares. The same budget reaches much further there. Reported amounts of `work` are smaller.
+- The search for [points as a whole](docs/reference.md#points-as-a-whole) moves only the first point of each orbit in symmetric starts, and it tries such starts first. 276 lines at one angle in 23 dimensions take 11,012 units instead of 513,927. The starts may also move blocks of coordinates alike. So 176 lines in 22 dimensions and 126 in 21 now meet the bound 1/25.
+- **Breaking.** `Factor` finds the [factors over the rationals that do not split further](docs/reference.md#irreducible-factors), in up to 8 unknowns. x⁴ + 4y⁴ is (x² − 2xy + 2y²)(x² + 2xy + 2y²). It used to know only linear factors. The answer `factors` has `variables`, and `terms` for each factor, in place of `variable`, `linear` and `constant`. Lean checks the answer when every factor is linear.
+- Totals and averages over finite choices take weights of 2⁵² and more, such as `expectation 1000000000000000000*a`. A `Model` over real unknowns may have more than 128 of them.
+- An exponent may be a whole constant in brackets, such as `2^(2^3)` or `x^(2+1)`. `all_different(x,y,z)` works in the one-line `Space` and `Model` too.
+- The search for [finite questions](docs/reference.md#how-finite-questions-are-answered) is several times faster. It recognises equal parts with less work and compares several orders of the unknowns before it takes one. In processor time the study `cycle-seams` takes 3.8 seconds instead of 28.8, `exact-covers` 4.5 instead of 17.9 and `affine-caps` 4.8 instead of 15.1.
+- Lean checks many more finite answers: [tables given by rules](docs/reference.md#tables-given-by-rules), [averages over random unknowns](docs/reference.md#averages-over-random-unknowns), counts of [fraction sums](docs/reference.md#integer-domains), [joined points and loops](docs/reference.md#joined-points-and-loops), counts up to [declared changes](docs/reference.md#counting-up-to-declared-changes), one long range that is seen through remainders, images under comparisons or with a finite complement, and [larger tables](docs/reference.md#checking-a-table-in-lean), such as colourings and draws with given sums.
+- Lean checks many more best values over real unknowns, also irrational ones: bounds that turn, scale or sort the unknowns, averages over pairs of points, bounds in pieces, powers around one inner expression such as a determinant, the nearest table of low rank, and alike unknowns with a fixed sum. That a divisor is not zero is now part of what the theorem proves wherever its sign follows in a few steps. A refused export names its reason.
+
 ### 2026-12-27
 
 All of these came with [#172](https://github.com/Porismo/Nietslov/pull/172).

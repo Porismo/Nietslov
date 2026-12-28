@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex};
 
+/// Small steps, such as one operation on two numbers, in one unit of work.
+pub(crate) const GRAIN: usize = 1 << 10;
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Resources {
@@ -35,7 +38,7 @@ impl Default for Resources {
 
 impl Resources {
     pub(super) fn parallelism(&self, work: usize) -> usize {
-        if self.workers.is_none() && work < 1_000_000 {
+        if self.workers.is_none() && work < 1 << 16 {
             return 1;
         }
         std::thread::available_parallelism()

@@ -1,4 +1,7 @@
-use nietslov::goal::{discover, Answer, BoundIdentity, DEFAULT_BUDGET};
+use nietslov::goal::{
+    discover, discover_with_resources, Answer, BoundIdentity, Resources, Rule, Rules,
+    DEFAULT_BUDGET,
+};
 
 #[test]
 fn filters_scaling_lifting_and_replay() {
@@ -17,10 +20,18 @@ fn filters_scaling_lifting_and_replay() {
         ),
         ("Model natural a,b; a>0; b>0; a^2+1=5*b^2; minimum a*b", "2"),
     ] {
-        let r = discover(p, DEFAULT_BUDGET);
+        // A sum of powers has a shorter proof, so this search goes without it.
+        let search = |work| {
+            let limits = Resources {
+                without: Rules::NONE.with(Rule::Powers),
+                ..Resources::with_work(work)
+            };
+            discover_with_resources(p, limits)
+        };
+        let r = search(DEFAULT_BUDGET);
         let mut c = r.certificate.unwrap();
         assert!(c.verify());
-        assert!(discover(p, r.work - 1).certificate.is_none());
+        assert!(search(r.work - 1).certificate.is_none());
         let Answer::Extremum {
             value,
             identity: Some(BoundIdentity::Sublevel),

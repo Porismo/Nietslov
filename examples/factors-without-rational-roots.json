@@ -1,15 +1,41 @@
 {
   "title": "Factors that have no rational root",
-  "source": "Multiplied out.",
+  "source": "Multiplied out. A quadratic without a rational root has no factor of degree one.",
   "problem": "Factor x^4-4",
-  "expected": "(x^2-2)*(x^2+2)",
-  "open": "Only linear factors are split off.",
+  "expected": {
+    "kind": "factors",
+    "variables": ["x"],
+    "scalar": "1",
+    "factors": [
+      {
+        "terms": [[[0], "-2"], [[2], "1"]],
+        "multiplicity": 1
+      },
+      {
+        "terms": [[[0], "2"], [[2], "1"]],
+        "multiplicity": 1
+      }
+    ]
+  },
   "changed": [
     {
       "change": "a sum of two fourth powers",
       "problem": "Factor x^4+4",
-      "expected": "(x^2-2*x+2)*(x^2+2*x+2)",
-      "open": "Only linear factors are split off."
+      "expected": {
+        "kind": "factors",
+        "variables": ["x"],
+        "scalar": "1",
+        "factors": [
+          {
+            "terms": [[[0], "2"], [[1], "-2"], [[2], "1"]],
+            "multiplicity": 1
+          },
+          {
+            "terms": [[[0], "2"], [[1], "2"], [[2], "1"]],
+            "multiplicity": 1
+          }
+        ]
+      }
     }
   ]
 }

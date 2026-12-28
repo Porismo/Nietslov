@@ -21,7 +21,8 @@ fn reciprocal_sections_recover_multiplicity_and_follow_resources() {
     let c = d.certificate.unwrap();
     assert!(matches!(&c.answer,Answer::Count{count} if count=="2025462"));
     assert!(c.verify_with_resources(budget).unwrap());
-    assert!(c.lean_source().is_err());
+    let source = c.lean_source_with_resources(budget).unwrap();
+    assert!(source.contains("l.length = 2025462"));
     let mut changed = c.clone();
     changed.answer = Answer::Count { count: "0".into() };
     assert!(!changed.verify_with_resources(budget).unwrap());

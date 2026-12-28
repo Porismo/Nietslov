@@ -60,6 +60,7 @@ rules! {
     Products "products" "Take a sum over choices apart into products, and give each factor to its own unknown.";
     Repeat "repeat" "Cut a long range into pieces that repeat themselves.";
     Cases "cases" "Take an unknown divisor of a long range value by value.";
+    Factors "factors" "Split a polynomial modulo a prime, lift the pieces and put them together again.";
 }
 
 /// A set of rules, written as a list of names.

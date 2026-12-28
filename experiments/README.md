@@ -49,7 +49,7 @@ that theorem as an assumption, and the certificate repeats it. The report
 counts both kinds and lists every question that stays open, with the reason.
 
 All 847 keep their answer: 438 in the same words, 294 in other words and 115
-with a stated theorem. Of these, 21 need more than the default budget.
+with a stated theorem. Of these, 3 need more than the default budget.
 
 ## Shared integer impossibility declarations
 
@@ -112,7 +112,8 @@ grades the distinct rational values after squaring. Each case records
 the control, work and replayable proof. Zero work must yield no proof.
 On c3e9585 the compiler rejected all 14 guarded inputs. Native replay
 now verifies all 14 in 3,490 work units. Removing the comparisons gives
-14 proofs in 2,912 units on both versions.
+14 proofs in 2,912 units on both versions. All 14 guarded images also have a
+Lean proof, which they had not before.
 
 ## Cofinite coordinate images
 
@@ -122,7 +123,8 @@ two independent linear equations in hidden variables. The first coefficient
 has a repeated root. A vanishing residual restores that point unless the
 second equation rules it out. The grader computes the exclusions directly.
 Previously all six images were unresolved. All six now replay natively
-at default work, while a zero allowance yields no proof.
+at default work and have a [Lean proof](../docs/reference.md#more-mathematical-objects), while a
+zero allowance yields no proof.
 
 ## Empty finite optimizers
 
@@ -268,7 +270,7 @@ and replay are measured here.
 nietslov run active-sphere --output selections
 ```
 
-No external dependencies. In twelve questions each point on a sphere has a
+Needs Lean 4.37.1. In twelve questions each point on a sphere has a
 yes/no unknown and a weight, and chosen points keep a distance. Radius,
 dimension, distance and the number of points vary. The controls are known
 numbers of points that fit: simplices, signed axes, pairs of opposite points
@@ -283,7 +285,9 @@ engine knows no such number. The two questions that need one state it with
 [`assume`](../docs/reference.md#assumptions), and the study checks that both
 stay open without it. Every certificate must replay within the work used for
 discovery, and a changed value must be refused. With one unit of work neither
-the search nor the check succeeds. See
+the search nor the check succeeds. Lean checks all twelve, from 20 unknowns
+for five points up to 125 for the 25 points in dimension four. An assumed
+theorem is a premise there. On b6a2993 none of them had an export. See
 [points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can one method answer finite questions of every kind?
@@ -851,10 +855,10 @@ bounds control the intervals and opposing sites. Positive barycentric
 weights give independent bounds for the triangle and tetrahedron.
 
 The solver bounds the square of the radius by an ordinary sum of squares,
-without a rule for this shape. The five rational optima pass native replay and Lean verification. The disk around (0, 0) and
-(1, 1) has the irrational radius √2/2, which native replay verifies. A missing
-lower branch restriction and a strict tangency leave the two remaining queries
-open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
+without a rule for this shape. The six optima pass native replay and Lean
+verification. The disk around (0, 0) and (1, 1) has the irrational radius
+√2/2. A missing lower branch restriction and a strict tangency leave the two
+remaining queries open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
 
 ## Can a few constraints certify sharp moment bounds?
 
@@ -1366,15 +1370,18 @@ The number of boundaries can grow linearly with the largest threshold.
 
 Run `nietslov run complete-roots --output roots` with Lean 4.37.1 on PATH.
 The [study](complete_roots.rs) passes ten questions to the public engine.
-The previous release answered none. The new engine solves four equations
-and factors two polynomials. Lean checks all six, including signs, scale
-and repeated roots. A separate control generates 91 expanded quadratics
-and checks the exact answers against the roots used to generate them.
+The previous release answered none. The engine solves four equations
+and factors three polynomials, one of them in two unknowns. Lean checks
+all seven, including signs, scale and repeated roots. A separate control
+generates 91 expanded quadratics and checks the exact answers against the
+roots used to generate them.
 
 On (x − 13)(x² + 2) = 0 the index finds 13. After exact division the
-residual degree is two. The solver withholds the list. The other three
-misses are a multivariate polynomial, the zero polynomial and an equation
-with irrational roots. The study below solves the latter. Inspect `roots/result.json` or run
+residual degree is two. The solver withholds the list. The other two
+misses are the zero polynomial and an equation with irrational roots.
+The study below solves the latter. `Factor` no longer searches for roots:
+it splits u² − v², which the search for roots refused, and needs 5 and 3
+units instead of 20 for the two polynomials in one unknown. Inspect `roots/result.json` or run
 `(cd roots && lean Proof2.lean)` to check the repeated root case separately.
 
 The median release time per ten requests through `agent --jsonl` rose
@@ -1424,11 +1431,10 @@ Run `nietslov run certified-reductions --output reductions` with Lean
 `nietslov verify --verifier lean - < reductions/certificate0.json`.
 The [experiment](certified_reductions.rs) asks 24 independent questions
 through the public solver. It compares exact results and checks every
-answer natively, and all but one in Lean. The count of 1/u + 1/v + 1/w = 1
-now comes from the general count of fraction sums, which writes no Lean
-proof, so the study checks that its export is refused. The study tests power sums with repeated
+answer natively and in Lean. The study tests power sums with repeated
 roots, signed quadratic forms, interpolation, rational systems, symmetric
-extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
+extrema, ellipsoid sections, radical sets, integer counts, a sum of
+fractions and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following
 release answered eleven. Now it is twelve, because `Solve` also leaves out
 the factors that have no real root. Eight controls remain unresolved,
@@ -1737,9 +1743,9 @@ At 10d9d819 none of the 40 requests returned a result. The first 16
 already used the published determination language. The next 16 introduce
 a new request. The updated engine answers all 32 with native and Lean
 checks. The eight controls returned unknown at first. Later versions
-answer two of them. If xy = 12, x takes every value but zero, which has
-native replay only. If x² = 4, 1/x is ±1/2. Check a single stored proof
-with `nietslov verify --verifier lean - < images/certificate16.json`.
+answer two of them, which Lean checks as well. If xy = 12, x takes every
+value but zero. If x² = 4, 1/x is ±1/2. Check a single stored proof with
+`nietslov verify --verifier lean - < images/certificate16.json`.
 
 A separate population mixes the sum and product of two hidden numbers
 by an invertible linear change. The two possible orderings have the
@@ -2912,7 +2918,8 @@ The first two controls cover every smaller possible minimum because
 the target bounds the inputs. A one-unit budget must leave the first
 question open. Lean can check the count of distinct sums
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
-The other three have no Lean export.
+The first two search over all whole numbers and the last one has a
+determinant, so these three have no Lean export.
 
 The same study asks for the maximum of `(100+x)^32` over `10^7` to `10^11`
 choices of ten-value axes. The number is far too large for machine words.
@@ -3271,15 +3278,15 @@ the objects themselves: falling lists, lists that use every value, pairings
 of factors, orders of numbers, signs and moves of a king. Where the solver can
 also search the same objects, the study asks for that too and records both
 amounts of work. Every proof is replayed within exactly its own work. One
-step less, a reversed list of rules and a changed answer must all fail.
+unit less, a reversed list of rules and a changed answer must all fail.
 
-Rules pay off when the lists grow. For lists of three places that use two
-values the search takes 8 steps and the table 257. For seven places and four
-values the search takes 16,384 and the table 936. The 3,972,999,029,388
-partitions of 200 take 687,619 steps, and no list could reach them. A law
-given by its averages is not always the better question. The sixth power of
-a sum of eight signs takes 25,817 steps, while the search keeps only the sum
-and takes 72. The study needs only the installed CLI.
+Rules pay off when the lists grow. The three falling lists of two numbers
+with the sum 4 take two units either way. For the 23 lists of four numbers
+with the sum 10 the search takes 25 units and the table 3. The
+3,972,999,029,388 partitions of 200 take 673 units, and no list could reach
+them. A law given by its averages helps too. The sixth power of a sum of
+eight signs takes 27 units, and 62 when a search draws the signs. The study
+needs only the installed CLI.
 
 ### Transportation sections
 
@@ -3327,24 +3334,43 @@ nietslov run lean-exports --output exports
 ```
 
 No external dependencies. Lean is not needed either. [The study](lean_exports.rs)
-solves every worked example of `construct` and `manifest`, replays each
-certificate natively and asks for its Lean source. A refusal must contain
-`no Lean export` or be `Lean table limit`, and `verify` with the `lean`
-verifier must repeat it.
+solves every worked example of `construct` and `manifest` and every question
+in [`examples/`](../examples), replays each certificate natively and asks for
+its Lean source. A refusal must contain `no Lean export` or be
+`Lean table limit`, and `verify` with the `lean` verifier must repeat it.
 
-The worked examples give 67 certificates. Lean source exists for 53, and 14
-have native replay only. On 4c90d09 there were 143 certificates, 103 of them
-with Lean source. The list is shorter now, because special cases are
-[examples](../examples) of their own. All seven examples for
-[ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
-have it, and so does `impossible_example` of `manifest`. On d3467e4 only
-the long sum had it. The other seven were refused with
-`turning point has no Lean export` (3),
-`no Lean export for an integer count` (2) and
-`no Lean export for model infeasibility` (2).
-On e32467b nine closed measures were refused as an `unsupported request`
-or `unsupported expression`. Without the pinned Lean, `verify` asked for
-its installation in every refused case, which could not have helped.
+It also asks for eleven best values over real unknowns, each with another
+kind of proof: another point that is as good, another scale, sorted unknowns,
+the sign of a factor, a bound for the divisor, irrational squares, averages
+over the best choice, pieces, an inner expression, the widths of a table and
+alike unknowns. All of them must have a Lean source, and none may have one
+after its value is changed. On b6a2993 all eleven were refused.
+
+| Certificates with Lean source | On b6a2993 | Now |
+| --- | ---: | ---: |
+| Worked examples | 53 of 67 | 64 of 67 |
+| Questions in `examples/` | 116 of 198 | 166 of 210 |
+
+What still has native replay only, with the reason that the refusal gives:
+
+| Reason | Certificates |
+| --- | ---: |
+| `Lean table limit` | 20 |
+| `a search over all whole numbers` | 10 |
+| `a question about points as a whole` | 3 |
+| `a determinant` (3), `the function gcd` (2), `a quotient` (1) | 6 |
+| `a factor of a higher degree` | 2 |
+| `several long ranges` | 2 |
+| `a bound for alike unknowns with open cases`, `a bound with so many unknowns`, `a bound with sums over all elements`, `turning point`, one each | 4 |
+
+Counts, sums, means and optima over finite lists have a Lean proof if a table
+or one of the ways to [count without
+one](../docs/reference.md#checking-a-table-in-lean) is small enough. These
+kinds came last: joined points and loops, tables given by rules, averages over
+random unknowns, sums of fractions, counts up to declared changes, one long
+range seen through remainders, images with a finite complement or with
+comparisons, colourings and Latin squares by classes of values, and draws
+whose teams have given sums.
 
 ## Can Lean check a count or an optimum that comes from a table?
 
@@ -3372,10 +3398,12 @@ and an altered answer must be refused.
 | Probability that ten dice add up to 35 | 6¹⁰ | Count by total | 7631/104976 |
 | Mean square of a die when eight add up to 28 | 6⁸ | Count by total | 291887/19422 |
 
-All nine pass. On an Apple M1 Max Lean took 2.4 to 3.0 s and up
-to 392 MB for eight of them and 5.9 s for the mean of the largest die.
-About 2.3 s of each check goes into the general theorem, which every file
-proves anew.
+All nine pass. On an Apple M1 Max Lean took 2.8 to 3.2 s and up to 611 MB.
+About 2.7 s of each check goes into the general theorem, which every file
+proves anew. On b6a2993 the same questions took 2.7 to 3.6 s and up to
+401 MB, and the mean of the largest die 6.2 s: the kernel now looks through a
+list of values once, and calculates with integers in fewer steps. The larger
+memory is Lean's own library, which a tactic in the files needs.
 
 On d4f338c none of the nine could be checked. Seven had no export. The
 other two were exported as lists of choices, on which Lean gave no answer

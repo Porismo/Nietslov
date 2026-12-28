@@ -328,7 +328,8 @@ class InterfaceTests(TestCase):
         result = ns.construct(question)
         self.assertEqual(result["answer"]["roots"], [["-1/2", 2]])
         self.assertEqual(ns.verify(result["certificate"])["problem"], question)
-        self.assertEqual(ns.construct("Factor u^2+1")["status"], "unknown")
+        factors = ns.construct("Factor u^2+1")["answer"]["factors"]
+        self.assertEqual(factors, [{"terms": [[[0], "1"], [[2], "1"]], "multiplicity": 1}])
 
     def test_integer_domain_is_preserved_in_text_goals(self):
         question = "Determine r*s given r+s=1 over nonnegative integers"

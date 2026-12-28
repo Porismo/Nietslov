@@ -15,12 +15,14 @@ mod calculus;
 #[path = "goal_composition.rs"]
 mod composition;
 pub use composition::{Composition, Plan as CompositionPlan, Split as CompositionSplit};
+#[path = "goal_factor.rs"]
+mod factor;
+pub use factor::IrreducibleFactor;
 #[path = "goal_finite.rs"]
 mod finite;
 #[path = "goal_input.rs"]
 mod input;
-pub(crate) const MODEL_AXES: usize = 128;
-pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
+pub(crate) use input::{fits, lean_formula, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
 #[path = "goal_parts.rs"]
@@ -37,6 +39,7 @@ pub use squares::{
 };
 #[path = "goal_resources.rs"]
 mod resources;
+pub(crate) use resources::GRAIN;
 pub use resources::{ResourceUsage, Resources};
 #[path = "goal_roots.rs"]
 mod roots;
@@ -193,8 +196,9 @@ pub enum BoundProof {
     /// Subtract these multiples of the rows. The rest falls apart into pieces
     /// that share no unknown, and each piece is nonnegative.
     Split { weights: Vec<(usize, String)> },
-    /// A sum of powers is least where its logarithmic slopes balance.
-    Powers,
+    /// A sum of powers of positive unknowns is convex in their logarithms, so
+    /// it is least where its slope is a combination of the slopes of rows.
+    Powers(squares::Balance),
     /// Squares and multiples of the rows add up to the objective less its
     /// value.
     Squares(Box<squares::Squares>),
@@ -309,10 +313,11 @@ pub enum Answer {
         variable: String,
         roots: Vec<RealRoot>,
     },
+    /// The number times the powers of the factors is the polynomial.
     Factors {
-        variable: String,
+        variables: Vec<String>,
         scalar: String,
-        factors: Vec<LinearFactor>,
+        factors: Vec<IrreducibleFactor>,
     },
     Sum {
         start: String,
@@ -763,6 +768,9 @@ impl Problem {
     }
 
     fn replay_budget(&self) -> usize {
+        if self.task == Goal::Factor {
+            return squares::REPLAY;
+        }
         self.space
             .as_ref()
             .map_or(DEFAULT_BUDGET, input::Space::replay_budget)
@@ -911,8 +919,13 @@ fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Probl
         BoundProof::Levels { cases } if points.is_empty() => {
             return squares::check_levels(problem, value, example, cases, left);
         }
-        BoundProof::Rank { .. } | BoundProof::Levels { .. } => return Err("invalid bound".into()),
-        BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
+        BoundProof::Powers(balance) if points.is_empty() => {
+            return squares::check_powers(problem, value, example, balance, left);
+        }
+        BoundProof::Rank { .. } | BoundProof::Levels { .. } | BoundProof::Powers(_) => {
+            return Err("invalid bound".into())
+        }
+        BoundProof::Split { .. } | BoundProof::Inner { .. } => {}
     }
     let p = if inner {
         input::algebra(problem.trim())?
@@ -966,11 +979,20 @@ fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     }
     let mut left = budget;
     let inner = budget > 0 && input::inner::reads(problem);
-    let real = match budget {
-        0 => None,
+    let (real, balanced) = match budget {
+        0 => (None, None),
         _ => squares::reads(problem, &mut left),
     };
     let mut spent = budget - left;
+    if let Some(c) = balanced {
+        let mut result = Discovery {
+            goal: input::algebra(problem.trim()).ok().map(|p| p.task),
+            work: spent,
+            ..Discovery::default()
+        };
+        result.settle(c);
+        return result;
+    }
     if real != Some(true) && !inner {
         usage.limits.work = left;
         let mut result = if real.is_some() {
@@ -1329,12 +1351,13 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
-    if p.task == Goal::Observables || roots::applies(p) {
-        let attempt = if p.task == Goal::Observables {
-            p.observables(&mut left, &mut result.trials, false)
-                .map(|(answer, _)| answer)
-        } else {
-            roots::discover(p, &mut left, &mut result.root_search)
+    if matches!(p.task, Goal::Observables | Goal::Factor) || roots::applies(p) {
+        let attempt = match p.task {
+            Goal::Observables => p
+                .observables(&mut left, &mut result.trials, false)
+                .map(|(answer, _)| answer),
+            Goal::Factor => factor::discover(p, &mut left),
+            _ => roots::discover(p, &mut left, &mut result.root_search),
         };
         result.work = initial - left;
         match attempt {
@@ -1561,6 +1584,21 @@ fn prepare_observation<'a>(
     (parsed, reading)
 }
 
+/// A polynomial in Lean, term by term.
+fn lean_sum(terms: &[(Vec<usize>, String)]) -> String {
+    let mut sum = vec!["(0 : K)".to_string()];
+    for (powers, c) in terms {
+        let mut term = format!("({c} : K)");
+        for (i, power) in powers.iter().enumerate() {
+            if *power != 0 {
+                term += &format!(" * v{i} ^ {power}");
+            }
+        }
+        sum.push(term);
+    }
+    sum.join(" + ")
+}
+
 // Supply the affine combination explicitly. Direct elimination inside
 // the verifier can otherwise produce extremely deep proof terms.
 fn affine_identity(p: &Problem, value: &str, example: &BTreeMap<String, String>) -> Option<String> {
@@ -1755,6 +1793,41 @@ impl Certificate {
         })
     }
 
+    /// A best value with a proof that the writer in `squares::lean` knows.
+    fn claimed(&self) -> Result<Option<squares::lean::Claimed<'_>>> {
+        use squares::lean::{By, Claimed};
+        let (value, example, points, proof) = match (self.squares()?, &self.answer) {
+            (Some((value, example, points, all)), _) => (value, example, points, By::Squares(all)),
+            (
+                _,
+                Answer::Bound {
+                    value,
+                    example,
+                    points,
+                    proof,
+                },
+            ) => {
+                let proof = match proof {
+                    BoundProof::Powers(balance) => By::Powers(balance),
+                    BoundProof::Split { weights } => By::Split(weights),
+                    BoundProof::Inner { weights, bounds } => By::Inner(weights, bounds),
+                    BoundProof::Rank { cut } => By::Rank(cut),
+                    BoundProof::Levels { cases } => By::Levels(cases),
+                    _ => return Ok(None),
+                };
+                (&value[..], example, &points[..], proof)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Claimed {
+            text: &self.problem,
+            value,
+            example,
+            points,
+            proof,
+        }))
+    }
+
     fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
@@ -1843,6 +1916,12 @@ impl Certificate {
             }
             return Ok(p);
         }
+        if p.task == Goal::Factor {
+            if self.depth != 0 || !factor::verify(&p, &self.answer, &mut limit)? {
+                return Err("invalid product".into());
+            }
+            return Ok(p);
+        }
         if roots::applies(&p) || matches!(self.answer, Answer::RealRoots { .. }) {
             if self.depth != 0 || !roots::verify(&p, &self.answer, limit)? {
                 return Err("invalid product".into());
@@ -1855,9 +1934,6 @@ impl Certificate {
                 space.proof(&self.problem, &p, &self.answer, 0)?;
             }
             g.check_example(&p, &self.answer)?;
-        }
-        if export && finite::unexported_sum(&p) {
-            return Err(finite::UNEXPORTED.into());
         }
         // Avoid replaying an expensive enumeration that cannot be exported.
         if let Some(s @ input::Space::Steps(_)) = p.space.as_ref().filter(|_| export) {
@@ -1941,11 +2017,11 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
-        if let Some((value, example, _, proof)) = self.squares()? {
-            return squares::lean::lean(&self.problem, value, example, proof, work);
+        if let Some(claimed) = self.claimed()? {
+            return squares::lean::lean(claimed, work);
         }
         if let Some(proof) = &self.projection {
-            return proof.lean(&p, &self.answer);
+            return proof.lean(&p, &self.answer, &mut { work });
         }
         if p.space.is_none() && matches!(p.task, Goal::Minimum | Goal::Maximum) {
             return p.turning_point_lean(&self.answer, &mut { work });
@@ -2011,12 +2087,17 @@ impl Certificate {
             Answer::Factors {
                 scalar, factors, ..
             } => {
+                // A factor of degree one cannot split. Lean has no proof
+                // here that one of a higher degree does not.
+                let linear = |f: &IrreducibleFactor| {
+                    f.terms.iter().all(|(m, _)| m.iter().sum::<usize>() <= 1)
+                };
+                if !factors.iter().all(linear) {
+                    return Err("a factor of a higher degree has no Lean export".into());
+                }
                 let mut product = format!("({scalar} : K)");
                 for f in factors {
-                    product += &format!(
-                        " * (({} : K) * v0 + ({} : K)) ^ {}",
-                        f.linear, f.constant, f.multiplicity
-                    );
+                    product += &format!(" * ({}) ^ {}", lean_sum(&f.terms), f.multiplicity);
                 }
                 product
             }
@@ -2025,7 +2106,7 @@ impl Certificate {
             | Answer::Inverse { .. }
             | Answer::Singular { .. } => return Err("missing matrix".into()),
             Answer::Observables { .. } => return Err("missing observable basis".into()),
-            Answer::Cofinite { .. } => return Err("cofinite image has no Lean export".into()),
+            Answer::Cofinite { .. } => return projection::cofinite::lean(&p, &mut { work }),
             Answer::Image { .. } => return Err("missing projection".into()),
             Answer::Count { .. } => return p.integer_lean(&self.answer, None, &mut { work }),
             Answer::Points { .. } => return Err("missing finite domain".into()),
@@ -2044,19 +2125,7 @@ impl Certificate {
                 format!("({value} : K)")
             }
             Answer::Value { value } => format!("({value} : K)"),
-            Answer::Polynomial { terms, .. } => {
-                let mut sum = vec!["(0 : K)".to_string()];
-                for (powers, c) in terms {
-                    let mut term = format!("({c} : K)");
-                    for (i, power) in powers.iter().enumerate() {
-                        if *power != 0 {
-                            term += &format!(" * v{i} ^ {power}");
-                        }
-                    }
-                    sum.push(term);
-                }
-                sum.join(" + ")
-            }
+            Answer::Polynomial { terms, .. } => lean_sum(terms),
             Answer::Unique { values } => p
                 .vars
                 .iter()

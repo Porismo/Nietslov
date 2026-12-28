@@ -4,8 +4,8 @@
 //! Good where few conditions are open at a time, or where it matters which
 //! values are taken but not by whom.
 use super::{
-    bits, blocks::Blocks, first, map::Map, Con, Field, Fun, Group, Links, List, Mask, Op, Out,
-    Pair, Rc, Result, Row, Solver, State, Step, Table, Weight, GONE, TURN,
+    bits, blocks::Blocks, find, first, map::Map, order::choices, Con, Field, Fun, Group, Links,
+    List, Mask, Op, Out, Pair, Rc, Result, Row, Solver, State, Step, Table, Weight, GONE, TURN,
 };
 use std::mem::take;
 
@@ -24,6 +24,8 @@ pub(super) const TOIL: usize = if cfg!(test) { 1 << 4 } else { 1 << 12 };
 const ALL: u32 = GONE;
 const NONE: u32 = GONE - 1;
 const NEW: u32 = GONE - 2;
+/// The number of all points that no later pair can reach.
+const CLOSED: u8 = 127;
 
 /// A condition on the unknowns of one scope: the scope, then what is left.
 type Fact = u64;
@@ -53,6 +55,10 @@ enum Left {
     Other(Box<[u64]>),
 }
 
+/// What a condition says about single unknowns, by their number in the
+/// scope, and what it says beyond that.
+type Force = (Vec<(u32, Mask)>, u32);
+
 /// The terms of a sum from one on.
 struct Tail {
     op: Op,
@@ -61,6 +67,8 @@ struct Tail {
     next: u32,
     count: usize,
     ends: (i64, i64),
+    /// The most that one of them can change the sum.
+    swing: i64,
 }
 
 /// Points and the pairs of them that each unknown can choose.
@@ -88,6 +96,8 @@ struct Line {
     now: Vec<u32>,
     moved: Vec<bool>,
     scopes: Vec<Box<[u32]>>,
+    /// The first unknown of each scope, and the scope of the others.
+    head: Vec<u32>,
     tail: Vec<u32>,
     seats: Map<Box<[u32]>, u32>,
     left: Vec<Rc<Left>>,
@@ -95,6 +105,7 @@ struct Line {
     /// The mask if this is about one unknown.
     mask: Vec<Mask>,
     after: Vec<Box<[u32]>>,
+    force: Vec<Option<Rc<Force>>>,
     /// Several conditions that take the place of one.
     many: Vec<Vec<(Vec<u32>, u32)>>,
     others: Map<u32, (Con, Vec<Mask>)>,
@@ -157,6 +168,7 @@ impl Line {
         let left = Rc::new(left);
         self.left.push(left.clone());
         self.after.push(vec![NEW; size].into());
+        self.force.push(None);
         self.ids.insert(left, id);
         id
     }
@@ -179,6 +191,7 @@ impl Line {
         };
         let s = self.scopes.len() as u32;
         self.scopes.push(scope.into());
+        self.head.push(scope[0]);
         self.tail.push(tail);
         self.seats.insert(scope.into(), s);
         self.bytes += 96 + 8 * scope.len();
@@ -224,6 +237,34 @@ impl Line {
         }
     }
 
+    /// The same for two unknowns, from the positions of the second that go
+    /// with each one of the first.
+    fn table(&mut self, base: [Mask; 2], with: impl Fn(usize) -> Mask) -> u32 {
+        let [rows, width] = base.map(wide);
+        let mut ok = vec![0u64; (rows * width).div_ceil(64)];
+        let (mut some, mut full) = (false, true);
+        for p in bits(base[0]) {
+            let m = with(p) & base[1];
+            some |= m != 0;
+            full &= m == base[1];
+            let (word, shift) = (p * width / 64, p * width % 64);
+            let (low, rest) = (m << shift, m >> 1 >> (127 - shift));
+            let words = [low as u64, (low >> 64) as u64, rest as u64];
+            for (o, w) in ok[word..].iter_mut().zip(words) {
+                *o |= w;
+            }
+        }
+        self.toil += 2 * (base[0].count_ones() * base[1].count_ones()) as usize;
+        match (some, full) {
+            (false, _) => NONE,
+            (_, true) => ALL,
+            _ => self.put(
+                Left::List([rows as u8, width as u8].into(), ok.into()),
+                rows,
+            ),
+        }
+    }
+
     /// What these terms leave of a condition on their sum.
     fn sum(&mut self, tail: u32, rest: i64, op: Op) -> u32 {
         if tail == GONE {
@@ -248,14 +289,12 @@ impl Line {
             return c;
         }
         let c = if t.count == 1 {
-            let (xs, base) = (t.xs.clone(), t.base);
-            let keep = bits(base).filter(|&p| op.holds(xs[p], rest));
-            let m = keep.fold(0, |m, p| m | 1 << p);
+            let (m, base) = (op.within(&t.xs, t.base, rest), t.base);
             self.unary(m, base)
         } else {
             let u = &self.tails[t.next as usize];
             let (xs, ys, base) = (t.xs.clone(), u.xs.clone(), [t.base, u.base]);
-            self.list(&base, |at| op.holds(xs[at[0]] + ys[at[1]], rest))
+            self.table(base, |p| op.within(&ys, base[1], rest - xs[p]))
         };
         self.sums.insert((tail, rest), c);
         self.bytes += 48;
@@ -368,7 +407,9 @@ impl Line {
         let mut names: Vec<u8> = vec![];
         let mut new = Vec::with_capacity(live.len());
         for (i, x) in of.iter().enumerate() {
-            if keep(i) {
+            if keep(i) && *x == CLOSED {
+                new.push(CLOSED);
+            } else if keep(i) {
                 let name = names.iter().position(|y| y == x).unwrap_or(names.len());
                 if name == names.len() {
                     names.push(*x);
@@ -386,6 +427,63 @@ impl Line {
         }
         let size = wide(w.base[k]);
         self.put(Left::Web(web, k as u32, new.into()), size)
+    }
+
+    /// Look at the pairs of a web that the domains of the choice at hand leave.
+    /// Do they still join what has to be joined, or close any loop? Points
+    /// without such a pair no longer matter.
+    fn close(&mut self, s: u32, c: u32) -> u32 {
+        let left = self.left[c as usize].clone();
+        let &Left::Web(web, step, ref of) = &*left else {
+            unreachable!()
+        };
+        let w = &self.webs[web as usize];
+        let live = &w.live[step as usize];
+        let mut group = [u32::from(CLOSED); 128];
+        for (&x, &g) in live.iter().zip(&**of) {
+            group[x as usize] = u32::from(g & 127);
+        }
+        let mut root: [u32; 128] = std::array::from_fn(|i| i as u32);
+        let (mut open, mut loops, mut count) = (0u128, false, live.len());
+        let steps = w.steps[step as usize..].iter();
+        for (pairs, &u) in steps.zip(&*self.scopes[s as usize]) {
+            let m = self.mask[self.now[u as usize] as usize];
+            count += pairs.len();
+            for &(a, b, _) in pairs.iter().filter(|p| p.2 & m != 0) {
+                open |= 1 << a | 1 << b;
+                let [a, b] = [a, b].map(|x| find(&mut root, group[x as usize]));
+                loops |= a == b;
+                root[a as usize] = b;
+            }
+        }
+        self.toil += 8 + count / 4;
+        if w.joined {
+            let need = of.iter().filter(|x| **x & 128 > 0);
+            let mut homes = need.map(|x| find(&mut root, u32::from(x & 127)));
+            let home = homes.next();
+            if homes.any(|h| Some(h) != home) {
+                return NONE;
+            }
+        } else if !loops {
+            return ALL;
+        }
+        let (mut names, mut next) = ([CLOSED; 128], 0);
+        let anew = |(&x, &g): (&u8, &u8)| {
+            if open >> x & 1 == 0 {
+                return CLOSED;
+            }
+            let name = &mut names[(g & 127) as usize];
+            if *name == CLOSED {
+                (*name, next) = (next, next + 1);
+            }
+            *name | g & 128
+        };
+        let new: Box<[u8]> = live.iter().zip(&**of).map(anew).collect();
+        if new == *of {
+            return c;
+        }
+        let size = self.after[c as usize].len();
+        self.put(Left::Web(web, step, new), size)
     }
 
     /// The conditions that take the place of this one. None if nothing is
@@ -454,12 +552,11 @@ impl Line {
         let at = |v: u32| scope.binary_search(&v).unwrap();
         let ways = own.iter().fold(1usize, |n, &m| n.saturating_mul(wide(m)));
         let c = match con {
+            Con::Pair(p) if p.a < p.b => self.table([own[0], own[1]], |a| p.with(a)),
             Con::Pair(p) => {
-                let swap = p.a > p.b;
-                self.list(&own, |i| {
-                    let (a, b) = if swap { (i[1], i[0]) } else { (i[0], i[1]) };
-                    p.ok.get(a).is_some_and(|m| m >> b & 1 == 1)
-                })
+                let back = p.back();
+                let with = |b| back.get(b).copied().unwrap_or(0);
+                self.table([own[0], own[1]], with)
             }
             Con::Row(r) => {
                 let mut terms: Vec<_> = r.terms.iter().collect();
@@ -530,10 +627,13 @@ impl Line {
         if let Some(&t) = self.tail_ids.get(&key) {
             return t;
         }
-        let (lo, hi) = super::ends(xs, base);
-        let (count, ends) = match self.tails.get(next as usize) {
-            Some(t) => (t.count + 1, (t.ends.0 + lo, t.ends.1 + hi)),
-            None => (1, (lo, hi)),
+        let (lo, hi) = xs.ends(base);
+        let (count, ends, swing) = match self.tails.get(next as usize) {
+            Some(t) => {
+                let ends = (t.ends.0 + lo, t.ends.1 + hi);
+                (t.count + 1, ends, t.swing.max(hi - lo))
+            }
+            None => (1, (lo, hi), hi - lo),
         };
         self.bytes += 160 + 16 * xs.len();
         self.tails.push(Tail {
@@ -543,6 +643,7 @@ impl Line {
             next,
             count,
             ends,
+            swing,
         });
         let t = self.tails.len() as u32 - 1;
         self.tail_ids.insert(key, t);
@@ -740,24 +841,127 @@ impl Line {
             NONE => return false,
             _ => {}
         }
-        let u = s as usize;
-        if u >= self.base.len() {
+        if (s as usize) < self.base.len() {
+            let new = self.meet(self.now[s as usize], c);
+            return self.turn(s, new);
+        }
+        if self.ranks.as_ref().is_some_and(|r| r.on) || !self.tight(c) {
             self.fresh.push(fact(s, c));
             return true;
         }
-        let old = self.now[u];
-        let new = self.meet(old, c);
-        if new == NONE {
-            return false;
+        let (own, beyond) = &*self.forced(c);
+        match *beyond {
+            NONE => return false,
+            ALL => {}
+            c => self.fresh.push(fact(s, c)),
         }
-        if new != old {
-            if !self.moved[u] {
-                self.moved[u] = true;
-                self.touched.push((s, old));
+        own.iter().all(|&(i, m)| {
+            let u = self.scopes[s as usize][i as usize];
+            let now = self.mask[self.now[u as usize] as usize];
+            let new = match now & m {
+                m if m == now => return true,
+                m => self.unary(m, self.base[u as usize]),
+            };
+            self.turn(u, new)
+        })
+    }
+
+    /// Change the domain of an unknown for the choice at hand.
+    fn turn(&mut self, u: u32, new: u32) -> bool {
+        let old = self.now[u as usize];
+        if new != old && new != NONE {
+            if !std::mem::replace(&mut self.moved[u as usize], true) {
+                self.touched.push((u, old));
             }
-            self.now[u] = new;
+            self.now[u as usize] = new;
         }
-        true
+        new != NONE
+    }
+
+    /// May a condition say something about single unknowns?
+    fn tight(&self, c: u32) -> bool {
+        match &*self.left[c as usize] {
+            Left::List(..) => true,
+            &Left::Sum(tail, rest) => {
+                let t = &self.tails[tail as usize];
+                let (low, high) = (rest - t.ends.0, t.ends.1 - rest);
+                match t.op {
+                    Op::Differ => false,
+                    Op::AtMost => low < t.swing,
+                    Op::Equal => low.min(high) < t.swing,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Read what a condition says about single unknowns.
+    fn forced(&mut self, c: u32) -> Rc<Force> {
+        if let Some(f) = &self.force[c as usize] {
+            return f.clone();
+        }
+        let left = self.left[c as usize].clone();
+        let (mut own, mut beyond) = (vec![], c);
+        match &*left {
+            Left::List(sizes, ok) => {
+                let (mut seen, mut met): (Vec<Mask>, _) = (vec![0; sizes.len()], 0);
+                for (k, &w) in ok.iter().enumerate() {
+                    for i in bits(w.into()) {
+                        let mut rest = 64 * k + i;
+                        for (&s, m) in sizes.iter().zip(&mut seen).rev() {
+                            *m |= 1 << (rest % s as usize);
+                            rest /= s as usize;
+                        }
+                        met += 1;
+                    }
+                }
+                self.toil += 16 + ok.len() + met / 4;
+                let count = |m: &Mask| m.count_ones() as usize;
+                if met == seen.iter().map(count).product::<usize>() {
+                    beyond = ALL;
+                }
+                let some = (0..).zip(seen).zip(&**sizes);
+                let some = some.filter(|((_, m), &s)| m.count_ones() < s.into());
+                own.extend(some.map(|x| x.0));
+            }
+            &Left::Sum(tail, rest) => {
+                let first = &self.tails[tail as usize];
+                let (op, (lo, hi)) = (first.op, first.ends);
+                let (mut low, mut top) = (0, 0);
+                let (mut t, mut i) = (tail, 0);
+                while let Some(x) = self.tails.get(t as usize) {
+                    let (a, b) = x.xs.ends(x.base);
+                    let mut keep = x.xs.upto(x.base, rest - (lo - a), false);
+                    if op == Op::Equal {
+                        keep &= !x.xs.upto(keep, rest - (hi - b), true);
+                    }
+                    if keep != x.base {
+                        own.push((i, keep));
+                    }
+                    if keep != 0 {
+                        let (a, b) = x.xs.ends(keep);
+                        (low, top) = (low + a, top + b);
+                    }
+                    (t, i) = (x.next, i + 1);
+                }
+                self.toil += 16 + 4 * i as usize;
+                if low > rest || op == Op::Equal && top < rest || own.iter().any(|x| x.1 == 0) {
+                    beyond = NONE;
+                } else if top <= rest {
+                    // Equal ends that meet the sum leave no choice either.
+                    beyond = if op == Op::AtMost || low == top {
+                        ALL
+                    } else {
+                        c
+                    };
+                }
+            }
+            _ => {}
+        }
+        self.bytes += 48 + 32 * own.len();
+        let force = Rc::new((own, beyond));
+        self.force[c as usize] = Some(force.clone());
+        force
     }
 
     /// Settle unknown `t` at position `p`. `turn` are the facts whose scope
@@ -834,11 +1038,11 @@ impl Line {
             let from = self.key.len();
             while sound && fresh.get(i).is_some_and(|f| f >> 32 == s) {
                 look = true;
-                sound = self.join(fresh[i], &mut list);
+                sound = self.join(fresh[i], true, &mut list);
                 i += 1;
             }
             while sound && stay.get(j).is_some_and(|f| f >> 32 == s) {
-                sound = self.join(stay[j], &mut list);
+                sound = self.join(stay[j], false, &mut list);
                 j += 1;
             }
             if self.key.len() > from + 1 {
@@ -846,8 +1050,7 @@ impl Line {
                 self.key.dedup();
             }
             if sound && list != ALL {
-                look |= (self.scopes[s as usize].iter()).any(|&u| self.moved[u as usize]);
-                if look {
+                if look || self.stirred(s as u32) {
                     list = self.fit(s as u32, list);
                 }
                 match list {
@@ -861,16 +1064,27 @@ impl Line {
         sound
     }
 
-    fn join(&mut self, f: Fact, list: &mut u32) -> bool {
-        let c = f as u32;
-        if !matches!(&*self.left[c as usize], Left::List(..)) {
-            self.key.push(f);
-        } else if *list == ALL {
-            *list = c;
-        } else {
-            *list = self.meet(*list, c);
+    /// Put a fact with the others about the same unknowns. False if nothing
+    /// meets it.
+    fn join(&mut self, f: Fact, fresh: bool, list: &mut u32) -> bool {
+        let (s, c) = parts(f);
+        match &*self.left[c as usize] {
+            Left::List(..) if *list == ALL => *list = c,
+            Left::List(..) => *list = self.meet(*list, c),
+            Left::Web(..) if fresh || self.stirred(s) => match self.close(s, c) {
+                NONE => return false,
+                ALL => {}
+                c => self.key.push(fact(s, c)),
+            },
+            _ => self.key.push(f),
         }
         *list != NONE
+    }
+
+    /// Has the domain of one of these unknowns changed?
+    fn stirred(&self, s: u32) -> bool {
+        let scope = self.scopes[s as usize].iter();
+        scope.into_iter().any(|&u| self.moved[u as usize])
     }
 
     /// Forget all conditions that neither these states before unknown `t` nor
@@ -891,6 +1105,7 @@ impl Line {
         let mut others = take(&mut self.others);
         (self.ids, self.both, self.fits) = Default::default();
         (self.sums, self.mask, self.many) = Default::default();
+        self.force.clear();
         let scopes: usize = self.scopes.iter().map(|s| 96 + 8 * s.len()).sum();
         let tails: usize = self.tails.iter().map(|t| 160 + 16 * t.xs.len()).sum();
         self.bytes = scopes + tails;
@@ -1075,6 +1290,9 @@ fn renamed(con: &Con, at: impl Fn(u32) -> u32) -> Con {
 
 /// What is left, and the weight of all choices that leave it.
 type Kept<W> = (Rc<[Fact]>, W);
+/// The bytes that this takes besides the facts, and those to find it again.
+const STATE: usize = 96;
+const ENTRY: usize = 48;
 
 /// One part on its way along one order of its unknowns. It can pause.
 struct Walk<W> {
@@ -1082,7 +1300,11 @@ struct Walk<W> {
     gain: Vec<Option<Rc<Vec<W>>>>,
     /// The least that the later unknowns cost.
     later: Vec<i64>,
-    /// The unknown at hand, and the first choice that has not met it yet.
+    /// The bits that this order has to remember after each step, if they can
+    /// be told, and the work so far.
+    guess: Vec<u32>,
+    spent: usize,
+    /// The unknown at hand, and how many choices have met it.
     t: usize,
     i: usize,
     /// What comes with each position, by the number of labels.
@@ -1099,8 +1321,8 @@ struct Walk<W> {
 pub(super) struct Lines<W> {
     total: W,
     parts: Vec<State<W>>,
-    /// The last part along each order that may suit it.
-    walks: Vec<Walk<W>>,
+    /// The last part along the order that suits it best.
+    walk: Option<Walk<W>>,
     /// The same by blocks, if it has any. May a longer search find some?
     blocks: Option<Blocks>,
     look: bool,
@@ -1118,19 +1340,34 @@ pub(super) enum Track<W> {
 
 impl<W: Weight> Walk<W> {
     fn new(line: Line, gain: Vec<Option<Rc<Vec<W>>>>, later: Vec<i64>, key: Rc<[Fact]>) -> Self {
+        let size = STATE + 8 * key.len();
         Self {
             line,
             gain,
             later,
+            guess: vec![],
+            spent: 0,
             t: 0,
             i: 0,
             ways: vec![],
             now: vec![(key, W::unit())],
             next: vec![],
             index: Map::default(),
-            sizes: (0, 0),
+            sizes: (size, 0),
             held: 0,
         }
+    }
+
+    /// Roughly how much work is left, if it goes on as so far. None if that
+    /// cannot be told.
+    fn need(&self) -> Option<usize> {
+        let (done, rest) = self.guess.split_at_checked(self.t)?;
+        let all = (self.i + self.now.len()).max(1);
+        let here = choices(rest.get(..1)?) * self.i as u128 / all as u128;
+        // To begin with, 32 small steps for each choice are a fair guess.
+        let done = choices(done) + here + ((TOIL as u128 / 8) << 16);
+        let left = (choices(rest) - here).saturating_mul(self.spent as u128 + 4);
+        Some(usize::try_from(left / done).unwrap_or(usize::MAX))
     }
 }
 
@@ -1158,7 +1395,7 @@ impl<W: Weight> Solver<'_, W> {
             *track = Track::Open(Box::new(Lines {
                 total,
                 parts,
-                walks: vec![],
+                walk: None,
                 blocks: None,
                 look: true,
                 ready: false,
@@ -1167,10 +1404,9 @@ impl<W: Weight> Solver<'_, W> {
         let Track::Open(q) = track else {
             return Ok(None);
         };
-        // What is the most likely to settle a long search gets more time.
-        let from = self.steps;
-        let long = from + 8 * slice;
+        let mut from = self.steps;
         while let Some(p) = q.parts.last() {
+            let before = self.steps;
             for (i, &v) in p.vars.iter().enumerate() {
                 self.place[v as usize] = i as u32;
             }
@@ -1181,37 +1417,44 @@ impl<W: Weight> Solver<'_, W> {
                 self.pay(&mut toil)?;
             }
             if !std::mem::replace(&mut q.ready, true) {
-                for order in self.line_orders(p) {
-                    match self.walk(p, &order) {
-                        None => {
-                            *track = Track::Shut;
-                            return Ok(None);
-                        }
-                        Some(None) => return Ok(Some(W::none())),
-                        Some(Some(w)) => q.walks.push(w),
+                let mut steps = 0;
+                let (order, guess) = self.line_order(p, &mut steps);
+                self.pay(&mut steps)?;
+                match self.walk(p, &order, guess) {
+                    None => {
+                        *track = Track::Shut;
+                        return Ok(None);
                     }
+                    Some(None) => return Ok(Some(W::none())),
+                    Some(walk) => q.walk = walk,
                 }
             }
-            let ranked = q.walks.iter().any(|w| w.line.ranks.is_some());
-            let end = if ranked { long } else { from + slice };
+            // The turn is for the walk, not for getting ready. What is the most
+            // likely to settle a long search gets more time.
+            from += self.steps - before;
+            let long = from + 8 * slice;
             let last = q.parts.len() == 1;
             let room = cap.zip(q.total.cost()).filter(|_| last);
             let room = room.map(|(c, t)| c - t);
             let mut found = None;
-            let mut k = 0;
-            while k < q.walks.len() && found.is_none() {
-                let ways = q.walks.len() - k;
-                self.stop = self.steps + end.saturating_sub(self.steps) / ways;
-                match self.go(&mut q.walks[k], room) {
-                    Ok(None) => {
-                        self.held -= q.walks.remove(k).held;
-                        continue;
-                    }
+            // An order that promises far too much waits for a longer turn.
+            let near = |w: &&mut Walk<W>| w.need().is_none_or(|n| n / 64 <= slice);
+            if let Some(w) = q.walk.as_mut().filter(near) {
+                let ranked = w.line.ranks.is_some();
+                self.stop = if ranked { long } else { from + slice };
+                let mut result = self.go(w, room);
+                // Who is soon done goes on.
+                let soon = w.need().is_some_and(|n| n <= 4 * slice);
+                if soon && result.as_ref().is_err_and(|e| *e == TURN) {
+                    self.stop = long;
+                    result = self.go(w, room);
+                }
+                match result {
+                    Ok(None) => self.held -= q.walk.take().map_or(0, |w| w.held),
                     Ok(w) => found = w,
                     Err(e) if e == TURN => {}
                     Err(e) => return Err(e),
                 }
-                k += 1;
             }
             if let (Some(b), None) = (&mut q.blocks, &found) {
                 // They know roughly how much is left to do.
@@ -1232,11 +1475,10 @@ impl<W: Weight> Solver<'_, W> {
                 Some(w) => {
                     q.total = q.total.times(&w);
                     q.parts.pop();
-                    q.walks.clear();
-                    (q.blocks, q.look, q.ready) = (None, true, false);
+                    (q.walk, q.blocks, q.look, q.ready) = (None, None, true, false);
                     self.held = 0;
                 }
-                None if q.walks.is_empty() && q.blocks.is_none() && !q.look => {
+                None if q.walk.is_none() && q.blocks.is_none() && !q.look => {
                     *track = Track::Shut;
                     return Ok(None);
                 }
@@ -1249,7 +1491,7 @@ impl<W: Weight> Solver<'_, W> {
 
     /// Get ready for one part. None if a condition is of a kind not known
     /// here, and nothing to walk if one cannot be met.
-    fn walk(&self, p: &State<W>, order: &[u32]) -> Option<Option<Walk<W>>> {
+    fn walk(&self, p: &State<W>, order: &[u32], guess: Vec<u32>) -> Option<Option<Walk<W>>> {
         let n = p.vars.len();
         let mut level = vec![0; n];
         for (k, &i) in order.iter().enumerate() {
@@ -1282,7 +1524,9 @@ impl<W: Weight> Solver<'_, W> {
             });
             later[t] = later[t + 1] + least.unwrap_or(0);
         }
-        Some(Some(Walk::new(l, gain, later, [].into())))
+        let mut walk = Walk::new(l, gain, later, [].into());
+        walk.guess = guess;
+        Some(Some(walk))
     }
 
     /// Go on with one part. None if that takes too much memory.
@@ -1291,7 +1535,8 @@ impl<W: Weight> Solver<'_, W> {
         let (mut turn, mut stay) = (vec![], vec![]);
         while w.t < n {
             let (l, t) = (&mut w.line, w.t);
-            while let Some((key, old)) = w.now.get(w.i) {
+            while let Some((key, old)) = w.now.pop() {
+                w.sizes.0 -= STATE + 8 * key.len();
                 let (mut size, mut key) = (0, &key[..]);
                 if l.ranks.is_some() {
                     size = key[0] as usize;
@@ -1322,7 +1567,7 @@ impl<W: Weight> Solver<'_, W> {
                 turn.clear();
                 stay.clear();
                 for &f in &key[doms..] {
-                    let here = l.scopes[parts(f).0 as usize][0] as usize == t;
+                    let here = l.head[parts(f).0 as usize] as usize == t;
                     if here { &mut turn } else { &mut stay }.push(f);
                 }
                 let here = l.mask[l.now[t] as usize];
@@ -1330,21 +1575,25 @@ impl<W: Weight> Solver<'_, W> {
                     let Some(more) = &w.ways[size][p] else {
                         continue;
                     };
+                    let own;
                     let new = match &w.gain[t] {
-                        Some(g) => old.times(&g[p]),
-                        None => old.clone(),
+                        Some(g) => {
+                            own = old.times(&g[p]);
+                            &own
+                        }
+                        None => &old,
                     };
                     let past = |c: i64| new.cost().is_some_and(|v| v + w.later[t + 1] >= c);
                     if cap.is_some_and(past) || !l.step(t, p, &turn, &stay, more) {
                         continue;
                     }
                     match w.index.get(&l.key[..]) {
-                        Some(&i) => w.next[i as usize].1.add(&new),
+                        Some(&i) => w.next[i as usize].1.add(new),
                         None => {
                             let key: Rc<[Fact]> = l.key[..].into();
-                            w.sizes.1 += 8 * key.len() + 144;
+                            w.sizes.1 += STATE + ENTRY + 8 * key.len();
                             w.index.insert(key.clone(), w.next.len() as u32);
-                            w.next.push((key, new));
+                            w.next.push((key, new.clone()));
                         }
                     }
                 }
@@ -1357,11 +1606,12 @@ impl<W: Weight> Solver<'_, W> {
                 if !self.holds(&mut w.held, bytes) {
                     return Ok(None);
                 }
+                w.spent += l.toil / TOIL;
                 self.pay(&mut l.toil)?;
             }
-            w.now = take(&mut w.next);
-            w.index = Map::default();
-            w.sizes = (w.sizes.1, 0);
+            std::mem::swap(&mut w.now, &mut w.next);
+            w.index.clear();
+            w.sizes = (w.sizes.1 - ENTRY * w.now.len(), 0);
             w.ways.clear();
             (w.t, w.i) = (t + 1, 0);
             if self.held > self.usage.limits.table_bytes / 4 {
@@ -1379,11 +1629,13 @@ impl<W: Weight> Solver<'_, W> {
         if self.held > limit / 2 {
             return false;
         }
-        if self.live + self.held > limit {
-            self.memo.clear();
-            self.live = 0;
+        if self.live + self.held + self.drawn.bytes > limit {
+            self.drawn.forget();
+            self.shrink(limit / 4);
         }
-        self.usage.table(self.live + self.held).is_ok()
+        self.usage
+            .table(self.live + self.held + self.drawn.bytes)
+            .is_ok()
     }
 }
 

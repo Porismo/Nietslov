@@ -10,6 +10,8 @@ use num_traits::Zero;
 pub(super) struct Paths {
     pub joined: bool,
     pub directed: bool,
+    /// The points as the question names them. All else counts from zero.
+    pub names: Vec<i64>,
     pub needed: Vec<bool>,
     /// Two points and the node that is one if the pair is chosen and else
     /// zero. Without a node the pair is always there.
@@ -89,6 +91,7 @@ impl Graph {
             joined,
             directed,
             needed: (0..names.len()).map(|i| i < count).collect(),
+            names: names.into_iter().collect(),
             pairs,
             event: false,
         }))

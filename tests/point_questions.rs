@@ -1,7 +1,8 @@
 //! Questions about many points as a whole. One typical pair stands for all.
 use nietslov::{
     execute,
-    goal::{discover, Answer, Certificate},
+    goal::{discover, discover_with_resources, Answer, Certificate, Resources, Rule, Rules},
+    lean,
 };
 use serde_json::{json, Value};
 
@@ -298,6 +299,64 @@ fn one_strict_pair_keeps_the_value_if_a_pair_is_farther() {
 }
 
 #[test]
+#[ignore = "requires pinned Lean"]
+fn a_question_that_writes_out_all_pairs_has_a_lean_proof() {
+    // Rows in another form or order, and one more that changes nothing.
+    let square = "a^2+b^2=2; 2*d^2+2*c^2=4; e^2+f^2=2; h^2+g^2=2; a^2+1>0";
+    let dots = "(a*c+b*d)^2+(a*e+b*f)^2+(a*g+b*h)^2+(c*e+d*f)^2+(c*g+d*h)^2+(e*g+f*h)^2";
+    let inverses = "q*((a-e)^2+(b-f)^2)=1; p*((a-c)^2+(b-d)^2)=1; 3*r*((a-g)^2+(b-h)^2)=3; \
+        s*((e-c)^2+(f-d)^2)=1; t*((c-g)^2+(h-d)^2)=1; u*((e-g)^2+(f-h)^2)=1";
+    // Only points whose mark is one have to be apart.
+    let marks = "a,b,c,d,e,f,m,n,p; a^2+b^2=1; c^2+d^2=1; e^2+f^2=1; m^2=m; n^2=n; p^2=p";
+    let names = "a,b,c,d,e,f,g,h";
+    let sum = "places.sum_nonneg";
+    for (q, value, by) in [
+        (
+            format!("Model real {names}; {square}; minimum 3*({dots})-1"),
+            "23",
+            sum,
+        ),
+        (
+            format!("Model positive p,q,r,s,t,u; real {names}; {square}; {inverses}; minimum p+q+r+s+t+u"),
+            "5/4",
+            sum,
+        ),
+        // Radon's theorem, with one pair that is farther apart.
+        (apart(5, 3, 2).replacen("t<=", "t<", 1), "4", sum),
+        // One coordinate is fixed.
+        (
+            format!(
+                "Model real {marks}; (a-c)^2+(b-d)^2>=7/2*m*n; (a-e)^2+(b-f)^2>=7/2*m*p; \
+                    (c-e)^2+(d-f)^2>=7/2*n*p; a=0; maximum m+2*n+3*p"
+            ),
+            "5",
+            "places.count",
+        ),
+        // Fewer because of a row.
+        (
+            format!(
+                "Model real {marks}; m*n*(a*c+b*d+1/3)<=0; m*p*(a*e+b*f+1/3)<=0; \
+                    n*p*(c*e+d*f+1/3)<=0; 2*(m+n+p)<5; minimum 7-m-2*n-3*p"
+            ),
+            "2",
+            "places.limit",
+        ),
+    ] {
+        // Squares alone prove some of these too, and which proof comes first
+        // depends on the rounding of the machine.
+        let limits = Resources {
+            without: Rules::NONE.with(Rule::Squares).with(Rule::Split),
+            ..Resources::with_work(10 * WORK)
+        };
+        let c = discover_with_resources(&q, limits).certificate.unwrap();
+        let answer = serde_json::to_value(&c.answer).unwrap();
+        assert_eq!(answer["value"], value, "{q}");
+        assert!(c.lean_source().unwrap().contains(by), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
+}
+
+#[test]
 fn rows_of_a_pair_push_the_search() {
     // No dot product is positive: the axes with both signs. The goal alone
     // finds other points, and those break the row.
@@ -331,7 +390,7 @@ fn a_search_stops_once_it_meets_the_bound() {
     // As many lines at one angle as the bound of the lowest degree allows. A
     // search that went on after it met the bound would need more work.
     let goal = "all i<j: dot(v(i),v(j))^2<1; minimum max(i<j: dot(v(i),v(j))^2)";
-    for (count, dimension, expected, work) in [(28, 7, "1/9", 500), (276, 23, "1/25", 2_000_000)] {
+    for (count, dimension, expected, work) in [(28, 7, "1/9", 500), (276, 23, "1/25", 50_000)] {
         let problem = sphere(count, dimension, goal);
         let d = discover(&problem, work);
         let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));

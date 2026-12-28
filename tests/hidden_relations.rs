@@ -116,7 +116,7 @@ fn a_factor_without_a_real_root_leaves_one_value() {
             matches!(&c.answer, Answer::Image { values, .. } if values == &["1"]),
             "{q}"
         );
-        assert!(c.lean_source().is_err());
+        assert!(c.lean_source().is_ok());
     }
     // This factor has a real root on each side of zero.
     let q = "Image x given (x-1)*(x^4-3*x-4)=0; x>-1";

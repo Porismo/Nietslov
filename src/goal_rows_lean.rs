@@ -1,7 +1,7 @@
 //! The rows and the objective of a question as trees, in the order in which
 //! its statement lists them. One tree gives both the Lean statement and the
 //! data for the checker, so the two always have the same shape.
-use super::{minors, Domain, Graph, Node, Problem};
+use super::{minors, Domain, Graph, Id, Node, Problem};
 use crate::{goal::input::Expr, Int, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use std::rc::Rc;
@@ -22,6 +22,9 @@ pub(in crate::goal) enum Tree {
     Both(char, Rc<Tree>, Rc<Tree>),
     Over(Rc<Tree>, Int),
     Power(Rc<Tree>, u32),
+    /// A quotient as it stands in the question, and the product of the first
+    /// side and inverses that takes its place in a proof.
+    Quotient(Rc<Tree>, Rc<Tree>, Rc<Tree>),
 }
 
 impl Tree {
@@ -60,6 +63,7 @@ impl Tree {
             }
             Self::Over(a, n) => a.constant()? / n,
             Self::Power(a, k) => num_traits::Pow::pow(a.constant()?, *k),
+            Self::Quotient(_, _, own) => own.constant()?,
         })
     }
 
@@ -76,11 +80,18 @@ impl Tree {
 
     pub fn text(&self, names: &[String]) -> Result<String> {
         let mut out = String::new();
-        self.print(names, &mut out)?;
+        self.print(names, false, &mut out)?;
         Ok(out)
     }
 
-    fn print(&self, names: &[String], out: &mut String) -> Result<()> {
+    /// The text with products for all quotients.
+    pub fn flat(&self, names: &[String]) -> Result<String> {
+        let mut out = String::new();
+        self.print(names, true, &mut out)?;
+        Ok(out)
+    }
+
+    fn print(&self, names: &[String], flat: bool, out: &mut String) -> Result<()> {
         if out.len() > LENGTH {
             return Err(long());
         }
@@ -89,22 +100,26 @@ impl Tree {
             Self::Unknown(i) => *out += &names[*i],
             Self::Both(op, a, b) => {
                 out.push('(');
-                a.print(names, out)?;
+                a.print(names, flat, out)?;
                 *out += &format!(" {op} ");
-                b.print(names, out)?;
+                b.print(names, flat, out)?;
                 out.push(')');
+            }
+            Self::Quotient(_, _, own) if flat => own.print(names, flat, out)?,
+            Self::Quotient(a, b, _) => {
+                Self::Both('/', a.clone(), b.clone()).print(names, flat, out)?
             }
             Self::Over(a, n) => match &**a {
                 Self::Number(m) => *out += &format!("({m}/{n} : K)"),
                 a => {
                     out.push('(');
-                    a.print(names, out)?;
+                    a.print(names, flat, out)?;
                     *out += &format!(" / ({n} : K))");
                 }
             },
             Self::Power(a, k) => {
                 out.push('(');
-                a.print(names, out)?;
+                a.print(names, flat, out)?;
                 // Lean is slow to guess the type of an exponent.
                 *out += &format!(" ^ ({k} : Nat))");
             }
@@ -127,8 +142,20 @@ impl Tree {
             }
             Self::Over(a, n) => format!("(.over {} {})", a.data(), n - 1),
             Self::Power(a, k) => format!("(.pow {} {k})", a.data()),
+            Self::Quotient(_, _, own) => own.data(),
         }
     }
+}
+
+/// A quotient whose divisor is not a number.
+#[derive(Clone)]
+pub(in crate::goal) struct Divided {
+    /// What is divided.
+    pub top: Tree,
+    pub by: Tree,
+    pub inverse: Tree,
+    /// How many factors this divisor and those of earlier ones have.
+    pub factors: usize,
 }
 
 #[derive(Default)]
@@ -140,44 +167,108 @@ pub(in crate::goal) struct Rows {
     /// Unknowns that have to be whole numbers.
     pub whole: Vec<usize>,
     pub target: Option<Tree>,
+    /// The quotients, and the factors of their divisors. An unknown for the
+    /// inverse of each factor follows those of the question.
+    pub quotients: Vec<Divided>,
+    pub factors: Vec<Tree>,
 }
 
 /// A tree with its size and depth.
 type Sized = (Tree, usize, usize);
 
+fn joined(tree: Tree, a: &Sized, b: &Sized) -> Sized {
+    (tree, 1 + a.1 + b.1, 1 + a.2.max(b.2))
+}
+
+/// The determinant of a square table, by its first row.
+fn determinant(ids: &[Id], entry: impl Fn(Id) -> Option<Sized>) -> Option<Sized> {
+    let one = Some((Tree::Number(Int::one()), 1, 1));
+    minors(ids, one, |sum: &mut Option<Sized>, i, minor, plus| {
+        let (a, m) = (entry(i)?, minor.as_ref()?);
+        let term = joined(Tree::both('*', &a.0, &m.0), &a, m);
+        let zero = (Tree::Number(Int::zero()), 1, 1);
+        let old = sum.take().unwrap_or(zero);
+        let new = Tree::both(if plus { '+' } else { '-' }, &old.0, &term.0);
+        *sum = Some(joined(new, &old, &term)).filter(|s| s.1 <= SIZE);
+        sum.as_ref().map(|_| ())
+    })
+    .flatten()
+}
+
+/// The same with an unknown for each entry of a table of this size.
+pub(super) fn plain_determinant(size: usize) -> Result<Tree> {
+    let all: Vec<Id> = (0..size * size).collect();
+    let found = determinant(&all, |i| Some((Tree::Unknown(i), 1, 1)));
+    found.map(|t| t.0).ok_or_else(long)
+}
+
 impl Graph {
-    fn trees(&self) -> Vec<Option<Sized>> {
+    /// The inverse of a divisor, with an unknown for each factor. The last
+    /// factor comes first, as in the statement that the engine solves.
+    fn inverse(&self, id: Id, done: &[Option<Sized>], factors: &mut Vec<Tree>) -> Option<Tree> {
+        Some(match &self.nodes[id] {
+            Node::Binary('*', a, b) => {
+                let b = self.inverse(*b, done, factors)?;
+                Tree::both('*', &self.inverse(*a, done, factors)?, &b)
+            }
+            Node::Power(a, k) => Tree::Power(self.inverse(*a, done, factors)?.into(), *k),
+            _ => {
+                let t = &done[id].as_ref()?.0;
+                match t.constant() {
+                    Some(q) if q.is_zero() => return None,
+                    Some(q) => Tree::number(&q.recip()),
+                    None => {
+                        factors.push(t.clone());
+                        Tree::Unknown(self.domains.len() + factors.len() - 1)
+                    }
+                }
+            }
+        })
+    }
+
+    /// Expressions as trees, where the unknown after all others may stand for
+    /// one of them.
+    pub(super) fn expressions(&self, ids: &[Id], named: Option<Id>) -> Result<Vec<Tree>> {
+        let trees = self.trees(&mut Rows::default(), named);
+        let get = |i: &Id| trees[*i].as_ref().map(|t| t.0.clone()).ok_or_else(long);
+        ids.iter().map(get).collect()
+    }
+
+    fn trees(&self, rows: &mut Rows, named: Option<Id>) -> Vec<Option<Sized>> {
         let mut out: Vec<Option<Sized>> = vec![];
-        for node in &self.nodes {
+        for (id, node) in self.nodes.iter().enumerate() {
             let get = |i: usize| out[i].as_ref();
-            let of = |tree, a: &Sized, b: &Sized| (tree, 1 + a.1 + b.1, 1 + a.2.max(b.2));
             let next = match node {
+                _ if named == Some(id) => Some((Tree::Unknown(self.domains.len()), 1, 1)),
                 Node::Var(i) => Some((Tree::Unknown(*i), 1, 1)),
                 Node::Num(n) => Some((Tree::Number(Int::from(*n)), 1, 1)),
-                Node::Binary(op, a, b) => get(*a).zip(get(*b)).and_then(|(a, b)| {
+                Node::Binary(op, a, of_b) => get(*a).zip(get(*of_b)).and_then(|(a, b)| {
                     let tree = match op {
                         '+' | '-' | '*' => Tree::both(*op, &a.0, &b.0),
-                        '/' => a.0.over(&b.0)?,
+                        '/' => match a.0.over(&b.0) {
+                            Some(tree) => tree,
+                            None => {
+                                let inverse = self.inverse(*of_b, &out, &mut rows.factors)?;
+                                let own = Tree::both('*', &a.0, &inverse).into();
+                                rows.quotients.push(Divided {
+                                    top: a.0.clone(),
+                                    by: b.0.clone(),
+                                    inverse,
+                                    factors: rows.factors.len(),
+                                });
+                                let tree =
+                                    Tree::Quotient(a.0.clone().into(), b.0.clone().into(), own);
+                                return Some(joined(tree, a, &(b.0.clone(), 2 * b.1, b.2)));
+                            }
+                        },
                         _ => return None,
                     };
-                    Some(of(tree, a, b))
+                    Some(joined(tree, a, b))
                 }),
                 Node::Power(a, k) => {
                     get(*a).map(|a| (Tree::Power(Rc::new(a.0.clone()), *k), a.1 + 1, a.2 + 1))
                 }
-                Node::Det(ids) => {
-                    let one = Some((Tree::Number(Int::one()), 1, 1));
-                    minors(ids, one, |sum: &mut Option<Sized>, i, minor, plus| {
-                        let (a, m) = (get(i)?, minor.as_ref()?);
-                        let term = of(Tree::both('*', &a.0, &m.0), a, m);
-                        let zero = (Tree::Number(Int::zero()), 1, 1);
-                        let old = sum.take().unwrap_or(zero);
-                        let new = Tree::both(if plus { '+' } else { '-' }, &old.0, &term.0);
-                        *sum = Some(of(new, &old, &term)).filter(|s| s.1 <= SIZE);
-                        sum.as_ref().map(|_| ())
-                    })
-                    .flatten()
-                }
+                Node::Det(ids) => determinant(ids, |i| get(i).cloned()),
                 Node::Call(..) => None,
             };
             out.push(next.filter(|t| t.1 <= SIZE && t.2 <= DEPTH));
@@ -186,12 +277,10 @@ impl Graph {
     }
 
     fn lean_rows(&self) -> Result<Rows> {
-        let trees = self.trees();
+        let mut rows = Rows::default();
+        let trees = self.trees(&mut rows, None);
         let get = |i: usize| trees[i].as_ref().map(|t| t.0.clone()).ok_or_else(long);
-        let mut rows = Rows {
-            target: Some(get(self.target)?),
-            ..Rows::default()
-        };
+        rows.target = Some(get(self.target)?);
         let zero = Tree::Number(Int::zero());
         for (i, d) in self.domains.iter().enumerate() {
             let x = Tree::Unknown(i);

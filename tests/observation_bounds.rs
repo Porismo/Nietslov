@@ -100,7 +100,7 @@ fn replay_checks_the_original_objective_point_and_dual_identity() {
         assert!(!fake.verify(), "{field}");
         assert!(fake.lean_source().is_err(), "{field}");
     }
-    let mut false_bound = solved("Model real x,y; x>=2; y>=1; minimum x+y", "3");
+    let mut false_bound = solved("Model real x,y; x>=2; y>=-1; minimum x+y", "1");
     false_bound.problem = false_bound.problem.replace("minimum", "maximum");
     assert!(!false_bound.verify());
     let mut turned = json!(false_bound);

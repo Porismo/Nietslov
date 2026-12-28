@@ -696,11 +696,14 @@ impl Stage {
         renamed(value, &self.named)
     }
 
+    /// The number behind such a term.
+    pub fn number(&self, p: &Poly) -> Option<Poly> {
+        renamed(p, &self.named.iter().map(|(r, i)| (*i, *r)).collect())
+    }
+
     /// Whether a symmetric matrix of such numbers is positive semidefinite.
     pub fn positive(&self, a: &[Vec<Poly>], left: &mut usize) -> Result<bool> {
-        let back = self.named.iter().map(|(r, i)| (*i, *r)).collect();
-        let number = |p: &Poly| renamed(p, &back);
-        let line = |r: &Vec<Poly>| r.iter().map(number).collect::<Option<Vec<_>>>();
+        let line = |r: &Vec<Poly>| r.iter().map(|p| self.number(p)).collect::<Option<Vec<_>>>();
         let a: Option<Vec<_>> = a.iter().map(line).collect();
         a.map_or(Ok(false), |a| self.field.positive(&a, left))
     }

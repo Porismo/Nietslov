@@ -434,7 +434,7 @@ impl Manifest {
 
 /// Limits for reading a declaration on its own.
 const COMPILING: goal::Resources = goal::Resources {
-    work: 1 << 26,
+    work: 1 << 16,
     table_bytes: 1 << 28,
     workers: None,
     without: goal::Rules::NONE,
@@ -499,9 +499,21 @@ impl Certificate {
         Ok((same, limits.map(left)))
     }
 
-    /// Lean would see only the numbers that the rules of a table or the laws
-    /// of random unknowns give, so their replay stays native.
-    pub(crate) fn formal(&self) -> Result<()> {
+    /// A file for Lean that states the compiled problem and proves the answer.
+    /// For tables given by rules it states the rules, and for random unknowns
+    /// their laws.
+    pub fn lean_source(&self) -> Result<String> {
+        self.formal(self.bound(None, None)?)
+    }
+
+    pub fn lean_source_with_resources(&self, limits: goal::Resources) -> Result<String> {
+        self.formal(self.bound(None, Some(limits))?)
+    }
+
+    pub(crate) fn formal(&self, (bound, left): (bool, Option<goal::Resources>)) -> Result<String> {
+        if !bound {
+            return Err("manifest proof mismatch".into());
+        }
         let rules = self.manifest.tables.values().any(|t| !t.rules.is_empty());
         let random = |u: &Unknown| {
             let domain = match u {
@@ -512,10 +524,18 @@ impl Certificate {
             };
             matches!(domain, Domain::Random(_))
         };
-        if rules || self.manifest.unknowns.values().any(random) {
-            return Err("no Lean export for tables given by rules or random unknowns".into());
+        let random = self.manifest.unknowns.values().any(random);
+        let compiled = || match left {
+            Some(limits) => self.proof.lean_source_with_resources(limits),
+            None => self.proof.lean_source(),
+        };
+        if !rules && !random {
+            return compiled();
         }
-        Ok(())
+        if !self.proof.verify_native(left)? {
+            return Err("answer does not follow".into());
+        }
+        compile::lean(&self.manifest, COMPILING, &self.proof.answer, compiled)
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.

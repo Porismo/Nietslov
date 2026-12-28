@@ -6,6 +6,7 @@ use super::{
     input,
     rules::{may, Rule},
     Answer, BoundProof, Certificate, Goal, PartialBound, Problem, Projection, DEFAULT_BUDGET,
+    GRAIN,
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, Signed, Zero};
@@ -46,6 +47,8 @@ mod point;
 pub(super) mod points;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
+#[path = "goal_squares_powers.rs"]
+mod powers;
 #[path = "goal_squares_rank.rs"]
 mod rank;
 #[path = "goal_squares_rise.rs"]
@@ -78,6 +81,7 @@ mod view;
 mod wide;
 pub use chosen::Choose;
 pub use divisors::Divisor;
+use divisors::Kept;
 pub(in crate::goal) use frame::{recognise, settle};
 pub(in crate::goal) use ideal::Ideal;
 pub use levels::CaseBound;
@@ -85,6 +89,7 @@ pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use point::Dice;
 use polynomial::bounded;
 pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, Terms, DEGREE, WIDTH};
+pub use powers::Balance;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use table::inverse;
@@ -92,12 +97,13 @@ pub use tied::CrowdSum;
 pub use typical::{AverageTable, Averages};
 
 const BAD: &str = "invalid sum of squares";
-/// One unit of work stands for this many operations on coefficients.
-const GRAIN: usize = 1024;
 /// Steps in floating point for one operation on exact coefficients.
 pub(in crate::goal) const FAST: usize = 128;
 /// A question with at most this many unknowns looks for a direct proof first.
 const SMALL: usize = 6;
+/// Work to read a question before any search. Most take less than a hundredth
+/// of it. A long product is only read as far as a search needs it.
+const READING: usize = 1 << 10;
 /// Work for a replay without limits.
 pub(super) const REPLAY: usize = 1 << 20;
 
@@ -193,11 +199,6 @@ impl<P: Ring> Statement<P> {
     }
 }
 
-/// Read a model where no divisor needs a proof.
-pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
-    Ok(draft(text, left)?.filter(|x| x.1.open.is_empty()))
-}
-
 /// Read a model. Search and replay share this reading.
 fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
     if let Ok(p) = input::algebra(text.trim()) {
@@ -215,23 +216,39 @@ fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
 }
 
 /// Whether a question has such a reading, before any search. If so, whether
-/// all of its unknowns are any real numbers.
-pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> Option<bool> {
+/// all of its unknowns are any real numbers. A sum of powers is answered at
+/// once, which costs little, or it does not fit.
+pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> (Option<bool>, Option<Certificate>) {
     if !text.trim_start().starts_with("Model ") {
-        return None;
+        return (None, None);
     }
-    let all = left.saturating_mul(GRAIN);
+    let all = (*left).min(READING) * GRAIN;
     let mut own = all;
     let short = |left: &mut usize| {
         let (_, s) = draft(text, left).ok()??;
         matches!(s.sides(left), Ok(Some(_))).then_some(s.exact.is_empty())
     };
-    let found = match long(text, &mut own) {
+    let read = long(text, &mut own);
+    let real = match &read {
         Ok(Some((_, s))) => Some(s.exact.is_empty()),
+        // Only the length of its products is in the way.
+        Err(e) if e == SPENT => {
+            let p = input::algebra(text.trim()).ok();
+            p.and_then(|p| match &p.space {
+                Some(input::Space::Factored(g)) => Some(g.real()),
+                _ => None,
+            })
+        }
         _ => short(&mut own),
     };
     *left -= (all - own) / GRAIN;
-    found
+    let found = read.ok().flatten().filter(|_| may(Rule::Powers));
+    let found = found.and_then(|(p, s)| {
+        metered(left, |left| {
+            powers::answer(text, &p, &s, left).ok().flatten()
+        })
+    });
+    (real, found)
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -311,6 +328,19 @@ pub(in crate::goal) fn program(text: &str, left: &mut usize) -> Result<Option<Ce
     metered(left, |left| {
         let found = added(text, left)?.filter(|(_, f)| f.point.is_some());
         Ok(found.and_then(|(p, f)| certificate(text, &p, f, None)))
+    })
+}
+
+/// Check that a sum of powers is best at a point.
+pub(super) fn check_powers(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    proof: &Balance,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        powers::check(text, value, example, proof, left)
     })
 }
 
@@ -513,7 +543,7 @@ impl Many {
         if task == Goal::Determine || !other.is_empty() || !self.holds(example, points)? {
             return Ok(false);
         }
-        let mut field = Field::default();
+        let mut field = named([proof])?;
         let value = field.read(value)?;
         if let Some(choice) = &self.chosen {
             let Some(value) = rational(&value) else {
@@ -837,7 +867,7 @@ pub(super) fn check_fit(
         let mut field = Field::default();
         let cut = field.read(cut)?;
         let value = field.read(value)?.scaled(&sign(p.task));
-        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let x = example_point(&p, example, &[], &mut field)?;
         let valid = fit.best(&field, &x, &cut, left)? == Some(value);
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
@@ -891,7 +921,7 @@ pub(super) fn check_levels(
     metered(left, |left| {
         let (p, s, own) = alike(text, left)?.ok_or(BAD)?;
         let mut field = Field::default();
-        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let x = example_point(&p, example, &[], &mut field)?;
         let value = field.read(value)?.scaled(&sign(p.task));
         let valid = s.attained(&field, &x, left)?
             && field.value(&s.objective, &x, left)? == value
@@ -955,8 +985,8 @@ fn check_short(
 ) -> Result<Problem> {
     let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
-    let mut field = Field::default();
-    let x = example_point(&p, example, proof, &mut field)?;
+    let mut field = named(proofs)?;
+    let x = example_point(&p, example, &proof.hidden, &mut field)?;
     let value = field.read(value)?.scaled(&sign(p.task));
     // An identity without squares bounds the expression on both sides.
     let enough = match other {
@@ -981,11 +1011,23 @@ fn check_short(
     valid.then_some(p).ok_or_else(|| BAD.into())
 }
 
+/// The roots that some proofs name, in this order. They come before those of
+/// a value or an example, which would else be products of these.
+fn named<'a>(proofs: impl IntoIterator<Item = &'a Squares>) -> Result<Field> {
+    let mut field = Field::default();
+    for step in proofs.into_iter().flat_map(|p| &p.steps) {
+        if let Step::Root { number } = step {
+            field.read(number)?;
+        }
+    }
+    Ok(field)
+}
+
 /// The values of all unknowns, the hidden ones last.
 fn example_point(
     p: &Problem,
     example: &BTreeMap<String, String>,
-    proof: &Squares,
+    hidden: &[String],
     field: &mut Field,
 ) -> Result<Vec<Poly>> {
     let named = p.vars.iter().map(|n| example.get(n));
@@ -993,7 +1035,7 @@ fn example_point(
         return Err(BAD.into());
     }
     named
-        .chain(proof.hidden.iter().map(Some))
+        .chain(hidden.iter().map(Some))
         .map(|v| field.read(v.ok_or(BAD)?))
         .collect()
 }
@@ -1010,7 +1052,7 @@ fn check_long(
         return Err(BAD.into());
     };
     let mut field = Field::default();
-    let x = example_point(&p, example, proof, &mut field)?;
+    let x = example_point(&p, example, &proof.hidden, &mut field)?;
     let value = super::projection::number(value)? * sign(p.task);
     let valid = (p.task != Goal::Determine || proof.squares.is_empty())
         && x.len() == s.names.len()
@@ -1392,7 +1434,7 @@ mod tests {
     fn long_texts_are_read_in_pieces() {
         let objective = |e: &str| {
             let text = format!("Model real x,y,z; minimum {e}");
-            read(&text, &mut { 1 << 24 })
+            draft(&text, &mut { 1 << 24 })
                 .unwrap_or_else(|e| panic!("{text}: {e}"))
                 .unwrap()
                 .1

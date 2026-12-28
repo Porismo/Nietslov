@@ -1,0 +1,18 @@
+{
+  "title": "Least sum of five positive numbers with a product of at least 32",
+  "source": "The arithmetic mean is at least the geometric mean.",
+  "problem": "Model positive a,b,c,d,e; a*b*c*d*e>=32; minimum a+b+c+d+e",
+  "expected": "10",
+  "changed": [
+    {
+      "change": "two pairs with products of their own",
+      "problem": "Model positive x,y,z,w; x*y>=4; z*w>=9; minimum x+y+z+w",
+      "expected": "10"
+    },
+    {
+      "change": "four numbers with a product of at least 9",
+      "problem": "Model positive x,y,z,w; x*y*z*w>=9; minimum x+y+z+w",
+      "expected": "0 + 4*sqrt(3)"
+    }
+  ]
+}

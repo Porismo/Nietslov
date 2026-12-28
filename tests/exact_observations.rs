@@ -94,7 +94,6 @@ fn preserve_domains_and_observation() {
     }
     let trace = &*worked::question("trace-of-a-seventh-power");
     for changed in [
-        trace.replace("real ", "positive "),
         trace.replacen("g,h,k]]", "g,h,h]]", 1),
         trace.replace("=-6", "=c"),
     ] {
@@ -110,6 +109,19 @@ fn preserve_domains_and_observation() {
         json!(solve(trace).answer)["value"]
     );
     assert_eq!(json!(corner.answer)["example"]["a"], "0");
+    // They also do if all entries have to be positive.
+    let positive = solve(&trace.replace("real ", "positive "));
+    assert_eq!(
+        json!(positive.answer)["value"],
+        json!(solve(trace).answer)["value"]
+    );
+    for v in json!(positive.answer)["example"]
+        .as_object()
+        .unwrap()
+        .values()
+    {
+        assert!(!v.as_str().unwrap().starts_with(['-', '0']), "{v}");
+    }
     assert_eq!(
         json!(solve("Solve t^2=abs(-3)+abs(-1) over the reals").answer)["roots"],
         json!([["-2", 1], ["2", 1]])

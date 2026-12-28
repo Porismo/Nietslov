@@ -31,6 +31,7 @@ pub fn study() -> Result<Value> {
                 .collect::<Vec<_>>();
             if values != &expected
                 || !cert.verify_against(&m, None)?
+                || cert.proof.lean_source().is_err()
                 || m.discover(0)?.certificate().is_some()
             {
                 return Err("range or binding mismatch".into());

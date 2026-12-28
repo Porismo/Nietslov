@@ -3,9 +3,9 @@ use super::{
     super::{
         form::{compact, Form, Look},
         links::Link,
-        name::{CASES, LINE},
+        name::{Drawn, Net, CASES, LINE},
         setup::{Factor, Question},
-        Cost, Total,
+        Cost, Total, EXHAUSTED,
     },
     *,
 };
@@ -280,10 +280,8 @@ fn by<W: Weight>(q: &Question, way: Option<u8>, d: &mut Dice, stops: &mut [usize
                         return None;
                     };
                     stops[0] += 1;
-                    if l.walks.len() > 1 {
-                        l.walks.swap_remove(d.roll(2));
-                    }
-                    stops[1] += usize::from(l.walks.iter().any(|w| w.line.ranks.is_some()));
+                    let ranks = l.walk.as_ref().map(|w| w.line.ranks.is_some());
+                    stops[1] += usize::from(ranks == Some(true));
                     continue;
                 }
             },
@@ -336,6 +334,49 @@ fn every_rule_gives_what_a_list_has() {
         used.iter().all(|&n| n > 90) && stops.iter().all(|&n| n > 100),
         "{used:?} {stops:?}"
     );
+}
+
+/// The work that an answer reports is enough to find it again. A search that
+/// has less uses all of it up.
+#[test]
+fn a_budget_is_enough_or_used_up() {
+    let mut d = Dice(8);
+    let mut short = 0;
+    for turn in 0..300 {
+        let q = d.question(turn % 5);
+        let least = |budget: usize| {
+            let (mut left, mut usage) = (budget, ResourceUsage::new(Resources::default()));
+            let found = q.least(&mut left, &mut usage).unwrap();
+            (found.map(|c| c.0), budget - left)
+        };
+        let (found, work) = least(usize::MAX);
+        assert_eq!(least(work), (found, work), "{turn}");
+        let less = d.roll(work.max(1));
+        if less < work {
+            assert_eq!(least(less), (Err(EXHAUSTED.into()), less), "{turn}");
+            short += 1;
+        }
+    }
+    assert!(short > 100, "{short}");
+}
+
+/// Only the very same drawing has the name that was kept for it.
+#[test]
+fn a_kept_name_is_for_the_same_drawing() {
+    let one = Net::different(&[3; 4], &[vec![0, 1, 2]]);
+    let other = Net::different(&[3; 4], &[vec![0, 1, 3]]);
+    let mut drawn = Drawn::default();
+    assert_eq!(drawn.find(&one), None);
+    drawn.keep([1].into(), 1 << 12);
+    assert_eq!(drawn.find(&one).as_deref(), Some(&[1][..]));
+    assert_eq!(drawn.find(&other), None);
+    // One without room takes nothing, and the others go.
+    drawn.keep([2].into(), 8);
+    assert_eq!((drawn.find(&one), drawn.bytes), (None, 0));
+    // Where hardly any come back, none is kept.
+    (0..256).for_each(|_| assert_eq!(drawn.find(&other), None));
+    drawn.keep([2].into(), 1 << 12);
+    assert_eq!((drawn.find(&other), drawn.bytes), (None, 0));
 }
 
 /// Factors of either sign, some of them zero, several for one unknown.
@@ -460,4 +501,32 @@ fn many_equations_have_the_solutions_a_list_has() {
         }
     }
     assert!(none > 20, "{none}");
+}
+
+/// Lists that rise, fall or do neither, by their order and in full.
+#[test]
+fn the_order_of_a_list_says_what_all_of_it_says() {
+    let mut d = Dice(13);
+    for turn in 0..3000 {
+        let n = 1 + d.roll(128);
+        let mut xs: Vec<i64> = (0..n).map(|_| d.roll(40) as i64 - 20).collect();
+        if turn % 3 < 2 {
+            xs.sort_unstable();
+        }
+        if turn % 3 == 1 {
+            xs.reverse();
+        }
+        let list = List::from(&xs[..]);
+        let set = |of: Vec<usize>| of.iter().fold(0, |m: Mask, i| m | 1 << i);
+        let m = set((0..n).filter(|_| d.roll(3) > 0).collect());
+        let own: Vec<i64> = bits(m).map(|i| xs[i]).collect();
+        let low = own.iter().min().map_or(i64::MAX, |x| *x);
+        let high = own.iter().max().map_or(i64::MIN, |x| *x);
+        assert_eq!(list.ends(m), (low, high), "{xs:?} {m}");
+        let rhs = d.roll(44) as i64 - 22;
+        for op in [Op::AtMost, Op::Equal, Op::Differ] {
+            let good = set(bits(m).filter(|&i| op.holds(xs[i], rhs)).collect());
+            assert_eq!(op.within(&list, m, rhs), good, "{op:?} {rhs} {xs:?} {m}");
+        }
+    }
 }

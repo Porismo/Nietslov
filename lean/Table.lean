@@ -1,3 +1,10 @@
+import Lean.Elab.Tactic.ElabTerm
+
+/-- Prove that two terms are equal if both compute to the same. The kernel alone
+computes them, which is much faster than a check before that. -/
+elab "kernel_rfl" : tactic => Lean.Elab.Tactic.closeMainGoalUsing `kernel_rfl fun goal _ => do
+  let some (_, a, _) := (← Lean.instantiateMVars goal).eq? | throwError "the goal is no equation"
+  Lean.Meta.mkEqRefl a
 
 /-! Choices that leave the same running numbers admit the same continuations,
 so a table may combine them. `table` proves this for every finite question,
@@ -5,6 +12,79 @@ every order of the choices and every summary below. An exported file states
 its question in full, writes the table as one small function per choice, and
 lets the kernel check that these functions are the table of that question. -/
 namespace Nietslov.Table
+
+/-! The kernel calculates with natural numbers at once but unfolds what is defined
+on integers, so these are the operations of `Bin` in as few steps as possible. -/
+
+/-- `m - n` for natural numbers. -/
+noncomputable def gap (m n : Nat) : Int :=
+  @Nat.rec (fun _ => Int) (Int.ofNat (Nat.sub m n)) (fun k _ => Int.negSucc k) (Nat.sub n m)
+/-- `-n` for a natural number. -/
+noncomputable def minus (n : Nat) : Int := @Nat.rec (fun _ => Int) (Int.ofNat 0) (fun k _ => Int.negSucc k) n
+
+noncomputable def plus (a b : Int) : Int :=
+  @Int.rec (fun _ => Int)
+    (fun m => @Int.rec (fun _ => Int) (fun n => Int.ofNat (Nat.add m n)) (fun n => gap m (Nat.succ n)) b)
+    (fun m => @Int.rec (fun _ => Int) (fun n => gap n (Nat.succ m))
+      (fun n => Int.negSucc (Nat.succ (Nat.add m n))) b) a
+noncomputable def times (a b : Int) : Int :=
+  @Int.rec (fun _ => Int)
+    (fun m => @Int.rec (fun _ => Int) (fun n => Int.ofNat (Nat.mul m n)) (fun n => minus (Nat.mul m (Nat.succ n))) b)
+    (fun m => @Int.rec (fun _ => Int) (fun n => minus (Nat.mul (Nat.succ m) n))
+      (fun n => Int.ofNat (Nat.mul (Nat.succ m) (Nat.succ n))) b) a
+
+/-- `a ≤ b` -/
+noncomputable def leb (a b : Int) : Bool :=
+  @Int.rec (fun _ => Bool)
+    (fun m => @Int.rec (fun _ => Bool) (fun n => Nat.ble m n) (fun _ => false) b)
+    (fun m => @Int.rec (fun _ => Bool) (fun _ => true) (fun n => Nat.ble n m) b) a
+noncomputable def opposite (a : Int) : Int :=
+  @Int.rec (fun _ => Int) minus (fun n => Int.ofNat (Nat.succ n)) a
+noncomputable def larger (a b : Int) : Int := @Bool.rec (fun _ => Int) a b (leb a b)
+noncomputable def smaller (a b : Int) : Int := @Bool.rec (fun _ => Int) b a (leb a b)
+noncomputable def raised (a : Int) (k : Nat) : Int :=
+  @Int.rec (fun _ => Int) (fun m => Int.ofNat (Nat.pow m k)) (fun m =>
+    @Nat.rec (fun _ => Int) (Int.ofNat (Nat.pow (Nat.succ m) k)) (fun _ _ => minus (Nat.pow (Nat.succ m) k))
+      (Nat.mod k 2)) a
+
+theorem gap_eq (m n : Nat) : gap m n = (m : Int) - n := by
+  unfold gap
+  cases h : Nat.sub n m with
+  | zero => have : n - m = 0 := h; show ((m - n : Nat) : Int) = _; omega
+  | succ k => have : n - m = k + 1 := h; show Int.negSucc k = _; omega
+theorem minus_eq (n : Nat) : minus n = -(n : Int) := by cases n <;> rfl
+theorem plus_eq (a b : Int) : plus a b = a + b := by
+  cases a <;> cases b <;> simp only [plus, gap_eq] <;> first | rfl | (simp only [Int.ofNat_eq_natCast]; omega)
+theorem times_eq (a b : Int) : times a b = a * b := by
+  cases a <;> cases b <;> simp only [times, minus_eq] <;> rfl
+
+theorem leb_eq (a b : Int) : leb a b = decide (a ≤ b) := by
+  rw [Bool.eq_iff_iff, decide_eq_true_iff]
+  cases a <;> cases b <;> simp [leb, Nat.ble_eq] <;> omega
+
+theorem opposite_eq (a : Int) : opposite a = -a := by
+  cases a with
+  | ofNat n => exact minus_eq n
+  | negSucc n => rfl
+theorem larger_eq (a b : Int) : larger a b = Max.max a b := by
+  unfold larger; rw [leb_eq]; by_cases h : a ≤ b <;> simp [h] <;> omega
+theorem smaller_eq (a b : Int) : smaller a b = Min.min a b := by
+  unfold smaller; rw [leb_eq]; by_cases h : a ≤ b <;> simp [h] <;> omega
+theorem raised_eq (a : Int) (k : Nat) : raised a k = a ^ k := by
+  cases a with
+  | ofNat m => simp [raised, Int.natCast_pow]
+  | negSucc m =>
+    have : Int.negSucc m = -((m + 1 : Nat) : Int) := rfl
+    rw [this]
+    have two : ∀ (z : Int) n, (-z) ^ (2 * n) = z ^ (2 * n) := fun z n => by
+      rw [Int.pow_mul, Int.pow_mul, show (-z) ^ 2 = z ^ 2 by simp [Int.pow_succ, Int.neg_mul_neg]]
+    have e := Nat.div_add_mod k 2
+    show @Nat.rec (fun _ => Int) _ _ (k % 2) = _
+    rcases Nat.mod_two_eq_zero_or_one k with h | h <;> rw [h] at e ⊢
+    · rw [← e, Nat.add_zero, two]; exact Int.natCast_pow ..
+    · rw [← e, Int.pow_succ, two]
+      show minus (Nat.pow (Nat.succ m) _) = _
+      rw [minus_eq, Int.mul_neg, ← Int.pow_succ]; exact congrArg _ (Int.natCast_pow ..)
 
 inductive Bin where | add | sub | mul | max | min | mod
 
@@ -15,6 +95,27 @@ def Bin.eval : Bin → Int → Int → Int
   | .max, a, b => Max.max a b
   | .min, a, b => Min.min a b
   | .mod, a, b => a % b
+
+noncomputable def Bin.run : Bin → Int → Int → Int
+  | .add, a, b => plus a b
+  | .sub, a, b => plus a (opposite b)
+  | .mul, a, b => times a b
+  | .max, a, b => larger a b
+  | .min, a, b => smaller a b
+  | .mod, a, b => Int.emod a b
+
+theorem Bin.run_eq (op : Bin) (a b : Int) : op.run a b = op.eval a b := by
+  cases op <;> simp only [run, eval, plus_eq, opposite_eq, times_eq, larger_eq, smaller_eq] <;> first | rfl | omega
+
+/-- `p + c * z`, without the factor if it is one. -/
+noncomputable def gained (p c z : Int) : Int :=
+  @Bool.rec (fun _ => Int) (plus p (times c z)) (plus p z) (leb c 1 && leb 1 c)
+theorem gained_eq (p c z : Int) : gained p c z = p + c * z := by
+  unfold gained; rw [leb_eq, leb_eq]
+  by_cases h : c = 1
+  · subst h; simp [plus_eq]
+  · have : (decide (c ≤ 1) && decide (1 ≤ c)) = false := by simp; omega
+    rw [this]; simp [plus_eq, times_eq]
 
 /-- An integer expression. Earlier choices turn parts of it into `val`. -/
 inductive Term where
@@ -49,14 +150,14 @@ def Term.known : Term → Option Int
   | .val z => some z
   | _ => none
 
-def Term.join (op : Bin) (a b : Term) : Term :=
+noncomputable def Term.join (op : Bin) (a b : Term) : Term :=
   match a.known, b.known with
-  | some u, some v => .val (op.eval u v)
+  | some u, some v => .val (op.run u v)
   | _, _ => .bin op a b
 
-def Term.power (a : Term) (k : Nat) : Term :=
+noncomputable def Term.power (a : Term) (k : Nat) : Term :=
   match a.known with
-  | some u => .val (u ^ k)
+  | some u => .val (raised u k)
   | none => .pow a k
 
 def Term.peek (l : List Int) (a : Term) : Term :=
@@ -65,7 +166,7 @@ def Term.peek (l : List Int) (a : Term) : Term :=
   | none => .look l a
 
 /-- Choose `v` for variable `j` and evaluate whatever that completes. -/
-def Term.choose (j : Nat) (v : Int) : Term → Term
+noncomputable def Term.choose (j : Nat) (v : Int) : Term → Term
   | .num z => .num z
   | .val z => .val z
   | .var i => cond (Nat.beq i j) (.val v) (.var i)
@@ -114,13 +215,13 @@ theorem Term.eval_join (x : Point) (op : Bin) (a b : Term) :
     (join op a b).eval x = op.eval (a.eval x) (b.eval x) := by
   unfold join
   split
-  · rename_i u v hu hv; simp [eval, eval_known x hu, eval_known x hv]
+  · rename_i u v hu hv; simp [eval, eval_known x hu, eval_known x hv, Bin.run_eq]
   · rfl
 
 theorem Term.eval_power (x : Point) (a : Term) (k : Nat) : (power a k).eval x = a.eval x ^ k := by
   unfold power
   split
-  · rename_i u hu; simp [eval, eval_known x hu]
+  · rename_i u hu; simp [eval, eval_known x hu, raised_eq]
   · rfl
 
 theorem Term.eval_peek (x : Point) (l : List Int) (a : Term) :
@@ -159,7 +260,7 @@ theorem force_eq {α : Type} (z : Int) (f : Int → α) : force z f = f z := by
   | ofNat n => cases n <;> rfl
   | negSucc n => cases n <;> rfl
 
-noncomputable def Term.hold {α : Type} : Term → (Term → α) → α
+noncomputable abbrev Term.hold {α : Type} : Term → (Term → α) → α
   | .val z, k => force z fun z => k (.val z)
   | .bin op a b, k => a.hold fun a => b.hold fun b => k (.bin op a b)
   | .pow a n, k => a.hold fun a => k (.pow a n)
@@ -193,15 +294,15 @@ theorem value_set {j : Nat} {ts : Sum} (h : touches j ts = false) (x : Point) (v
     simp [value, Term.eval_set h.1, ih h.2]
 
 /-- Move every completed term into the running sum. Stop after the last change. -/
-noncomputable def take {α : Type} (j : Nat) (v : Int) : Int → Sum → (Int → Sum → α) → α
+noncomputable abbrev take {α : Type} (j : Nat) (v : Int) : Int → Sum → (Int → Sum → α) → α
   | p, [], k => k p []
   | p, (c, t) :: ts, k =>
     match t.has j with
     | false => take j v p ts fun p ts => k p ((c, t) :: ts)
     | true =>
       match (t.choose j v).known, touches j ts with
-      | some z, false => k (p + c * z) ts
-      | some z, true => take j v (p + c * z) ts k
+      | some z, false => k (gained p c z) ts
+      | some z, true => take j v (gained p c z) ts k
       | none, false => (t.choose j v).hold fun t => k p ((c, t) :: ts)
       | none, true => (t.choose j v).hold fun t => take j v p ts fun p ts => k p ((c, t) :: ts)
 
@@ -225,11 +326,11 @@ theorem take_spec {α : Type} (j : Nat) (v : Int) (ts : Sum) : ∀ p, ∃ q us,
         have e : ∀ x, t.eval (set x j v) = z := fun x =>
           (Term.eval_choose x j v t).symm.trans (Term.eval_known x hz)
         cases hs : touches j ts with
-        | false => exact ⟨p + c * z, ts, fun k => by simp [take, ht, hz, hs], fun x => by
+        | false => exact ⟨p + c * z, ts, fun k => by simp [take, ht, hz, hs, gained_eq], fun x => by
             simp only [value, e, value_set hs]; omega⟩
         | true =>
           obtain ⟨q, us, hk, hv⟩ := ih (p + c * z)
-          exact ⟨q, us, fun k => by simp [take, ht, hz, hs, hk], fun x => by
+          exact ⟨q, us, fun k => by simp [take, ht, hz, hs, gained_eq, hk], fun x => by
             rw [hv x, value, e]; omega⟩
       | none =>
         cases hs : touches j ts with
@@ -242,16 +343,6 @@ theorem take_spec {α : Type} (j : Nat) (v : Int) (ts : Sum) : ∀ p, ∃ q us,
             simp [take, ht, hz, hs, hk, Term.hold_eq], fun x => ?_⟩
           have := hv x
           simp only [value, Term.eval_choose]; omega
-
-/-- `a ≤ b`, decided by comparing natural numbers. -/
-noncomputable def leb (a b : Int) : Bool :=
-  @Int.rec (fun _ => Bool)
-    (fun m => @Int.rec (fun _ => Bool) (fun n => Nat.ble m n) (fun _ => false) b)
-    (fun m => @Int.rec (fun _ => Bool) (fun _ => true) (fun n => Nat.ble n m) b) a
-
-theorem leb_eq (a b : Int) : leb a b = decide (a ≤ b) := by
-  rw [Bool.eq_iff_iff, decide_eq_true_iff]
-  cases a <;> cases b <;> simp [leb, Nat.ble_eq] <;> omega
 
 inductive Rel where | eq | ne | le
 
@@ -373,15 +464,19 @@ theorem reach_spec {box : Box} {x : Point} (fit : Fits box x) : ∀ {ts : Sum} {
         simp only [value]; omega
     · cases h
 
+/-- `cond` in one step. -/
+noncomputable def pass {α : Type} (stop : α) (b : Bool) (go : α) : α := @Bool.rec (fun _ => α) stop go b
+theorem pass_eq {α : Type} (stop : α) (b : Bool) (go : α) : pass stop b go = cond b go stop := by cases b <;> rfl
+
 noncomputable def ifZero {α : Type} (stop : α) (p : Int) (go : α) : α :=
-  cond (leb p 0) (cond (leb 0 p) go stop) stop
+  @Int.rec (fun _ => α) (fun n => @Nat.rec (fun _ => α) go (fun _ _ => stop) n) (fun _ => stop) p
 noncomputable def ifNonzero {α : Type} (stop : α) (p : Int) (go : α) : α :=
-  cond (leb p 0) (cond (leb 0 p) stop go) go
+  @Int.rec (fun _ => α) (fun n => @Nat.rec (fun _ => α) stop (fun _ _ => go) n) (fun _ => go) p
 noncomputable def ifNonpos {α : Type} (stop : α) (p : Int) (go : α) : α :=
-  cond (leb p 0) go stop
+  @Int.rec (fun _ => α) (fun n => @Nat.rec (fun _ => α) go (fun _ _ => stop) n) (fun _ => go) p
 
 /-- Continue with a completed comparison only if it holds. -/
-noncomputable def finish {α : Type} (stop : α) (rel : Rel) (p : Int) (go : α) : α :=
+noncomputable abbrev finish {α : Type} (stop : α) (rel : Rel) (p : Int) (go : α) : α :=
   match rel with
   | .eq => ifZero stop p go
   | .ne => ifNonzero stop p go
@@ -389,19 +484,18 @@ noncomputable def finish {α : Type} (stop : α) (rel : Rel) (p : Int) (go : α)
 
 theorem finish_eq {α : Type} (stop : α) (rel : Rel) (p : Int) (go : α) :
     finish stop rel p go = cond (rel.holds p) go stop := by
-  cases rel <;> simp only [finish, ifZero, ifNonzero, ifNonpos, leb_eq, Rel.holds]
-    <;> by_cases h : p ≤ 0 <;> by_cases h' : 0 ≤ p <;> simp [h, h'] <;> (try split) <;> first | rfl | omega
+  rcases p with (_ | n) | n <;> cases rel <;> rfl
 
 /-- Keep `p` between two bounds, or stop. -/
 noncomputable def within {α : Type} (stop : α) (p a b : Int) (go : Int → α) : α :=
-  cond (leb a p) (cond (leb p b) (force p go) stop) stop
+  force p fun p => pass stop (leb a p) (pass stop (leb p b) (go p))
 
 /-- Keep `p` at most `b`, or stop. Below `a` the comparison is certain, so use `a`. -/
 noncomputable def atMost {α : Type} (stop : α) (p a b : Int) (go : Int → α) : α :=
-  cond (leb p b) (force (cond (leb p a) a p) go) stop
+  force p fun p => pass stop (leb p b) (pass (go p) (leb p a) (go a))
 
 /-- Forget what no longer matters and stop when no continuation can succeed. -/
-noncomputable def carry {α : Type} (stop : α) (rel : Rel) (p : Int) (r : Option (Int × Int))
+noncomputable abbrev carry {α : Type} (stop : α) (rel : Rel) (p : Int) (r : Option (Int × Int))
     (go : Int → α) : α :=
   match rel, r with
   | .eq, some (a, b) => within stop p (-b) (-a) go
@@ -416,7 +510,7 @@ theorem carry_spec {α : Type} (stop : α) (rel : Rel) (p : Int) (r : Option (In
   unfold carry
   split
   · rename_i a b
-    simp only [within, leb_eq, force_eq]
+    simp only [within, leb_eq, force_eq, pass_eq]
     by_cases h : -b ≤ p <;> by_cases h' : p ≤ -a
     · exact .inr ⟨p, fun go => by simp [h, h'], fun _ _ => rfl⟩
     all_goals
@@ -424,7 +518,7 @@ theorem carry_spec {α : Type} (stop : α) (rel : Rel) (p : Int) (r : Option (In
       have := hz a b rfl
       simp only [Rel.holds, decide_eq_false_iff_not]; omega
   · rename_i a b
-    simp only [atMost, leb_eq, force_eq]
+    simp only [atMost, leb_eq, force_eq, pass_eq]
     by_cases h : p ≤ -a
     · by_cases h' : p ≤ -b
       · refine .inr ⟨-b, fun go => by simp [h, h'], fun z hz => ?_⟩
@@ -448,8 +542,94 @@ theorem all_set {j : Nat} {rs : List Row} (h : anyTouches j rs = false) (x : Poi
     simp only [anyTouches, Bool.or_eq_false_iff] at h
     simp [Row.holds, value_set h.1, ih h.2]
 
+theorem anyTouches_append (j : Nat) (rs qs : List Row) :
+    anyTouches j (rs ++ qs) = (anyTouches j rs || anyTouches j qs) := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => simp only [List.cons_append, anyTouches, ih, Bool.or_assoc]
+
+/-- One digit for each choice that a term depends on. -/
+def Term.uses : Term → Nat
+  | .var i => Nat.pow 2 i
+  | .bin _ a b => Nat.lor a.uses b.uses
+  | .pow a _ | .look _ a => a.uses
+  | .num _ | .val _ => 0
+
+theorem Term.uses_eq (j : Nat) (t : Term) : t.uses.testBit j = t.has j := by
+  induction t with
+  | num | val => exact Nat.zero_testBit j
+  | var i =>
+    show (2 ^ i).testBit j = Nat.beq i j
+    rw [Nat.testBit_two_pow, Bool.eq_iff_iff, decide_eq_true_iff]
+    exact (iff_of_eq Nat.beq_eq).symm
+  | bin op a b ha hb => rw [has, ← ha, ← hb]; exact Nat.testBit_or ..
+  | pow a k ha => exact ha
+  | look l a ha => exact ha
+
+def uses : Sum → Nat
+  | [] => 0
+  | (_, t) :: ts => Nat.lor t.uses (uses ts)
+
+theorem uses_eq (j : Nat) (ts : Sum) : (uses ts).testBit j = touches j ts := by
+  induction ts with
+  | nil => exact Nat.zero_testBit j
+  | cons t ts ih => rw [touches, ← ih, ← Term.uses_eq]; exact Nat.testBit_or ..
+
+/-- Does the comparison depend on none of these choices? -/
+def quiet (seen : Nat) (r : Row) : Bool := Nat.beq (Nat.land (uses r.rest) seen) 0
+
+theorem quiet_all {seen : Nat} {rs : List Row} (h : rs.all (quiet seen) = true) {j : Nat}
+    (hj : seen.testBit j = true) : anyTouches j rs = false := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have z := congrArg (Nat.testBit · j) (Nat.eq_of_beq_eq_true h.1)
+    have z : (uses r.rest &&& seen).testBit j = Nat.testBit 0 j := z
+    rw [Nat.testBit_and, hj, Bool.and_true, uses_eq, Nat.zero_testBit] at z
+    simp only [anyTouches, z, ih h.2, Bool.or_false]
+
+/-- Each list of comparisons waits for one choice and depends on none before it. -/
+def waits : Nat → Box → List (List Row) → Bool
+  | seen, [], later => later.all fun rs => rs.all (quiet seen)
+  | seen, (j, _) :: box, later =>
+    (later.headD []).all (quiet seen) && waits (Nat.lor seen (Nat.pow 2 j)) box later.tail
+
+theorem headD_flatten {β : Type} (l : List (List β)) : l.headD [] ++ l.tail.flatten = l.flatten := by
+  cases l <;> rfl
+
+theorem waits_quiet {box : Box} : ∀ {seen : Nat} {later : List (List Row)}, waits seen box later = true →
+    ∀ {j : Nat}, seen.testBit j = true → anyTouches j later.flatten = false := by
+  induction box with
+  | nil =>
+    intro seen later h j hj
+    induction later with
+    | nil => rfl
+    | cons rs later ih =>
+      simp only [waits, List.all_cons, Bool.and_eq_true] at h
+      rw [List.flatten_cons, anyTouches_append, quiet_all h.1 hj, Bool.false_or]
+      exact ih h.2
+  | cons c box ih =>
+    intro seen later h j hj
+    simp only [waits, Bool.and_eq_true] at h
+    rw [← headD_flatten, anyTouches_append, quiet_all h.1 hj, Bool.false_or]
+    refine ih h.2 ?_
+    show (seen ||| 2 ^ c.1).testBit j = true
+    rw [Nat.testBit_or, hj, Bool.true_or]
+
+/-- Cut a list after so many items each time. -/
+def cut {β : Type} : List Nat → List β → List (List β)
+  | [], l => [l]
+  | n :: ns, l => l.take n :: cut ns (l.drop n)
+
+theorem cut_flatten {β : Type} : ∀ (ns : List Nat) (l : List β), (cut ns l).flatten = l := by
+  intro ns
+  induction ns with
+  | nil => intro l; simp [cut]
+  | cons n ns ih => intro l; rw [cut, List.flatten_cons, ih, List.take_append_drop]
+
 /-- Apply one choice to every comparison that mentions it. Stop after the last one. -/
-noncomputable def advance {α : Type} (stop : α) (j : Nat) (v : Int) (box : Box) :
+noncomputable abbrev advance {α : Type} (stop : α) (j : Nat) (v : Int) (box : Box) :
     List Row → (List Row → α) → α
   | [], k => k []
   | r :: rs, k =>
@@ -562,10 +742,10 @@ theorem taken_eq (used k : Nat) : taken used k = used.testBit k := by
 
 /-- Take a value that nobody has taken yet, or stop. -/
 noncomputable def apart {α : Type} (stop : α) (used : Nat) (v : Int) (go : Nat → α) : α :=
-  cond (taken used (code v)) stop (forceNat (Nat.lor used (Nat.shiftLeft 1 (code v))) go)
+  pass (forceNat (Nat.lor used (Nat.shiftLeft 1 (code v))) go) (taken used (code v)) stop
 /-- The last one to choose. -/
 noncomputable def free {α : Type} (stop : α) (used : Nat) (v : Int) (go : α) : α :=
-  cond (taken used (code v)) stop go
+  pass go (taken used (code v)) stop
 
 theorem Group.holds_set {j : Nat} {g : Group} (hj : j ∈ g.rest) (nd : g.rest.Nodup) (x : Point) (v : Int) :
     g.Holds (set x j v) ↔ g.used.testBit (code v) = false ∧
@@ -610,7 +790,7 @@ theorem Group.holds_off {j : Nat} {g : Group} (hj : j ∉ g.rest) (x : Point) (v
   simp only [Group.Holds, List.map_congr_left at_i, old]
 
 /-- Apply one choice to every group that it belongs to. -/
-noncomputable def settle {α : Type} (stop : α) (j : Nat) (v : Int) :
+noncomputable abbrev settle {α : Type} (stop : α) (j : Nat) (v : Int) :
     List Group → (List Group → α) → α
   | [], k => k []
   | g :: gs, k =>
@@ -649,7 +829,7 @@ theorem settle_spec {α : Type} (stop : α) (j : Nat) (v : Int) (groups : List G
       cases hu : g.used.testBit (code v) with
       | true =>
         refine .inl ⟨fun k => ?_, fun x => ?_⟩
-        · cases he : g.rest.erase j <;> simp only [settle, hj, he, free, apart, taken_eq, hu, Bool.cond_true]
+        · cases he : g.rest.erase j <;> simp only [settle, hj, he, free, apart, pass_eq, taken_eq, hu, Bool.cond_true]
         · simp [step, hu]
       | false =>
         have nde := ndg.erase j
@@ -657,18 +837,18 @@ theorem settle_spec {α : Type} (stop : α) (j : Nat) (v : Int) (groups : List G
         | nil =>
           have holds : ∀ x, g.Holds (set x j v) := fun x => (step x).mpr ⟨hu, by simp [he, Group.Holds]⟩
           rcases ih with ⟨hk, hx⟩ | ⟨gs', hk, hp, hx⟩
-          · exact .inl ⟨fun k => by simp only [settle, hj, he, free, taken_eq, hu, hk, Bool.cond_false], fun x => by simp [hx x]⟩
-          · exact .inr ⟨gs', fun k => by simp only [settle, hj, he, free, taken_eq, hu, hk, Bool.cond_false], hp,
+          · exact .inl ⟨fun k => by simp only [settle, hj, he, free, pass_eq, taken_eq, hu, hk, Bool.cond_false], fun x => by simp [hx x]⟩
+          · exact .inr ⟨gs', fun k => by simp only [settle, hj, he, free, pass_eq, taken_eq, hu, hk, Bool.cond_false], hp,
               fun x => by simp [holds, hx x]⟩
         | cons i is =>
           rw [he] at nde
           have same : ∀ x, g.Holds (set x j v) ↔ Group.Holds x ⟨g.used ||| 1 <<< code v, i :: is⟩ :=
             fun x => by rw [step, he]; simp [hu]
           rcases ih with ⟨hk, hx⟩ | ⟨gs', hk, hp, hx⟩
-          · exact .inl ⟨fun k => by simp only [settle, hj, he, apart, taken_eq, hu, forceNat_eq, hk, Bool.cond_false],
+          · exact .inl ⟨fun k => by simp only [settle, hj, he, apart, pass_eq, taken_eq, hu, forceNat_eq, hk, Bool.cond_false],
               fun x => by simp [hx x]⟩
           · exact .inr ⟨⟨g.used ||| 1 <<< code v, i :: is⟩ :: gs',
-              fun k => by simp only [settle, hj, he, apart, taken_eq, hu, forceNat_eq, hk, Bool.cond_false]; rfl,
+              fun k => by simp only [settle, hj, he, apart, pass_eq, taken_eq, hu, forceNat_eq, hk, Bool.cond_false]; rfl,
               proper nde hp,
               fun x => by simp only [List.all_cons, same, hx x]⟩
 
@@ -721,11 +901,11 @@ theorem of_perm {l m : List Int} (h : l.Perm m) : s.of l = s.of m := by
 end Summary
 
 /-- The values of `f` at every way to make the choices, listed one by one. -/
-def points : Box → (Point → List Int) → List Int
+def points {β : Type} : Box → (Point → List β) → List β
   | [], f => f zero
   | (j, d) :: box, f => d.flatMap fun v => points box fun x => f (set x j v)
 
-theorem points_congr {box : Box} : (box.map (·.1)).Nodup → ∀ {f g : Point → List Int},
+theorem points_congr {β : Type} {box : Box} : (box.map (·.1)).Nodup → ∀ {f g : Point → List β},
     (∀ x, Fits box x → f x = g x) → points box f = points box g := by
   induction box with
   | nil => intro _ f g h; exact h zero fun _ m => by cases m
@@ -743,68 +923,124 @@ theorem points_congr {box : Box} : (box.map (·.1)).Nodup → ∀ {f g : Point �
       | true => exact absurd (List.mem_map_of_mem hc) (Nat.eq_of_beq_eq_true hj ▸ nd.1)
       | false => exact hx c hc
 
-theorem points_nil (box : Box) : points box (fun _ => []) = [] := by
+theorem points_nil {β : Type} (box : Box) : points (β := β) box (fun _ => []) = [] := by
   induction box with
   | nil => rfl
   | cons c box ih => obtain ⟨j, d⟩ := c; simp [points, ih]
 
-theorem points_map (box : Box) (z : Int) : ∀ f : Point → List Int,
-    points box (fun x => (f x).map (z + ·)) = (points box f).map (z + ·) := by
+theorem points_map {β γ : Type} (box : Box) (g : β → γ) : ∀ f : Point → List β,
+    points box (fun x => (f x).map g) = (points box f).map g := by
   induction box with
   | nil => intro f; rfl
   | cons c box ih => obtain ⟨j, d⟩ := c; intro f; simp only [points, ih, List.map_flatMap]
 
-/-- The table. Equal arguments give equal results, so each entry is computed once. -/
-noncomputable def ways {α : Type} (s : Summary α) : Box → List Group → List Row → Int → Sum → α
-  | [], groups, rows, base, gain =>
-    cond (groups.all (fun g => g.Holds zero) && rows.all (Row.holds zero)) (s.one (base + value zero gain)) s.none
-  | (j, d) :: box, groups, rows, base, gain => s.over d fun v =>
-    settle s.none j v groups fun groups => advance s.none j v box rows fun rows =>
-      match touches j gain with
-      | false => ways s box groups rows base gain
-      | true => take j v 0 gain fun p gain => s.shift p (ways s box groups rows base gain)
+/-- Conditions of another kind, and what earlier choices leave of them. -/
+structure Extra where
+  State : Type
+  Good : State → Prop
+  Holds : Point → State → Bool
+  step {α : Type} : α → Nat → Int → State → (State → α) → α
+  spec {α : Type} (stop : α) (j : Nat) (v : Int) (e : State) : Good e →
+    ((∀ k : State → α, step stop j v e k = stop) ∧ ∀ x, Holds (set x j v) e = false) ∨
+    ∃ e', (∀ k : State → α, step stop j v e k = k e') ∧ Good e' ∧ ∀ x, Holds (set x j v) e = Holds x e'
 
-def body (groups : List Group) (rows : List Row) (base : Int) (gain : Sum) (x : Point) : List Int :=
-  cond (groups.all (fun g => g.Holds x) && rows.all (Row.holds x)) [base + value x gain] []
+def plain : Extra where
+  State := Unit
+  Good _ := True
+  Holds _ _ := true
+  step _ _ _ e k := k e
+  spec _ _ _ e _ := .inr ⟨e, fun _ => rfl, trivial, fun _ => rfl⟩
 
-theorem of_points {α : Type} (s : Summary α) (box : Box) : (box.map (·.1)).Nodup →
-    ∀ groups, Proper groups → ∀ rows base gain,
-      s.of (points box (body groups rows base gain)) = ways s box groups rows base gain := by
+/-- What earlier choices leave of a question. -/
+abbrev Rest (e : Extra) (α : Type) := List Group → List Row → e.State → Int → Sum → α
+
+/-- Nothing is left to choose. -/
+noncomputable abbrev done {α : Type} (e : Extra) (s : Summary α) : Rest e α := fun groups rows more base gain =>
+  cond (groups.all (fun g => g.Holds zero) && rows.all (Row.holds zero) && e.Holds zero more)
+    (s.one (base + value zero gain)) s.none
+
+/-- The table. Equal arguments give equal results, so each entry is computed once.
+A comparison enters with the first choice that it mentions. -/
+noncomputable abbrev ways {α : Type} (e : Extra) (s : Summary α) (last : Rest e α) :
+    Box → List (List Row) → Rest e α
+  | [], later, groups, rows, more, base, gain => last groups (rows ++ later.flatten) more base gain
+  | (j, d) :: box, later, groups, rows, more, base, gain => s.over d fun v =>
+    settle s.none j v groups fun groups =>
+      advance s.none j v box (List.append (later.headD []) rows) fun rows =>
+        e.step s.none j v more fun more => match touches j gain with
+          | false => ways e s last box later.tail groups rows more base gain
+          | true => take j v 0 gain fun p gain => s.shift p (ways e s last box later.tail groups rows more base gain)
+
+def body (e : Extra) (groups : List Group) (rows : List Row) (more : e.State) (base : Int) (gain : Sum)
+    (x : Point) : List Int :=
+  cond (groups.all (fun g => g.Holds x) && rows.all (Row.holds x) && e.Holds x more) [base + value x gain] []
+
+/-- `last` summarizes the choices of `tail`. -/
+def Ends {α : Type} (e : Extra) (s : Summary α) (last : Rest e α) (tail : Box) : Prop :=
+  ∀ groups, Proper groups → ∀ rows more, e.Good more → ∀ base gain,
+    s.of (points tail (body e groups rows more base gain)) = last groups rows more base gain
+
+theorem ends {α : Type} (e : Extra) (s : Summary α) : Ends e s (done e s) [] := by
+  intro groups _ rows more _ base gain
+  simp only [points, body, done]
+  cases (groups.all (fun g => g.Holds zero) && rows.all (Row.holds zero) && e.Holds zero more)
+  · rfl
+  · simp only [Bool.cond_true, Summary.of, List.foldr_cons, List.foldr_nil]; rw [s.join_comm, s.none_join]
+
+theorem of_points {α : Type} (e : Extra) (s : Summary α) {last : Rest e α} {tail : Box}
+    (fin : Ends e s last tail) (box : Box) : ((box ++ tail).map (·.1)).Nodup →
+    ∀ {seen later}, waits seen box later = true → ∀ groups, Proper groups → ∀ rows more, e.Good more →
+      ∀ base gain, s.of (points (box ++ tail) (body e groups (rows ++ later.flatten) more base gain)) =
+        ways e s last box later groups rows more base gain := by
   induction box with
-  | nil =>
-    intro _ groups _ rows base gain
-    simp only [points, body, ways]
-    cases (groups.all (fun g => g.Holds zero) && rows.all (Row.holds zero))
-    · rfl
-    · simp only [Bool.cond_true, Summary.of, List.foldr_cons, List.foldr_nil]; rw [s.join_comm, s.none_join]
+  | nil => intro _ seen later _ groups h rows more good base gain; exact fin groups h _ more good base gain
   | cons c box ih =>
     obtain ⟨j, d⟩ := c
-    intro nd groups ndg rows base gain
-    simp only [List.map_cons, List.nodup_cons] at nd
-    rw [points, s.of_flatMap, ways]
+    intro nd seen later wait groups ndg rows more good base gain
+    simp only [List.cons_append, List.map_cons, List.nodup_cons] at nd
+    simp only [waits, Bool.and_eq_true] at wait
+    have sub : ∀ {x}, Fits (box ++ tail) x → Fits box x := fun fx c hc => fx c (List.mem_append_left _ hc)
+    rw [List.cons_append, points, s.of_flatMap, ways]
     congr 1; funext v
+    -- What waits for a later choice does not notice this one.
+    have deal : ∀ x, (rows ++ later.flatten).all (Row.holds (set x j v)) =
+        ((List.append (later.headD []) rows).all (Row.holds (set x j v)) &&
+          later.tail.flatten.all (Row.holds x)) := fun x => by
+      have bit : (Nat.lor seen (Nat.pow 2 j)).testBit j = true := by
+        show (seen ||| 2 ^ j).testBit j = true
+        rw [Nat.testBit_or, Nat.testBit_two_pow_self, Bool.or_true]
+      rw [← all_set (waits_quiet wait.2 bit) x v, ← headD_flatten later]
+      show _ = ((later.headD [] ++ rows).all _ && _)
+      simp only [List.all_append]
+      cases rows.all (Row.holds (set x j v)) <;> cases (later.headD []).all (Row.holds (set x j v)) <;> rfl
     rcases settle_spec s.none j v groups ndg with ⟨hk, hx⟩ | ⟨groups', hk, ndg', hg⟩
     · rw [hk, points_congr nd.2 (g := fun _ => []) fun x _ => by
         simp only [body, hx x, Bool.false_and, Bool.cond_false], points_nil]; rfl
     rw [hk]
-    rcases advance_spec s.none j v box rows with ⟨hk, hx⟩ | ⟨rows', hk, hx⟩
+    rcases advance_spec s.none j v box (List.append (later.headD []) rows) with ⟨hk, hx⟩ | ⟨rows', hk, hr⟩
     · rw [hk, points_congr nd.2 (g := fun _ => []) fun x fx => by
-        simp only [body, hx x fx, Bool.and_false, Bool.cond_false], points_nil]; rfl
-    · rw [hk]
-      cases ht : touches j gain with
-      | false =>
-        rw [points_congr nd.2 (g := body groups' rows' base gain) fun x fx => by
-          simp only [body, hg x, hx x fx, value_set ht], ih nd.2 _ ndg']
-      | true =>
-        obtain ⟨p, gain', hp, hv⟩ := take_spec (α := α) j v gain 0
-        rw [points_congr nd.2 (g := fun x => (body groups' rows' base gain' x).map (p + ·)) fun x fx => by
-          have := hv x
-          simp only [body, hg x, hx x fx]
-          cases (groups'.all (fun g => g.Holds x) && rows'.all (Row.holds x))
-          · rfl
-          · simp only [Bool.cond_true, List.map_cons, List.map_nil, List.cons.injEq, and_true]; omega,
-          points_map, s.of_map, ih nd.2 _ ndg']
-        simp only [hp]
+        simp only [body, deal, hx x (sub fx), Bool.and_false, Bool.false_and, Bool.cond_false], points_nil]; rfl
+    rw [hk]
+    rcases e.spec s.none j v more good with ⟨hk, hx⟩ | ⟨more', hk, good', hx⟩
+    · rw [hk, points_congr nd.2 (g := fun _ => []) fun x _ => by
+        simp only [body, hx x, Bool.and_false, Bool.cond_false], points_nil]; rfl
+    rw [hk]
+    cases ht : touches j gain with
+    | false =>
+      rw [points_congr nd.2 (g := body e groups' (rows' ++ later.tail.flatten) more' base gain) fun x fx => by
+        simp only [body, hg x, deal, hr x (sub fx), hx x, value_set ht, List.all_append], ih nd.2 wait.2 _ ndg' _ _ good']
+    | true =>
+      obtain ⟨p, gain', hp, hv⟩ := take_spec (α := α) j v gain 0
+      rw [points_congr nd.2 (g := fun x =>
+          (body e groups' (rows' ++ later.tail.flatten) more' base gain' x).map (p + ·)) fun x fx => by
+        have := hv x
+        simp only [body, hg x, deal, hr x (sub fx), hx x, ← List.all_append]
+        cases (groups'.all (fun g => g.Holds x) && (rows' ++ later.tail.flatten).all (Row.holds x) &&
+          e.Holds x more')
+        · rfl
+        · simp only [Bool.cond_true, List.map_cons, List.map_nil, List.cons.injEq, and_true]; omega,
+        points_map, s.of_map, ih nd.2 wait.2 _ ndg' _ _ good']
+      simp only [hp]
 
 theorem flatMap_perm {d : List Int} {f g : Int → List Int} (h : ∀ v ∈ d, (f v).Perm (g v)) :
     (d.flatMap f).Perm (d.flatMap g) := by
@@ -841,7 +1077,7 @@ theorem set_comm {i j : Nat} (h : i ≠ j) (x : Point) (v w : Int) :
 
 /-- The order of the choices does not matter. -/
 theorem points_perm {a b : Box} (h : a.Perm b) (nd : (a.map (·.1)).Nodup) :
-    ∀ f, (points a f).Perm (points b f) := by
+    ∀ f : Point → List Int, (points a f).Perm (points b f) := by
   induction h with
   | nil => intro f; exact .refl _
   | cons c _ ih =>
@@ -928,30 +1164,31 @@ theorem Test.row_holds (x : Point) (t : Test) : t.row.holds x = decide (t.Holds 
   cases c <;> simp only [Test.row, go, Rel.holds, Test.Holds, ← decide_not] <;> congr 1 <;> apply propext <;> omega
 
 /-- The list if the condition holds, else nothing. -/
-def only (p : Prop) [Decidable p] (l : List Int) : List Int := if p then l else []
+def only {β : Type} (p : Prop) [Decidable p] (l : List β) : List β := if p then l else []
 
-def kept (x : Point) (target : Term) : List Test → List Int
-  | [] => [target.eval x]
-  | t :: ts => only (t.Holds x) (kept x target ts)
+/-- The list if all tests hold, else nothing. -/
+def kept {β : Type} (x : Point) (l : List β) : List Test → List β
+  | [] => l
+  | t :: ts => only (t.Holds x) (kept x l ts)
 
 /-- The list if the choices of each group all differ, else nothing. -/
-def parted (x : Point) (l : List Int) : List (List Nat) → List Int
+def parted {β : Type} (x : Point) (l : List β) : List (List Nat) → List β
   | [] => l
   | g :: gs => only ((g.map x).Nodup) (parted x l gs)
 
 /-- The value of `target` at every way to make the choices that passes all tests. -/
 def outputs (box : Box) (groups : List (List Nat)) (tests : List Test) (target : Term) : List Int :=
-  points box fun x => parted x (kept x target tests) groups
+  points box fun x => parted x (kept x [target.eval x] tests) groups
 
-theorem kept_eq (x : Point) (target : Term) (ts : List Test) :
-    kept x target ts = cond ((ts.map Test.row).all (Row.holds x)) [target.eval x] [] := by
+theorem kept_eq {β : Type} (x : Point) (l : List β) (ts : List Test) :
+    kept x l ts = cond ((ts.map Test.row).all (Row.holds x)) l [] := by
   induction ts with
   | nil => rfl
   | cons t ts ih =>
     simp only [kept, only, ih, List.map_cons, List.all_cons, Test.row_holds]
     by_cases h : t.Holds x <;> simp [h]
 
-theorem parted_eq (x : Point) (l : List Int) (gs : List (List Nat)) :
+theorem parted_eq {β : Type} (x : Point) (l : List β) (gs : List (List Nat)) :
     parted x l gs = cond ((gs.map (Group.mk 0)).all (fun g => g.Holds x)) l [] := by
   induction gs with
   | nil => rfl
@@ -960,30 +1197,51 @@ theorem parted_eq (x : Point) (l : List Int) (gs : List (List Nat)) :
     simp only [parted, only, ih, List.map_cons, List.all_cons, this]
     by_cases h : (g.map x).Nodup <;> simp [h]
 
-noncomputable def entry {α : Type} (s : Summary α) (order : Box) (groups : List (List Nat))
-    (tests : List Test) (target : Term) : α :=
-  ways s order (groups.map (Group.mk 0)) (tests.map Test.row)
+noncomputable abbrev entry {α : Type} (e : Extra) (s : Summary α) (last : Rest e α) (order : Box)
+    (deal : List Nat) (groups : List (List Nat)) (tests : List Test) (more : e.State) (target : Term) : α :=
+  ways e s last order (cut deal (tests.map Test.row)) (groups.map (Group.mk 0)) [] more
     (linear 1 target (0, [])).1 (linear 1 target (0, [])).2
 
-/-- The same choices in some order, each made once. -/
-def reorders (box order : Box) (groups : List (List Nat)) : Bool :=
-  box.isPerm order && decide (box.map (·.1)).Nodup && groups.all fun g => decide g.Nodup
+/-- Each choice is made once. So many tests wait for each. -/
+def ready (order : Box) (deal : List Nat) (groups : List (List Nat)) (tests : List Test) : Bool :=
+  groups.all (fun g => decide g.Nodup) && waits 0 order (cut deal (tests.map Test.row))
 
 /-- The table summarizes every listed output, whatever the order of its choices. -/
-theorem table {α : Type} (s : Summary α) {box order : Box} {groups : List (List Nat)}
-    (h : reorders box order groups = true) (tests : List Test) (target : Term) :
-    s.of (outputs box groups tests target) = entry s order groups tests target := by
-  simp only [reorders, Bool.and_eq_true, List.isPerm_iff, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨perm, nd⟩, apart⟩ := h
+theorem table_to {α : Type} (e : Extra) (s : Summary α) {last : Rest e α} {box order tail : Box}
+    (fin : Ends e s last tail) (perm : box.Perm (order ++ tail)) (nd : (box.map (·.1)).Nodup) {deal : List Nat}
+    {groups : List (List Nat)} {tests : List Test} (h : ready order deal groups tests = true)
+    {more : e.State} (good : e.Good more) (target : Term) :
+    s.of (points box fun x => cond (e.Holds x more) (parted x (kept x [target.eval x] tests) groups) []) =
+      entry e s last order deal groups tests more target := by
+  simp only [ready, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   have proper : Proper (groups.map (Group.mk 0)) := fun g m => by
-    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp m; exact apart l hl
-  rw [entry, outputs, s.of_perm (points_perm perm nd _),
-    ← of_points s order ((perm.map _).nodup_iff.mp nd) _ proper]
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp m; exact h.1 l hl
+  rw [entry, s.of_perm (points_perm perm nd _),
+    ← of_points e s fin order ((perm.map _).nodup_iff.mp nd) h.2 _ proper _ _ good, cut_flatten, List.nil_append]
   congr 2; funext x
   have := linear_eq x target 1 (0, [])
   simp only [value, Int.one_mul, Int.add_zero, Int.zero_add] at this
   rw [parted_eq, kept_eq, body, this]
-  cases (groups.map (Group.mk 0)).all (fun g => g.Holds x) <;> rfl
+  cases (groups.map (Group.mk 0)).all (fun g => g.Holds x) <;>
+    cases (tests.map Test.row).all (Row.holds x) <;> cases e.Holds x more <;> rfl
+
+/-- The same choices in some order. -/
+def reorders (box order : Box) (deal : List Nat) (groups : List (List Nat)) (tests : List Test) : Bool :=
+  box.isPerm order && decide (box.map (·.1)).Nodup && ready order deal groups tests
+
+theorem table_with {α : Type} (e : Extra) (s : Summary α) {box order : Box} {deal : List Nat}
+    {groups : List (List Nat)} {tests : List Test} (h : reorders box order deal groups tests = true)
+    {more : e.State} (good : e.Good more) (target : Term) :
+    s.of (points box fun x => cond (e.Holds x more) (parted x (kept x [target.eval x] tests) groups) []) =
+      entry e s (done e s) order deal groups tests more target := by
+  simp only [reorders, Bool.and_eq_true, List.isPerm_iff, decide_eq_true_eq] at h
+  exact table_to e s (ends e s) ((List.append_nil order).symm ▸ h.1.1) h.1.2 h.2 good target
+
+theorem table {α : Type} (s : Summary α) {l : List Int} {box order : Box} {deal : List Nat}
+    {groups : List (List Nat)} {tests : List Test} {target : Term}
+    (reads : l = outputs box groups tests target) (h : reorders box order deal groups tests = true) :
+    s.of l = entry plain s (done plain s) order deal groups tests () target :=
+  reads ▸ table_with plain s h (more := ()) trivial target
 
 noncomputable def total (d : List Int) (f : Int → Nat) : Nat :=
   @List.rec Int (fun _ => Nat) 0 (fun v _ n => Nat.add (f v) n) d
@@ -1122,25 +1380,20 @@ theorem of_extreme (up : Bool) : ∀ (l : List Int) (m : Int), (extreme up).of l
         · have := bound b hb; omega
 
 section
-variable {l m : List Int} {box order : Box} {groups : List (List Nat)} {tests : List Test} {target : Term}
+variable {l m : List Int}
 
-theorem count {n : Nat} (reads : l = outputs box groups tests target) (h : reorders box order groups = true)
-    (e : entry counting order groups tests target = n) : l.length = n := by
-  rw [reads, ← of_counting, table counting h, e]
+theorem count {n : Nat} (h : counting.of l = n) : l.length = n :=
+  (of_counting l).symm.trans h
 
-theorem total_sum {n : Nat} {z : Int} (reads : l = outputs box groups tests target)
-    (h : reorders box order groups = true) (e : entry summing order groups tests target = (n, z)) :
-    l.length = n ∧ l.sum = z := by
-  have := (of_summing _).symm.trans ((table summing h tests target).trans e)
-  rw [reads]; exact ⟨congrArg Prod.fst this, congrArg Prod.snd this⟩
+theorem total_sum {n : Nat} {z : Int} (h : summing.of l = (n, z)) : l.length = n ∧ l.sum = z :=
+  have := (of_summing l).symm.trans h
+  ⟨congrArg Prod.fst this, congrArg Prod.snd this⟩
 
-theorem largest {z : Int} (reads : l = outputs box groups tests target) (h : reorders box order groups = true)
-    (e : entry (extreme true) order groups tests target = some z) : z ∈ l ∧ ∀ a ∈ l, a ≤ z :=
-  reads ▸ of_extreme true _ z ((table (extreme true) h tests target).trans e)
+theorem largest {z : Int} (h : (extreme true).of l = some z) : z ∈ l ∧ ∀ a ∈ l, a ≤ z :=
+  of_extreme true l z h
 
-theorem smallest {z : Int} (reads : l = outputs box groups tests target) (h : reorders box order groups = true)
-    (e : entry (extreme false) order groups tests target = some z) : z ∈ l ∧ ∀ a ∈ l, z ≤ a :=
-  reads ▸ of_extreme false _ z ((table (extreme false) h tests target).trans e)
+theorem smallest {z : Int} (h : (extreme false).of l = some z) : z ∈ l ∧ ∀ a ∈ l, z ≤ a :=
+  of_extreme false l z h
 
 theorem same {z : Int} (low : z ∈ l ∧ ∀ a ∈ l, z ≤ a) (high : z ∈ l ∧ ∀ a ∈ l, a ≤ z) :
     z ∈ l ∧ ∀ a ∈ l, a = z :=

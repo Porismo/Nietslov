@@ -156,7 +156,7 @@ impl Form {
         for s in &self.steps {
             let r = |i: &u32| at[*i as usize];
             let v = match s {
-                Step::Read(v, xs) => super::ends(xs, get(*v)),
+                Step::Read(v, xs) => xs.ends(get(*v)),
                 Step::Sum(c, ts) => ts.iter().fold((*c, *c), |(lo, hi), (k, i)| {
                     let (a, b) = (r(i).0 * k, r(i).1 * k);
                     (lo + a.min(b), hi + a.max(b))

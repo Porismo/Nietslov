@@ -390,7 +390,7 @@ impl Parameter {
 
 impl Problem {
     /// The objective in one coordinate, if the equations leave no more free.
-    pub(super) fn parameter(&self, left: &mut usize) -> Result<Option<Parameter>> {
+    pub(in crate::goal) fn parameter(&self, left: &mut usize) -> Result<Option<Parameter>> {
         let objective = match (&self.objective, &self.target) {
             (Some(objective), _) => objective.as_ref().clone(),
             (None, Some((expr, terms, den))) => Objective {

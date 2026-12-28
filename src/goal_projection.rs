@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 #[path = "goal_cofinite.rs"]
 pub(super) mod cofinite;
+#[path = "goal_image_lean.rs"]
+mod image_lean;
 #[path = "goal_powers.rs"]
 mod powers;
 #[path = "goal_quadratic.rs"]
@@ -84,7 +86,7 @@ fn coordinate_problem(p: &Problem) -> Result<Problem> {
 // positive constant plus nonnegative terms has none. On a nonnegative axis
 // every power is nonnegative, on a real one every even power. Without a
 // declared domain nothing excludes a complex solution. The real image of one
-// coordinate can also count the real roots, it has no Lean export.
+// coordinate can also count the real roots.
 fn positive(p: &Problem, cs: &[Q], left: &mut usize) -> Result<bool> {
     spend(left, cs.len())?;
     if p.nonnegative_target() && increasing(cs, 1) || p.real_coordinates && increasing(cs, 2) {
@@ -969,6 +971,8 @@ pub(super) const ORDERED: &str = " {K : Type} [Lean.Grind.Field K] [Lean.Grind.I
 pub(super) const HEADER: &str =
     "import Std\nset_option maxHeartbeats 16000000\nset_option maxRecDepth 8192\n";
 
+const ZEROS: &str = include_str!("../lean/Zeros.lean");
+
 fn render(poly: &Sparse, n: usize, scale: &Int) -> Result<String> {
     let mut s = String::from("0");
     for (m, c) in poly {
@@ -1042,9 +1046,9 @@ impl Projection {
         )
     }
 
-    pub(super) fn lean(&self, p: &Problem, a: &Answer) -> Result<String> {
-        if self.preimages.is_some() {
-            return Err("guarded image has no Lean export".into());
+    pub(super) fn lean(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<String> {
+        if let Some(roots) = &self.preimages {
+            return self.filtered_lean(p, a, roots, left);
         }
         let (values, examples) = self.parts(p, a)?;
         let n = p.vars.len();

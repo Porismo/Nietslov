@@ -24,6 +24,7 @@ pub fn study() -> Result<Value> {
             let expected = Answer::Cofinite { excluded };
             if cert.proof.answer != expected
                 || !cert.verify_against(&m, None)?
+                || cert.proof.lean_source().is_err()
                 || m.discover(0)?.certificate().is_some()
             {
                 return Err("exception or binding mismatch".into());

@@ -94,6 +94,23 @@ impl Predicate {
                 });
             }
         }
+        // Different values are different in every pair, as in a declaration.
+        if let Some(list) = s
+            .strip_prefix("all_different(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let xs = parts(list, ',')?;
+            if xs.len() < 2 {
+                return Err(BAD.into());
+            }
+            let mut pairs = vec![];
+            for (i, x) in xs.iter().enumerate() {
+                for y in &xs[..i] {
+                    pairs.push(atom(y.trim(), x.trim(), "!=")?);
+                }
+            }
+            return Ok(Self::All(pairs));
+        }
         let mut level = 0;
         for (i, c) in s.char_indices() {
             match c {
@@ -191,11 +208,10 @@ pub(in crate::goal) enum Plan {
 }
 impl Plan {
     /// The work of a replay without a limit of its own. A certificate can
-    /// claim anything, so the replay has to end, within minutes. A unit is a
-    /// single step for steps and about ten thousand of them otherwise.
+    /// claim anything, so the replay has to end, within minutes.
     pub(in crate::goal) fn replay_budget(&self) -> usize {
         match self {
-            Self::Steps(_) => 100_000_000_000u64.min(usize::MAX as u64) as usize,
+            Self::Steps(_) => 100_000_000,
             Self::Axes(_) | Self::Factored(_) => 1 << 22,
         }
     }
@@ -235,7 +251,9 @@ impl Plan {
                 .proof(p, a, work.min(LISTED))
                 .or_else(|_| s.table_proof(p, a).ok_or(()))
                 .or_else(|()| s.proof(p, a, work)),
-            Self::Factored(g) if g.is_long() => super::periodic::proof(text.trim(), a),
+            Self::Factored(g) if g.is_long() => {
+                super::periodic::proof(text.trim(), a).or_else(|_| g.table_proof(p, a))
+            }
             Self::Factored(g) => g.table_proof(p, a),
             Self::Steps(_) => table(),
         }

@@ -6,12 +6,15 @@
 //! Unknowns of the same weight and power are interchangeable, so what is
 //! left depends only on how many of each remain.
 use super::{Answer, Expr, Goal, Problem, Result, Q};
-use crate::goal::resources::{Credit, Pool};
+use crate::goal::resources::{Credit, Pool, GRAIN};
 use crate::goal::ResourceUsage;
 use num_integer::{Integer, Roots};
 use num_traits::{One, Signed, ToPrimitive};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+#[path = "goal_fraction_sums_lean.rs"]
+mod lean;
 
 const LIMIT: &str = "fraction arithmetic limit";
 const EXHAUSTED: &str = "budget exhausted";
@@ -24,6 +27,8 @@ pub(super) struct Sum {
     kinds: Vec<(Frac, u32)>,
     /// How many unknowns have each kind.
     many: Vec<u8>,
+    /// The kind of each unknown.
+    each: Vec<usize>,
     total: Frac,
 }
 
@@ -47,27 +52,31 @@ impl Sum {
         }
         let mut parts = vec![];
         split(sum, &mut parts);
-        let mut seen = vec![false; p.vars.len()];
+        let mut seen = vec![None; p.vars.len()];
         let mut out = Self {
             kinds: vec![],
             many: vec![],
+            each: vec![],
             total: frac(&total)?,
         };
         for part in parts {
             let (x, w, k) = term(part)?;
-            if std::mem::replace(seen.get_mut(x)?, true) {
-                return None;
-            }
             let kind = (frac(&w)?, k);
-            match out.kinds.iter().position(|&t| t == kind) {
-                Some(i) => out.many[i] = out.many[i].checked_add(1)?,
+            let t = match out.kinds.iter().position(|&t| t == kind) {
+                Some(i) => i,
                 None => {
                     out.kinds.push(kind);
-                    out.many.push(1);
+                    out.many.push(0);
+                    out.many.len() - 1
                 }
+            };
+            out.many[t] = out.many[t].checked_add(1)?;
+            if seen.get_mut(x)?.replace(t).is_some() {
+                return None;
             }
         }
-        seen.iter().all(|&s| s).then_some(out)
+        out.each = seen.into_iter().collect::<Option<_>>()?;
+        Some(out)
     }
 
     pub(super) fn count(&self, left: &mut usize, usage: &mut ResourceUsage) -> Result<Answer> {
@@ -76,7 +85,8 @@ impl Sum {
         usage.workers_used = lanes;
         let room = usage.limits.table_bytes / lanes;
         let peak = AtomicUsize::new(0);
-        let count = Pool::run(lanes, left, |lane, credit| {
+        let mut steps = left.saturating_mul(GRAIN);
+        let count = Pool::run(lanes, &mut steps, |lane, credit| {
             let mut c = Count {
                 kinds: &self.kinds,
                 memo: HashMap::new(),
@@ -92,6 +102,7 @@ impl Sum {
             peak.fetch_add(c.used, Relaxed);
             r
         });
+        *left = steps / GRAIN;
         usage.table(peak.into_inner())?;
         Ok(Answer::Count {
             count: count?.to_string(),

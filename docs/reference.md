@@ -470,6 +470,7 @@ goal: {count: all}
 Four pairs satisfy this equation. The unknowns can be `integer`, `natural`
 or `positive_integer`. Constraints are equations, comparisons and
 exclusions between polynomials with integer or rational coefficients.
+`all_different(x,y,z)` excludes equal values in every pair.
 
 A count needs a finite range for every unknown whose value is not already
 fixed by the others. The solver removes unknowns through affine equations and
@@ -610,7 +611,12 @@ Replay tests every condition exactly and evaluates
 the polynomial target on the surviving coordinates. It sorts distinct
 outputs and keeps the first surviving witness for each. The result can be
 empty. An unresolved cover stays unknown. The eight-condition limit covers
-equations and comparisons together. This proof has no Lean export.
+equations and comparisons together.
+
+The Lean theorem gives a solution for each output and says that no solution
+in any ordered field has another one. That a factor has no root is proved on
+pieces of the line. Written in the distances from both ends of its piece, the
+factor has no negative coefficient there.
 
 ```sh
 nietslov describe manifest | jq '.guarded_image_example' | nietslov agent
@@ -624,7 +630,8 @@ auxiliary u. It verifies a complete rational split of A and excludes
 exactly its roots where B is nonzero. A common root leaves u free.
 Repeated exclusions occur only once, in increasing order. Unresolved
 factors or shared auxiliary coordinates do not establish this result.
-This certificate has no Lean export.
+The Lean theorem says for every field that contains the rational numbers that
+exactly the values outside the list are observed.
 
 ```sh
 nietslov describe manifest | jq '.cofinite_image_example' | nietslov agent
@@ -807,10 +814,29 @@ questions share can hold such rules, see [Shared definitions](#shared-definition
 
 Working out entries is part of `work`, and the kept entries are part of
 `table_bytes`. The search gets the rest. `compile_manifest` takes the
-same `budget` and allows 67,108,864 steps and 256 MiB without one. The
+same `budget` and allows 65,536 units and 256 MiB without one. The
 compiled problem shows the numbers. Replay starts from the declaration
-and works out every used entry again. Lean would only see the numbers,
-so there is no Lean export.
+and works out every used entry again.
+
+[Lean](#portable-certificates) checks the rules too, not only the numbers
+they give. The exported file writes each rule the way it was declared. For
+the example above it reads:
+
+```lean
+def rule_T (table : Name → List Rat → Rat) (n : Rat) : Rat :=
+  if n < 0 then 0
+  else if n = 0 then 1
+  else table .T [n - 1] + table .T [n - 3]
+def goal (table : Name → List Rat → Rat) : Rat :=
+  table .T [30]
+```
+
+The theorem `certified` says that a table with these rules exists and that
+every such table gives the answer. It asks for the rules only at the entries
+that the goal leads to. If a question with unknowns uses entries, the file
+proves those entries first and then the question with their values.
+[`lean/Rules.lean`](../lean/Rules.lean) proves the arithmetic once for all
+rules. More than 8,192 entries or 524,288 steps give `Lean table limit`.
 
 ### Averages over random unknowns
 
@@ -838,8 +864,31 @@ The goal `expectation` takes a polynomial in the random unknowns. For other
 statistics use `expectation(...)` in `evaluate`, for example
 `expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
 and cannot stand next to other unknowns. A law with a joint density is a
-quotient of [constant terms or integrals](#constant-terms). Work, replay
-and Lean follow the same rules as for tables.
+quotient of [constant terms or integrals](#constant-terms). Work and replay
+follow the same rules as for tables.
+
+Lean's own library has no integrals, so the theorem in Lean speaks about
+every function `E` that treats polynomials in the unknowns as an average does.
+Sums and constant factors come out, and a product of powers of different
+unknowns gives the product of the moments of their laws. The file states the
+laws and the question as they are. For
+`expectation((x+u)^2)-expectation(u)^2` with a normal `x` and an evenly spread
+`u` it reads:
+
+```lean
+def laws : List Law := [
+  .normal (0) (1),
+  .uniform (0) (1)]
+
+theorem certified {K : Type} [Lean.Grind.Field K] [Lean.Grind.IsCharP K 0]
+    (E : ((Nat → K) → K) → K) (mean : Mean laws E) :
+    (E (fun x => ((x 0 + x 1) ^ 2)) - (E (fun x => x 1) ^ 2)) = (13/12 : K)
+```
+
+[`lean/Means.lean`](../lean/Means.lean) proves that the moments then settle the
+average of every polynomial. Sums, products, quotients and powers of averages
+have a proof. A question whose polynomials have more than 8,192 exponents
+gives `Lean table limit`.
 
 ### Constant terms
 
@@ -992,7 +1041,14 @@ declares changes as cycles of unknowns or of values, `alike (a,b)(c,d),(e=0,e=1)
 The number of kinds is the average, over all changes, of the number of choices
 that a change leaves as they are. The engine counts one change of each cycle
 type for arrangements of a list and lists all changes of any other group.
-These counts have no Lean export.
+
+The Lean theorem `Kinds changes output N` says that no declared change turns an
+allowed choice into a forbidden one, and that there are N choices of which no
+two are alike and one is alike every other. The file holds all allowed choices
+in a search tree. The kernel finds the same number of choices from
+[a table](#checking-a-table-in-lean) and follows every declared change from each
+of them. [`lean/Kinds.lean`](../lean/Kinds.lean) proves why this is enough. More
+than a few thousand choices give `Lean table limit`.
 
 ### Assumptions
 
@@ -1107,13 +1163,15 @@ comparison with composition disabled.
 | Evaluate, Compute, Calculate or Find | An exact rational value for a closed expression |
 | Expand or Simplify | Polynomial coefficients with their exponent vectors in first variable order, or a scalar |
 | Solve | A unique assignment, the complete set of rational or real roots, all assignments or the empty set |
-| Factor | A scalar and primitive linear factors with multiplicities |
+| Factor | A scalar and irreducible factors over the rationals with multiplicities |
 | Sum *expression* for i=A..B | A polynomial in the upper endpoint, the empty-range result and a value when B is numeric |
 | Determine *expression* given *equations* | One value shared by all solutions and an example establishing existence |
 | Image *expression* given *equations* | Every value with a witness, or the finite complement of a coordinate image |
 
 Use single Latin letters, decimal or integer literals, parentheses, `+`,
 `-`, `*`, division by nonzero scalars and integer powers of magnitude 1–32.
+An exponent in brackets can be a whole constant, such as `2^(2^3)` or
+`x^(2+1)`, with the same limit on its value.
 In a [composed target](#composed-observations), divisors and bases of
 negative powers can also vary if each case proves them nonzero.
 Write explicit products when in
@@ -1175,7 +1233,9 @@ The numeric form sets work alone and preserves the existing response shape.
 An object adds `resources` with the effective limits, `peak_table_bytes`,
 `workers_used` and `rules`, the names of the rules that the search asked. The top-level `work` gives the charged units. A limit is an
 allowance. Completed searches and unsupported representations can stop early.
-Automatic scheduling stays serial below one million remaining units. An
+In sums of squares, tables given by rules and counts of fraction sums, one unit
+stands for 1,024 small steps, such as an operation on two numbers.
+Automatic scheduling stays serial below 65,536 remaining units. An
 explicit worker limit also enables parallel scheduling on smaller counts.
 
 Storage accounts for entry sizes, retained row data and integer magnitudes.
@@ -1203,8 +1263,8 @@ and `lean::verify_goal_with_resources` let the verifier choose its own
 limits. In the CLI and agent, pass `budget` alongside a goal certificate
 in `verify` or `lean_source`. With no replay request the defaults are
 16,384 units for ordinary goals, 4,194,304 for finite questions and 100
-billion for sums of reciprocals, whose units are much smaller. So even a
-false claim ends within minutes. Explicit limits override all of them. An
+million for counts of fraction sums. So even a false claim ends within
+minutes. Explicit limits override all of them. An
 insufficient native replay budget returns an error. For larger results
 supply the same or greater resources when checking. Certificates contain
 no resource grants. Lean kernel, input shape and arithmetic limits remain
@@ -1307,7 +1367,8 @@ Each new declaration starts an independent group.
 | `alike (x,y)` | Choices that [count as the same](#counting-up-to-declared-changes) |
 
 Both ranges and lists work with all three binding forms. Use comparisons
-`=`, `!=`, `<`, `<=`, `>`, `>=`. Conjunction `&` binds tighter than
+`=`, `!=`, `<`, `<=`, `>`, `>=` and `all_different(x,y,z)` for values that
+differ in every pair. Conjunction `&` binds tighter than
 disjunction `|`. Retain [object declarations](#mathematical-objects)
 and their constraints if needed. Every unbound field must reduce to a
 function of the positions. Unknown continuous choices have no implied
@@ -1377,9 +1438,13 @@ of a [rule](#the-rules-of-the-search) that a budget can leave out.
    - *The tightest condition first.* It is always there.
    - *Along a line* (`line`). All choices settle the unknowns in the same order.
      Of each choice only what it leaves of the conditions is kept. Choices that
-     leave the same go on as one. If all unknowns take different labels and only
-     the order of the labels counts, the remaining labels get new numbers after
-     every choice, and more choices leave the same (`ranks`).
+     leave the same go on as one. Several orders are compared by how many
+     different choices they are likely to meet, and the one with the fewest is
+     taken. If it is soon done, it gets the time to finish. If it would take far
+     too long, it waits. This estimate changes the time and never the answer. If
+     all unknowns take different labels and only the order of the labels counts,
+     the remaining labels get new numbers after every choice, and more choices
+     leave the same (`ranks`).
    - *By blocks* (`blocks`). This is for questions that only ask for different
      labels. The
      unknowns are cut into blocks. A table says for each block in how many ways
@@ -1413,7 +1478,8 @@ Some general facts shorten this.
   read one unknown. Every factor goes along with its unknown. So a product needs
   no unknown of its own, and what independent parts add up to multiplies. If the
   target has several products, this way takes turns with carrying the target as
-  one number.
+  one number. Constant parts go into the coefficients exactly. A target too
+  large to carry goes this way even if it reads only one unknown.
 - The size of a determinant is the product of the distances of each row from
   the span of the rows before it (`volume`). This bounds what the free rows can
   add, and some free row has at least the average share. Exchanging or negating
@@ -1475,6 +1541,14 @@ A comparison of two long unknowns, such as `x<y`, changes along a line. The
 short pieces beside it are listed, so the work grows with the length of the
 range. An unknown over a long range cannot be part of `alike`. The field `index`
 of the trial says how many values were listed.
+
+Lean can check a question with one long unknown if, once the others have
+their values, nothing sees more of it than remainders. One round of remainders
+and what is left after the last whole round then stand for the whole range, as
+[`lean/Ranges.lean`](../lean/Ranges.lean) proves, so a million million numbers
+take no longer than a thousand. If the long unknown is the only one, it can
+also be cut where a comparison changes. Other long ranges are refused with the
+reason.
 
 #### Positive integer ranges and the other root
 
@@ -1806,7 +1880,7 @@ equation that is checked or solved. The default budget is 16,384.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
 
-The graph of a model accepts up to 2 MiB of input, 128 scalars and 65,536
+The graph of a model accepts up to 2 MiB of input, 4,096 names and 65,536
 comparisons. It supports integer constants, addition, subtraction,
 multiplication, positive integral powers up to 32, `max` and square
 determinants of order at most 12.
@@ -1867,11 +1941,35 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. Fractions, other functions, determinants, joined points, loops and
-declared changes have no table. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions and determinants have no table.
+The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
+
+If the conditions only say that unknowns differ, apart from conditions
+about a single unknown, values are interchangeable as long as the same
+open unknowns may still take them. [`lean/Colours.lean`](../lean/Colours.lean)
+proves this, and counts with one step for all such values.
+
+If all unknowns are one draw and the conditions are linear equations,
+unknowns with the same factors in each equation form a team, and the
+equations may fix the sum of each team.
+[`lean/Values.lean`](../lean/Values.lean) then deals out one value after
+the other, the largest first, and proves that only the open places and the
+open sum of each team matter. If a mix of the equations has no solution in
+whole numbers, that is the proof that there is no choice.
+
+The exporter uses either way if it takes Lean less time than a table. The
+question and the theorem stay the same.
+
+[Joined points and loops](#joined-points-and-loops) are stated as
+`Joined directed points (chosen pairs)` and `LoopFree directed (chosen
+pairs)`, where each pair has the condition under which it is chosen. Of the
+pairs that are already chosen the table keeps only which points lead to
+which. A point leaves as soon as no open pair touches it.
+[`lean/Paths.lean`](../lean/Paths.lean) proves that this changes no answer.
+The file contains it only if the question has such a condition.
 
 ### Attained bounds
 
@@ -2419,16 +2517,13 @@ general formula.
 
 ```sh
 nietslov construct '{"problem":"Solve y^4=4*y^2 over the reals"}'
-nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
 ```
 
 For one nonlinear equality in one variable, `Solve` can return `roots`
-as sorted pairs of exact values and positive multiplicities. The first
+as sorted pairs of exact values and positive multiplicities. The
 example gives `[["-2",1],["0",2],["2",1]]`. An explicit `over the reals`
 or `over the complex numbers` is supported when the conclusion holds over
-every field of characteristic zero. `Factor` returns the scalar times
-the product of `(linear * variable + constant)^multiplicity` for each
-factor. Append `over the integers` to require integral coefficients.
+every field of characteristic zero.
 
 The index searches for rational roots after clearing denominators. For
 primitive leading coefficient a > 0, every rational root x has integral
@@ -2437,10 +2532,43 @@ a·x and |a·x| is at most a plus the largest absolute nonleading coefficient.
 remaining degree. The index accepts degrees through 12 and a radius under
 2⁶⁴. Work counts states, addressed candidates and exact division attempts.
 Native verification of rational roots uses exact division without
-repeating the search. Lean checks the product identity, and for `Solve`
-also the equivalence between the equation and the stated solution set.
-`Factor` needs rational roots throughout. Any other factor gives the
-reason `unresolved factor`.
+repeating the search. Lean checks the product identity and the
+equivalence between the equation and the stated solution set.
+
+### Irreducible factors
+
+```sh
+nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
+nietslov construct '{"problem":"Factor x^4+4*y^4"}'
+```
+
+`Factor` writes a polynomial with rational coefficients as a rational
+`scalar` times powers of `factors` that no product of two polynomials
+with rational coefficients gives. Each factor lists its `terms` as
+exponent vectors in the order of `variables` with whole coefficients,
+in increasing order of the vectors. The coefficients have no common
+divisor and the last term is positive. Factors come in increasing total
+degree, then by their terms from the last one down, each with its
+`multiplicity`. The second example gives
+`(x^2-2*x*y+2*y^2)*(x^2+2*x*y+2*y^2)`. Append `over the integers` to
+require integral coefficients. The scalar is then whole as well.
+
+The search takes out the common divisor, the powers of each unknown and
+the repeated factors. It splits what is left modulo primes below 2³¹,
+lifts the pieces to a power of the prime and multiplies subsets of them
+in increasing size until the factors divide. Kronecker's substitution
+turns several unknowns into one, which needs (d₁+1)·…·(dₙ+1) ≤ 1024 for
+the degree dᵢ in each unknown. Work counts operations on machine words
+of the numbers, 1024 to a unit. A polynomial with many factors modulo
+every prime needs many subsets, and the budget limits them.
+
+The replay multiplies the factors out and compares the product with the
+polynomial. Then it factors every factor again and accepts it only if
+it stays whole. The degrees of its factors modulo a few primes usually
+prove this without lifting. Lean checks the product identity when every
+factor has degree one and refuses the others with the reason
+`a factor of a higher degree has no Lean export`. Without the
+rule `factors` the reason is `unresolved factor`.
 
 ### Real solutions
 
@@ -2507,10 +2635,17 @@ values. What is left depends only on how many of each kind remain, and is
 remembered within `table_bytes`. Several workers each take every few
 choices at the top and share the same work allowance. Work includes visited
 remainders and attempted values. Checked overflow and budget exhaustion
-leave the question open. When the rows prove a box, as for two terms, the
-box is listed instead and Lean can check it. Otherwise these counts have
-native replay only.
-The two- and three-coordinate paths keep their existing Lean proofs.
+leave the question open.
+
+Lean checks these counts with a shorter argument. Some unknown is the
+smallest, and only finitely many values are small enough for all terms
+together to reach the sum. For each of them, say how many unknowns of each
+kind have it and count the others above it.
+[`lean/Fractions.lean`](../lean/Fractions.lean) proves once that this finds
+every solution once, and the kernel runs it. The exported theorem says that
+a list without repetitions holds exactly the solutions and has the given
+length. More than 100,000 choices give `Lean table limit`, which is about
+fifteen seconds. The two million sums of six unit fractions to 1 take 67,000.
 
 For other counts, `over positive integers` shifts each coordinate by one before
 inferring bounds. For example `Count 1/u+1/v=1/4 over positive integers`
@@ -3483,7 +3618,7 @@ substitution, the step `solve`. What remains compares two quadratic forms. If
 the objective is xᵀAx and the row says xᵀBx = 1, then λ is the least value
 exactly when A − λB is positive semidefinite, and the certificate writes that
 matrix as squares. The square of a form needs degree four. The example of an
-irrational optimum names its roots, and Lean checks a rational value there.
+irrational optimum names its roots, and Lean checks it as well.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
@@ -3510,8 +3645,7 @@ explicitly. Squaring a distance comparison alone can admit another branch.
 
 The rest is an ordinary [sum of squares](#bounds-by-sums-of-squares): the
 touching constraints with their weights and the squares of the distances to
-the center. An irrational radius is proved in the same way. Only its Lean
-export is missing.
+the center. An irrational radius is proved in the same way.
 
 ### Proving affine bounds by duality
 
@@ -3596,12 +3730,18 @@ each step on the original question.
 `vanish` finds equations that the inequalities hide. Of all points of the
 circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 
-The last three serve sums that a product keeps from being small. With positive
-x and y and `x*y>=16` no sum of squares bounds x + y itself. The rows give
-x + y ≥ 0, and then the square has a proof:
-(x + y)² − 64 = (x − y)² + 4(xy − 16). So the least sum is 8. The power is the
-one that makes products of the rows as large as the objective, such as the
-third for `x*y*z>=8`.
+The last three serve sums that grow without end where the rows have a higher
+degree. With positive x, y and z and `x*y+y*z+z*x>=12` no sum of squares
+bounds x + y + z itself. The rows give x + y + z ≥ 0, and then the square has
+a proof: (x + y + z)² − 36 = ½(x − y)² + ½(y − z)² + ½(z − x)² +
+3(xy + yz + zx − 12). So the least sum is 6. The power is the one that makes
+products of the rows as large as the objective, such as the third for
+`x^3+x*y*z>=2`. Rows with one product only, such as `x*y>=16`, belong to the
+[sums of powers](#bounds-on-sums-of-powers), which come first.
+
+The inverse of a divisor with products of unknowns gets its sign by `sign`
+before the search starts. For positive numbers this settles the least
+(a² + b² + c² + d²)/(ab + bc + cd + da), which is 1.
 
 **Search.** Three attempts share the work.
 
@@ -3647,25 +3787,124 @@ found, is no answer. The proved bound then stands in
 equations fix the expression. Otherwise the least and the largest value can be
 proved separately, and `projection.identity` holds both proofs.
 
-**Lean.** `lean_source` exports identities with a rational value whose steps
-are `opposite`, `solve`, `express`, `shift`, `slide`, `square`, `power`,
-`floor` or `vanish`.
-The theorem states the original question over any ordered field, with the real
-roots that the example needs as a premise. For whole numbers and fractions the
-field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
+**Lean.** `lean_source` exports identities between polynomials with rational
+numbers. The theorem states the original question over any ordered field. An
+example with roots needs the premise that a polynomial has a root where its
+values change sign. An irrational best value is named first: there is a z with
+`0 ≤ z` and `z ^ 2 = 2` such that some point reaches 2z and no point is below.
+If the squares have irrational numbers too, the bounds of these roots prove the
+signs of their factors.
+For whole numbers and fractions the field is `Rat`, and `x.den = 1` says that x
+is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
-that both sides agree. A change of coordinates, sorted unknowns, the sign of a
-factor, a common multiplier, averages and irrational numbers in the value or
-the squares give `no Lean export` with the reason. So does an example whose
-rows do not follow from the bounds of its roots.
+that both sides agree.
 
-Two more kinds of `proof` serve sums of many independent parts. `split`
+A step `sign` finds the sign of the other factor and of the product from the
+rows, as sums of products of them. The steps [`turn`](../lean/Turn.lean),
+[`scale`](../lean/Scale.lean) and [`sort`](../lean/Sort.lean) go on with
+another point. Each has one lemma: all
+rows hold at the new point too, and the objective has the same value. Motions
+get there in small steps. So a proof with `turn` has one more premise,
+`Archimedean K`: every number is at most some whole number. That is true of
+the real numbers.
+
+A common multiplier gives `no Lean export` with the reason. So does an example
+whose rows do not follow from the bounds of its roots.
+
+**Quotients in Lean.** The theorem keeps every quotient as the question states
+it and says that no divisor is zero. For `x+y=1` and positive unknowns the
+bound of `1/x+4/y` reads `v0 ≠ 0 ∧ v1 ≠ 0 ∧ 9 ≤ 1/v0 + 4/v1`. The rows prove
+the signs of the divisors first, or the bound that the certificate has for a
+divisor does. Then every quotient becomes a product with an inverse. A divisor
+is a premise of the bound instead if its sign takes more than a few steps from
+the rows and its own bound needs steps or irrational numbers.
+
+Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. An equation first
-shortens the other rows where it saves the most terms. `powers` balances the
-logarithmic slopes of a sum of powers. Lean checks neither, so a short search
-for squares comes before them.
+shortens the other rows where it saves the most terms. A short search for
+squares comes before it. In Lean a piece that is no sum of squares gets a row
+of its own: something positive times the piece is a sum of squares, each times
+signs and rows, plus multiples of the equations. A piece that needs more than
+that is refused with `a piece of another form has no Lean export`.
+
+The kind `inner` serves an objective that depends on the unknowns through one
+expression only, such as `(x*z+y*w)^8` or `det(...)^2/36`. The best values of
+that expression are questions with their own certificates in `bounds`. Steps
+that keep or turn the order lead from there to the objective. For a
+determinant the inner question is a weighted sum. If M has m rows and E is
+`M*M^T`, or if `E` itself is the table and is never negative, then
+`det(W)*det(E) <= (sum of W*E / m)^m` for every positive table W of numbers,
+which stands in `weights`. In Lean the inner bounds are theorems of their own.
+[One lemma](../lean/Range.lean) takes a power between two ends to the next
+ones, and [another](../lean/Determinant.lean) proves the inequality for
+determinants from its expansion by rows.
+
+The kind `rank` serves the squared distance from a table of numbers to a
+product of two thin tables with r columns each. The nearest such product keeps
+the r widest directions of the given table. Replay checks that what it misses
+lies at right angles to them. The squares of the widths are at least `cut` for
+the directions that it keeps and at most `cut` for all others. In Lean
+[one theorem](../lean/Rank.lean) takes r directions off the given columns, one
+after the other, and bounds what each of them can take away.
+
+The kind `levels` serves many unknowns that can change places, such as the
+product of eight numbers with a given sum. If the rows and the objective are of
+low degree in the sums of their powers, some best point has few different
+values between the ends of the common range. Replay lists these points. Where
+such values are not fixed by the rows, `cases` holds one proof for each case.
+In Lean [one theorem](../lean/Levels.lean) covers a group with a fixed sum and
+no open cases. Of two unknowns that differ, either both can move to their mean
+or one can move to an end, and the objective gets no worse. Other questions of
+this kind are refused with `a bound for alike unknowns with open cases has no
+Lean export` or a similar reason.
+
+### Bounds on sums of powers
+
+```sh
+nietslov examples product-no-less-than-the-sum | jq .request | nietslov agent
+nietslov construct '{"problem":"Model real a,b; a>b; b>0; minimum a+1/(b*(a-b))"}'
+```
+
+The first example asks for the least sum of three positive numbers whose
+product is at least their sum. It is 3√3, where all three are √3.
+
+This method serves sums of positive terms, each a product of powers of
+positive unknowns, and also a single such product that has to be large. In the
+logarithms of the unknowns these sums are convex, and so is every row that
+keeps one term above a sum of others. So a point is best as soon as the slope
+of the objective there is a combination of the slopes of such rows. Floating
+point finds the point and exact numbers check it, so the work hardly depends
+on the degree. The search runs before the one for squares.
+
+The `proof` of the answer is `powers`:
+
+| Field | Contents |
+|---|---|
+| `weights` | Pairs of a row and its weight in that combination. Rows count over the equations, then over the inequalities. |
+| `turned` | Inequalities of degree one that take the place of as many unknowns. |
+| `hidden` | Values of the example for unknowns that stand for inverses of divisors. |
+
+With `turned` the method also serves differences. The second question has
+falling numbers a > b > 0. The gaps a − b and b are positive, and a is their
+sum. So the objective is a sum of three terms whose product is one, and its
+least value is 3.
+
+The unknowns have to be positive, by their declaration or because the rows say
+so. Of `x>0` and `x*y>=16` the second row then shows that y is positive too.
+Rows of another form do not take part, but the example has to meet them.
+Replay evaluates the example and the slopes with exact numbers. Nothing is
+searched.
+
+**Lean.** [One theorem](../lean/Powers.lean) says that positive numbers with
+the product one add up to at least their number. Every term of the objective
+and of the rows gets a whole number, its share in the best value. The terms
+divided by their shares are such numbers. The kernel checks the powers and
+that all exponents cancel. An irrational best value is named first, as for
+[squares](#bounds-by-sums-of-squares). If the shares are no fractions of the
+best value, the reason is `a bound between irrational terms has no Lean
+export`.
 
 ### Points as a whole
 
@@ -3696,7 +3935,7 @@ change places.
 over all pairs. Besides squares and rows it may use matrices of zonal
 polynomials. Their average over all pairs of points in this dimension is
 nonnegative by the addition theorem for spherical harmonics. `averages.tables`
-lists them by degree `zone`. This theorem is assumed. The rest is replayed.
+lists them by degree `zone`. Replay relies on this theorem and checks the rest.
 The identity may also use the row that the goal is no worse than the claimed
 value, because elsewhere the bound holds anyway. If the value needs roots, the
 identity names them as numbers that all pairs share, held by their equations,
@@ -3714,13 +3953,30 @@ points of the search. If none of the points it finds meets the rows of a pair,
 as when no dot product may be positive, those rows push too, harder and harder,
 where they break. Many bounds are known to be sharp only for arrangements with
 much symmetry. Some starts are therefore orbits of a group that moves the
-coordinates, k to u k + s modulo the dimension, with the multipliers u from
-one subgroup of the units. No points lie below a bound, so the search stops
-once it meets the bound of the lowest degree in floating point, such as 1/25
-for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
+coordinates. Their places fall into blocks of m, with m dividing the
+dimension, and in every block alike place k goes to u k + s modulo m, with the
+multipliers u from one subgroup of the units. Only the first point of each
+orbit moves on its own and the others follow it, so a step costs a fraction of
+one that moves all points, and as many starts as an orbit holds points on
+average cost about as much as two random starts. No points lie below a bound,
+so the search tries that many starts of each group first and stops once one
+meets the bound of the lowest degree in floating point. Thus it finds 1/25
+for 276 lines in 23 dimensions, for 176 lines in 22 with two blocks of 11
+places, and for 126 lines in 21. If no exact bound holds there, it goes on.
 The search for such arrangements can
 fail although the bound is right. Then the question stays open.
-There is no Lean export for averages.
+
+**Lean.** A model that writes out all coordinates has an export, and its
+theorem is about these unknowns. The [checker](../lean/Points.lean) proves
+Radon's theorem and that a sum of zonal polynomials over all pairs is not
+negative, for any number of points. For the addition formula it uses identities
+between polynomials, which Lean's kernel computes for the degrees that a proof
+needs. The data say in which row of the question each pair has its rows. For
+chosen points the bound for pairs is about those whose mark is one. More than
+`count` of them would make a sum negative that is not. So the marks add up to
+at most `count`, and each adds only what its weight has above the next one.
+Questions with `Model points`, sums over all points and irrational values give
+`no Lean export` with the reason.
 
 **Chosen points.** A model that writes out all coordinates may mark each
 point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.

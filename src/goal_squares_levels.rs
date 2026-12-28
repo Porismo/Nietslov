@@ -11,6 +11,7 @@
 //! change in a straight line. So the question falls into cases with few
 //! unknowns. A case without any is one point, and others need a proof.
 use super::{
+    lean::refused,
     number::Field,
     point::{Dice, Finder},
     polynomial::{float, Monomial, Poly, Ring, Term, DEGREE, WIDTH},
@@ -24,7 +25,7 @@ use num_traits::{One, Pow, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
-    collections::{hash_map::DefaultHasher, HashSet},
+    collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
 };
 
@@ -53,6 +54,16 @@ pub(super) struct Levels {
     groups: Vec<Group>,
     /// Unknown y is a + b * x, as (y, a, x, b). Later ones are used first.
     written: Vec<(usize, Q, usize, Q)>,
+}
+
+/// The question as one about one group with a fixed sum.
+pub(super) struct Sums {
+    /// The unknowns of the group in terms of those of the question.
+    pub unknowns: Vec<Poly>,
+    pub ends: [Q; 2],
+    pub sum: Q,
+    /// The multiples of its elementary symmetric sums in the objective.
+    pub parts: Vec<Q>,
 }
 
 /// A number, or an unknown of the case.
@@ -631,6 +642,80 @@ impl Levels {
             });
         }
         Ok(Some(bounds))
+    }
+
+    /// The question for a proof that needs no cases: unknowns of one group are
+    /// at an end or share one value.
+    pub fn sums(&self, left: &mut usize) -> Result<Sums> {
+        let [g] = &self.groups[..] else {
+            return Err(refused("a bound for several groups of alike unknowns"));
+        };
+        let n = g.unknowns.len();
+        let fixed = |p: &Wide| {
+            let (c, terms) = line(p)?;
+            let by = &terms.first()?.1;
+            let all = terms.len() == n && terms.iter().all(|t| t.1 == *by);
+            all.then(|| -c / by)
+        };
+        let sum = self.s.equal.iter().find_map(fixed);
+        let sum = sum.ok_or_else(|| refused("a bound for alike unknowns without a fixed sum"))?;
+        // The others at one end leave this for an unknown.
+        let far = |end: &Q| &sum - end * Q::from_integer((n - 1).into());
+        let ends = match (&g.low, &g.high) {
+            (Some(low), Some(high)) => [low.clone(), high.clone()],
+            (Some(low), None) => [low.clone(), far(low)],
+            (None, Some(high)) => [far(high), high.clone()],
+            _ => return Err(refused("a bound for alike unknowns without an end")),
+        };
+        let unknown = |i: &usize| {
+            let own = self.written.iter().filter(|w| w.0 == *i && w.2 == *i);
+            own.fold(Poly::unknown(*i), |mut p, (_, a, _, b)| {
+                p.add(Monomial::ONE, -a);
+                p.scaled(&b.recip())
+            })
+        };
+        // At points with j unknowns apart from zero the later sums are zero, so
+        // these points give one multiple after the other.
+        let at: HashMap<usize, usize> = (g.unknowns.iter().enumerate())
+            .map(|(k, i)| (*i, k))
+            .collect();
+        let mut parts = vec![];
+        for j in 1..=n {
+            spend(left, self.s.objective.0.len())?;
+            let count = Q::from_integer((j - 1).into());
+            let one = Q::from_integer((1 + u8::from(sum == count)).into());
+            let mut x = vec![one.clone(); j - 1];
+            x.push(&sum - one * count);
+            let term = |(m, c): (&Term, &Q)| {
+                m.iter().try_fold(c.clone(), |c, (i, k)| {
+                    Some(c * Pow::pow(x.get(*at.get(i)?)?, *k))
+                })
+            };
+            let mut value: Q = self.s.objective.0.iter().filter_map(term).sum();
+            let mut sums = vec![Q::one()];
+            for x in &x {
+                sums.push(Q::zero());
+                for k in (1..sums.len()).rev() {
+                    let more = x * &sums[k - 1];
+                    sums[k] += more;
+                }
+            }
+            for (c, e) in parts.iter().zip(&sums) {
+                value -= c * e;
+            }
+            // The first sum is the same everywhere.
+            if j == 1 {
+                parts = vec![value, Q::zero()];
+            } else {
+                parts.push(value / &sums[j]);
+            }
+        }
+        Ok(Sums {
+            unknowns: g.unknowns.iter().map(unknown).collect(),
+            ends,
+            sum,
+            parts,
+        })
     }
 
     /// Points of every case, as numbers for all unknowns.

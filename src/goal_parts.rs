@@ -50,8 +50,102 @@ pub(super) use setup::{Factor, Question, BASE};
 
 /// A set of positions in the value list of one unknown.
 pub(super) type Mask = u128;
-/// What each position is worth in one condition.
-pub(super) type List = Arc<[i64]>;
+/// What each position is worth in one condition, put in order so that the ends
+/// and the numbers between two bounds are found without reading all of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct List {
+    worth: Arc<[i64]>,
+    order: Order,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Order {
+    Rises,
+    Falls,
+    /// Too few numbers to be worth it.
+    Few,
+    /// Each number once, with all positions up to it.
+    Upto(Arc<[(i64, Mask)]>),
+}
+impl From<&[i64]> for List {
+    fn from(worth: &[i64]) -> Self {
+        let order = if worth.is_sorted() {
+            Order::Rises
+        } else if worth.is_sorted_by(|x, y| x >= y) {
+            Order::Falls
+        } else if worth.len() <= 8 {
+            Order::Few
+        } else {
+            let mut all: Vec<(i64, Mask)> =
+                (worth.iter().zip(0..)).map(|(&x, i)| (x, 1 << i)).collect();
+            all.sort_unstable();
+            let mut upto = 0;
+            for e in &mut all {
+                upto |= e.1;
+                e.1 = upto;
+            }
+            // The last of equal numbers has the positions of all of them.
+            all.reverse();
+            all.dedup_by_key(|e| e.0);
+            all.reverse();
+            Order::Upto(all.into())
+        };
+        let worth = worth.into();
+        Self { worth, order }
+    }
+}
+impl From<Vec<i64>> for List {
+    fn from(worth: Vec<i64>) -> Self {
+        worth[..].into()
+    }
+}
+impl FromIterator<i64> for List {
+    fn from_iter<I: IntoIterator<Item = i64>>(worth: I) -> Self {
+        Vec::from_iter(worth).into()
+    }
+}
+impl std::ops::Deref for List {
+    type Target = [i64];
+    fn deref(&self) -> &[i64] {
+        &self.worth
+    }
+}
+impl List {
+    /// The least and the greatest number at these positions.
+    #[inline]
+    fn ends(&self, m: Mask) -> (i64, i64) {
+        if m == 0 {
+            return (i64::MAX, i64::MIN);
+        }
+        let last = 127 - m.leading_zeros() as usize;
+        match &self.order {
+            Order::Rises => (self[first(m)], self[last]),
+            Order::Falls => (self[last], self[first(m)]),
+            Order::Few => bits(m).fold((i64::MAX, i64::MIN), |(a, b), i| {
+                (a.min(self[i]), b.max(self[i]))
+            }),
+            Order::Upto(all) => {
+                let low = all.partition_point(|e| e.1 & m == 0);
+                let high = all.partition_point(|e| m & !e.1 != 0);
+                (all[low].0, all[high].0)
+            }
+        }
+    }
+    /// Those of these positions with a number up to `x`, or below it.
+    #[inline]
+    fn upto(&self, m: Mask, x: i64, below: bool) -> Mask {
+        let good = |y: i64| y < x || !below && y == x;
+        let start = |k: usize| if k > 127 { !0 } else { (1 << k) - 1 };
+        match &self.order {
+            Order::Rises => m & start(self.partition_point(|&y| good(y))),
+            Order::Falls => m & !start(self.partition_point(|&y| !good(y))),
+            Order::Few => bits(m).fold(0, |s, i| s | Mask::from(good(self[i])) << i),
+            Order::Upto(all) => match all.partition_point(|e| good(e.0)) {
+                0 => 0,
+                k => m & all[k - 1].1,
+            },
+        }
+    }
+}
 /// Every number met on the way stays below this, so sums cannot overflow.
 pub(super) const BOUND: i64 = 1 << 52;
 /// Is it below? The least number of all has no absolute value.
@@ -60,6 +154,10 @@ pub(super) fn small(n: i64) -> bool {
 }
 /// The first turn of a way to go on.
 const SLICE: usize = 1 << 12;
+/// So far into the first one a short look along a line is worth it.
+const LOOK: usize = 1 << 8;
+/// So many bytes a part that is remembered takes besides its name.
+const KEPT: usize = 96;
 /// More choices than this are not listed to find the sums they have.
 const MEET: i64 = 1 << 20;
 /// So often the prices of conditions are improved.
@@ -68,14 +166,31 @@ const EXHAUSTED: &str = "budget exhausted";
 /// Not an error: the next rule of choice takes over.
 const TURN: &str = "turn";
 
-fn bits(mut m: Mask) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        (m != 0).then(|| {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            i
-        })
-    })
+/// The positions in a mask, taken from one half of it after the other.
+struct Bits(u64, u64);
+impl Iterator for Bits {
+    type Item = usize;
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        if self.0 != 0 {
+            let i = self.0.trailing_zeros() as usize;
+            self.0 &= self.0 - 1;
+            Some(i)
+        } else if self.1 != 0 {
+            let i = self.1.trailing_zeros() as usize;
+            self.1 &= self.1 - 1;
+            Some(64 + i)
+        } else {
+            None
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = (self.0.count_ones() + self.1.count_ones()) as usize;
+        (n, Some(n))
+    }
+}
+fn bits(m: Mask) -> Bits {
+    Bits(m as u64, (m >> 64) as u64)
 }
 fn single(m: Mask) -> bool {
     m & m.wrapping_sub(1) == 0
@@ -323,6 +438,14 @@ impl Op {
             Op::Differ => a != b,
         }
     }
+    /// The positions among these where the comparison holds.
+    fn within(self, xs: &List, m: Mask, rhs: i64) -> Mask {
+        match self {
+            Op::AtMost => xs.upto(m, rhs, false),
+            Op::Equal => xs.upto(m, rhs, false) & !xs.upto(m, rhs, true),
+            Op::Differ => m & !Op::Equal.within(xs, m, rhs),
+        }
+    }
 }
 
 /// The weights of the chosen values add up to at most, exactly or
@@ -458,12 +581,7 @@ struct Out {
     cons: Vec<Con>,
     pairs: Vec<Pair>,
     toil: usize,
-}
-
-fn ends(xs: &[i64], m: Mask) -> (i64, i64) {
-    bits(m).fold((i64::MAX, i64::MIN), |(a, b), i| {
-        (a.min(xs[i]), b.max(xs[i]))
-    })
+    takers: Takers,
 }
 
 impl Row {
@@ -492,7 +610,7 @@ impl Row {
                 rhs -= xs[first(m)];
                 continue;
             }
-            let (a, b) = ends(xs, m);
+            let (a, b) = xs.ends(m);
             if a == b {
                 rhs -= a;
                 continue;
@@ -517,11 +635,10 @@ impl Row {
                 if below + b <= rhs && (self.op == Op::AtMost || above + a >= rhs) {
                     continue;
                 }
-                let keep = bits(f.get(*v))
-                    .filter(|&i| {
-                        below + xs[i] <= rhs && (self.op == Op::AtMost || above + xs[i] >= rhs)
-                    })
-                    .fold(0, |s, i| s | 1 << i);
+                let mut keep = xs.upto(f.get(*v), rhs - below, false);
+                if self.op == Op::Equal {
+                    keep &= !xs.upto(keep, rhs - above, true);
+                }
                 if !f.keep(*v, keep) {
                     return false;
                 }
@@ -533,17 +650,14 @@ impl Row {
         match open[..] {
             [(at, _, _)] => {
                 let (v, xs) = &self.terms[at];
-                let keep = bits(f.get(*v)).filter(|&i| self.op.holds(xs[i], rhs));
-                f.keep(*v, keep.fold(0, |s, i| s | 1 << i))
+                f.keep(*v, self.op.within(xs, f.get(*v), rhs))
             }
             [(i, _, _), (j, _, _)] => {
                 let ((a, xs), (b, ys)) = (&self.terms[i], &self.terms[j]);
                 let db = f.get(*b);
                 let mut ok = vec![0; xs.len()];
                 for i in bits(f.get(*a)) {
-                    ok[i] = bits(db)
-                        .filter(|&j| self.op.holds(xs[i] + ys[j], rhs))
-                        .fold(0, |s, j| s | 1 << j);
+                    ok[i] = self.op.within(ys, db, rhs - xs[i]);
                 }
                 out.pairs.push(Pair { a: *a, b: *b, ok });
                 true
@@ -622,65 +736,76 @@ impl Row {
     }
 
     /// Write the row so that equal conditions look equal: weights start at
-    /// zero, share no divisor and exceed no slack. None: it says nothing.
-    fn shape(&self, get: impl Fn(u32) -> Mask) -> Option<Shape> {
-        let mut rhs = self.rhs;
-        let mut top = 0;
-        let mut terms: Vec<(u32, Vec<(usize, i64)>)> = self
-            .terms
-            .iter()
-            .map(|(v, xs)| {
-                let m = get(*v);
-                let (lo, hi) = ends(xs, m);
-                rhs -= lo;
-                top += hi - lo;
-                (*v, bits(m).map(|i| (i, xs[i] - lo)).collect())
-            })
-            .collect();
+    /// zero, share no divisor and exceed no slack. False if it says nothing.
+    /// `get` tells what an unknown can take and the first of its events.
+    fn shape(&self, get: impl Fn(u32) -> (Mask, u32), s: &mut Shape) -> bool {
+        let (mut rhs, mut top) = (self.rhs, 0);
+        s.worth.clear();
+        s.ends.clear();
+        for (v, xs) in &self.terms {
+            let (m, e) = get(*v);
+            let (lo, hi) = xs.ends(m);
+            rhs -= lo;
+            top += hi - lo;
+            s.worth
+                .extend(bits(m).zip(e..).map(|(p, e)| (e, xs[p] - lo)));
+            s.ends.push((s.worth.len() as u32, hi - lo));
+        }
         loop {
             if self.op == Op::AtMost {
                 if top <= rhs {
-                    return None;
+                    return false;
                 }
                 let slack = top - rhs;
-                for (_, xs) in &mut terms {
-                    let floor = xs.iter().map(|x| x.1).max().unwrap() - slack;
+                let mut from = 0;
+                for (end, most) in &mut s.ends {
+                    let floor = *most - slack;
                     if floor > 0 {
-                        for x in xs.iter_mut() {
+                        for x in &mut s.worth[from..*end as usize] {
                             x.1 = x.1.max(floor) - floor;
                         }
+                        *most = slack;
                         rhs -= floor;
                         top -= floor;
                     }
+                    from = *end as usize;
                 }
             }
-            let g = terms
+            let g = s
+                .worth
                 .iter()
-                .flat_map(|t| &t.1)
-                .fold(0, |g, x| if g == 1 { 1 } else { gcd(g, x.1) });
+                .try_fold(0, |g, x| Some(gcd(g, x.1)).filter(|&g| g != 1));
+            let g = g.unwrap_or(1);
             if g <= 1 || self.op != Op::AtMost && rhs % g != 0 {
                 break;
             }
             rhs = rhs.div_euclid(g);
             top /= g;
-            terms
-                .iter_mut()
-                .flat_map(|t| &mut t.1)
-                .for_each(|x| x.1 /= g);
+            s.worth.iter_mut().for_each(|x| x.1 /= g);
+            s.ends.iter_mut().for_each(|x| x.1 /= g);
         }
         if self.op != Op::AtMost && rhs > top - rhs {
             rhs = top - rhs;
-            for (_, xs) in &mut terms {
-                let w = xs.iter().map(|x| x.1).max().unwrap();
-                xs.iter_mut().for_each(|x| x.1 = w - x.1);
+            let mut from = 0;
+            for &(end, most) in &s.ends {
+                let own = &mut s.worth[from..end as usize];
+                own.iter_mut().for_each(|x| x.1 = most - x.1);
+                from = end as usize;
             }
         }
-        Some(Shape { rhs, terms })
+        s.rhs = rhs;
+        true
     }
 }
+
+/// A row in its plain form.
+#[derive(Default)]
 struct Shape {
     rhs: i64,
-    terms: Vec<(u32, Vec<(usize, i64)>)>,
+    /// What each event adds, one unknown after the other.
+    worth: Vec<(u32, i64)>,
+    /// Where the events of each unknown end, and the most they add.
+    ends: Vec<(u32, i64)>,
 }
 
 impl Pair {
@@ -728,181 +853,271 @@ impl Pair {
 
 impl Group {
     fn revise(self: &Rc<Self>, f: &mut Field, out: &mut Out) -> bool {
-        let mut terms: Vec<&(u32, Rc<[u16]>)> = self.terms.iter().collect();
+        let g = &mut out.takers;
+        g.open.clear();
+        g.open.extend(0..self.terms.len() as u32);
+        g.taken.clear();
+        g.taken.resize(self.labels, false);
         // A label that is taken leaves the others.
-        let mut at = 0;
-        while at < terms.len() {
-            let (v, xs) = terms[at];
-            let m = f.get(*v);
-            let l = xs[first(m)];
-            if !(single(m) || bits(m).all(|i| xs[i] == l)) {
-                at += 1;
-                continue;
+        loop {
+            let (before, mut clash) = (g.open.len(), false);
+            g.open.retain(|&t| {
+                let (v, xs) = &self.terms[t as usize];
+                let m = f.get(*v);
+                let l = xs[first(m)];
+                let sure = single(m) || bits(m).all(|i| xs[i] == l);
+                if sure {
+                    clash |= std::mem::replace(&mut g.taken[l as usize], true);
+                }
+                !sure
+            });
+            if clash {
+                return false;
             }
-            terms.swap_remove(at);
-            for (u, ys) in &terms {
-                let d = f.get(*u);
-                let gone = bits(d).filter(|&i| ys[i] == l).fold(0, |s, i| s | 1 << i);
-                if gone != 0 {
-                    if !f.keep(*u, !gone) {
-                        return false;
-                    }
-                    at = 0;
+            if g.open.len() == before {
+                break;
+            }
+            for &t in &g.open {
+                let (v, xs) = &self.terms[t as usize];
+                let free = bits(f.get(*v)).filter(|&i| !g.taken[xs[i] as usize]);
+                if !f.keep(*v, free.fold(0, |s, i| s | 1 << i)) {
+                    return false;
                 }
             }
         }
-        let n = terms.len();
+        let n = g.open.len();
         if n < 2 {
             return true;
         }
-        let comp = match may(Rule::Matching) {
-            true => matched(&terms, self.labels, f),
-            false => Some(vec![0; n]),
-        };
-        let Some(comp) = comp else {
+        if !may(Rule::Matching) {
+            g.part.clear();
+            g.part.resize(n, 0);
+        } else if !g.matched(&self.terms, self.labels, f) {
             return false;
-        };
+        }
         // Only a shared label ties two unknowns.
-        let parts = comp.iter().max().unwrap() + 1;
-        for p in 0..parts {
-            let some: Vec<_> = (0..n).filter(|&i| comp[i] == p).map(|i| terms[i]).collect();
-            match some[..] {
-                [] | [_] => {}
-                [(a, xs), (b, ys)] if a == b => {
-                    // One unknown gives both labels.
-                    let same = bits(f.get(*a)).filter(|&i| xs[i] == ys[i]);
-                    let same = same.fold(0, |s, i| s | 1 << i);
-                    if same != 0 && !f.keep(*a, !same) {
-                        return false;
-                    }
-                }
-                [(a, xs), (b, ys)] => {
-                    let db = f.get(*b);
-                    let mut ok = vec![0; xs.len()];
-                    for i in bits(f.get(*a)) {
-                        ok[i] = bits(db)
-                            .filter(|&j| xs[i] != ys[j])
-                            .fold(0, |s, j| s | 1 << j);
-                    }
-                    out.pairs.push(Pair { a: *a, b: *b, ok });
-                }
-                _ if some.len() == self.terms.len() => out.cons.push(Con::Group(self.clone())),
-                _ => out.cons.push(Con::Group(Rc::new(Group {
-                    terms: some.into_iter().cloned().collect(),
-                    labels: self.labels,
-                }))),
+        for p in 0..n {
+            let mut some = (0..n).filter(|&i| g.part[i] as usize == p);
+            let count = some.clone().count();
+            if count < 2 {
+                continue;
             }
+            if count == self.terms.len() {
+                out.cons.push(Con::Group(self.clone()));
+                continue;
+            }
+            let mut some = some.by_ref().map(|i| &self.terms[g.open[i] as usize]);
+            if count > 2 {
+                let terms = some.cloned().collect();
+                let labels = self.labels;
+                out.cons.push(Con::Group(Rc::new(Group { terms, labels })));
+                continue;
+            }
+            let ((a, xs), (b, ys)) = (some.next().unwrap(), some.next().unwrap());
+            if a == b {
+                // One unknown gives both labels.
+                let other = bits(f.get(*a)).filter(|&i| xs[i] != ys[i]);
+                if !f.keep(*a, other.fold(0, |s, i| s | 1 << i)) {
+                    return false;
+                }
+                continue;
+            }
+            let db = f.get(*b);
+            let mut ok = vec![0; xs.len()];
+            for i in bits(f.get(*a)) {
+                let other = bits(db).filter(|&j| xs[i] != ys[j]);
+                ok[i] = other.fold(0, |s, j| s | 1 << j);
+            }
+            out.pairs.push(Pair { a: *a, b: *b, ok });
         }
         true
     }
 }
 
-/// Give every unknown a label of its own, then drop the labels that fit no
-/// complete assignment. Returns which unknowns still share labels.
-fn matched(terms: &[&(u32, Rc<[u16]>)], labels: usize, f: &mut Field) -> Option<Vec<usize>> {
-    let n = terms.len();
-    let mut slot = vec![usize::MAX; labels];
-    let mut names = 0;
-    let mut near: Vec<Vec<usize>> = Vec::with_capacity(n);
-    for (v, xs) in terms {
-        let mut mine: Vec<usize> = vec![];
-        for i in bits(f.get(*v)) {
-            let l = xs[i] as usize;
-            if slot[l] == usize::MAX {
-                slot[l] = names;
-                names += 1;
+/// The open unknowns of a group and the labels they can take. The lists are
+/// kept from one group to the next.
+#[derive(Default)]
+struct Takers {
+    open: Vec<u32>,
+    taken: Vec<bool>,
+    /// The labels of number `i` are `near[from[i]..from[i + 1]]`.
+    from: Vec<u32>,
+    near: Vec<u32>,
+    /// The same the other way round.
+    back: Vec<u32>,
+    wants: Vec<u32>,
+    /// Who takes each label, and which one each unknown takes.
+    owner: Vec<u32>,
+    mine: Vec<u32>,
+    seen: Vec<bool>,
+    last: Vec<u32>,
+    stack: Vec<u32>,
+    /// Numbers that share labels are in the same part.
+    part: Vec<u32>,
+}
+
+fn fill<T: Clone>(list: &mut Vec<T>, n: usize, x: T) {
+    list.clear();
+    list.resize(n, x);
+}
+
+impl Takers {
+    fn labels(&self, i: usize) -> std::ops::Range<usize> {
+        self.from[i] as usize..self.from[i + 1] as usize
+    }
+
+    /// Give every unknown a label of its own, then drop the labels that fit no
+    /// complete assignment. False if there is none.
+    fn matched(&mut self, terms: &[(u32, Rc<[u16]>)], labels: usize, f: &mut Field) -> bool {
+        let n = self.open.len();
+        fill(&mut self.last, labels, GONE);
+        fill(&mut self.back, labels + 1, 0);
+        self.near.clear();
+        self.from.clear();
+        self.from.push(0);
+        for (i, &t) in (0..).zip(&self.open) {
+            let (v, xs) = &terms[t as usize];
+            for p in bits(f.get(*v)) {
+                let l = xs[p] as usize;
+                if std::mem::replace(&mut self.last[l], i) != i {
+                    self.near.push(l as u32);
+                    self.back[l] += 1;
+                }
             }
-            if !mine.contains(&slot[l]) {
-                mine.push(slot[l]);
+            self.from.push(self.near.len() as u32);
+        }
+        if self.back.iter().filter(|&&k| k > 0).count() < n {
+            return false;
+        }
+        // Whoever has a label that no one else can take leaves all others to
+        // the rest. If all do, every label fits.
+        let own = |i| {
+            self.near[self.labels(i)]
+                .iter()
+                .any(|&l| self.back[l as usize] == 1)
+        };
+        let mut cut = false;
+        if !(0..n).all(own) {
+            if !self.assign(n, labels) {
+                return false;
+            }
+            self.free(labels);
+            let loops = self.loops(n);
+            for i in 0..n {
+                let (v, xs) = &terms[self.open[i] as usize];
+                let m = f.get(*v);
+                let fits = |p: &usize| {
+                    let l = u32::from(xs[*p]);
+                    let owner = self.owner[l as usize];
+                    l == self.mine[i] || self.seen[l as usize] || loops[owner as usize] == loops[i]
+                };
+                let keep = bits(m).filter(fits).fold(0, |s, p| s | 1 << p);
+                if keep != m {
+                    // One unknown can stand for two labels of the group.
+                    if !f.keep(*v, keep) {
+                        return false;
+                    }
+                    cut = true;
+                }
             }
         }
-        near.push(mine);
+        self.part.clear();
+        self.part.extend(0..n as u32);
+        fill(&mut self.last, labels, GONE);
+        for i in 0..n {
+            let (v, xs) = &terms[self.open[i] as usize];
+            for k in self.labels(i) {
+                let l = self.near[k];
+                if cut && !bits(f.get(*v)).any(|p| u32::from(xs[p]) == l) {
+                    continue;
+                }
+                let j = std::mem::replace(&mut self.last[l as usize], i as u32);
+                if j != GONE && self.part[i] != self.part[j as usize] {
+                    let (a, b) = (self.part[i], self.part[j as usize]);
+                    self.part[..=i]
+                        .iter_mut()
+                        .filter(|p| **p == a)
+                        .for_each(|p| *p = b);
+                }
+            }
+        }
+        true
     }
-    if names < n {
-        return None;
-    }
-    let mut owner = vec![usize::MAX; names];
-    let mut mine = vec![usize::MAX; n];
-    fn place(
-        i: usize,
-        near: &[Vec<usize>],
-        owner: &mut [usize],
-        mine: &mut [usize],
-        seen: &mut [bool],
-    ) -> bool {
-        for &l in &near[i] {
-            if std::mem::replace(&mut seen[l], true) {
+
+    fn assign(&mut self, n: usize, labels: usize) -> bool {
+        fill(&mut self.owner, labels, GONE);
+        fill(&mut self.mine, n, GONE);
+        for i in 0..n {
+            let mut own = self.near[self.labels(i)].iter();
+            if let Some(&l) = own.find(|&&l| self.owner[l as usize] == GONE) {
+                (self.owner[l as usize], self.mine[i]) = (i as u32, l);
                 continue;
             }
-            if owner[l] == usize::MAX || place(owner[l], near, owner, mine, seen) {
-                owner[l] = i;
-                mine[i] = l;
+            fill(&mut self.seen, labels, false);
+            if !self.place(i) {
+                return false;
+            }
+        }
+        true
+    }
+    fn place(&mut self, i: usize) -> bool {
+        for k in self.labels(i) {
+            let l = self.near[k];
+            if std::mem::replace(&mut self.seen[l as usize], true) {
+                continue;
+            }
+            let owner = self.owner[l as usize];
+            if owner == GONE || self.place(owner as usize) {
+                (self.owner[l as usize], self.mine[i]) = (i as u32, l);
                 return true;
             }
         }
         false
     }
-    let mut seen = vec![false; names];
-    for i in 0..n {
-        if let Some(&l) = near[i].iter().find(|&&l| owner[l] == usize::MAX) {
-            owner[l] = i;
-            mine[i] = l;
-            continue;
+
+    /// An unknown can take another label if it lies on an alternating walk
+    /// that ends in a free label or closes. These are the labels on walks to
+    /// a free one, left in `seen`.
+    fn free(&mut self, labels: usize) {
+        let mut sum = 0;
+        for b in &mut self.back {
+            sum += *b;
+            *b = sum;
         }
-        seen.fill(false);
-        if !place(i, &near, &mut owner, &mut mine, &mut seen) {
-            return None;
+        fill(&mut self.wants, self.near.len(), 0);
+        for i in 0..self.mine.len() {
+            for k in self.labels(i) {
+                let b = &mut self.back[self.near[k] as usize];
+                *b -= 1;
+                self.wants[*b as usize] = i as u32;
+            }
         }
-    }
-    // An unknown can take another label if it lies on an alternating walk
-    // that ends in a free label or closes. Free labels first.
-    let mut wants: Vec<Vec<usize>> = vec![vec![]; names];
-    for (i, ls) in near.iter().enumerate() {
-        ls.iter().for_each(|&l| wants[l].push(i));
-    }
-    let mut free = vec![false; names];
-    let mut stack: Vec<usize> = (0..names).filter(|&l| owner[l] == usize::MAX).collect();
-    stack.iter().for_each(|&l| free[l] = true);
-    while let Some(l) = stack.pop() {
-        for &i in &wants[l] {
-            if !free[mine[i]] {
-                free[mine[i]] = true;
-                stack.push(mine[i]);
+        fill(&mut self.seen, labels, false);
+        self.stack.clear();
+        for l in 0..labels {
+            if self.owner[l] == GONE {
+                self.seen[l] = true;
+                self.stack.push(l as u32);
+            }
+        }
+        while let Some(l) = self.stack.pop() {
+            for k in self.back[l as usize]..self.back[l as usize + 1] {
+                let l = self.mine[self.wants[k as usize] as usize];
+                if !std::mem::replace(&mut self.seen[l as usize], true) {
+                    self.stack.push(l);
+                }
             }
         }
     }
-    let loops = cycles(n, |i| near[i].iter().map(|&l| owner[l]).filter(|&j| j < n));
-    let mut cut = false;
-    for (i, (v, xs)) in terms.iter().enumerate() {
-        let drop = bits(f.get(*v))
-            .filter(|&p| {
-                let l = slot[xs[p] as usize];
-                l != mine[i] && !free[l] && loops[owner[l]] != loops[i]
-            })
-            .fold(0, |s, p| s | 1 << p);
-        if drop != 0 {
-            // One unknown can stand for two labels of the group.
-            if !f.keep(*v, !drop) {
-                return None;
-            }
-            cut = true;
-        }
+
+    /// Number the unknowns that could all pass their labels around.
+    fn loops(&self, n: usize) -> Vec<usize> {
+        cycles(n, |i| {
+            let owners = self.near[self.labels(i)].iter();
+            let owners = owners.map(|&l| self.owner[l as usize] as usize);
+            owners.filter(|&j| j < n)
+        })
     }
-    let mut comp: Vec<usize> = (0..n).collect();
-    let mut last = vec![usize::MAX; names];
-    for (i, (v, xs)) in terms.iter().enumerate() {
-        for l in near[i].iter().copied() {
-            if cut && !bits(f.get(*v)).any(|p| slot[xs[p] as usize] == l) {
-                continue;
-            }
-            let j = std::mem::replace(&mut last[l], i);
-            if j != usize::MAX {
-                let (a, b) = (comp[i], comp[j]);
-                comp.iter_mut().filter(|c| **c == a).for_each(|c| *c = b);
-            }
-        }
-    }
-    Some(comp)
 }
 
 /// Number the groups of nodes that can all reach each other.
@@ -1068,6 +1283,9 @@ struct Known<W> {
     steps: usize,
 }
 
+/// A question, what it may cost, and how far it is along a line.
+type Along<W> = Box<(State<W>, Option<i64>, Track<W>)>;
+
 pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
@@ -1076,7 +1294,17 @@ pub(super) struct Solver<'a, W> {
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
-    memo: Map<Box<[u8]>, Known<W>>,
+    line: Option<Along<W>>,
+    /// When the search by cases pauses for a look along it, and what that has
+    /// found.
+    pause: usize,
+    found: Option<W>,
+    memo: Map<Rc<[u8]>, Known<W>>,
+    drawn: name::Drawn,
+    net: name::Net,
+    classes: name::Classes,
+    floor: Floor,
+    out: Out,
     live: usize,
     /// The bytes of what goes along a line.
     held: usize,
@@ -1099,7 +1327,15 @@ impl<'a, W: Weight> Solver<'a, W> {
             place: vec![GONE; count],
             first: vec![],
             whole: None,
+            line: None,
+            pause: usize::MAX,
+            found: None,
             memo: Map::default(),
+            drawn: name::Drawn::default(),
+            net: name::Net::default(),
+            classes: name::Classes::default(),
+            floor: Floor::default(),
+            out: Out::default(),
             live: 0,
             held: 0,
             steps: 0,
@@ -1117,8 +1353,10 @@ impl<'a, W: Weight> Solver<'a, W> {
         self.usage.proved = low.map(|v| (BoundDirection::Lower, v.into()));
     }
 
+    /// What does not suffice is used up too. Units that stay behind mean that
+    /// the search came to its end.
     fn spend(&mut self, n: usize) -> Result<()> {
-        *self.left = self.left.checked_sub(n).ok_or(EXHAUSTED)?;
+        *self.left = std::mem::take(self.left).checked_sub(n).ok_or(EXHAUSTED)?;
         self.steps += n;
         if self.steps > self.stop {
             return Err(TURN.into());
@@ -1143,14 +1381,16 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let mut old: Vec<(Con, u32)> = st.cons.drain(..).map(|c| (c, done)).collect();
         let mut pairs: Vec<(Rc<Pair>, u32)> = st.pairs.drain(..).map(|p| (p, done)).collect();
+        self.out.cons.clear();
+        self.out.pairs.clear();
         loop {
+            let out = &mut self.out;
             let mut f = Field {
                 place: &self.place,
                 dom: &mut st.dom,
                 when: &mut when,
                 clock,
             };
-            let mut out = Out::default();
             loop {
                 let mut idle = true;
                 let mut next = Vec::with_capacity(old.len());
@@ -1166,11 +1406,11 @@ impl<'a, W: Weight> Solver<'a, W> {
                             out.pairs.push((**p).clone());
                             true
                         }
-                        Con::Row(r) => r.revise(&mut f, &mut out),
-                        Con::Group(g) => g.revise(&mut f, &mut out),
-                        Con::Table(t) => t.revise(&mut f, &mut out),
-                        Con::Form(x) => x.revise(&mut f, &mut out),
-                        Con::Links(l) => l.revise(&mut f, &mut out),
+                        Con::Row(r) => r.revise(&mut f, out),
+                        Con::Group(g) => g.revise(&mut f, out),
+                        Con::Table(t) => t.revise(&mut f, out),
+                        Con::Form(x) => x.revise(&mut f, out),
+                        Con::Links(l) => l.revise(&mut f, out),
                     };
                     self.toil += std::mem::take(&mut out.toil);
                     if !sound {
@@ -1214,7 +1454,10 @@ impl<'a, W: Weight> Solver<'a, W> {
                 clock,
             };
             let floor = match cap {
-                Some(cap) => Self::floor(&st.vars, &st.gain, &old, &pairs, &mut f, cap),
+                Some(cap) => {
+                    let b = &mut self.floor;
+                    Self::floor(b, &st.vars, &st.gain, &old, &pairs, &mut f, cap)
+                }
                 None => Some((false, 0)),
             };
             clock = f.clock;
@@ -1234,6 +1477,7 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// Drop values that cost too much with all conditions priced. None: nothing
     /// is cheap enough.
     fn floor(
+        b: &mut Floor,
         vars: &[u32],
         gain: &[Option<Rc<Vec<W>>>],
         cons: &[(Con, u32)],
@@ -1246,11 +1490,12 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let (place, cons) = (f.place, || cons.iter().map(|c| &c.0));
         let at = |v: u32| place[v as usize] as usize;
-        let Some(mut b) = Floor::new(f.dom, gain, cons(), pairs.iter().map(|p| &p.0), at) else {
+        let pairs = pairs.iter().map(|p| &p.0);
+        if b.read(f.dom, gain, cons(), pairs, at).is_none() {
             return Some((false, 0));
-        };
+        }
         let goal = b.goal(cap - 1);
-        let (low, rounds) = b.climb(goal, ROUNDS);
+        let (low, rounds) = b.climb(goal, ROUNDS, true);
         b.keep(cons());
         let toil = (b.size() * rounds) >> 14;
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
@@ -1322,16 +1567,15 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let at = |v: u32| self.place[v as usize] as usize;
         let least = || (0..p.vars.len()).filter_map(|i| p.weigh(i, p.dom[i]).cost());
-        let floor = Floor::new(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at);
-        match floor.filter(|_| may(Rule::Prices)) {
-            None => least().sum(),
-            Some(mut b) => {
-                let (low, rounds) = b.climb(b.goal(b.top), rounds);
-                b.keep(p.cons.iter());
-                self.toil += (b.size() * rounds) >> 14;
-                b.up(low)
-            }
+        let b = &mut self.floor;
+        let read = b.read(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at);
+        if read.is_none() || !may(Rule::Prices) {
+            return least().sum();
         }
+        let (low, rounds) = b.climb(b.goal(b.top), rounds, false);
+        b.keep(p.cons.iter());
+        self.toil += (b.size() * rounds) >> 14;
+        b.up(low)
     }
 
     /// Look for something that hardly costs more than the floor, then for
@@ -1345,20 +1589,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         };
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let mut shared = None;
+        self.set_out(&st, None);
         loop {
             for (way, free) in name::TURNS {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, None, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
                 let result = loop {
@@ -1372,9 +1613,8 @@ impl<'a, W: Weight> Solver<'a, W> {
                         result => break result,
                     }
                 };
-                if !result.as_ref().is_err_and(|e| e == TURN) {
-                    self.stop = usize::MAX;
-                    return result;
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             slice *= 2;
@@ -1384,35 +1624,57 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// No way of going on suits every question. They take turns, each longer
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
-        let mut slice = SLICE;
-        let (plain, mut shared, mut line) = (st, None, Track::New);
-        self.held = 0;
+        let (mut slice, mut shared) = (SLICE, None);
+        self.set_out(&st, cap);
         let mut ways = [name::CASES, name::LINE, name::SHARE];
         loop {
             for way in ways {
                 if way == name::LINE {
-                    if !may(Rule::Line) {
-                        continue;
-                    }
-                    match self.along(&plain, cap, &mut line, slice / 3 * 2)? {
+                    match self.line(slice / 3 * 2)? {
                         None => continue,
                         Some(w) => return Ok(w),
                     }
                 }
-                let Some(st) = self.version(&plain, &mut shared, way, slice)? else {
+                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
                     continue;
                 };
-                match self.solve(st.clone(), cap, None) {
-                    Err(e) if e == TURN => {}
-                    result => {
-                        self.stop = usize::MAX;
-                        return result;
-                    }
+                let result = self.solve(st.clone(), cap, None);
+                if let Some(w) = self.ended(result)? {
+                    return Ok(w);
                 }
             }
             ways.reverse();
             slice *= 2;
         }
+    }
+
+    /// Get ready to go along a line.
+    fn set_out(&mut self, st: &State<W>, cap: Option<i64>) {
+        let ready = || Box::new((st.clone(), cap, Track::New));
+        self.line = may(Rule::Line).then(ready);
+        (self.held, self.pause) = (0, self.steps + LOOK);
+    }
+
+    /// Go along the line for a turn of this length.
+    fn line(&mut self, slice: usize) -> Result<Option<W>> {
+        let Some(mut line) = self.line.take() else {
+            return Ok(None);
+        };
+        let found = self.along(&line.0, line.1, &mut line.2, slice);
+        self.line = Some(line);
+        found
+    }
+
+    /// What a turn has found, if it is the last one.
+    fn ended(&mut self, result: Result<W>) -> Result<Option<W>> {
+        let result = match result {
+            Err(e) if e == TURN => Ok(self.found.take()),
+            result => result.map(Some),
+        };
+        if !matches!(result, Ok(None)) {
+            self.stop = usize::MAX;
+        }
+        result
     }
 
     /// Start the turn of a way with the question as it sees it, if it can
@@ -1436,14 +1698,24 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.stop = usize::MAX;
             *shared = Some(self.shared(plain)?);
         }
-        // Where it applies, it is the most likely to settle a long search.
-        self.stop = self.steps + if slice > SLICE { 4 * slice } else { slice };
+        // Where it applies, it is the most likely to settle a long search. One
+        // long turn costs less than two that begin anew.
+        self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
         Ok(shared.as_ref().unwrap().as_ref())
     }
 
     fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
         let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
         self.spend(1 + size / 256)?;
+        if self.steps > self.pause {
+            let (before, stop) = (self.steps, self.stop);
+            self.pause = usize::MAX;
+            self.found = self.line(LOOK / 3 * 2)?;
+            if self.found.is_some() {
+                return Err(TURN.into());
+            }
+            self.stop = stop.saturating_add(self.steps - before);
+        }
         let sound = self.tidy(&mut st, cap, changed);
         let toil = std::mem::take(&mut self.toil);
         self.spend(toil)?;
@@ -1481,13 +1753,6 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn split(&mut self, st: State<W>, total: &mut W) -> Vec<State<W>> {
         let n = st.vars.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
-        fn find(root: &mut [u32], mut i: u32) -> u32 {
-            while root[i as usize] != i {
-                root[i as usize] = root[root[i as usize] as usize];
-                i = root[i as usize];
-            }
-            i
-        }
         let mut used = vec![false; n];
         for c in st.cons.iter().filter(|c| !c.implied()) {
             let mut head = None;
@@ -1603,25 +1868,35 @@ impl<'a, W: Weight> Solver<'a, W> {
             }
             return self.solve(st, cap, None);
         }
-        let net = self.net(&st);
+        self.net.draw(&st, &self.place);
         // Naming a small part costs more than solving it.
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
         });
-        let (key, rank) = if small.is_some() || !may(Rule::Memory) {
-            (None, vec![])
+        let key: Option<Rc<[u8]>> = if small.is_some() || !may(Rule::Memory) {
+            self.classes.rank.clear();
+            None
         } else {
-            self.spend(net.size() / 1024)?;
-            let (key, rank) = net.name(None, &[]);
-            if let Some(k) = self.memo.get(&key[..]) {
-                let v = k.value.cost();
-                if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
-                    self.hits += 1;
-                    let over = !k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c);
-                    return Ok(if over { W::none() } else { k.value.clone() });
-                }
+            self.spend(self.net.size() / 1024)?;
+            // The same drawing as before still has its name.
+            let old = self.drawn.find(&self.net);
+            if let Some(w) = old.as_ref().and_then(|key| self.known(key, cap)) {
+                return Ok(w);
             }
-            (Some(key), rank)
+            self.net.name(&mut self.classes, None, &[]);
+            match old {
+                None => {
+                    let key: Rc<[u8]> = self.classes.key[..].into();
+                    let all = self.usage.limits.table_bytes;
+                    let free = all.saturating_sub(self.live + self.held);
+                    self.drawn.keep(key.clone(), free.min(all / 16));
+                    if let Some(w) = self.known(&key, cap) {
+                        return Ok(w);
+                    }
+                    Some(key)
+                }
+                old => old,
+            }
         };
         let before = self.steps;
         let step = |i: u32| self.first[st.vars[i as usize] as usize];
@@ -1629,7 +1904,8 @@ impl<'a, W: Weight> Solver<'a, W> {
             name::SHARE => (0..st.vars.len() as u32).map(step).min(),
             _ => None,
         };
-        let ways = net.choose(&rank, |i| now.is_none_or(|n| step(i) == n));
+        let net = &self.net;
+        let ways = net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
         // Unknowns that can change places need only one of them tried.
         let mut kinds: Vec<(u32, Mask, u32)> = vec![];
         for (i, m) in ways {
@@ -1680,6 +1956,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         Ok(total)
     }
 
+    /// What was found out about the part with this name, if that is enough.
+    fn known(&mut self, key: &[u8], cap: Option<i64>) -> Option<W> {
+        let k = self.memo.get(key)?;
+        let past = cap.zip(k.value.cost()).is_some_and(|(c, v)| v >= c);
+        if !k.exact && !past {
+            return None;
+        }
+        self.hits += 1;
+        Some(if past { W::none() } else { k.value.clone() })
+    }
+
     /// Does every condition stay the same when the two change places?
     fn alike(&self, st: &State<W>, i: u32, j: u32) -> bool {
         let (i, j) = (i as usize, j as usize);
@@ -1721,25 +2008,27 @@ impl<'a, W: Weight> Solver<'a, W> {
             })
     }
 
-    // The table is a memory aid. When it is full, forget what was cheapest
-    // to find.
-    fn store(&mut self, key: Box<[u8]>, value: W, exact: bool, steps: usize) {
-        let bytes = |k: &[u8]| k.len() + 96;
-        let size = bytes(&key);
-        let limit = self.usage.limits.table_bytes - self.held;
-        if size > limit / 4 {
-            return;
-        }
-        if self.live + size > limit {
+    /// Forget the parts that took the least work until the others fit.
+    fn shrink(&mut self, limit: usize) {
+        while self.live > limit {
             let mut costs: Vec<usize> = self.memo.values().map(|k| k.steps).collect();
             let mid = costs.len() / 2;
             let (_, &mut line, _) = costs.select_nth_unstable(mid);
             self.memo.retain(|_, k| k.steps > line);
-            self.live = self.memo.keys().map(|k| bytes(k)).sum();
-            if self.live > limit / 2 {
-                self.memo.clear();
-                self.live = 0;
-            }
+            self.live = self.memo.keys().map(|k| k.len() + KEPT).sum();
+        }
+    }
+
+    // The table is a memory aid. When it is full, forget what was cheapest
+    // to find.
+    fn store(&mut self, key: Rc<[u8]>, value: W, exact: bool, steps: usize) {
+        let size = key.len() + KEPT;
+        let limit = self.usage.limits.table_bytes - self.held - self.drawn.bytes;
+        if size > limit / 4 {
+            return;
+        }
+        if self.live + size > limit {
+            self.shrink(limit / 2);
         }
         let known = Known {
             value,
@@ -1749,8 +2038,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         if self.memo.insert(key, known).is_none() {
             self.live += size;
         }
-        let _ = self.usage.table(self.live + self.held);
+        let _ = self.usage.table(self.live + self.held + self.drawn.bytes);
     }
+}
+
+/// The one that stands for all that are tied to this one.
+fn find(root: &mut [u32], mut i: u32) -> u32 {
+    while root[i as usize] != i {
+        root[i as usize] = root[root[i as usize] as usize];
+        i = root[i as usize];
+    }
+    i
 }
 
 /// Put a pair in its place. Two about the same unknowns become one.

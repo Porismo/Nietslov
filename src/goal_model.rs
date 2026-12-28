@@ -852,6 +852,24 @@ impl<'a> Model<'a> {
 
     fn apply(&mut self, s: &str) -> Result<()> {
         let (f, actual) = call(s)?;
+        if f == "all_different" && !self.definitions.contains_key(f) {
+            // Different values are different in every pair, as in a declaration.
+            let xs = list::fragments(actual).map(|x| self.expr(x));
+            let xs = xs.collect::<Result<Vec<_>>>()?;
+            if xs.len() < 2 {
+                return Err(INVALID.into());
+            }
+            for (i, x) in xs.iter().enumerate() {
+                for y in &xs[..i] {
+                    if self.guards.len() >= 256 {
+                        return Err(LIMIT.into());
+                    }
+                    self.guards
+                        .push(Guard::comparison(y.clone(), "!=", x.clone()));
+                }
+            }
+            return Ok(());
+        }
         let entry = self.definitions.get_mut(f).ok_or_else(|| {
             format!("undefined relation {f}, declare it or include a file that does")
         })?;

@@ -8,7 +8,9 @@
 //!   det(W) * det(E) <= (sum of W * E / m)^m,
 //! since the eigenvalues of W * E have a geometric mean of at most their
 //! arithmetic mean. For any square table M, E = M * M^T has det(M)^2.
-use super::{algebra, minors, space, Domain, Graph, Id, Node, Problem};
+use super::{
+    algebra, minors, rows_lean::plain_determinant, space, Domain, Graph, Id, Node, Problem, Tree,
+};
 use crate::{
     goal::{
         self,
@@ -18,7 +20,7 @@ use crate::{
     Int, Rational as Q, Result,
 };
 use num_integer::Integer;
-use num_traits::{One, Pow, Signed, Zero};
+use num_traits::{One, Signed, Zero};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 #[path = "goal_inner_climb.rs"]
@@ -28,17 +30,47 @@ const BAD: &str = "invalid inner bound";
 /// The longest printed expression.
 const TEXT: usize = 1 << 18;
 
-enum Step {
+pub(in crate::goal) enum Step {
     Plus(Q),
     Times(Q),
     Power(u32),
 }
 
 /// Least and greatest value, as far as they are known.
-type Ends = [Option<Poly>; 2];
+pub(in crate::goal) type Ends = [Option<Poly>; 2];
 type Rows = Vec<Vec<Q>>;
 /// An expression of degree two at most. A term lists its unknowns.
 type Form = BTreeMap<Vec<usize>, Q>;
+
+/// Unknowns that meet in products. Each entry of a table is the sum over such
+/// groups of a number times the linear forms of its two rows.
+pub(in crate::goal) struct Group {
+    pub lines: Vec<BTreeMap<usize, Q>>,
+    pub numbers: Rows,
+}
+
+/// The table whose determinant is the inner expression.
+pub(in crate::goal) struct Table {
+    pub entries: Vec<Tree>,
+    /// The determinant with an unknown for each entry.
+    pub whole: Tree,
+    pub weights: Rows,
+    /// Only a table that is positive by its form has these.
+    pub groups: Option<Vec<Group>>,
+}
+
+/// What an inner bound rests on, for a proof in another form.
+pub(in crate::goal) struct Explained {
+    /// The objective with the unknown after all others in the place of the
+    /// inner expression.
+    pub outer: Tree,
+    pub inner: Tree,
+    /// Whether the signs of the unknowns keep the inner one from being negative.
+    pub plus: bool,
+    /// Which certificates show its least and its greatest value.
+    pub ends: [Option<usize>; 2],
+    pub table: Option<Table>,
+}
 
 fn spend(left: &mut usize, n: usize) -> Result<()> {
     *left = left.checked_sub(n).ok_or("budget exhausted")?;
@@ -79,7 +111,12 @@ fn needed(steps: &[Step], end: usize, mut plus: bool) -> [bool; 2] {
     need
 }
 
-fn outward(field: &Field, steps: &[Step], mut ends: Ends, left: &mut usize) -> Result<Ends> {
+pub(in crate::goal) fn outward(
+    field: &Field,
+    steps: &[Step],
+    mut ends: Ends,
+    left: &mut usize,
+) -> Result<Ends> {
     for step in steps {
         ends = match step {
             Step::Plus(q) => ends.map(|e| {
@@ -244,26 +281,6 @@ fn solve(
 }
 
 impl Graph {
-    fn constants(&self) -> Vec<Option<Q>> {
-        let mut out: Vec<Option<Q>> = vec![];
-        for node in &self.nodes {
-            let get = |i: &Id| out[*i].clone();
-            out.push(match node {
-                Node::Num(n) => Some(Q::from_integer((*n).into())),
-                Node::Binary(op, a, b) => get(a).zip(get(b)).and_then(|(a, b)| match op {
-                    '+' => Some(a + b),
-                    '-' => Some(a - b),
-                    '*' => Some(a * b),
-                    '/' if !b.is_zero() => Some(a / b),
-                    _ => None,
-                }),
-                Node::Power(a, k) if *k <= 64 => get(a).map(|a| Pow::pow(a, *k)),
-                _ => None,
-            });
-        }
-        out
-    }
-
     /// Whether the signs of the unknowns keep an expression from being negative.
     fn plus(&self, id: Id) -> bool {
         let mut out: Vec<bool> = vec![];
@@ -512,7 +529,7 @@ impl Graph {
         left: &mut usize,
     ) -> Result<Option<Found>> {
         let m = ids.len().isqrt();
-        let positive = self.positive_table(ids, left)?;
+        let positive = self.positive_table(ids, left)?.is_some();
         let mut tried: Vec<Rows> = vec![];
         for start in 0..8 {
             let climbed = self.climb(ids, start, left);
@@ -651,7 +668,7 @@ impl Graph {
             .map(|r| r.iter().map(number).collect::<Result<Vec<_>>>())
             .collect::<Result<Rows>>()?;
         let m = weights.len();
-        let positive = self.positive_table(ids, left)?;
+        let positive = self.positive_table(ids, left)?.is_some();
         let Some(det) = positive_determinant(&weights).filter(|_| m * m == ids.len()) else {
             return Ok(None);
         };
@@ -690,6 +707,45 @@ impl Graph {
         };
         let [low, high] = ends;
         Ok(if end == 0 { low } else { high })
+    }
+
+    /// The parts of an inner bound that holds.
+    pub(in crate::goal) fn explained_inner(
+        &self,
+        p: &Problem,
+        text: &str,
+        (weights, bounds): (&[Vec<String>], &[Certificate]),
+        left: &mut usize,
+    ) -> Result<Explained> {
+        let (inner, _) = self.wrapped();
+        let ids = match &self.nodes[inner] {
+            Node::Det(ids) if !weights.is_empty() => &ids[..],
+            _ => &[],
+        };
+        let entries = self.expressions(ids, None)?;
+        let place = |end: usize| {
+            let own = self.range_text(p, text, inner, end)?;
+            bounds.iter().position(|c| c.problem == own)
+        };
+        let one = |id: Id, named| self.expressions(&[id], named).map(|mut t| t.remove(0));
+        let mut out = Explained {
+            outer: one(self.target, Some(inner))?,
+            inner: one(inner, None)?,
+            plus: self.plus(inner),
+            ends: [0, 1].map(place),
+            table: None,
+        };
+        if !weights.is_empty() {
+            let number = |t: &String| goal::projection::number(t);
+            let rows = weights.iter().map(|r| r.iter().map(number).collect());
+            out.table = Some(Table {
+                entries,
+                whole: plain_determinant(ids.len().isqrt())?,
+                weights: rows.collect::<Result<_>>()?,
+                groups: self.positive_table(ids, left)?,
+            });
+        }
+        Ok(out)
     }
 
     pub(in crate::goal) fn check_inner(
@@ -852,19 +908,19 @@ impl Graph {
         }
     }
 
-    /// Whether a table is positive at every point because of its form.
-    /// Unknowns that meet in a product belong to one group. In each group
-    /// every row has one linear form, and entry (i, j) is a number times the
-    /// forms of rows i and j. The numbers have to make a positive table.
-    fn positive_table(&self, ids: &[Id], left: &mut usize) -> Result<bool> {
+    /// The groups of a table that is positive at every point because of its
+    /// form. Unknowns that meet in a product belong to one group. In each
+    /// group every row has one linear form, and entry (i, j) is a number times
+    /// the forms of rows i and j. The numbers have to make a positive table.
+    fn positive_table(&self, ids: &[Id], left: &mut usize) -> Result<Option<Vec<Group>>> {
         let m = ids.len().isqrt();
         let Some(forms) = self.quadratic(ids, left)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if (0..m).any(|i| (0..i).any(|j| forms[i * m + j] != forms[j * m + i]))
             || forms.iter().flat_map(BTreeMap::keys).any(|t| t.len() != 2)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let mut group: Vec<usize> = (0..self.domains.len()).collect();
         fn root(group: &[usize], mut i: usize) -> usize {
@@ -884,6 +940,7 @@ impl Graph {
             .collect();
         names.sort_unstable();
         names.dedup();
+        let mut out = vec![];
         for g in names {
             spend(left, 4 * forms.iter().map(BTreeMap::len).sum::<usize>())?;
             let own = |i: usize, j: usize| {
@@ -908,7 +965,7 @@ impl Graph {
                 let square = own(i, i);
                 let Some((t, c)) = square.iter().find(|(t, _)| t[0] == t[1]) else {
                     if !square.is_empty() {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     lines.push(BTreeMap::new());
                     continue;
@@ -922,7 +979,7 @@ impl Graph {
                     line.insert(t[0] + t[1] - a, c * &half);
                 }
                 if product(&line, &line, c) != square {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 entries[i] = c.clone();
                 lines.push(line);
@@ -934,19 +991,23 @@ impl Graph {
                 };
                 let all = product(&lines[i], &lines[j], &Q::one());
                 let Some(by) = all.get(t).map(|a| c / a) else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 if product(&lines[i], &lines[j], &by) != entry {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 table[i][j] = by.clone();
                 table[j][i] = by;
             }
             if !squares::semidefinite(&table, left)? {
-                return Ok(false);
+                return Ok(None);
             }
+            out.push(Group {
+                lines,
+                numbers: table,
+            });
         }
-        Ok(true)
+        Ok(Some(out))
     }
 
     /// The objective at an exact point, or None if the point misses a row.

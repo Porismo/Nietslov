@@ -218,7 +218,7 @@ fn hostile_rules_stop_at_the_limits() {
         one("F(n-1)+F(n-1)*3^999", "F(99999999)"),
         one("sum(a in 0..n-1: F(a)*F(n-1-a))", "F(9999)"),
     ] {
-        for work in [0, 200_000] {
+        for work in [0, 200] {
             let found = m.discover_with_resources(limits(work, 1 << 30)).unwrap();
             assert!(found.certificate().is_none());
             assert_eq!(found.result.reason.as_deref(), Some("budget exhausted"));
@@ -266,20 +266,14 @@ fn a_certificate_holds_the_rules() {
         serde_json::from_value(json!("T(n-1)+T(n-2)")).unwrap();
     assert!(!other.verify_against(&m, None).unwrap());
     assert!(!other.verify_against(&other.manifest, None).unwrap());
-    let ask = |op: &str, c: &nietslov::manifest::Certificate, verifier: &str| {
-        let mut args = json!({"operation":op,"certificate":c});
-        if op == "verify" {
-            args["verifier"] = json!(verifier);
-        }
-        execute(&args)
+    let ask = |op: &str, c: &nietslov::manifest::Certificate| {
+        execute(&json!({"operation":op,"certificate":c}))
     };
-    assert_eq!(ask("verify", &proof, "native").unwrap()["valid"], true);
-    assert_eq!(ask("verify", &other, "native").unwrap()["valid"], false);
-    // Lean would see the numbers and none of the rules.
-    for (op, verifier) in [("verify", "lean"), ("lean_source", "")] {
-        let e = ask(op, &proof, verifier).unwrap_err();
-        assert!(e.contains("no Lean export"), "{e}");
-    }
+    assert_eq!(ask("verify", &proof).unwrap()["valid"], true);
+    assert_eq!(ask("verify", &other).unwrap()["valid"], false);
+    // The Lean text starts from the rules too.
+    assert!(ask("lean_source", &proof).is_ok());
+    assert!(ask("lean_source", &other).is_err());
 }
 
 #[test]

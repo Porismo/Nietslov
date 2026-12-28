@@ -1,0 +1,91 @@
+{
+  "title": "Factors in several unknowns",
+  "source": "Multiplied out. A factor of degree one does not split, and x^2+2*x*y+2*y^2 has no linear factor because x^2+2*x+2 has no rational root.",
+  "problem": "Factor x^4+4*y^4",
+  "expected": {
+    "kind": "factors",
+    "variables": ["x", "y"],
+    "scalar": "1",
+    "factors": [
+      {
+        "terms": [
+          [[0, 2], "2"],
+          [[1, 1], "-2"],
+          [[2, 0], "1"]
+        ],
+        "multiplicity": 1
+      },
+      {
+        "terms": [
+          [[0, 2], "2"],
+          [[1, 1], "2"],
+          [[2, 0], "1"]
+        ],
+        "multiplicity": 1
+      }
+    ]
+  },
+  "changed": [
+    {
+      "change": "a difference of two squares",
+      "problem": "Factor x^2-y^2",
+      "expected": {
+        "kind": "factors",
+        "variables": ["x", "y"],
+        "scalar": "1",
+        "factors": [
+          {
+            "terms": [[[0, 1], "-1"], [[1, 0], "1"]],
+            "multiplicity": 1
+          },
+          {
+            "terms": [[[0, 1], "1"], [[1, 0], "1"]],
+            "multiplicity": 1
+          }
+        ]
+      }
+    },
+    {
+      "change": "a quadratic form",
+      "problem": "Factor 6*x^2+5*x*y+y^2",
+      "expected": {
+        "kind": "factors",
+        "variables": ["x", "y"],
+        "scalar": "1",
+        "factors": [
+          {
+            "terms": [[[0, 1], "1"], [[1, 0], "2"]],
+            "multiplicity": 1
+          },
+          {
+            "terms": [[[0, 1], "1"], [[1, 0], "3"]],
+            "multiplicity": 1
+          }
+        ]
+      }
+    },
+    {
+      "change": "repeated factors and a rational scalar",
+      "problem": "Factor x^3*y/4-x^2*y^2/2+x*y^3/4",
+      "expected": {
+        "kind": "factors",
+        "variables": ["x", "y"],
+        "scalar": "1/4",
+        "factors": [
+          {
+            "terms": [[[0, 1], "1"]],
+            "multiplicity": 1
+          },
+          {
+            "terms": [[[1, 0], "1"]],
+            "multiplicity": 1
+          },
+          {
+            "terms": [[[0, 1], "-1"], [[1, 0], "1"]],
+            "multiplicity": 2
+          }
+        ]
+      }
+    }
+  ]
+}

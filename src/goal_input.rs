@@ -2,13 +2,16 @@
 use super::{calculus, finite::Domain, sum::Range, Goal, Problem};
 use crate::{polynomial, Rational as Q, Result};
 use num_integer::Integer;
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[path = "goal_factored.rs"]
 mod factored;
-pub(super) use factored::{algebra, cheapest, inner, read as factored_model, sublevel, Tree};
+pub(super) use factored::{
+    algebra, cheapest, inner, read as factored_model, sublevel, Above, Divided, Parts, Shown, Sum,
+    SurdPoly, Tree,
+};
 pub use factored::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]
 mod list;
@@ -129,6 +132,16 @@ impl Expr {
             Self::Power(x, k) => x.exponent().max(*k),
             Self::Apply(_, x, y) => x.exponent().max(y.exponent()),
             Self::Variance { values, .. } | Self::Scalar(_, values) => most(values),
+        }
+    }
+
+    /// Does it use nothing but numbers, variables and their arithmetic?
+    fn arithmetic(&self) -> bool {
+        match self {
+            Self::Number(_) | Self::Variable(_) => true,
+            Self::Power(x, _) => x.arithmetic(),
+            Self::Apply(_, x, y) => x.arithmetic() && y.arithmetic(),
+            Self::Variance { .. } | Self::Scalar(..) => false,
         }
     }
 
@@ -531,6 +544,28 @@ impl Reader<'_> {
         self.text = tail;
         Ok(Expr::Number(polynomial::rational(&json!(s))?))
     }
+    /// A written exponent and whether it is negative. A constant in brackets
+    /// is folded here, so its value has the limit of a written one.
+    fn raised(&mut self) -> Result<(usize, bool)> {
+        let folded = |e: Expr| {
+            let k = e.constant().filter(Q::is_integer).ok_or(SYNTAX)?;
+            let n = k.numer().magnitude().to_usize().ok_or(SYNTAX)?;
+            Ok((n, k.is_negative()))
+        };
+        if self.eat('{') {
+            return folded(self.group('}')?);
+        }
+        let inverse = self.eat('-');
+        if self.peek() == Some('(') {
+            let (n, negative) = folded(self.atom()?)?;
+            return Ok((n, inverse != negative));
+        }
+        self.text = self.text.trim_start();
+        let len = self.text.bytes().take_while(u8::is_ascii_digit).count();
+        let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
+        self.text = &self.text[len..];
+        Ok((n, inverse))
+    }
     fn signed(&mut self) -> Result<Expr> {
         let negative = self.eat('-');
         let mut v = self.atom()?;
@@ -538,12 +573,7 @@ impl Reader<'_> {
             v = self.scalar("factorial", vec![v])?;
         }
         if self.eat('^') {
-            let braces = self.eat('{');
-            let inverse = self.eat('-');
-            self.text = self.text.trim_start();
-            let len = self.text.bytes().take_while(u8::is_ascii_digit).count();
-            let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
-            self.text = &self.text[len..];
+            let (n, inverse) = self.raised()?;
             let max = match self.mode {
                 // The remainder of a power needs no power.
                 ReadMode::Modular | ReadMode::Shared => 65536,
@@ -552,7 +582,7 @@ impl Reader<'_> {
                 ReadMode::Terms => EXPR_SIZE,
                 _ => 32,
             };
-            if n == 0 || n > max || (braces && !self.eat('}')) {
+            if n == 0 || n > max {
                 return Err(SYNTAX.into());
             }
             v = Expr::Power(Box::new(v), n);
@@ -642,11 +672,7 @@ fn notation(s: &str) -> Result<String> {
 /// Products of two terms that one expansion may take.
 pub(crate) const EXPANSION: usize = 1 << 20;
 
-pub(crate) fn polynomial_terms(
-    s: &str,
-    names: &[String],
-    left: &mut usize,
-) -> Result<(polynomial::Terms, crate::Int)> {
+fn arithmetic(s: &str, names: &[String]) -> Result<Expr> {
     let mut depth = 0usize;
     let deep = s.bytes().any(|c| {
         depth = match c {
@@ -666,10 +692,27 @@ pub(crate) fn polynomial_terms(
         .collect();
     let mut checks = vec![];
     let expr = model::read_expr(s, &symbols, &mut checks, ReadMode::Terms)?;
-    if !checks.is_empty() {
-        return Err(SYNTAX.into());
+    match checks.is_empty() {
+        true => Ok(expr),
+        false => Err(SYNTAX.into()),
     }
-    let terms = expr.expand(names.len(), left)?;
+}
+
+/// An expression for Lean, in which `v` and a number stand for each name.
+pub(crate) fn lean_formula(s: &str, names: &[String]) -> Result<String> {
+    let expr = arithmetic(s, names)?;
+    match expr.arithmetic() {
+        true => Ok(expr.lean()),
+        false => Err(SYNTAX.into()),
+    }
+}
+
+pub(crate) fn polynomial_terms(
+    s: &str,
+    names: &[String],
+    left: &mut usize,
+) -> Result<(polynomial::Terms, crate::Int)> {
+    let terms = arithmetic(s, names)?.expand(names.len(), left)?;
     let den = terms
         .values()
         .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));

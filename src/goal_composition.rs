@@ -810,6 +810,7 @@ impl Composition {
                     value: step.values[0].clone(),
                     example: step.examples[0].clone(),
                 },
+                &mut left,
             );
         }
         if self.plan == Plan::Finite && p.finite.is_none() && !p.use_filtered_index() {

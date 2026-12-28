@@ -61,7 +61,7 @@ impl Row {
             }
         }
         for (v, xs) in self.terms.iter().filter(|t| t.0 != by.a && t.0 != by.b) {
-            let ends = super::ends(xs, dom[at(*v)]);
+            let ends = xs.ends(dom[at(*v)]);
             (lo, hi) = (lo.saturating_add(ends.0), hi.saturating_add(ends.1));
         }
         self.kept((Some(lo), Some(hi)))
@@ -84,7 +84,7 @@ impl Con {
                 vec![Con::Group(Rc::new(Group { terms, labels }))]
             }
             Con::Row(r) if r.op != Op::Differ => {
-                let ends = |t: &(u32, List)| super::ends(&t.1, dom[at(t.0)]);
+                let ends = |t: &(u32, List)| t.1.ends(dom[at(t.0)]);
                 let (lo, hi) = (r.terms.iter().filter(|t| !mine(t.0)).map(ends))
                     .fold((0, 0), |s, e| (s.0 + e.0, s.1 + e.1));
                 let row = |sign: i64, rhs: i64| {
@@ -193,7 +193,7 @@ impl<W: Weight> Solver<'_, W> {
             return;
         }
         let at = |v: u32| self.place[v as usize] as usize;
-        let mut steps = 0;
+        let (mut steps, mut floor) = (0, Floor::default());
         for k in odd {
             let Con::Row(r) = &st.cons[k] else { continue };
             if r.implied || steps > STEPS {
@@ -217,10 +217,10 @@ impl<W: Weight> Solver<'_, W> {
                     gain[at(*v)] = Some(Rc::new(costs));
                 }
                 let pairs = st.pairs.iter().filter(pairs);
-                let mut b = Floor::new(&dom, &gain, near.iter(), pairs, at)?;
-                let goal = b.goal(sign * goal);
-                let (low, rounds) = b.climb(goal, 4 * ROUNDS);
-                steps += b.size() * (rounds + 1);
+                floor.read(&dom, &gain, near.iter(), pairs, at)?;
+                let goal = floor.goal(sign * goal);
+                let (low, rounds) = floor.climb(goal, 4 * ROUNDS, false);
+                steps += floor.size() * (rounds + 1);
                 (low > goal).then_some(())
             };
             // One more or one less than the row allows is out of reach.

@@ -3,9 +3,12 @@
 mod common;
 
 use common::sound_without;
-use nietslov::goal::{
-    discover_with_resources, Answer, BoundProof, Certificate, Resources, Rule, Rules,
-    DEFAULT_BUDGET,
+use nietslov::{
+    goal::{
+        discover_with_resources, Answer, BoundProof, Certificate, Resources, Rule, Rules,
+        DEFAULT_BUDGET,
+    },
+    lean,
 };
 
 /// A sum of squares or a split sum proves most of these as well.
@@ -112,4 +115,43 @@ fn a_question_that_only_looks_symmetric_keeps_all_values() {
         assert!(!matches!(proof, BoundProof::Levels { .. }), "{problem}");
         assert!(c.verify());
     }
+}
+
+#[test]
+#[ignore = "requires Lean"]
+fn a_fixed_sum_has_a_lean_proof() {
+    for (problem, expected) in [
+        (
+            "Model nonnegative a,b,c,d,e,f,g; a+b+c+d+e+f+g=3; maximum 5+2*a*b*c*d*e*f*g",
+            "4122089/823543",
+        ),
+        // All but one at the lower end. The weights and the ends differ.
+        (
+            "Model real a,b,c,d; a>=1; b>=1/2; c>=1/3; d>=2; a+2*b+3*c+d/2=6; minimum a*b*c*d",
+            "1",
+        ),
+        // Each unknown has a partner, and the best points have other values.
+        (
+            "Model nonnegative a,b,c,x,y,z; a+x=1; b+y=1; z+c=1; a+b+c=1; minimum a*y*z+x*b*z+x*y*c",
+            "4/9",
+        ),
+    ] {
+        let mut c = discover(problem).unwrap();
+        let Answer::Bound { value, proof, .. } = &mut c.answer else {
+            panic!("{problem}")
+        };
+        assert!(matches!(proof, BoundProof::Levels { .. }), "{problem}");
+        assert_eq!(value, expected, "{problem}");
+        assert!(lean::verify_goal(&c).unwrap(), "{problem}");
+        if let Answer::Bound { value, .. } = &mut c.answer {
+            *value = "2".into();
+        }
+        assert!(c.lean_source().is_err(), "{problem}");
+    }
+    // Two rows leave two values, and which of them are best is another matter.
+    let several = "Model real a,b,c; a+b+c=0; a^2+b^2+c^2=6; maximum a*b*c";
+    assert_eq!(
+        discover(several).unwrap().lean_source().unwrap_err(),
+        "a bound for alike unknowns with open cases has no Lean export"
+    );
 }

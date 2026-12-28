@@ -17,6 +17,11 @@
       "change": "twenty-four weights",
       "set": {"K": "1..12", "p": "1..24", "amount": 150},
       "expected": "14020774294498836480000"
+    },
+    {
+      "change": "twenty-eight weights",
+      "set": {"K": "1..14", "p": "1..28", "amount": 203},
+      "expected": "5497529791364713556213760000"
     }
   ]
 }

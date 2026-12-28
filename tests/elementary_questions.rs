@@ -864,10 +864,6 @@ fn answers_beyond_the_lean_exports_name_what_is_missing() {
             "turning point has no Lean export",
         ),
         (
-            "Model real x,y; x^2+y^2=1; maximum x+y^3",
-            "an irrational best value has no Lean export",
-        ),
-        (
             "Model integer x,y; x^2+y^2=20000; count",
             "Lean table limit",
         ),

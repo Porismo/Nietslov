@@ -3,7 +3,10 @@
 mod common;
 
 use common::{sound, verifies};
-use nietslov::goal::{discover, BoundProof, DEFAULT_BUDGET};
+use nietslov::{
+    goal::{discover, BoundProof, Certificate, DEFAULT_BUDGET},
+    lean,
+};
 use serde_json::json;
 
 #[test]
@@ -75,5 +78,77 @@ fn weights_of_a_determinant_have_to_be_positive() {
         let mut c = c.clone();
         c["answer"]["proof"]["inner"]["weights"] = bad;
         assert!(!verifies(&c), "{}", c["answer"]["proof"]);
+        let c: Certificate = serde_json::from_value(c).unwrap();
+        assert!(c.lean_source().is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn the_way_from_an_inner_bound_has_a_lean_proof() {
+    // The products of two pairs of points on spheres, one of them turned.
+    let four = "Model real a,b,c,d,e,f,g,h,k,l,m,n,p,q,r,s; a^2+b^2+c^2+d^2=1; \
+        e^2+f^2+g^2+h^2=1; k^2+l^2+m^2+n^2=1; p^2+q^2+r^2+s^2=1;";
+    let dot = |x: [&str; 4], y: [&str; 4]| [0, 1, 2, 3].map(|i| format!("{}*{}", x[i], y[i]));
+    let dot = |x, y| dot(x, y).join("+");
+    let [a, e] = [["a", "b", "c", "d"], ["e", "f", "g", "h"]];
+    let [k, p] = [["k", "l", "m", "n"], ["p", "q", "r", "s"]];
+    let crossed = format!(
+        "({}+{}+{}-({}))",
+        dot(a, k),
+        dot(e, k),
+        dot(a, p),
+        dot(e, p)
+    );
+    let rows = "det([[a,b,c,d],[e,f,g,h],[k,l,m,n],[p,q,r,s]])";
+    let lengths = four.replacen("=1", "=2", 1).replacen("=1", "=3", 1);
+    let products = "det([[a*a+b*b+c*c,a*d+b*e+c*f],[a*d+b*e+c*f,d*d+e*e+f*f]])";
+    for (q, value, part) in [
+        // Two powers, one after the other, between irrational ends.
+        (
+            format!("{four} maximum ({crossed}^2-3)^2"),
+            "25",
+            "even_high 1 a b",
+        ),
+        // Nothing is said about the least value. The signs give one.
+        (
+            "Model positive a,b,c,d; a^2+b^2<=1; c^2+d^2=1; maximum (a*c+b*d)^8".into(),
+            "1",
+            "have low : (0 : K) ≤",
+        ),
+        (
+            "Model positive a,b,c; minimum (a/(b+c)+b/(c+a)+c/(a+b))^4".into(),
+            "81/16",
+            "even_low 2 a",
+        ),
+        // The only negative number is an end.
+        (
+            "Model real a,b,c,d,e,f; a^2+b^2+c^2<=2; d^2+e^2+f^2<=2; \
+             maximum (4-(a*d+b*e+c*f)^5)/3"
+                .into(),
+            "12",
+            "(by exact gap l)",
+        ),
+        // The square of a determinant bounds it on both sides, and is all that
+        // an even power needs.
+        (
+            format!("{lengths} maximum {rows}^3"),
+            "0 + 6*sqrt(6)",
+            "within (x",
+        ),
+        (simplex(), "64/243", "square_high 1"),
+        // A table of products is never below zero.
+        (
+            format!("Model real a,b,c,d,e,f; a^2+b^2+c^2<=2; d^2+e^2+f^2<=1; maximum {products}^3"),
+            "8",
+            "table.products",
+        ),
+    ] {
+        let c = discover(&q, DEFAULT_BUDGET).certificate.unwrap();
+        let answer = serde_json::to_value(&c.answer).unwrap();
+        assert_eq!(answer["value"], value, "{q}");
+        assert!(answer["proof"]["inner"].is_object(), "{q}");
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }
 }
