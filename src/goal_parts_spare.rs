@@ -219,7 +219,7 @@ impl<W: Weight> Solver<'_, W> {
                 let pairs = st.pairs.iter().filter(pairs);
                 floor.read(&dom, &gain, near.iter(), pairs, at)?;
                 let goal = floor.goal(sign * goal);
-                let (low, rounds) = floor.climb(goal, 4 * ROUNDS);
+                let (low, rounds) = floor.climb(goal, 4 * ROUNDS, false);
                 steps += floor.size() * (rounds + 1);
                 (low > goal).then_some(())
             };

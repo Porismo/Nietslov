@@ -1478,7 +1478,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             return Some((false, 0));
         }
         let goal = b.goal(cap - 1);
-        let (low, rounds) = b.climb(goal, ROUNDS);
+        let (low, rounds) = b.climb(goal, ROUNDS, true);
         b.keep(cons());
         let toil = (b.size() * rounds) >> 14;
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
@@ -1555,7 +1555,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         if read.is_none() || !may(Rule::Prices) {
             return least().sum();
         }
-        let (low, rounds) = b.climb(b.goal(b.top), rounds);
+        let (low, rounds) = b.climb(b.goal(b.top), rounds, false);
         b.keep(p.cons.iter());
         self.toil += (b.size() * rounds) >> 14;
         b.up(low)

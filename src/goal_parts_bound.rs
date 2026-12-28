@@ -221,9 +221,10 @@ impl Floor {
     }
 
     /// Raise the prices of broken rows and lower the others, for as long as
-    /// that lifts the floor. Stop once it is above `goal`.
-    pub(super) fn climb(&mut self, goal: i64, rounds: usize) -> (i64, usize) {
-        let mut best = i64::MIN;
+    /// that lifts the floor. Stop once it is above `goal`, and in a `hurry`
+    /// also when it is too slow to get there in time.
+    pub(super) fn climb(&mut self, goal: i64, rounds: usize, hurry: bool) -> (i64, usize) {
+        let (mut best, mut first) = (i64::MIN, None);
         // The part of the way to the goal that one step tries to go.
         let (mut pace, mut stale) = (PACE, 0);
         let mut used = 0;
@@ -248,6 +249,11 @@ impl Floor {
                     self.price.copy_from_slice(&self.kept);
                     continue;
                 }
+            }
+            let first = *first.get_or_insert(low);
+            let late = (best - first) / (used as i64) < (goal - first) / (rounds as i64);
+            if hurry && used >= 10 && late {
+                break;
             }
             let (mut norm, mut wide) = (0i128, 0);
             for ((&o, &both), &price) in self.over.iter().zip(&self.both).zip(&self.price) {
