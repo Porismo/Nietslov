@@ -176,6 +176,32 @@ pub(in crate::goal) struct Rows {
 /// A tree with its size and depth.
 type Sized = (Tree, usize, usize);
 
+fn joined(tree: Tree, a: &Sized, b: &Sized) -> Sized {
+    (tree, 1 + a.1 + b.1, 1 + a.2.max(b.2))
+}
+
+/// The determinant of a square table, by its first row.
+fn determinant(ids: &[Id], entry: impl Fn(Id) -> Option<Sized>) -> Option<Sized> {
+    let one = Some((Tree::Number(Int::one()), 1, 1));
+    minors(ids, one, |sum: &mut Option<Sized>, i, minor, plus| {
+        let (a, m) = (entry(i)?, minor.as_ref()?);
+        let term = joined(Tree::both('*', &a.0, &m.0), &a, m);
+        let zero = (Tree::Number(Int::zero()), 1, 1);
+        let old = sum.take().unwrap_or(zero);
+        let new = Tree::both(if plus { '+' } else { '-' }, &old.0, &term.0);
+        *sum = Some(joined(new, &old, &term)).filter(|s| s.1 <= SIZE);
+        sum.as_ref().map(|_| ())
+    })
+    .flatten()
+}
+
+/// The same with an unknown for each entry of a table of this size.
+pub(super) fn plain_determinant(size: usize) -> Result<Tree> {
+    let all: Vec<Id> = (0..size * size).collect();
+    let found = determinant(&all, |i| Some((Tree::Unknown(i), 1, 1)));
+    found.map(|t| t.0).ok_or_else(long)
+}
+
 impl Graph {
     /// The inverse of a divisor, with an unknown for each factor. The last
     /// factor comes first, as in the statement that the engine solves.
@@ -200,12 +226,20 @@ impl Graph {
         })
     }
 
-    fn trees(&self, rows: &mut Rows) -> Vec<Option<Sized>> {
+    /// Expressions as trees, where the unknown after all others may stand for
+    /// one of them.
+    pub(super) fn expressions(&self, ids: &[Id], named: Option<Id>) -> Result<Vec<Tree>> {
+        let trees = self.trees(&mut Rows::default(), named);
+        let get = |i: &Id| trees[*i].as_ref().map(|t| t.0.clone()).ok_or_else(long);
+        ids.iter().map(get).collect()
+    }
+
+    fn trees(&self, rows: &mut Rows, named: Option<Id>) -> Vec<Option<Sized>> {
         let mut out: Vec<Option<Sized>> = vec![];
-        for node in &self.nodes {
+        for (id, node) in self.nodes.iter().enumerate() {
             let get = |i: usize| out[i].as_ref();
-            let of = |tree, a: &Sized, b: &Sized| (tree, 1 + a.1 + b.1, 1 + a.2.max(b.2));
             let next = match node {
+                _ if named == Some(id) => Some((Tree::Unknown(self.domains.len()), 1, 1)),
                 Node::Var(i) => Some((Tree::Unknown(*i), 1, 1)),
                 Node::Num(n) => Some((Tree::Number(Int::from(*n)), 1, 1)),
                 Node::Binary(op, a, of_b) => get(*a).zip(get(*of_b)).and_then(|(a, b)| {
@@ -224,29 +258,17 @@ impl Graph {
                                 });
                                 let tree =
                                     Tree::Quotient(a.0.clone().into(), b.0.clone().into(), own);
-                                return Some(of(tree, a, &(b.0.clone(), 2 * b.1, b.2)));
+                                return Some(joined(tree, a, &(b.0.clone(), 2 * b.1, b.2)));
                             }
                         },
                         _ => return None,
                     };
-                    Some(of(tree, a, b))
+                    Some(joined(tree, a, b))
                 }),
                 Node::Power(a, k) => {
                     get(*a).map(|a| (Tree::Power(Rc::new(a.0.clone()), *k), a.1 + 1, a.2 + 1))
                 }
-                Node::Det(ids) => {
-                    let one = Some((Tree::Number(Int::one()), 1, 1));
-                    minors(ids, one, |sum: &mut Option<Sized>, i, minor, plus| {
-                        let (a, m) = (get(i)?, minor.as_ref()?);
-                        let term = of(Tree::both('*', &a.0, &m.0), a, m);
-                        let zero = (Tree::Number(Int::zero()), 1, 1);
-                        let old = sum.take().unwrap_or(zero);
-                        let new = Tree::both(if plus { '+' } else { '-' }, &old.0, &term.0);
-                        *sum = Some(of(new, &old, &term)).filter(|s| s.1 <= SIZE);
-                        sum.as_ref().map(|_| ())
-                    })
-                    .flatten()
-                }
+                Node::Det(ids) => determinant(ids, |i| get(i).cloned()),
                 Node::Call(..) => None,
             };
             out.push(next.filter(|t| t.1 <= SIZE && t.2 <= DEPTH));
@@ -256,7 +278,7 @@ impl Graph {
 
     fn lean_rows(&self) -> Result<Rows> {
         let mut rows = Rows::default();
-        let trees = self.trees(&mut rows);
+        let trees = self.trees(&mut rows, None);
         let get = |i: usize| trees[i].as_ref().map(|t| t.0.clone()).ok_or_else(long);
         rows.target = Some(get(self.target)?);
         let zero = Tree::Number(Int::zero());

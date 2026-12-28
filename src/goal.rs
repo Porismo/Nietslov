@@ -1770,6 +1770,39 @@ impl Certificate {
         })
     }
 
+    /// A best value with a proof that the writer in `squares::lean` knows.
+    fn claimed(&self) -> Result<Option<squares::lean::Claimed<'_>>> {
+        use squares::lean::{By, Claimed};
+        let (value, example, points, proof) = match (self.squares()?, &self.answer) {
+            (Some((value, example, points, all)), _) => (value, example, points, By::Squares(all)),
+            (
+                _,
+                Answer::Bound {
+                    value,
+                    example,
+                    points,
+                    proof,
+                },
+            ) => {
+                let proof = match proof {
+                    BoundProof::Powers(balance) => By::Powers(balance),
+                    BoundProof::Split { weights } => By::Split(weights),
+                    BoundProof::Inner { weights, bounds } => By::Inner(weights, bounds),
+                    _ => return Ok(None),
+                };
+                (&value[..], example, &points[..], proof)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Claimed {
+            text: &self.problem,
+            value,
+            example,
+            points,
+            proof,
+        }))
+    }
+
     fn checked(&self, export: bool, limits: Option<Resources>) -> Result<Problem> {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
@@ -1956,31 +1989,8 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
-        if let Some((value, example, points, proof)) = self.squares()? {
-            return squares::lean::lean(&self.problem, value, example, points, proof, work);
-        }
-        if let Answer::Bound {
-            value,
-            example,
-            proof: BoundProof::Powers(proof),
-            ..
-        } = &self.answer
-        {
-            return squares::powers_lean(&self.problem, value, example, proof, work);
-        }
-        if let Answer::Bound {
-            value,
-            example,
-            points,
-            proof: BoundProof::Split { weights },
-        } = &self.answer
-        {
-            let Some(input::Space::Factored(g)) = &p.space else {
-                return Err("invalid bound".into());
-            };
-            let parts = |left: &mut usize| g.explained(p.task, value, weights, left);
-            let answer = (&value[..], example, &points[..]);
-            return squares::lean::pieces_lean(&self.problem, answer, parts, work);
+        if let Some(claimed) = self.claimed()? {
+            return squares::lean::lean(claimed, work);
         }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);

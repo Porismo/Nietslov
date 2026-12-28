@@ -8,19 +8,17 @@ use super::{
         wide::{pair, Wide},
         Many,
     },
-    common, example, irrational, matrix, measure, named, parts, point, rational, refused, split,
-    symmetric, theorem, tree, value, Field, Kind, Known, Monomial, Part, Poly, Question, Rationals,
-    Ring, Row, Square, Squares, Tree, Zeros, BAD, ROOTS, WIDTH,
+    answer::{Asked, Claimed, How},
+    common, found, irrational, matrix, measure, parts, point, rational, refused, split, symmetric,
+    tree, value, Field, Kind, Known, Monomial, Part, Poly, Question, Rationals, Ring, Square,
+    Squares, Tree, Zeros, BAD, WIDTH,
 };
-use crate::{
-    goal::{Goal, PointTable},
-    Int, Rational as Q, Result,
-};
+use crate::{goal::PointTable, Int, Rational as Q, Result};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const CHECKER: &str = include_str!("../lean/Points.lean");
+pub(super) const CHECKER: &str = include_str!("../lean/Points.lean");
 
 /// The elements of the question. The checker counts the unknowns of a pair as
 /// 4a for number a of all, 4a + 1 and 4a + 2 for number a of the first and the
@@ -153,14 +151,14 @@ struct Pairs<'a> {
 impl<'a> Pairs<'a> {
     /// `aimed` says that the objective is no better than the best value.
     fn new(
-        q: &Many,
+        crowd: &Crowd,
         whole: &'a Whole,
         question: &'a Question,
         aimed: bool,
         left: &mut usize,
     ) -> Result<Self> {
-        let known = |g: &usize| whole.s.names.iter().position(|n| *n == q.crowd.s.names[*g]);
-        let all = q.crowd.globals.iter().map(known).collect::<Option<_>>();
+        let known = |g: &usize| whole.s.names.iter().position(|n| *n == crowd.s.names[*g]);
+        let all = crowd.globals.iter().map(known).collect::<Option<_>>();
         let elements = Elements {
             whole,
             points: &whole.points.as_ref().ok_or(BAD)?.0,
@@ -184,13 +182,13 @@ impl<'a> Pairs<'a> {
         let mut out = Self {
             question,
             elements,
-            dimension: q.crowd.dimension,
+            dimension: crowd.dimension,
             given,
             rows: vec![],
             places: [vec![], vec![]],
         };
         if aimed {
-            let ([_, name], [a, b]) = (out.gaps(), out.sides());
+            let ([_, name], [a, b]) = (question.gaps(), question.sides());
             out.given.push(Given {
                 tree: Tree::both('-', a, b),
                 name: name.into(),
@@ -222,25 +220,6 @@ impl<'a> Pairs<'a> {
             out.places[1].push(equal);
         }
         Ok(out)
-    }
-
-    /// The objective and the best value, the smaller one first.
-    fn sides(&self) -> [&Tree; 2] {
-        let q = self.question;
-        match q.task {
-            Goal::Maximum => [&q.target, &q.best],
-            _ => [&q.best, &q.target],
-        }
-    }
-
-    /// How much worse the objective is than the best value, and how much
-    /// better, for the checker.
-    fn gaps(&self) -> [&'static str; 2] {
-        let gaps = ["(.sub objective best)", "(.sub best objective)"];
-        match self.question.task {
-            Goal::Maximum => [gaps[1], gaps[0]],
-            _ => gaps,
-        }
     }
 
     fn names(&self) -> Vec<(usize, String)> {
@@ -290,38 +269,6 @@ impl<'a> Pairs<'a> {
         let mut both = own.clone();
         both.combine(&swapped(&own), &Q::one());
         Ok(both.scaled(&half()))
-    }
-
-    /// The last step: the gap to the best value is the sum of these facts with
-    /// their factors.
-    fn last(&self, facts: Vec<(Row, Q)>) -> Result<String> {
-        let one = |(i, (_, by)): (usize, &(Row, Q))| Square {
-            by: by.clone(),
-            rows: vec![i],
-            form: Poly::constant(Q::one()),
-        };
-        let squares: Vec<_> = facts.iter().enumerate().map(one).collect();
-        let known = Known {
-            names: self.names(),
-            least: facts.into_iter().map(|f| Some(f.0)).collect(),
-            ..Known::default()
-        };
-        let [a, b] = self.sides();
-        let (by, degree) = measure(&Tree::both('-', b, a), &[]);
-        let gap = self.gaps()[0];
-        let shown = known.show(gap, (&by.into(), degree), &squares, &[], false)?;
-        Ok(format!("    have g := le {shown}\n    exact g\n"))
-    }
-}
-
-/// A fact that the checker states itself, for the last step.
-fn found(tree: String, name: &str, (by, degree): (Int, u64)) -> Row {
-    Row {
-        tree,
-        proof: name.into(),
-        by: by.into(),
-        degree,
-        poly: Poly::default(),
     }
 }
 
@@ -1084,13 +1031,12 @@ pub(super) fn values(
 /// The example as values of all unknowns.
 fn placed(
     q: &Many,
-    whole: &Whole,
-    point: &BTreeMap<String, String>,
-    tables: &[PointTable],
+    (point, tables): (&BTreeMap<String, String>, &[PointTable]),
     hidden: &[String],
     field: &mut Field,
     left: &mut usize,
 ) -> Result<Vec<Poly>> {
+    let whole = q.crowd.whole.as_ref().ok_or(BAD)?;
     let (names, [table]) = (&whole.s.names, tables) else {
         return Err(refused("a bound on averages without points"));
     };
@@ -1133,47 +1079,59 @@ fn placed(
     Ok(out)
 }
 
-pub(super) fn lean(
-    text: &str,
-    best: &str,
-    point: &BTreeMap<String, String>,
-    tables: &[PointTable],
-    proof: &Squares,
+pub(super) fn read<'a>(
+    claimed: Claimed,
+    proof: &'a Squares,
+    field: &mut Field,
     left: &mut usize,
-) -> Result<String> {
-    let q = reading(text, best, point, tables, proof, left)?;
+) -> Result<Asked<'a>> {
+    let Claimed {
+        text,
+        value,
+        example,
+        points,
+        ..
+    } = claimed;
+    let q = reading(text, value, example, points, proof, left)?;
     let averages = proof.averages.as_ref().ok_or(BAD)?;
     if averages.weights.is_some() || !averages.sums.is_empty() || !averages.rows.is_empty() {
         return Err(refused("a bound with sums over all elements"));
     }
-    let Some(whole) = &q.crowd.whole else {
+    if q.crowd.whole.is_none() {
         return Err(refused("a question about points as a whole"));
-    };
-    let mut field = named([proof])?;
-    let best = field.read(best)?;
-    let x = placed(&q, whole, point, tables, &proof.hidden, &mut field, left)?;
-    let Some(worth) = rational(&best) else {
+    }
+    Ok(Asked {
+        exact: vec![],
+        best: field.read(value)?,
+        x: placed(&q, (example, points), &proof.hidden, field, left)?,
+        problem: q.problem,
+        how: How::Averages(q.crowd.into(), proof),
+    })
+}
+
+pub(super) fn bound(
+    crowd: &Crowd,
+    question: &Question,
+    proof: &Squares,
+    left: &mut usize,
+) -> Result<Part> {
+    let whole = crowd.whole.as_ref().ok_or(BAD)?;
+    let averages = proof.averages.as_ref().ok_or(BAD)?;
+    let Some(worth) = rational(&question.worth) else {
         return Err(refused("a bound on averages with an irrational value"));
     };
-    let question = Question::new(&q.problem, &[], (&field, best), left)?;
-    if question.names.len() != x.len() {
-        return Err(refused("a bound with hidden unknowns"));
-    }
-    let shown = example(&question, &x, left)?;
-    let part = match &averages.chosen {
+    match &averages.chosen {
         Some(choose) => {
-            let margin = choose.margin.as_deref();
-            chosen(&q, whole, &question, proof, (choose.count, margin), left)?
+            let own = (choose.count, choose.margin.as_deref());
+            chosen(crowd, whole, question, proof, own, left)
         }
-        None => averaged(&q, whole, &question, &worth, proof, left)?,
-    };
-    let premises = if field.len() > 0 { ROOTS } else { "" };
-    theorem(&question, &shown, &part, &[CHECKER], premises, left)
+        None => averaged(crowd, whole, question, &worth, proof, left),
+    }
 }
 
 /// The proof of the bound from the sum over all pairs.
 fn averaged(
-    q: &Many,
+    crowd: &Crowd,
     whole: &Whole,
     question: &Question,
     worth: &Q,
@@ -1181,15 +1139,15 @@ fn averaged(
     left: &mut usize,
 ) -> Result<Part> {
     let sign = sign(question.task);
-    let crowd = q.crowd.aimed(&(worth * &sign));
-    let absurd = crowd.s.least.len() > q.crowd.s.least.len();
-    let pairs = Pairs::new(q, whole, question, absurd, left)?;
+    let aimed = crowd.aimed(&(worth * &sign));
+    let absurd = aimed.s.least.len() > crowd.s.least.len();
+    let pairs = Pairs::new(crowd, whole, question, absurd, left)?;
     let (n, d) = (pairs.elements.points.len(), pairs.dimension);
     let mut f = pairs.objective(left)?;
     f.add(Monomial::ONE, -worth);
-    let mut typical = Typical::new(&crowd, &pairs, false)?;
-    let aimed = (!absurd).then_some(q.crowd.means.len());
-    let shown = typical.proof(proof, f.scaled(&sign), (n, d), aimed, left)?;
+    let mut typical = Typical::new(&aimed, &pairs, false)?;
+    let count = (!absurd).then_some(crowd.means.len());
+    let shown = typical.proof(proof, f.scaled(&sign), (n, d), count, left)?;
     let (data, [least, zero]) = shown.data(&typical, d, false)?;
     let mut used = Used {
         pairs: &pairs,
@@ -1215,12 +1173,12 @@ fn averaged(
     let total = format!("(places.total {d} {n} average)");
     let total = found(total, "total", measure(&average, &of));
     let by = (shown.times * Q::from_integer((n * (n - 1) / 2).into())).recip();
-    lines += &pairs.last(vec![(total, by)])?;
+    lines += &question.last(vec![(total, by)], (&question.numbers, &[]))?;
     let script = question.opening("h")? + &question.shown();
     let script = if absurd {
         // Suppose that the objective is no better than the best value.
         let names = &question.numbers.names;
-        let [a, b] = pairs.sides();
+        let [a, b] = question.sides();
         let [a, b] = [a.flat(names)?, b.flat(names)?];
         format!("{script}    rcases Std.le_total (a := {a}) (b := {b}) with g | aimed\n    · exact g\n{lines}")
     } else {
@@ -1232,14 +1190,14 @@ fn averaged(
 /// The proof that no choice of elements has a better sum of weights: at most
 /// `count` can be chosen together, and these have the best weights.
 fn chosen(
-    q: &Many,
+    crowd: &Crowd,
     whole: &Whole,
     question: &Question,
     proof: &Squares,
     (count, margin): (usize, Option<&str>),
     left: &mut usize,
 ) -> Result<Part> {
-    let pairs = Pairs::new(q, whole, question, false, left)?;
+    let pairs = Pairs::new(crowd, whole, question, false, left)?;
     let (n, d) = (pairs.elements.points.len(), pairs.dimension);
     let marks = whole.numbers.iter().map(|own| own.first().copied());
     let marks: Vec<usize> = marks.collect::<Option<_>>().ok_or(BAD)?;
@@ -1297,7 +1255,7 @@ fn chosen(
         let k = count.checked_sub(1).ok_or(BAD);
         if let Some(margin) = margin {
             let v = rational(&Field::default().read(margin)?).ok_or(BAD)?;
-            let mut typical = Typical::new(&q.crowd, &pairs, true)?;
+            let mut typical = Typical::new(crowd, &pairs, true)?;
             let f = Poly::constant(-v.clone());
             let mut shown = typical.proof(proof, f, (count + 1, d), None, left)?;
             shown.scale(&v.recip());
@@ -1329,7 +1287,10 @@ fn chosen(
         let own = found(format!("(places.rest {n} {count})"), "few", (Int::one(), 1));
         facts.push((own, level));
     }
-    let script = question.opening("h")? + &question.shown() + &lines + &pairs.last(facts)?;
+    let script = question.opening("h")?
+        + &question.shown()
+        + &lines
+        + &question.last(facts, (&question.numbers, &[]))?;
     Ok(Part { data, script })
 }
 

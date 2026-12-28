@@ -128,6 +128,14 @@ noncomputable def Tree.val (c : Nat → K) : Tree → K
   | .over a n => a.val c / OfNat.ofNat (n + 1)
   | .pow a k => a.val c ^ k
 
+theorem at_val (f : Nat → Tree) (c : Nat → K) : (t : Tree) → (t.at f).val c = t.val fun v => (f v).val c
+  | .num _ | .var _ => rfl
+  | .add a b => by show (a.at f).val c + (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
+  | .sub a b => by show (a.at f).val c - (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
+  | .mul a b => by show (a.at f).val c * (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
+  | .over a n => by show (a.at f).val c / OfNat.ofNat (n + 1) = _; rw [at_val f c a]; rfl
+  | .pow a k => by show (a.at f).val c ^ k = _; rw [at_val f c a]; rfl
+
 /-- The value of a polynomial with these coefficients. -/
 def value (p : List K) (x : K) : K := p.foldr (fun c s => c + x * s) 0
 

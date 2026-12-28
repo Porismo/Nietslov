@@ -3689,6 +3689,18 @@ of its own: something positive times the piece is a sum of squares, each times
 signs and rows, plus multiples of the equations. A piece that needs more than
 that is refused with `a piece of another form has no Lean export`.
 
+The kind `inner` serves an objective that depends on the unknowns through one
+expression only, such as `(x*z+y*w)^8` or `det(...)^2/36`. The best values of
+that expression are questions with their own certificates in `bounds`. Steps
+that keep or turn the order lead from there to the objective. For a
+determinant the inner question is a weighted sum. If M has m rows and E is
+`M*M^T`, or if `E` itself is the table and is never negative, then
+`det(W)*det(E) <= (sum of W*E / m)^m` for every positive table W of numbers,
+which stands in `weights`. In Lean the inner bounds are theorems of their own.
+[One lemma](../lean/Range.lean) takes a power between two ends to the next
+ones, and [another](../lean/Determinant.lean) proves the inequality for
+determinants from its expansion by rows.
+
 ### Bounds on sums of powers
 
 ```sh

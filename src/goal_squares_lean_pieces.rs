@@ -2,20 +2,14 @@
 //! needs a divisor gets a row of its own. The last identity adds all of them
 //! to multiples of the rows.
 use super::{
-    matrix, measure, moves, points, quotients::Signs, ratio, refused, split, theorem, tree, value,
-    Bounded, Kind, Known, Monomial, Part, Poly, Side, Square, Tree, Writer, Zeros, BAD, ROOTS,
+    measure, quotients::Signs, ratio, refused, tree, value, Bounded, Kind, Known, Monomial, Part,
+    Poly, Side, Square, Tree, Writer, Zeros, BAD,
 };
 use crate::{
     goal::{
-        input::{Above, Parts, Shown, Sum, SurdPoly},
-        squares::{
-            draft,
-            number::{rational, Field},
-            scalar::Rationals,
-            steps::Step,
-            Statement, GRAIN,
-        },
-        Goal, PointTable,
+        input::{Above, Parts, Shown, Space, Sum, SurdPoly},
+        squares::{number::Field, steps::Step, Statement},
+        Goal, Problem,
     },
     Int, Rational as Q, Result,
 };
@@ -314,32 +308,25 @@ impl Writer {
                 gram[i][j].combine(&own, &half);
             }
         }
-        let Some(plain) = matrix(&gram, rational) else {
-            return self.completed((&[], &basis), gram, left);
-        };
-        let mut squares = vec![];
-        for (by, row) in split(&Rationals, plain, left)? {
-            let mut form = Poly::default();
-            row.iter().zip(&basis).for_each(|(c, b)| form.combine(b, c));
-            squares.push(Square {
-                by,
-                rows: vec![],
-                form,
-            });
-        }
-        Ok((squares, vec![]))
+        self.completed((&[], &basis), gram, left)
     }
 }
 
 impl Bounded {
-    fn pieces(&self, s: Statement, parts: &Parts, root: Poly, left: &mut usize) -> Result<Part> {
+    pub(super) fn pieces(
+        &self,
+        s: Statement,
+        parts: &Parts,
+        root: &Poly,
+        left: &mut usize,
+    ) -> Result<Part> {
         let side = match self.question.task {
             Goal::Maximum => Side::Most,
             Goal::Minimum => Side::Least,
             _ => return Err(BAD.into()),
         };
         let mut numbers = self.question.numbers.further();
-        numbers.need(&root, left)?;
+        numbers.need(root, left)?;
         let mut w = self.open(side, s, numbers);
         if let Some(k) = parts.scale {
             let row = parts.equal[k].keys().flatten();
@@ -347,7 +334,7 @@ impl Bounded {
             let powers = sum.iter().map(|n| (n.clone(), 1)).collect();
             w.step(&Step::Scale { powers, sum }, left)?;
         }
-        let r = w.reader(parts, root, left)?;
+        let r = w.reader(parts, root.clone(), left)?;
         let mut rows = vec![];
         for (p, shown) in &parts.pieces {
             if let Some(shown) = shown {
@@ -374,29 +361,22 @@ impl Bounded {
     }
 }
 
-/// The source for a proof by pieces. `parts` explains it in terms of the rows.
-pub(in crate::goal) fn lean(
-    text: &str,
-    (best, example, tables): (&str, &BTreeMap<String, String>, &[PointTable]),
-    parts: impl FnOnce(&mut usize) -> Result<Option<Parts>>,
-    work: usize,
-) -> Result<String> {
-    let left = &mut work.saturating_mul(GRAIN);
-    let Ok(Some((p, s))) = draft(text, left) else {
-        return Err(refused("a bound with so many unknowns"));
+/// Such a proof in terms of the rows, and the square root in it.
+pub(super) fn read(
+    p: &Problem,
+    best: &str,
+    weights: &[(usize, String)],
+    field: &mut Field,
+    left: &mut usize,
+) -> Result<(Parts, Poly)> {
+    let Some(Space::Factored(g)) = &p.space else {
+        return Err(BAD.into());
     };
-    let parts = parts(left)?.ok_or_else(|| refused("a piece of another form"))?;
-    let mut field = Field::default();
-    let value = field.read(best)?;
+    let parts = g.explained(p.task, best, weights, left)?;
+    let parts = parts.ok_or_else(|| refused("a piece of another form"))?;
     let root = match parts.root {
         0 => Poly::default(),
         d => field.read(&format!("sqrt({d})"))?,
     };
-    let x = points::values(&s.names, example, tables, &mut field, left)?;
-    let (bound, shown) = Bounded::stated((&p, &s), (&field, value), &x, left)?;
-    let part = bound.pieces(s, &parts, root, left)?;
-    let premises = if field.len() > 0 { ROOTS } else { "" };
-    let checkers = parts.scale.map(|_| moves::SCALE);
-    let checkers: Vec<_> = checkers.into_iter().collect();
-    theorem(&bound.question, &shown, &part, &checkers, premises, left)
+    Ok((parts, root))
 }

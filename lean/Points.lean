@@ -342,14 +342,6 @@ section
 attribute [local instance] Semiring.natCast Ring.intCast
 variable {K : Type} [Lean.Grind.Field K]
 
-theorem at_val (f : Nat → Tree) (c : Nat → K) : (t : Tree) → (t.at f).val c = t.val fun v => (f v).val c
-  | .num _ | .var _ => rfl
-  | .add a b => by show (a.at f).val c + (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
-  | .sub a b => by show (a.at f).val c - (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
-  | .mul a b => by show (a.at f).val c * (b.at f).val c = _; rw [at_val f c a, at_val f c b]; rfl
-  | .over a n => by show (a.at f).val c / OfNat.ofNat (n + 1) = _; rw [at_val f c a]; rfl
-  | .pow a k => by show (a.at f).val c ^ k = _; rw [at_val f c a]; rfl
-
 def oneAt (g a : Nat → K) (v : Nat) : K := match v % 2 with
   | 0 => g (v / 2) | _ => a (v / 2)
 def pairAt (g a b o : Nat → K) (v : Nat) : K := match v % 4 with

@@ -273,7 +273,7 @@ impl Signs {
 }
 
 /// Whether a tree has an unknown from here on.
-fn uses(t: &Tree, from: usize) -> bool {
+pub(super) fn uses(t: &Tree, from: usize) -> bool {
     match t {
         Tree::Number(_) => false,
         Tree::Unknown(i) => *i >= from,
@@ -315,7 +315,8 @@ impl Question {
         }
     }
 
-    fn sign(&self, i: usize, left: &mut usize) -> Result<Option<(bool, String)>> {
+    /// What the rows say about signs, with the inverses of the first divisors.
+    fn known(&self, i: usize, left: &mut usize) -> Result<Signs> {
         let count = self.count + i;
         let mut s = Signs {
             known: Known::default(),
@@ -359,6 +360,24 @@ impl Question {
                 s.unknown(self.count + j, below, proof, left)?;
             }
         }
+        Ok(s)
+    }
+
+    /// The proof that an expression is never below zero, by the signs in it.
+    pub(super) fn not_below(&self, t: &Tree, left: &mut usize) -> Result<Option<String>> {
+        let s = self.known(self.factors.len(), left)?;
+        s.prove(t, &Poly::default(), false, left)
+    }
+
+    /// The divisors whose inverses would have these numbers or later ones.
+    pub(super) fn divisors(&self, from: usize) -> Vec<Tree> {
+        let all = self.factors.iter().skip(from.saturating_sub(self.count));
+        all.map(|f| f.tree.clone()).collect()
+    }
+
+    fn sign(&self, i: usize, left: &mut usize) -> Result<Option<(bool, String)>> {
+        let count = self.count + i;
+        let mut s = self.known(i, left)?;
         let t = &self.factors[i].tree;
         let zero = |t: &Tree, below| {
             let t = if below { minus(t) } else { t.clone() };
