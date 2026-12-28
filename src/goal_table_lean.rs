@@ -3,8 +3,12 @@
 //! never changes a count, a sum or an optimum. An export states the question
 //! in full and writes the table as one small function per choice. The kernel
 //! checks that these functions are the table of that question, then runs them.
+#[path = "goal_alike_lean.rs"]
+mod kinds;
 #[path = "goal_paths_lean.rs"]
 mod links;
+#[path = "goal_table_rounds.rs"]
+mod rounds;
 
 use super::{Domain, Graph, Id, Measure, Node};
 use crate::{
@@ -13,15 +17,21 @@ use crate::{
 };
 use indexmap::IndexMap;
 use links::{Link, Net, Open};
-use std::{fmt::Write, rc::Rc};
+use rounds::{Long, Tail};
+use std::{cmp::Reverse, collections::BTreeSet, fmt::Write, rc::Rc};
 
 const THEORY: &str = include_str!("../lean/Table.lean");
 const PATHS: &str = include_str!("../lean/Paths.lean");
+const KINDS: &str = include_str!("../lean/Kinds.lean");
+const RANGES: &str = include_str!("../lean/Ranges.lean");
 const LIMIT: &str = "Lean table limit";
 const MISSING: &str = "factored search has no Lean export";
-// One unit takes Lean about ten microseconds and a kilobyte. Trying a value
-// costs eight units and one per step. Every choice also costs 32 units for
-// each part of the question that is still open.
+const SEVERAL: &str = "several long ranges have no Lean export";
+const REMAINDERS: &str = "a long range has no Lean export unless only remainders of it matter";
+// One unit takes Lean about ten microseconds. Trying a value costs three
+// units, each step one and a new partial result five. Each choice costs ten
+// for each part of the question that is open there. The proof of the general
+// theorem takes three seconds more.
 const WORK: usize = 1 << 20;
 // Shared expressions are written out wherever they are used.
 const SIZE: usize = 1 << 14;
@@ -223,7 +233,8 @@ impl Term {
                 };
                 format!("(.bin .{op} {} {})", a.data(), b.data())
             }
-            Term::Choice | Term::Saved(_) => unreachable!(),
+            Term::Saved(i) => format!("(.val a{i})"),
+            Term::Choice => unreachable!(),
         }
     }
 
@@ -231,15 +242,15 @@ impl Term {
     fn code(&self) -> String {
         match self {
             Term::Num(z) => literal(*z),
-            Term::Power(a, k) => format!("(Int.pow {} {k})", a.code()),
+            Term::Power(a, k) => format!("(raised {} {k})", a.code()),
             Term::Look(l, a) => format!("(pick d{} {})", l.id, a.code()),
+            Term::Binary('-', a, b) => format!("(plus {} (opposite {}))", a.code(), b.code()),
             Term::Binary(op, a, b) => {
                 let op = match op {
-                    '+' => "Int.add",
-                    '-' => "Int.sub",
-                    '*' => "Int.mul",
-                    '>' => "max",
-                    '<' => "min",
+                    '+' => "plus",
+                    '*' => "times",
+                    '>' => "larger",
+                    '<' => "smaller",
                     _ => "Int.emod",
                 };
                 format!("({op} {} {})", a.code(), b.code())
@@ -257,8 +268,12 @@ fn literal(z: i128) -> String {
     }
 }
 
-fn plus(a: Term, c: i128, b: Term) -> Term {
-    let b = Term::Binary('*', Rc::new(Term::Num(c)), Rc::new(b));
+// `Nietslov.Table.gained`
+fn gained(a: Term, c: i128, b: Term) -> Term {
+    let b = match c {
+        1 => b,
+        c => Term::Binary('*', Rc::new(Term::Num(c)), Rc::new(b)),
+    };
     Term::Binary('+', Rc::new(a), Rc::new(b))
 }
 
@@ -377,11 +392,87 @@ struct Stage {
 
 struct Program {
     order: Vec<usize>,
+    // The tests in the order in which they are met, and how many each stage
+    // meets first.
+    tests: Vec<usize>,
+    deal: Vec<usize>,
     stages: Vec<Stage>,
     // What is still open at each stage, added up.
     width: usize,
     // The value of a completed choice, or none if a constant test fails.
     end: Option<i128>,
+    // What the last stage starts from, if its range is long.
+    tail: Option<Tail>,
+}
+
+/// The numbers and the sets of used values that a partial result keeps.
+type State = (Vec<i128>, Vec<Nat>);
+
+impl Stage {
+    /// What a value makes of a partial result, and what it adds to the target.
+    /// Inside, `None` stands for a condition that fails.
+    fn visit(
+        &self,
+        (numbers, sets): &State,
+        x: i64,
+        weight: usize,
+        spent: &mut usize,
+    ) -> Option<Option<(State, i128)>> {
+        *spent += 3 * weight;
+        let mut sets: Vec<Nat> = sets.clone();
+        for &(set, last) in &self.marks {
+            let mut used = set.map_or(Nat::ZERO, |i| sets[i].clone());
+            if used.bit(code(x)) {
+                return Some(None);
+            }
+            if !last {
+                used.set_bit(code(x), true);
+                sets.push(used);
+            }
+        }
+        let mut saved = numbers.clone();
+        let mut gain = 0;
+        for step in &self.steps {
+            *spent += step.cost() * weight;
+            let t = match step {
+                Step::Link(link) if link.run(&saved, &mut sets)? => continue,
+                Step::Link(_) => return Some(None),
+                Step::Force(t)
+                | Step::Within(t, ..)
+                | Step::AtMost(t, ..)
+                | Step::Finish(_, t)
+                | Step::Shift(t) => t,
+            };
+            let v = t.value(x.into(), &saved)?;
+            match *step {
+                Step::Force(_) => saved.push(v),
+                Step::Within(_, a, b) if (a..=b).contains(&v) => saved.push(v),
+                Step::AtMost(_, a, b) if v <= b => saved.push(v.max(a)),
+                Step::Finish(rel, _) if rel.holds(v) => (),
+                Step::Shift(_) => gain = v,
+                _ => return Some(None),
+            }
+        }
+        *spent += 5 * weight;
+        let state = (
+            self.next.iter().map(|&i| saved[i]).collect(),
+            self.kept.iter().map(|&i| sets[i].clone()).collect(),
+        );
+        Some(Some((state, gain)))
+    }
+}
+
+/// What a table keeps of all ways to one partial result.
+trait Part: Sized {
+    fn one() -> Self;
+    /// How often the kernel meets the partial result.
+    fn weight(&self) -> usize {
+        1
+    }
+    fn shift(&self, gain: i128) -> Option<Self>;
+    fn join(&mut self, other: Self);
+    /// Every way here with so many copies of every way there.
+    fn with(&self, there: &Self, copies: i128) -> Option<Self>;
 }
 
 struct Total {
@@ -389,6 +480,59 @@ struct Total {
     sum: Int,
     low: i128,
     high: i128,
+}
+
+impl Part for Total {
+    fn one() -> Self {
+        Self {
+            count: Int::from(1),
+            sum: Int::ZERO,
+            low: 0,
+            high: 0,
+        }
+    }
+    fn shift(&self, gain: i128) -> Option<Self> {
+        Some(Self {
+            count: self.count.clone(),
+            sum: &self.sum + &self.count * gain,
+            low: self.low.checked_add(gain)?,
+            high: self.high.checked_add(gain)?,
+        })
+    }
+    fn join(&mut self, other: Self) {
+        self.count += other.count;
+        self.sum += other.sum;
+        self.low = self.low.min(other.low);
+        self.high = self.high.max(other.high);
+    }
+    fn with(&self, there: &Self, copies: i128) -> Option<Self> {
+        Some(Self {
+            count: &self.count * &there.count * copies,
+            sum: (&self.sum * &there.count + &self.count * &there.sum) * copies,
+            low: self.low.checked_add(there.low)?,
+            high: self.high.checked_add(there.high)?,
+        })
+    }
+}
+
+/// All values one by one.
+impl Part for Vec<i128> {
+    fn one() -> Self {
+        vec![0]
+    }
+    fn weight(&self) -> usize {
+        self.len()
+    }
+    fn shift(&self, gain: i128) -> Option<Self> {
+        self.iter().map(|v| v.checked_add(gain)).collect()
+    }
+    fn join(&mut self, other: Self) {
+        self.extend(other);
+    }
+    // No list holds the choices of a long range.
+    fn with(&self, _: &Self, _: i128) -> Option<Self> {
+        None
+    }
 }
 
 struct Question<'a> {
@@ -403,6 +547,11 @@ struct Question<'a> {
     tests: Vec<Test>,
     nets: Vec<Net>,
     target: Term,
+    // The first and the number of values of each variable, if the question
+    // lists the choices themselves and the target is only their number.
+    digits: Option<Vec<(i64, i128)>>,
+    // It has no list, and it is always chosen last.
+    long: Option<Long>,
 }
 
 // The number of a value in a set, as in `Nietslov.Table.code`.
@@ -426,7 +575,7 @@ fn take(
         }
         let t = t.choose(j);
         if t.known() {
-            sum = plus(sum, *c, t);
+            sum = gained(sum, *c, t);
             continue;
         }
         open.push((*c, t.hold(saved, steps)));
@@ -439,7 +588,8 @@ impl Question<'_> {
     fn reach(&self, rest: &Sum) -> Option<Option<(i128, i128)>> {
         let (mut low, mut high) = (0i128, 0i128);
         for (c, t) in rest {
-            let Some(j) = t.alone() else {
+            let short = |j: &usize| self.long.is_none_or(|l| l.axis != *j);
+            let Some(j) = t.alone().filter(short) else {
                 return Some(None);
             };
             let t = t.map(&mut |t| matches!(t, Term::Var(_)).then_some(Term::Choice));
@@ -453,11 +603,23 @@ impl Question<'_> {
     }
 
     fn compile(&self, order: &[usize]) -> Option<Program> {
-        let mut rows = self
-            .tests
-            .iter()
-            .map(Test::row)
-            .collect::<Option<Vec<_>>>()?;
+        // A comparison waits for the first choice that it mentions.
+        let mut place = vec![0; order.len()];
+        order.iter().enumerate().for_each(|(at, &j)| place[j] = at);
+        let short = order.len() - usize::from(self.long.is_some());
+        let mut waiting = vec![vec![]; short + 1];
+        for (i, test) in self.tests.iter().enumerate() {
+            let (row, mut ids) = (test.row()?, vec![]);
+            row.rest.iter().for_each(|(_, t)| t.reads(&mut ids));
+            let first = ids.iter().map(|&j| place[j]).min();
+            waiting[first.unwrap_or(short)].push((i, row));
+        }
+        let tests = waiting.iter().flatten().map(|(i, _)| *i).collect();
+        let deal = waiting[..short].iter().map(Vec::len).collect();
+        let mut waiting = waiting
+            .into_iter()
+            .map(|w| w.into_iter().map(|(_, row)| row).collect::<Vec<_>>());
+        let mut rows = vec![];
         let (mut base, mut gain) = (0, vec![]);
         linear(1, &self.target, &mut base, &mut gain)?;
         gain.reverse();
@@ -466,7 +628,16 @@ impl Question<'_> {
         let size = |sum: &Sum| sum.iter().map(|(_, t)| t.size()).sum::<usize>();
         let mut groups: Vec<_> = self.groups.iter().map(|g| (None, g.clone())).collect();
         let mut nets = self.nets.iter().map(Net::start).collect::<Vec<_>>();
+        let mut tail = None;
         for &j in order {
+            let new = waiting.next()?;
+            if self.long.is_some_and(|l| l.axis == j) {
+                rows.extend(new);
+                let (rows, gain) = (rows.clone(), gain.clone());
+                tail = Some(Tail { rows, base, gain });
+            } else {
+                rows = new.into_iter().chain(rows).collect();
+            }
             width += rows.iter().map(|r| 1 + size(&r.rest)).sum::<usize>() + size(&gain);
             width += groups.iter().map(|(_, g)| 1 + g.len()).sum::<usize>();
             width += nets.iter().map(Open::size).sum::<usize>();
@@ -491,7 +662,7 @@ impl Question<'_> {
             let mut saved = count;
             let mut steps = vec![];
             let mut open = vec![];
-            for row in rows {
+            for row in std::mem::take(&mut rows) {
                 if !row.rest.iter().any(|(_, t)| t.has(j)) {
                     open.push(row);
                     continue;
@@ -560,108 +731,58 @@ impl Question<'_> {
             })
         };
         let mut holds = true;
-        for row in &rows {
+        for row in rows.into_iter().chain(waiting.next().unwrap_or_default()) {
             holds &= row.rel.holds(total(row.sum.value(0, &[])?, &row.rest)?);
         }
         let value = total(base, &gain)?;
         Some(Program {
             order: order.to_vec(),
+            tests,
+            deal,
             stages,
             width,
             end: holds.then_some(value),
+            tail,
         })
     }
 
     // Visit every partial result once. Give up beyond `limit` units.
-    fn run(&self, program: &Program, limit: usize) -> Option<(usize, Option<Total>)> {
-        let mut spent = program.width.checked_mul(32).filter(|&n| n <= limit)?;
-        let one = Total {
-            count: Int::from(1),
-            sum: Int::ZERO,
-            low: 0,
-            high: 0,
-        };
-        let mut states = IndexMap::from([((Vec::new(), Vec::new()), one)]);
+    fn run<T: Part>(&self, program: &Program, limit: usize) -> Option<(usize, Option<T>)> {
+        let mut spent = program.width.checked_mul(10).filter(|&n| n <= limit)?;
+        let mut states = IndexMap::from([(State::default(), T::one())]);
         for stage in &program.stages {
-            let mut next = IndexMap::<(Vec<i128>, Vec<Nat>), Total>::new();
-            let xs = &self.domains[stage.axis].of;
-            let steps = stage.steps.iter().map(Step::cost).sum::<usize>();
-            spent = states
-                .len()
-                .checked_mul(xs.len() * (8 + 2 * stage.marks.len() + steps))
-                .and_then(|n| spent.checked_add(n))
-                .filter(|&n| n <= limit)?;
-            for ((numbers, sets), total) in &states {
-                'choice: for &x in xs {
-                    let mut sets: Vec<Nat> = sets.clone();
-                    for &(set, last) in &stage.marks {
-                        let mut used = set.map_or(Nat::ZERO, |i| sets[i].clone());
-                        if used.bit(code(x)) {
-                            continue 'choice;
-                        }
-                        if !last {
-                            used.set_bit(code(x), true);
-                            sets.push(used);
-                        }
-                    }
-                    let mut saved = numbers.clone();
-                    let mut gain = 0;
-                    for step in &stage.steps {
-                        let t = match step {
-                            Step::Link(link) if link.run(&saved, &mut sets)? => continue,
-                            Step::Link(_) => continue 'choice,
-                            Step::Force(t)
-                            | Step::Within(t, ..)
-                            | Step::AtMost(t, ..)
-                            | Step::Finish(_, t)
-                            | Step::Shift(t) => t,
-                        };
-                        let v = t.value(x.into(), &saved)?;
-                        match *step {
-                            Step::Force(_) => saved.push(v),
-                            Step::Within(_, a, b) if (a..=b).contains(&v) => saved.push(v),
-                            Step::AtMost(_, a, b) if v <= b => saved.push(v.max(a)),
-                            Step::Finish(rel, _) if rel.holds(v) => (),
-                            Step::Shift(_) => gain = v,
-                            _ => continue 'choice,
-                        }
-                    }
-                    let key = (
-                        stage.next.iter().map(|&i| saved[i]).collect(),
-                        stage.kept.iter().map(|&i| sets[i].clone()).collect(),
-                    );
-                    let new = Total {
-                        count: total.count.clone(),
-                        sum: &total.sum + &total.count * gain,
-                        low: total.low.checked_add(gain)?,
-                        high: total.high.checked_add(gain)?,
-                    };
-                    match next.get_mut(&key) {
-                        Some(t) => {
-                            t.count += new.count;
-                            t.sum += new.sum;
-                            t.low = t.low.min(new.low);
-                            t.high = t.high.max(new.high);
-                        }
-                        None => drop(next.insert(key, new)),
+            let mut next = IndexMap::<State, T>::new();
+            let mut add = |state, new| match next.get_mut(&state) {
+                Some(old) => T::join(old, new),
+                None => drop(next.insert(state, new)),
+            };
+            for (state, total) in &states {
+                if spent > limit {
+                    return None;
+                }
+                if let Some(long) = self.long.filter(|l| l.axis == stage.axis) {
+                    let left = (&mut spent, limit);
+                    let all = self.rounds(&long, program, (state, total), stage, left)?;
+                    all.into_iter().for_each(|t| add(State::default(), t));
+                    continue;
+                }
+                let weight = total.weight();
+                for &x in &self.domains[stage.axis].of {
+                    if let Some((state, gain)) = stage.visit(state, x, weight, &mut spent)? {
+                        add(state, total.shift(gain)?);
                     }
                 }
             }
             states = next;
         }
         let total = match (states.pop(), program.end) {
-            (Some((_, t)), Some(v)) => Some(Total {
-                sum: t.sum + &t.count * v,
-                low: t.low.checked_add(v)?,
-                high: t.high.checked_add(v)?,
-                count: t.count,
-            }),
+            (Some((_, t)), Some(v)) => Some(t.shift(v)?),
             _ => None,
         };
-        Some((spent, total))
+        (spent <= limit).then_some((spent, total))
     }
 
-    fn plan(&self) -> Result<(Program, Option<Total>)> {
+    fn plan<T: Part>(&mut self) -> Result<(Program, Option<T>)> {
         let mut limit = WORK;
         let mut best = None;
         for order in self.orders() {
@@ -673,7 +794,14 @@ impl Question<'_> {
                 best = Some((program, total));
             }
         }
-        best.ok_or_else(|| LIMIT.into())
+        let (program, total) = best.ok_or_else(|| match self.long {
+            Some(l) if !self.turns(l.axis) => REMAINDERS,
+            _ => LIMIT,
+        })?;
+        let mut tests = (self.tests.drain(..).map(Some)).collect::<Vec<_>>();
+        let next = program.tests.iter().filter_map(|&i| tests[i].take());
+        self.tests = next.collect();
+        Ok((program, total))
     }
 
     // Orders in which to choose the values. Try the declared one first.
@@ -692,15 +820,21 @@ impl Question<'_> {
         let mut seen = vec![false; declared.len()];
         walk.retain(|&j| !std::mem::replace(&mut seen[j], true));
         let near = self.adjacent().unwrap_or_else(|| declared.clone());
-        [declared, walk, near]
+        let mut all = [declared, walk, near];
+        if let Some(Long { axis, .. }) = self.long {
+            for order in &mut all {
+                order.retain(|&j| j != axis);
+                order.push(axis);
+            }
+        }
+        all
     }
 
     // Keep nearby comparisons together. Prefer an axis that releases the
     // most existing neighbors, then one that opens the fewest new ones.
     fn adjacent(&self) -> Option<Vec<usize>> {
         let n = self.domains.len();
-        let mut left = PLAN.checked_sub(n.checked_pow(3)?)?;
-        let mut edges = vec![vec![false; n]; n];
+        let mut near = vec![BTreeSet::<usize>::new(); n];
         let tests = self.tests.iter().map(|t| {
             let mut ids = vec![];
             t.left.reads(&mut ids);
@@ -710,40 +844,28 @@ impl Question<'_> {
         for mut ids in tests.chain(self.nets.iter().flat_map(Net::touching)) {
             ids.sort();
             ids.dedup();
-            left = left.checked_sub(ids.len() * ids.len())?;
             for &j in &ids {
-                for &k in &ids {
-                    edges[j][k] = j != k;
-                }
+                near[j].extend(ids.iter().filter(|&&k| k != j));
             }
         }
+        // Each choice looks at all pairs.
+        let pairs = near.iter().map(BTreeSet::len).sum::<usize>();
+        PLAN.checked_sub(n.checked_mul(n + pairs)?)?;
         let mut used = vec![false; n];
-        let mut unseen = edges
-            .iter()
-            .map(|row| row.iter().filter(|&&b| b).count())
-            .collect::<Vec<_>>();
-        let mut touched = vec![0; n];
+        let mut unseen = near.iter().map(BTreeSet::len).collect::<Vec<_>>();
+        let mut touched = vec![0i32; n];
         let mut order = vec![];
         while order.len() < n {
             let j = (0..n).filter(|&j| !used[j]).min_by_key(|&j| {
-                let mut closed = 0i32;
-                let mut opened = 0;
-                for (k, &edge) in edges[j].iter().enumerate() {
-                    if edge && used[k] && unseen[k] == 1 {
-                        closed += 1
-                    }
-                    if edge && !used[k] && touched[k] == 0 {
-                        opened += 1
-                    }
-                }
-                (touched[j] == 0, -closed, -touched[j], opened, j)
+                let closed = near[j].iter().filter(|&&k| used[k] && unseen[k] == 1);
+                let opened = near[j].iter().filter(|&&k| !used[k] && touched[k] == 0);
+                let closed = Reverse(closed.count());
+                (touched[j] == 0, closed, -touched[j], opened.count(), j)
             })?;
             used[j] = true;
-            for (k, &edge) in edges[j].iter().enumerate() {
-                if edge {
-                    unseen[k] -= 1;
-                    touched[k] += 1;
-                }
+            for &k in &near[j] {
+                unseen[k] -= 1;
+                touched[k] += 1;
             }
             order.push(j);
         }
@@ -767,7 +889,13 @@ impl Question<'_> {
     fn point(&self) -> String {
         let n = self.domains.len();
         let names = (0..n).map(|j| format!(" v{j}")).collect::<String>();
-        let inside = |j: usize| format!("  only (v{j} ∈ {:?}) <|\n", self.domains[j].of);
+        let inside = |j: usize| match self.long {
+            Some(l) if l.axis == j => {
+                let (low, end) = (i128::from(l.low), i128::from(l.low) + l.count);
+                format!("  only ({low} ≤ v{j} ∧ v{j} < {end}) <|\n")
+            }
+            _ => format!("  only (v{j} ∈ {:?}) <|\n", self.domains[j].of),
+        };
         format!(
             "noncomputable def gives ({} : Int) : List Int :=\n{}{}  [{}]\n",
             names.trim(),
@@ -801,43 +929,128 @@ impl Question<'_> {
         for list in &self.lists {
             writeln!(out, "def d{} : List Int := {:?}", list.id, list.of).unwrap();
         }
-        let list = |j: usize| self.domains[j].id;
+        let is_long = |j: usize| self.long.is_some_and(|l| l.axis == j);
+        let list = |j: usize| match is_long(j) {
+            true => "long".into(),
+            false => format!("d{}", self.domains[j].id),
+        };
         // Lean would otherwise compile it, which is slow and never used.
-        out += "noncomputable def output : List Int :=\n";
+        let (of, item) = match self.digits {
+            None => ("Int", self.target.written(0)),
+            Some(_) => {
+                let row = (0..self.names.len()).map(|j| format!("v{j}"));
+                let row = row.collect::<Vec<_>>().join(", ");
+                ("(List Int)", format!("[{row}]"))
+            }
+        };
+        match self.long {
+            None => writeln!(out, "noncomputable def output : List {of} :="),
+            Some(_) => writeln!(
+                out,
+                "/-- The question with any list in the place of the long range. -/
+noncomputable def among (long : List Int) : List {of} :="
+            ),
+        }
+        .unwrap();
         for (j, name) in self.names.iter().enumerate() {
             let note = match &self.values[j] {
                 Some(list) => format!(" -- place of {name} in d{}", list.id),
                 None if *name == format!("v{j}") => String::new(),
                 None => format!(" -- {name}"),
             };
-            writeln!(out, "  d{}.flatMap fun (v{j} : Int) =>{note}", list(j)).unwrap();
+            writeln!(out, "  {}.flatMap fun (v{j} : Int) =>{note}", list(j)).unwrap();
         }
-        writeln!(out, "{}  [{}]", self.conditions(), self.target.written(0)).unwrap();
+        writeln!(out, "{}  [{item}]", self.conditions()).unwrap();
+        if let Some(l) = self.long {
+            writeln!(
+                out,
+                "/-- The whole numbers from {} to {}. -/
+def numbers : List Int := span {} {}
+noncomputable def output : List Int := among numbers",
+                l.low,
+                i128::from(l.low) + l.count - 1,
+                literal(l.low.into()),
+                l.count
+            )
+            .unwrap();
+        }
         let mut boxed = |name, order: &mut dyn Iterator<Item = usize>| {
-            let axes = order.map(|j| format!("({j}, d{})", list(j)));
+            let axes = order.map(|j| format!("({j}, {})", list(j)));
             let axes = axes.collect::<Vec<_>>().join(", ");
             writeln!(out, "def {name} : Box := [{axes}]").unwrap();
         };
-        boxed("box", &mut (0..self.names.len()));
-        boxed("order", &mut program.order.iter().copied());
+        let all = 0..self.names.len();
+        match self.long {
+            None => boxed("box", &mut all.clone()),
+            Some(l) => {
+                boxed("before", &mut (0..l.axis));
+                boxed("after", &mut (l.axis + 1..all.end));
+            }
+        }
+        let short = program.order.iter().copied().filter(|&j| !is_long(j));
+        boxed("order", &mut { short });
         writeln!(out, "def groups : List (List Nat) := {:?}", self.groups).unwrap();
+        writeln!(out, "def deal : List Nat := {:?}", program.deal).unwrap();
         let tests = self.tests.iter().map(Test::data).collect::<Vec<_>>();
         writeln!(out, "def tests : List Test := [{}]", tests.join(",\n  ")).unwrap();
-        writeln!(out, "def target : Term := {}", self.target.data()).unwrap();
-        let (all, theorem) = match self.nets.is_empty() {
-            true => ("outputs box", "table"),
-            false => {
-                let nets = self.nets.iter().map(Net::data).collect::<Vec<_>>();
-                writeln!(out, "def nets : List Net := [{}]", nets.join(",\n  ")).unwrap();
-                ("linked box nets", "linked_table")
+        let plain = self.nets.is_empty();
+        if !plain {
+            let nets = self.nets.iter().map(Net::data).collect::<Vec<_>>();
+            writeln!(out, "def nets : List Net := [{}]", nets.join(",\n  ")).unwrap();
+        }
+        let theorem = if plain { "table" } else { "linked_table" };
+        let (listed, steps) = match &self.digits {
+            None if self.long.is_some() => {
+                let long = self.long.map_or(0, |l| l.axis);
+                writeln!(
+                    out,
+                    "def target : Term := {}
+theorem reads (long : List Int) :
+    among long = outputs (before ++ ({long}, long) :: after) groups tests target := by kernel_rfl",
+                    self.target.data()
+                )
+                .unwrap();
+                ("output", String::new())
+            }
+            None => {
+                let all = if plain {
+                    "outputs box"
+                } else {
+                    "linked box nets"
+                };
+                writeln!(
+                    out,
+                    "def target : Term := {}
+theorem reads : output = {all} groups tests target := by kernel_rfl",
+                    self.target.data()
+                )
+                .unwrap();
+                let steps = format!(
+                    "({theorem} s (order := order) (deal := deal) reads (by decide +kernel))"
+                );
+                ("output", steps)
+            }
+            Some(digits) => {
+                out += &kinds::reads(digits, plain);
+                let nets = if plain { "" } else { " (nets := nets)" };
+                let steps = format!(
+                    "((congrArg s.of (numbers pass reads)).trans
+    ({theorem} s (box := box) (order := order) (deal := deal){nets} (groups := groups)
+      (tests := tests) (target := coded digits box) rfl (by decide +kernel)))"
+                );
+                ("(output.map (number digits))", steps)
             }
         };
-        writeln!(
-            out,
-            "theorem reads : output = {all} groups tests target := by kernel_rfl"
-        )
-        .unwrap();
-        out += "section\nvariable {α : Type} (s : Summary α)\n";
+        out += "section\nvariable {α : Type} (s : Summary α)";
+        // The way through all of a long range, which is never taken.
+        let slow = match self.long {
+            None => "",
+            Some(_) => {
+                out += " [Copies s] (slow : Rest plain α)";
+                " slow"
+            }
+        };
+        out += "\n";
         let n = program.stages.len();
         let end = program
             .end
@@ -852,10 +1065,13 @@ impl Question<'_> {
                     format!(" ({all}: {of})")
                 });
             let params = params.collect::<String>();
+            let (name, over) = match is_long(stage.axis) {
+                true => (format!("r{i}{params} (long : List Int)"), "long".into()),
+                false => (format!("w{i}{params}"), list(stage.axis)),
+            };
             write!(
                 out,
-                "noncomputable def w{i}{params} : α := s.over d{} fun v =>",
-                list(stage.axis)
+                "noncomputable def {name} : α := s.over {over} fun v =>"
             )
             .unwrap();
             let mut new = stage.sets;
@@ -905,13 +1121,29 @@ impl Question<'_> {
             let args = (stage.next.iter().map(|i| format!(" a{i}")))
                 .chain(stage.kept.iter().map(|i| format!(" u{i}")))
                 .collect::<String>();
-            writeln!(out, "\n  w{} s{args}", i + 1).unwrap();
+            let slow = if i + 1 < n { slow } else { "" };
+            writeln!(out, "\n  w{} s{slow}{args}", i + 1).unwrap();
+            if let (Some(long), Some(tail)) = (self.long.filter(|_| i + 1 == n), &program.tail) {
+                let args = (0..stage.saved).map(|i| format!(" a{i}"));
+                let code = tail.code(&long, &args.collect::<String>(), i);
+                writeln!(out, "noncomputable def w{i}{params} : α := {code}").unwrap();
+            }
         }
-        writeln!(
-            out,
-            "theorem steps : s.of output = w0 s :=\n  \
-             ({theorem} s (order := order) reads (by decide +kernel)).trans (by kernel_rfl)\nend"
-        )
+        match self.long {
+            None => writeln!(
+                out,
+                "theorem steps : s.of {listed} = w0 s :=\n  {steps}.trans (by kernel_rfl)\nend"
+            ),
+            Some(l) => writeln!(
+                out,
+                "theorem steps : s.of output = w0 s (each s [({}, span {} {})]) :=
+  long_table s (order := order) (deal := deal) (reads _) (by decide +kernel) fun _ => by kernel_rfl
+end",
+                l.axis,
+                literal(l.low.into()),
+                l.count
+            ),
+        }
         .unwrap();
         out
     }
@@ -964,16 +1196,15 @@ impl Graph {
     }
 
     pub(in crate::goal) fn table_proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
+        if !self.alike.is_empty() && !self.is_long() {
+            return kinds::proof(self, p, answer);
+        }
         let all = self.question(p, None, p.task != Goal::Count)?;
         let (question, program, total) = &all;
         let total = total.as_ref();
         let count = total.map_or(Int::ZERO, |t| t.count.clone());
         let wrong = || "answer does not follow".to_string();
-        let paths = if self.paths.is_empty() { "" } else { PATHS };
-        let mut source = format!(
-            "{THEORY}{paths}\nset_option maxHeartbeats 4000000\nset_option maxRecDepth 100000\n\
-            set_option linter.unusedVariables false\nopen Nietslov.Table\n"
-        );
+        let mut source = self.theory("");
         let value = |value: String| Answer::Value { value };
         let mut point_text = String::new();
         // The first line of a proof fixes the numbers that the table gives.
@@ -1099,17 +1330,34 @@ impl Graph {
         )
     }
 
-    // The whole question, or what is given in it: the comparisons up to some
-    // row and all conditions that are not part of the event.
     fn question<'a>(
         &self,
         p: &'a Problem,
         given: Option<usize>,
         valued: bool,
     ) -> Result<(Question<'a>, Program, Option<Total>)> {
-        if !self.alike.is_empty() {
-            return Err(MISSING.into());
-        }
+        let mut question = self.stated(p, given, valued)?;
+        let (program, total) = question.plan()?;
+        Ok((question, program, total))
+    }
+
+    fn theory(&self, more: &str) -> String {
+        let paths = if self.paths.is_empty() { "" } else { PATHS };
+        let more = if self.is_long() { RANGES } else { more };
+        format!(
+            "{THEORY}{paths}{more}\nset_option maxHeartbeats 4000000\nset_option maxRecDepth 100000\n\
+            set_option linter.unusedVariables false\nopen Nietslov.Table\n"
+        )
+    }
+
+    // The whole question, or what is given in it: the comparisons up to some
+    // row and all conditions that are not part of the event.
+    fn stated<'a>(
+        &self,
+        p: &'a Problem,
+        given: Option<usize>,
+        valued: bool,
+    ) -> Result<Question<'a>> {
         let mut lists: Vec<Rc<List>> = vec![];
         let mut list = |of: &[i64]| {
             if let Some(old) = lists.iter().find(|l| l.of == of) {
@@ -1119,12 +1367,28 @@ impl Graph {
             lists.push(List { id, of }.into());
             lists[id].clone()
         };
-        let mut domains = vec![];
-        for d in &self.domains {
-            let Domain::Finite(xs) = d else {
-                return Err(MISSING.into());
-            };
-            domains.push(list(xs));
+        let (mut domains, mut long) = (vec![], None);
+        for (axis, d) in self.domains.iter().enumerate() {
+            domains.push(match *d {
+                Domain::Finite(ref xs) => list(xs),
+                Domain::Long(a, b) if long.is_none() => {
+                    let count = i128::from(b) - i128::from(a) + 1;
+                    long = Some(Long {
+                        axis,
+                        low: a,
+                        count,
+                    });
+                    let (id, of) = (usize::MAX, vec![]);
+                    List { id, of }.into()
+                }
+                Domain::Long(..) => return Err(SEVERAL.into()),
+                _ => return Err(MISSING.into()),
+            });
+        }
+        let is_long = |j: &usize| long.is_some_and(|l| l.axis == *j);
+        let drawn = self.drawn.iter().flat_map(|d| &d.axes).any(is_long);
+        if long.is_some() && (drawn || !self.paths.is_empty()) {
+            return Err(REMAINDERS.into());
         }
         let mut values = vec![None; domains.len()];
         let (mut groups, mut later) = (vec![], vec![]);
@@ -1165,6 +1429,7 @@ impl Graph {
         }
         // Terms that all differ are a group if each is a choice of its own.
         let own = |&id: &Id| match self.nodes[id] {
+            Node::Var(j) if is_long(&j) => None,
             Node::Var(j) if values[j].is_none() && domains[j].named() => Some(j),
             _ => None,
         };
@@ -1188,7 +1453,7 @@ impl Graph {
             true => self.written_out(self.target, &values, &mut room)?,
             false => Term::Num(1),
         };
-        let question = Question {
+        Ok(Question {
             names: &p.vars,
             lists,
             domains,
@@ -1197,9 +1462,9 @@ impl Graph {
             tests,
             nets,
             target,
-        };
-        let (program, total) = question.plan()?;
-        Ok((question, program, total))
+            digits: None,
+            long,
+        })
     }
 }
 

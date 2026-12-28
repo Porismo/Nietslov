@@ -37,7 +37,7 @@ fn exact_comparisons_and_boundaries() {
             .certificate()
             .is_none());
         assert!(m.discover(d.result.work).unwrap().certificate().is_some());
-        assert!(c.proof.lean_source().is_err());
+        assert!(c.proof.lean_source().is_ok(), "{test}");
     }
 }
 

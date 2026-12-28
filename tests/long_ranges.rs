@@ -279,13 +279,53 @@ fn the_least_and_the_largest_number_are_numbers() {
     }
 }
 
+// One round of remainders stands for all, so the proof does not grow with the
+// range. Each other choice has a round of its own.
+const ROUNDS: [&str; 4] = [
+    "Space d in 2..40; n in 1..1000000000000; e in 0..1; where mod(n^2,d)=e; count",
+    "Space n in 4..5000000; a in [3,7,3,9]; where mod(n,a^2)>mod(n+a,4); sum a-mod(n,5)",
+    "Space n in 1..1000000000; a,b in 1..9; where mod(a*n+b,7)=2 & a!=b; minimizer a*b-mod(n,8)",
+    "Space draw a,b,c from 1..5; n in 3..99999; probability mod(n+a,3)=mod(n*b,c+1)",
+];
+
+#[test]
+fn a_proof_goes_by_rounds() {
+    for text in ROUNDS {
+        let (_, _, mut c) = asked(text);
+        let source = c.lean_source().unwrap();
+        assert!(source.contains("def numbers : List Int := span "), "{text}");
+        assert!(source.contains("  long.flatMap fun ("), "{text}");
+        c.answer = Answer::Value { value: "7".into() };
+        assert!(c.lean_source().is_err(), "{text}");
+    }
+    for (text, reason) in [
+        (
+            "Space x in 1..30000; y in 0..5; where x>1000*y; count",
+            "a long range has no Lean export unless only remainders of it matter",
+        ),
+        (
+            "Space x,y in 1..5000; where mod(x+y,3)=0; count",
+            "several long ranges have no Lean export",
+        ),
+        (
+            "Space x in 1..1000000; y in 0..5; where mod(x,99991)<y; count",
+            "Lean table limit",
+        ),
+    ] {
+        assert_eq!(asked(text).2.lean_source().unwrap_err(), reason, "{text}");
+    }
+}
+
 #[test]
 #[ignore = "requires pinned Lean"]
 fn lean_counts_whole_blocks() {
     for text in [
         "Space x in 1..1000000; where mod(x^2,7)=2 & x<=1000001; count",
         "Space x in 5..1000000; where x>30; where mod(x,8)=2 & mod(x,6)=4; minimum x",
-    ] {
+    ]
+    .into_iter()
+    .chain(ROUNDS)
+    {
         assert!(lean::verify_goal(&asked(text).2).unwrap(), "{text}");
     }
 }

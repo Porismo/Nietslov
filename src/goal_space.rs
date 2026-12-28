@@ -251,7 +251,9 @@ impl Plan {
                 .proof(p, a, work.min(LISTED))
                 .or_else(|_| s.table_proof(p, a).ok_or(()))
                 .or_else(|()| s.proof(p, a, work)),
-            Self::Factored(g) if g.is_long() => super::periodic::proof(text.trim(), a),
+            Self::Factored(g) if g.is_long() => {
+                super::periodic::proof(text.trim(), a).or_else(|_| g.table_proof(p, a))
+            }
             Self::Factored(g) => g.table_proof(p, a),
             Self::Steps(_) => table(),
         }

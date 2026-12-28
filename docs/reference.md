@@ -611,7 +611,12 @@ Replay tests every condition exactly and evaluates
 the polynomial target on the surviving coordinates. It sorts distinct
 outputs and keeps the first surviving witness for each. The result can be
 empty. An unresolved cover stays unknown. The eight-condition limit covers
-equations and comparisons together. This proof has no Lean export.
+equations and comparisons together.
+
+The Lean theorem gives a solution for each output and says that no solution
+in any ordered field has another one. That a factor has no root is proved on
+pieces of the line. Written in the distances from both ends of its piece, the
+factor has no negative coefficient there.
 
 ```sh
 nietslov describe manifest | jq '.guarded_image_example' | nietslov agent
@@ -625,7 +630,8 @@ auxiliary u. It verifies a complete rational split of A and excludes
 exactly its roots where B is nonzero. A common root leaves u free.
 Repeated exclusions occur only once, in increasing order. Unresolved
 factors or shared auxiliary coordinates do not establish this result.
-This certificate has no Lean export.
+The Lean theorem says for every field that contains the rational numbers that
+exactly the values outside the list are observed.
 
 ```sh
 nietslov describe manifest | jq '.cofinite_image_example' | nietslov agent
@@ -859,8 +865,30 @@ statistics use `expectation(...)` in `evaluate`, for example
 `expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
 and cannot stand next to other unknowns. A law with a joint density is a
 quotient of [constant terms or integrals](#constant-terms). Work and replay
-follow the same rules as for tables. Lean would only see the averages that
-the laws give, so there is no Lean export.
+follow the same rules as for tables.
+
+Lean's own library has no integrals, so the theorem in Lean speaks about
+every function `E` that treats polynomials in the unknowns as an average does.
+Sums and constant factors come out, and a product of powers of different
+unknowns gives the product of the moments of their laws. The file states the
+laws and the question as they are. For
+`expectation((x+u)^2)-expectation(u)^2` with a normal `x` and an evenly spread
+`u` it reads:
+
+```lean
+def laws : List Law := [
+  .normal (0) (1),
+  .uniform (0) (1)]
+
+theorem certified {K : Type} [Lean.Grind.Field K] [Lean.Grind.IsCharP K 0]
+    (E : ((Nat → K) → K) → K) (mean : Mean laws E) :
+    (E (fun x => ((x 0 + x 1) ^ 2)) - (E (fun x => x 1) ^ 2)) = (13/12 : K)
+```
+
+[`lean/Means.lean`](../lean/Means.lean) proves that the moments then settle the
+average of every polynomial. Sums, products, quotients and powers of averages
+have a proof. A question whose polynomials have more than 8,192 exponents
+gives `Lean average limit`.
 
 ### Constant terms
 
@@ -1013,7 +1041,14 @@ declares changes as cycles of unknowns or of values, `alike (a,b)(c,d),(e=0,e=1)
 The number of kinds is the average, over all changes, of the number of choices
 that a change leaves as they are. The engine counts one change of each cycle
 type for arrangements of a list and lists all changes of any other group.
-These counts have no Lean export.
+
+The Lean theorem `Kinds changes output N` says that no declared change turns an
+allowed choice into a forbidden one, and that there are N choices of which no
+two are alike and one is alike every other. The file holds all allowed choices
+in a search tree. The kernel finds the same number of choices from
+[a table](#checking-a-table-in-lean) and follows every declared change from each
+of them. [`lean/Kinds.lean`](../lean/Kinds.lean) proves why this is enough. More
+than a few thousand choices give `Lean table limit`.
 
 ### Assumptions
 
@@ -1507,6 +1542,14 @@ short pieces beside it are listed, so the work grows with the length of the
 range. An unknown over a long range cannot be part of `alike`. The field `index`
 of the trial says how many values were listed.
 
+Lean can check a question with one long unknown if, once the others have
+their values, nothing sees more of it than remainders. One round of remainders
+and what is left after the last whole round then stand for the whole range, as
+[`lean/Ranges.lean`](../lean/Ranges.lean) proves, so a million million numbers
+take no longer than a thousand. If the long unknown is the only one, it can
+also be cut where a comparison changes. Other long ranges are refused with the
+reason.
+
 #### Positive integer ranges and the other root
 
 ```sh
@@ -1898,8 +1941,7 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. Fractions, other functions, determinants and declared changes
-have no table. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions and determinants have no table. The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.

@@ -500,7 +500,8 @@ impl Certificate {
     }
 
     /// A file for Lean that states the compiled problem and proves the answer.
-    /// For tables given by rules it states the rules.
+    /// For tables given by rules it states the rules, and for random unknowns
+    /// their laws.
     pub fn lean_source(&self) -> Result<String> {
         self.formal(self.bound(None, None)?)
     }
@@ -523,20 +524,18 @@ impl Certificate {
             };
             matches!(domain, Domain::Random(_))
         };
-        if self.manifest.unknowns.values().any(random) {
-            return Err("no Lean export for random unknowns".into());
-        }
+        let random = self.manifest.unknowns.values().any(random);
         let compiled = || match left {
             Some(limits) => self.proof.lean_source_with_resources(limits),
             None => self.proof.lean_source(),
         };
-        if !rules {
+        if !rules && !random {
             return compiled();
         }
         if !self.proof.verify_native(left)? {
             return Err("answer does not follow".into());
         }
-        compile::lean(&self.manifest, COMPILING, compiled)
+        compile::lean(&self.manifest, COMPILING, &self.proof.answer, compiled)
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.

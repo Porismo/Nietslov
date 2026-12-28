@@ -1016,11 +1016,11 @@ noncomputable instance (x : Point) : (n : Net) → Decidable (n.Holds x)
   | .loopFree d pairs => inferInstanceAs (Decidable (LoopFree d (chosen (facts x pairs))))
 
 /-- The list if each condition about points holds, else nothing. -/
-noncomputable def tied (x : Point) (l : List Int) : List Net → List Int
+noncomputable def tied {β : Type} (x : Point) (l : List β) : List Net → List β
   | [] => l
   | n :: ns => only (n.Holds x) (tied x l ns)
 
-theorem tied_eq (x : Point) (l : List Int) (nets : List Net) :
+theorem tied_eq {β : Type} (x : Point) (l : List β) (nets : List Net) :
     tied x l nets = cond (links.Holds x (nets.map Net.start)) l [] := by
   induction nets with
   | nil => rfl
@@ -1032,14 +1032,14 @@ theorem tied_eq (x : Point) (l : List Int) (nets : List Net) :
 /-- The values of `target` at every way to make the choices that passes all conditions. -/
 noncomputable def linked (box : Box) (nets : List Net) (groups : List (List Nat)) (tests : List Test) (target : Term) :
     List Int :=
-  points box fun x => tied x (parted x (kept x target tests) groups) nets
+  points box fun x => tied x (parted x (kept x [target.eval x] tests) groups) nets
 
-theorem linked_table {α : Type} (s : Summary α) {l : List Int} {box order : Box} {nets : List Net}
-    {groups : List (List Nat)} {tests : List Test} {target : Term}
-    (reads : l = linked box nets groups tests target) (h : reorders box order groups = true) :
-    s.of l = entry links s order groups tests (nets.map Net.start) target := by
+theorem linked_table {α : Type} (s : Summary α) {l : List Int} {box order : Box} {deal : List Nat}
+    {nets : List Net} {groups : List (List Nat)} {tests : List Test} {target : Term}
+    (reads : l = linked box nets groups tests target) (h : reorders box order deal groups tests = true) :
+    s.of l = entry links s (done links s) order deal groups tests (nets.map Net.start) target := by
   rw [reads, linked]; simp only [tied_eq]
-  exact table_with links s h tests (more := nets.map Net.start)
+  exact table_with links s h (more := nets.map Net.start)
     (fun L h => by obtain ⟨n, _, rfl⟩ := List.mem_map.mp h; exact n.start_good) target
 
 end Nietslov.Table

@@ -1,42 +1,19 @@
 //! Lean proofs for joined points and loops. A table keeps which points the
 //! chosen pairs join, and a point leaves once no open pair touches it.
-use nietslov::{execute, lean};
+use nietslov::execute;
 use serde_json::{json, Value};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
 
-fn space(problem: &str) -> Value {
-    json!({"operation":"construct","problem":problem})
-}
-
-fn solved(request: &Value) -> Value {
-    let found = execute(request).unwrap();
-    assert_eq!(found["status"], "found", "{request}: {}", found["reason"]);
-    found["certificate"].clone()
-}
-
-fn source(certificate: &Value) -> Result<String, String> {
-    let reply = execute(&json!({"operation":"lean_source","certificate":certificate}))?;
-    Ok(reply.as_str().unwrap().into())
-}
-
-// The answer sits deeper in the certificate of a manifest.
-fn answer(certificate: &mut Value) -> &mut Value {
-    match certificate.get("proof").is_some() {
-        true => &mut certificate["proof"]["answer"],
-        false => &mut certificate["answer"],
-    }
-}
+#[path = "common/proofs.rs"]
+mod proofs;
+use proofs::{accepts, answer, certified, manifest, rejects, solved, source, space};
 
 /// Networks whose lines are kept or given a direction at random or by choice.
 fn questions() -> Vec<(Value, &'static str)> {
     let network = |points: Value, unknowns: Value, constraints: Value, goal: Value| {
-        solved(
-            &json!({"operation":"manifest","manifest":{"version":1,"given":{"P":points},
-            "unknowns":unknowns,"constraints":constraints,"goal":goal}}),
-        )
+        solved(&manifest(
+            json!({"version":1,"given":{"P":points},"unknowns":unknowns,
+            "constraints":constraints,"goal":goal}),
+        ))
     };
     let kept = json!({"x":{"type":"function","from":"subsets(P,2)","to":"0..1"}});
     let trees = json!([
@@ -167,25 +144,11 @@ fn the_steps_give_the_answers_of_the_search() {
     }
 }
 
-fn accepts(source: &str) -> bool {
-    let mut child = Command::new("lean")
-        .env("ELAN_TOOLCHAIN", lean::TOOLCHAIN.trim())
-        .args(["-DwarningAsError=true", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let sent = child.stdin.take().unwrap().write_all(source.as_bytes());
-    let status = child.wait().unwrap();
-    sent.is_ok() && status.success()
-}
-
 #[test]
 #[ignore = "requires pinned Lean"]
 fn lean_accepts_every_kind_and_rejects_an_altered_condition() {
-    for (c, claim) in questions() {
-        let request = json!({"operation":"verify","verifier":"lean","certificate":c});
-        assert_eq!(execute(&request).unwrap()["valid"], true, "{claim}");
+    for (c, _) in questions() {
+        certified(&c);
     }
     let c = solved(&space(
         "Space a,b,c in 0..1; where joined([1,3],1-2 if a=1,2-3 if b=1,1-3 if c=1) \
@@ -203,7 +166,6 @@ fn lean_accepts_every_kind_and_rejects_an_altered_condition() {
             "LoopFree false (chosen [(1, 1, v0 = 1)",
         ),
     ] {
-        assert!(source.contains(part), "{part}: {source}");
-        assert!(!accepts(&source.replace(part, change)), "{change}");
+        rejects(&source, part, change);
     }
 }

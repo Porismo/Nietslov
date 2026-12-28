@@ -118,6 +118,21 @@ impl Alike {
         Ok(Self { base, changes })
     }
 
+    /// For each change and each old unknown: the one that takes over its values,
+    /// and the place there of each of its values.
+    pub(super) fn moves(&self) -> Vec<Vec<(usize, Vec<usize>)>> {
+        let all = 0..self.base.len() - 1;
+        let to = |change: &Change, v: usize| {
+            let u = self.unknown(change, v).unwrap_or(v);
+            let at = (self.base[v]..self.base[v + 1]).map(|i| change[i as usize] - self.base[u]);
+            (u, at.map(|p| p as usize).collect())
+        };
+        let changes = self.changes.iter();
+        changes
+            .map(|c| all.clone().map(|v| to(c, v)).collect())
+            .collect()
+    }
+
     fn size(&self, v: usize) -> u32 {
         self.base[v + 1] - self.base[v]
     }

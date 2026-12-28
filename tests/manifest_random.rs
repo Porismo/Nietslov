@@ -7,6 +7,9 @@ use nietslov::{
 };
 use serde_json::{json, Value};
 
+#[path = "common/proofs.rs"]
+mod proofs;
+
 fn read(mut body: Value) -> Manifest {
     body["version"] = json!(1);
     Manifest::from_value(&body).unwrap()
@@ -220,4 +223,57 @@ fn long_expansions_stop_at_the_limits() {
         ask(json!({"unknowns":{"x":{"uniform":[0,1]}},"goal":{"expectation":"x^2"}})),
         third.to_string()
     );
+}
+
+/// Several laws, one of them given by a table, and several averages.
+fn exported() -> Vec<Value> {
+    let moments = json!({"m":{"indices":["k"],"rules":[{"where":"k=0","value":1},
+        {"where":"k%2=1","value":0},{"value":"(k-1)*m(k-2)/2"}]}});
+    let laws = json!({"x":{"moments":"m"},"y":{"normal":{"mean":"1/3","variance":2}},
+        "u":{"uniform":[-1,"1/2"]}});
+    let matrix = json!({"M":{"type":"matrix","rows":3,"columns":3,
+        "domain":{"normal":{"mean":0,"variance":1}}},"u":{"uniform":[0,1]}});
+    [
+        json!({"unknowns":matrix,"goal":{"expectation":"(det(M)+u)^2"}}),
+        json!({"tables":moments,"unknowns":laws,
+            "goal":{"evaluate":"expectation(x^4*y-u)/expectation((u+x)^2)-m(4)*expectation(y)^2"}}),
+        json!({"unknowns":{"x":{"uniform":[0,1]}},"goal":{"expectation":"5"}}),
+    ]
+    .map(|mut body| {
+        body["version"] = json!(1);
+        proofs::solved(&proofs::manifest(body))
+    })
+    .into()
+}
+
+#[test]
+fn a_proof_speaks_about_every_mean_with_these_laws() {
+    let of = exported();
+    let source = proofs::source(&of[1]).unwrap();
+    for part in [
+        "/-- The laws of the random unknowns. x 0 is x. x 1 is y. x 2 is u. -/\n",
+        "  .given [1, 0, 1/2, 0, 3/4],\n  .normal (1/3) (2),\n  .uniform (-1) (1/2)]\n",
+        "(E : ((Nat → K) → K) → K) (mean : Mean laws E) :\n    ",
+        "E (fun x => ",
+    ] {
+        assert!(source.contains(part), "{part}{source}");
+    }
+    for mut c in of {
+        proofs::answer(&mut c)["value"] = json!("8/3");
+        assert_eq!(proofs::source(&c).unwrap_err(), "answer does not follow");
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn lean_accepts_averages_and_rejects_altered_ones() {
+    exported().iter().for_each(proofs::certified);
+    let c = exported().remove(2);
+    let source = proofs::source(&c).unwrap();
+    proofs::rejects(&source, "= (5 : K) := by", "= (6 : K) := by");
+    let c = proofs::solved(&proofs::manifest(json!({"version":1,
+        "unknowns":{"x":{"uniform":[0,1]}},"goal":{"expectation":"x^2-x"}})));
+    let source = proofs::source(&c).unwrap();
+    assert!(proofs::accepts(&source));
+    proofs::rejects(&source, ".uniform (0) (1)", ".uniform (0) (2)");
 }
