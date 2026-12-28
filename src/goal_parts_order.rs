@@ -1,6 +1,6 @@
 //! A question that is long and thin is best settled from one end to the
 //! other: few settled unknowns still matter at any time.
-use super::{ends, name::mix, Con, List, Solver, State, Weight, GONE};
+use super::{name::mix, Con, List, Solver, State, Weight, GONE};
 
 /// Conditions on more unknowns than this pass on a sum, not their unknowns.
 const WIDE: usize = 12;
@@ -289,7 +289,7 @@ impl<W: Weight> Solver<'_, W> {
             match c {
                 Con::Row(r) if scope.len() > WIDE => {
                     let span: i64 = (r.terms.iter())
-                        .map(|(v, xs)| ends(xs, st.dom[at(*v) as usize]))
+                        .map(|(v, xs)| xs.ends(st.dom[at(*v) as usize]))
                         .map(|(lo, hi)| hi - lo)
                         .sum();
                     near.sums.push((scope, log(span as u64 + 1)));

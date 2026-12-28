@@ -50,8 +50,102 @@ pub(super) use setup::{Factor, Question, BASE};
 
 /// A set of positions in the value list of one unknown.
 pub(super) type Mask = u128;
-/// What each position is worth in one condition.
-pub(super) type List = Arc<[i64]>;
+/// What each position is worth in one condition, put in order so that the ends
+/// and the numbers between two bounds are found without reading all of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct List {
+    worth: Arc<[i64]>,
+    order: Order,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Order {
+    Rises,
+    Falls,
+    /// Too few numbers to be worth it.
+    Few,
+    /// Each number once, with all positions up to it.
+    Upto(Arc<[(i64, Mask)]>),
+}
+impl From<&[i64]> for List {
+    fn from(worth: &[i64]) -> Self {
+        let order = if worth.is_sorted() {
+            Order::Rises
+        } else if worth.is_sorted_by(|x, y| x >= y) {
+            Order::Falls
+        } else if worth.len() <= 8 {
+            Order::Few
+        } else {
+            let mut all: Vec<(i64, Mask)> =
+                (worth.iter().zip(0..)).map(|(&x, i)| (x, 1 << i)).collect();
+            all.sort_unstable();
+            let mut upto = 0;
+            for e in &mut all {
+                upto |= e.1;
+                e.1 = upto;
+            }
+            // The last of equal numbers has the positions of all of them.
+            all.reverse();
+            all.dedup_by_key(|e| e.0);
+            all.reverse();
+            Order::Upto(all.into())
+        };
+        let worth = worth.into();
+        Self { worth, order }
+    }
+}
+impl From<Vec<i64>> for List {
+    fn from(worth: Vec<i64>) -> Self {
+        worth[..].into()
+    }
+}
+impl FromIterator<i64> for List {
+    fn from_iter<I: IntoIterator<Item = i64>>(worth: I) -> Self {
+        Vec::from_iter(worth).into()
+    }
+}
+impl std::ops::Deref for List {
+    type Target = [i64];
+    fn deref(&self) -> &[i64] {
+        &self.worth
+    }
+}
+impl List {
+    /// The least and the greatest number at these positions.
+    #[inline]
+    fn ends(&self, m: Mask) -> (i64, i64) {
+        if m == 0 {
+            return (i64::MAX, i64::MIN);
+        }
+        let last = 127 - m.leading_zeros() as usize;
+        match &self.order {
+            Order::Rises => (self[first(m)], self[last]),
+            Order::Falls => (self[last], self[first(m)]),
+            Order::Few => bits(m).fold((i64::MAX, i64::MIN), |(a, b), i| {
+                (a.min(self[i]), b.max(self[i]))
+            }),
+            Order::Upto(all) => {
+                let low = all.partition_point(|e| e.1 & m == 0);
+                let high = all.partition_point(|e| m & !e.1 != 0);
+                (all[low].0, all[high].0)
+            }
+        }
+    }
+    /// Those of these positions with a number up to `x`, or below it.
+    #[inline]
+    fn upto(&self, m: Mask, x: i64, below: bool) -> Mask {
+        let good = |y: i64| y < x || !below && y == x;
+        let start = |k: usize| if k > 127 { !0 } else { (1 << k) - 1 };
+        match &self.order {
+            Order::Rises => m & start(self.partition_point(|&y| good(y))),
+            Order::Falls => m & !start(self.partition_point(|&y| !good(y))),
+            Order::Few => bits(m).fold(0, |s, i| s | Mask::from(good(self[i])) << i),
+            Order::Upto(all) => match all.partition_point(|e| good(e.0)) {
+                0 => 0,
+                k => m & all[k - 1].1,
+            },
+        }
+    }
+}
 /// Every number met on the way stays below this, so sums cannot overflow.
 pub(super) const BOUND: i64 = 1 << 52;
 /// Is it below? The least number of all has no absolute value.
@@ -68,14 +162,31 @@ const EXHAUSTED: &str = "budget exhausted";
 /// Not an error: the next rule of choice takes over.
 const TURN: &str = "turn";
 
-fn bits(mut m: Mask) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        (m != 0).then(|| {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            i
-        })
-    })
+/// The positions in a mask, taken from one half of it after the other.
+struct Bits(u64, u64);
+impl Iterator for Bits {
+    type Item = usize;
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        if self.0 != 0 {
+            let i = self.0.trailing_zeros() as usize;
+            self.0 &= self.0 - 1;
+            Some(i)
+        } else if self.1 != 0 {
+            let i = self.1.trailing_zeros() as usize;
+            self.1 &= self.1 - 1;
+            Some(64 + i)
+        } else {
+            None
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = (self.0.count_ones() + self.1.count_ones()) as usize;
+        (n, Some(n))
+    }
+}
+fn bits(m: Mask) -> Bits {
+    Bits(m as u64, (m >> 64) as u64)
 }
 fn single(m: Mask) -> bool {
     m & m.wrapping_sub(1) == 0
@@ -323,6 +434,14 @@ impl Op {
             Op::Differ => a != b,
         }
     }
+    /// The positions among these where the comparison holds.
+    fn within(self, xs: &List, m: Mask, rhs: i64) -> Mask {
+        match self {
+            Op::AtMost => xs.upto(m, rhs, false),
+            Op::Equal => xs.upto(m, rhs, false) & !xs.upto(m, rhs, true),
+            Op::Differ => m & !Op::Equal.within(xs, m, rhs),
+        }
+    }
 }
 
 /// The weights of the chosen values add up to at most, exactly or
@@ -460,12 +579,6 @@ struct Out {
     toil: usize,
 }
 
-fn ends(xs: &[i64], m: Mask) -> (i64, i64) {
-    bits(m).fold((i64::MAX, i64::MIN), |(a, b), i| {
-        (a.min(xs[i]), b.max(xs[i]))
-    })
-}
-
 impl Row {
     /// The terms name every unknown once.
     fn new(op: Op, implied: bool, rhs: i64, terms: Vec<(u32, List)>) -> Self {
@@ -492,7 +605,7 @@ impl Row {
                 rhs -= xs[first(m)];
                 continue;
             }
-            let (a, b) = ends(xs, m);
+            let (a, b) = xs.ends(m);
             if a == b {
                 rhs -= a;
                 continue;
@@ -517,11 +630,10 @@ impl Row {
                 if below + b <= rhs && (self.op == Op::AtMost || above + a >= rhs) {
                     continue;
                 }
-                let keep = bits(f.get(*v))
-                    .filter(|&i| {
-                        below + xs[i] <= rhs && (self.op == Op::AtMost || above + xs[i] >= rhs)
-                    })
-                    .fold(0, |s, i| s | 1 << i);
+                let mut keep = xs.upto(f.get(*v), rhs - below, false);
+                if self.op == Op::Equal {
+                    keep &= !xs.upto(keep, rhs - above, true);
+                }
                 if !f.keep(*v, keep) {
                     return false;
                 }
@@ -533,17 +645,14 @@ impl Row {
         match open[..] {
             [(at, _, _)] => {
                 let (v, xs) = &self.terms[at];
-                let keep = bits(f.get(*v)).filter(|&i| self.op.holds(xs[i], rhs));
-                f.keep(*v, keep.fold(0, |s, i| s | 1 << i))
+                f.keep(*v, self.op.within(xs, f.get(*v), rhs))
             }
             [(i, _, _), (j, _, _)] => {
                 let ((a, xs), (b, ys)) = (&self.terms[i], &self.terms[j]);
                 let db = f.get(*b);
                 let mut ok = vec![0; xs.len()];
                 for i in bits(f.get(*a)) {
-                    ok[i] = bits(db)
-                        .filter(|&j| self.op.holds(xs[i] + ys[j], rhs))
-                        .fold(0, |s, j| s | 1 << j);
+                    ok[i] = self.op.within(ys, db, rhs - xs[i]);
                 }
                 out.pairs.push(Pair { a: *a, b: *b, ok });
                 true
@@ -631,7 +740,7 @@ impl Row {
             .iter()
             .map(|(v, xs)| {
                 let m = get(*v);
-                let (lo, hi) = ends(xs, m);
+                let (lo, hi) = xs.ends(m);
                 rhs -= lo;
                 top += hi - lo;
                 (*v, bits(m).map(|i| (i, xs[i] - lo)).collect())
