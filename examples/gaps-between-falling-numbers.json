@@ -1,0 +1,18 @@
+{
+  "title": "Least value of a+1/((a-b)*(b-c)*c) for a > b > c > 0",
+  "source": "The number a is the sum of the three gaps. With the quotient these are four positive numbers with the product one.",
+  "problem": "Model real a,b,c; a>b; b>c; c>0; minimum a+1/((a-b)*(b-c)*c)",
+  "expected": "4",
+  "changed": [
+    {
+      "change": "four falling numbers",
+      "problem": "Model real a,b,c,d; a>b; b>c; c>d; d>0; minimum a+1/((a-b)*(b-c)*(c-d)*d)",
+      "expected": "5"
+    },
+    {
+      "change": "the largest product of the gaps between three numbers in an interval",
+      "problem": "Model real x,y,z; 0<x; x<y; y<z; z<1; maximum x*(y-x)*(z-y)*(1-z)",
+      "expected": "1/256"
+    }
+  ]
+}

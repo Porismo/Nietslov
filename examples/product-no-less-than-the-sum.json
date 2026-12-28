@@ -1,0 +1,18 @@
+{
+  "title": "Least sum of three positive numbers whose product is at least their sum",
+  "source": "The product is at most the cube of a third of the sum, so the square of the sum is at least 27.",
+  "problem": "Model positive x,y,z; x*y*z>=x+y+z; minimum x+y+z",
+  "expected": "0 + 3*sqrt(3)",
+  "changed": [
+    {
+      "change": "the sum of the products of two",
+      "problem": "Model positive x,y,z; x*y*z>=x+y+z; minimum x*y+y*z+z*x",
+      "expected": "9"
+    },
+    {
+      "change": "two numbers, and a product larger by 3",
+      "problem": "Model positive x,y; x*y>=x+y+3; minimum x+y",
+      "expected": "6"
+    }
+  ]
+}

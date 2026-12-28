@@ -114,9 +114,10 @@ fn an_altered_proof_is_refused_before_lean() {
         "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; maximum (a-b)^2+(b-c)^2+(a-c)^2",
         "Model real x,y,z; x>0; x*(y-z)>=1; z>=0; x<=1; minimum y",
         "Model real x,y; x^2+y^2=1; maximum x*y+x",
+        "Model real a,b; a>b; b>1; minimum a+1/((a-b)*(b-1))",
     ] {
         let c = solved(&json!({"operation":"construct","problem":q}));
-        let proof = "/answer/proof/squares";
+        let proof = "/answer/proof";
         let mut all = vec![];
         leaves(c.pointer(proof).unwrap(), proof.into(), &mut all);
         let mut refused = 0;

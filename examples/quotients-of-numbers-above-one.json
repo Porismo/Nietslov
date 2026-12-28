@@ -1,0 +1,18 @@
+{
+  "title": "Least value of x^2/(y-1)+y^2/(x-1) for x and y above 1",
+  "source": "The square of x is at least 4*(x-1), and (x-1)/(y-1) and its reciprocal add up to at least 2.",
+  "problem": "Model real x,y; x>1; y>1; minimum x^2/(y-1)+y^2/(x-1)",
+  "expected": "8",
+  "changed": [
+    {
+      "change": "numbers above 2",
+      "problem": "Model real x,y; x>2; y>2; minimum x^2/(y-2)+y^2/(x-2)",
+      "expected": "16"
+    },
+    {
+      "change": "one product",
+      "problem": "Model real x,y; x>1; y>1; minimum x^2*y^2/((x-1)*(y-1))",
+      "expected": "16"
+    }
+  ]
+}
