@@ -3,7 +3,7 @@
 //! only a published theorem gives the number, it is assumed.
 use crate::{
     goal::{discover, Answer, Resources, DEFAULT_BUDGET},
-    Result,
+    lean, Result,
 };
 use serde_json::{json, Value};
 
@@ -85,6 +85,7 @@ pub fn study() -> Result<Value> {
             || !matches!(&certificate.answer, Answer::Bound { value, .. } if *value == expected.to_string())
             || !certificate.verify_with_resources(Resources::with_work(found.work))?
             || sources != most.iter().map(|m| m.0).collect::<Vec<_>>()
+            || !lean::verify_goal(&certificate)?
         {
             return Err(format!("incorrect weighted selection {:?}", (d, n, r, c)));
         }

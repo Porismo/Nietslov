@@ -29,6 +29,7 @@ pub(in crate::goal) mod inner;
 mod listing;
 #[path = "goal_multipliers.rs"]
 mod multipliers;
+pub(in crate::goal) use multipliers::{Above, Parts, Poly as SurdPoly, Shown, Sum};
 #[path = "goal_partial.rs"]
 mod partial;
 pub use partial::{Bound as PartialBound, Direction as BoundDirection, SCHEMA as BOUND_SCHEMA};

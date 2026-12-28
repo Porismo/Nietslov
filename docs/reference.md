@@ -3805,8 +3805,31 @@ is a premise of the bound instead.
 Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. An equation first
-shortens the other rows where it saves the most terms. Lean does not check it,
-so a short search for squares comes before it.
+shortens the other rows where it saves the most terms. A short search for
+squares comes before it. In Lean a piece that is no sum of squares gets a row
+of its own: something positive times the piece is a sum of squares, each times
+signs and rows, plus multiples of the equations. A piece that needs more than
+that is refused with `a piece of another form has no Lean export`.
+
+The kind `inner` serves an objective that depends on the unknowns through one
+expression only, such as `(x*z+y*w)^8` or `det(...)^2/36`. The best values of
+that expression are questions with their own certificates in `bounds`. Steps
+that keep or turn the order lead from there to the objective. For a
+determinant the inner question is a weighted sum. If M has m rows and E is
+`M*M^T`, or if `E` itself is the table and is never negative, then
+`det(W)*det(E) <= (sum of W*E / m)^m` for every positive table W of numbers,
+which stands in `weights`. In Lean the inner bounds are theorems of their own.
+[One lemma](../lean/Range.lean) takes a power between two ends to the next
+ones, and [another](../lean/Determinant.lean) proves the inequality for
+determinants from its expansion by rows.
+
+The kind `rank` serves the squared distance from a table of numbers to a
+product of two thin tables with r columns each. The nearest such product keeps
+the r widest directions of the given table. Replay checks that what it misses
+lies at right angles to them. The squares of the widths are at least `cut` for
+the directions that it keeps and at most `cut` for all others. In Lean
+[one theorem](../lean/Rank.lean) takes r directions off the given columns, one
+after the other, and bounds what each of them can take away.
 
 ### Bounds on sums of powers
 
@@ -3919,9 +3942,12 @@ theorem is about these unknowns. The [checker](../lean/Points.lean) proves
 Radon's theorem and that a sum of zonal polynomials over all pairs is not
 negative, for any number of points. For the addition formula it uses identities
 between polynomials, which Lean's kernel computes for the degrees that a proof
-needs. The data say in which row of the question each pair has its rows.
-Questions with `Model points`, chosen points, sums over all points and
-irrational values give `no Lean export` with the reason.
+needs. The data say in which row of the question each pair has its rows. For
+chosen points the bound for pairs is about those whose mark is one. More than
+`count` of them would make a sum negative that is not. So the marks add up to
+at most `count`, and each adds only what its weight has above the next one.
+Questions with `Model points`, sums over all points and irrational values give
+`no Lean export` with the reason.
 
 **Chosen points.** A model that writes out all coordinates may mark each
 point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.

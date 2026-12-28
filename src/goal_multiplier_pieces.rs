@@ -4,14 +4,13 @@ use super::{add, constant, spend, support, surd::Surd as Q, times, Poly, System}
 use crate::Result;
 use std::collections::BTreeMap;
 
-/// Numbers after the rows give each piece its share of the constant.
-pub(super) fn nonnegative(
-    s: &System,
+/// What is left of the constant, and the polynomial of each piece. Numbers
+/// after the rows give each piece its share of the constant.
+pub(super) fn apart(
+    parts: &[usize],
     rest: Poly,
     shares: &[(usize, Q)],
-    left: &mut usize,
-) -> Result<bool> {
-    let parts = s.parts();
+) -> (Q, BTreeMap<usize, Poly>) {
     let mut spare = Q::zero();
     let mut pieces: BTreeMap<usize, Poly> = BTreeMap::new();
     for (m, c) in rest {
@@ -26,6 +25,17 @@ pub(super) fn nonnegative(
         spare -= c;
         add(pieces.entry(*part).or_default(), vec![], c.clone());
     }
+    (spare, pieces)
+}
+
+pub(super) fn nonnegative(
+    s: &System,
+    rest: Poly,
+    shares: &[(usize, Q)],
+    left: &mut usize,
+) -> Result<bool> {
+    let parts = s.parts();
+    let (spare, pieces) = apart(&parts, rest, shares);
     if spare.is_negative() {
         return Ok(false);
     }
@@ -65,7 +75,7 @@ pub(super) fn nonnegative(
 }
 
 // Complete squares one unknown at a time.
-fn quadratic(p: &Poly, left: &mut usize) -> Result<bool> {
+pub(super) fn quadratic(p: &Poly, left: &mut usize) -> Result<bool> {
     if super::degree(p) > 2 {
         return Ok(false);
     }
@@ -128,7 +138,7 @@ struct Piece {
 }
 
 // Coefficients in one unknown, lowest power first.
-fn along(p: &Poly, v: usize) -> Vec<Poly> {
+pub(super) fn along(p: &Poly, v: usize) -> Vec<Poly> {
     let mut out: Vec<Poly> = vec![];
     for (m, c) in p {
         let k = m.iter().find(|x| x.0 == v).map_or(0, |x| x.1 as usize);
@@ -141,24 +151,70 @@ fn along(p: &Poly, v: usize) -> Vec<Poly> {
     out
 }
 
-impl Piece {
-    // The sign of a polynomial whose terms all agree on the declared domain.
-    fn sign(s: &System, p: &Poly) -> Option<bool> {
-        let strict = |p: &Poly| p.keys().any(|m| m.iter().all(|&(v, _)| s.positive[v]));
-        let fixed = p
-            .keys()
-            .flatten()
-            .all(|&(v, k)| s.nonnegative[v] || k % 2 == 0);
-        (fixed && strict(p)).then_some(())?;
-        if p.values().all(|c| c.is_positive()) {
-            Some(true)
-        } else if p.values().all(|c| c.is_negative()) {
-            Some(false)
-        } else {
-            None
-        }
+// The sign of a polynomial whose terms all agree on the declared domain.
+fn sign(s: &System, p: &Poly) -> Option<bool> {
+    let strict = |p: &Poly| p.keys().any(|m| m.iter().all(|&(v, _)| s.positive[v]));
+    let fixed = p
+        .keys()
+        .flatten()
+        .all(|&(v, k)| s.nonnegative[v] || k % 2 == 0);
+    (fixed && strict(p)).then_some(())?;
+    if p.values().all(|c| c.is_positive()) {
+        Some(true)
+    } else if p.values().all(|c| c.is_negative()) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A row that gives one unknown as a fraction with a positive divisor.
+pub(super) struct Fraction {
+    pub unknown: usize,
+    pub num: Poly,
+    pub den: Poly,
+    /// The divisor times the unknown less the numerator is the row, or minus
+    /// the row.
+    pub plus: bool,
+}
+
+impl Fraction {
+    pub fn new(s: &System, row: &Poly, unknown: usize) -> Option<Self> {
+        let c = along(row, unknown);
+        let [rest, by] = &c[..] else { return None };
+        let plus = sign(s, by)?;
+        let flip = |p: &Poly, on: bool| -> Poly {
+            p.iter()
+                .map(|(m, c)| (m.clone(), if on { -c } else { c.clone() }))
+                .collect()
+        };
+        Some(Self {
+            unknown,
+            num: flip(rest, plus),
+            den: flip(by, !plus),
+            plus,
+        })
     }
 
+    /// The same without the unknown, times this power of the divisor.
+    pub fn put(&self, p: &Poly, left: &mut usize) -> Result<(usize, Poly)> {
+        let parts = along(p, self.unknown);
+        let top = parts.len().saturating_sub(1);
+        let mut out = Poly::new();
+        let mut n = constant(Q::one());
+        for (k, part) in parts.iter().enumerate() {
+            let mut t = times(part, &n, left)?;
+            for _ in k..top {
+                t = times(&t, &self.den, left)?;
+            }
+            super::combine(&mut out, &t, &Q::one());
+            n = times(&n, &self.num, left)?;
+        }
+        Ok((top, out))
+    }
+}
+
+impl Piece {
     fn holds(&self, s: &System, left: &mut usize, depth: usize) -> Result<bool> {
         spend(left, self.poly.len() + 1)?;
         let vars = support(&self.poly);
@@ -171,52 +227,25 @@ impl Piece {
         // A rule that gives one unknown removes it.
         for (i, row) in self.equal.iter().enumerate() {
             for v in support(row) {
-                let c = along(row, v);
-                if c.len() != 2 {
+                let Some(by) = Fraction::new(s, row, v) else {
                     continue;
-                }
-                let Some(plus) = Self::sign(s, &c[1]) else {
-                    continue;
-                };
-                // v = num / den with den positive.
-                let flip = |p: &Poly, on: bool| -> Poly {
-                    p.iter()
-                        .map(|(m, c)| (m.clone(), if on { -c } else { c.clone() }))
-                        .collect()
-                };
-                let (num, den) = (flip(&c[0], plus), flip(&c[1], !plus));
-                let mut put = |p: &Poly, even: bool| -> Result<Poly> {
-                    let parts = along(p, v);
-                    let top = parts.len() - 1;
-                    let top = top + usize::from(even && top % 2 == 1);
-                    let mut out = Poly::new();
-                    let mut n = constant(Q::one());
-                    for (k, part) in parts.iter().enumerate() {
-                        let mut t = times(part, &n, left)?;
-                        for _ in k..top {
-                            t = times(&t, &den, left)?;
-                        }
-                        super::combine(&mut out, &t, &Q::one());
-                        n = times(&n, &num, left)?;
-                    }
-                    Ok(out)
                 };
                 let mut next = Piece {
-                    poly: put(&self.poly, false)?,
+                    poly: by.put(&self.poly, left)?.1,
                     equal: vec![],
                     least: vec![],
                 };
                 for (j, r) in self.equal.iter().enumerate() {
                     if j != i {
-                        next.equal.push(put(r, false)?);
+                        next.equal.push(by.put(r, left)?.1);
                     }
                 }
                 for r in &self.least {
-                    next.least.push(put(r, false)?);
+                    next.least.push(by.put(r, left)?.1);
                 }
                 // Its own sign is a condition on the others.
                 if s.nonnegative[v] {
-                    next.least.push(num.clone());
+                    next.least.push(by.num);
                 }
                 if next.holds(s, left, depth + 1)? {
                     return Ok(true);
@@ -253,14 +282,14 @@ impl Piece {
     }
 }
 
-type Line = Vec<Q>;
+pub(super) type Line = Vec<Q>;
 fn trim(mut p: Line) -> Line {
     while p.last().is_some_and(Q::is_zero) {
         p.pop();
     }
     p
 }
-fn divide(a: &Line, b: &Line) -> (Line, Line) {
+pub(super) fn divide(a: &Line, b: &Line) -> (Line, Line) {
     let mut r = a.clone();
     let mut q = vec![Q::zero(); (a.len() + 1).saturating_sub(b.len())];
     while r.len() >= b.len() {
@@ -293,25 +322,54 @@ fn slope(p: &Line) -> Line {
             .collect(),
     )
 }
-fn at(p: &Line, x: &Q) -> Q {
+pub(super) fn at(p: &Line, x: &Q) -> Q {
     p.iter().rev().fold(Q::zero(), |a, c| a * x + c)
+}
+
+// The coefficients of a polynomial in this unknown only.
+pub(super) fn read(p: &Poly, v: usize) -> Line {
+    let one = |c: &Poly| c.get(&vec![]).cloned().unwrap_or_else(Q::zero);
+    trim(along(p, v).iter().map(one).collect())
+}
+
+/// The factors of a polynomial that have no multiple root. The first one
+/// takes the leading coefficient, and factor k counts k + 1 times.
+pub(super) fn factors(mut rest: Line) -> Vec<Line> {
+    let g = gcd(&rest, &slope(&rest));
+    let mut free = divide(&rest, &g).0;
+    rest = g;
+    let mut out = vec![];
+    while free.len() > 1 {
+        let next = gcd(&free, &rest);
+        out.push(divide(&free, &next).0);
+        rest = divide(&rest, &next).0;
+        free = next;
+    }
+    if out.is_empty() {
+        out.push(free);
+    }
+    out
+}
+
+pub(super) fn product(a: &Line, b: &Line) -> Line {
+    let mut out = vec![Q::zero(); (a.len() + b.len()).saturating_sub(1)];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            out[i + j] += x * y;
+        }
+    }
+    out
 }
 
 // Is the polynomial nonnegative on the interval that the rows leave?
 fn line(s: &System, v: usize, piece: &Piece, left: &mut usize) -> Result<bool> {
-    let read = |p: &Poly| -> Line {
-        along(p, v)
-            .iter()
-            .map(|c| c.get(&vec![]).cloned().unwrap_or_else(Q::zero))
-            .collect()
-    };
     let mut lo = s.nonnegative[v].then(Q::zero);
     let mut hi: Option<Q> = None;
     for r in &piece.least {
         if support(r).into_iter().ne([v]) || super::degree(r) != 1 {
             continue;
         }
-        let r = read(r);
+        let r = read(r, v);
         let x = -&r[0] / &r[1];
         if r[1].is_positive() {
             lo = Some(lo.map_or(x.clone(), |l| l.max(x)));
@@ -319,7 +377,7 @@ fn line(s: &System, v: usize, piece: &Piece, left: &mut usize) -> Result<bool> {
             hi = Some(hi.map_or(x.clone(), |h| h.min(x)));
         }
     }
-    let mut p = trim(read(&piece.poly));
+    let mut p = read(&piece.poly, v);
     spend(left, p.len().pow(3) * 8 + 1)?;
     if p.is_empty() {
         return Ok(true);
@@ -355,31 +413,10 @@ fn line(s: &System, v: usize, piece: &Piece, left: &mut usize) -> Result<bool> {
     if at(&p, &sample(k)).is_negative() != turn {
         return Ok(false);
     }
-    let mut odd = vec![Q::one()];
-    let mut rest = p;
-    let mut level = 1;
-    let mut free = {
-        let g = gcd(&rest, &slope(&rest));
-        let f = divide(&rest, &g).0;
-        rest = g;
-        f
-    };
-    while free.len() > 1 {
-        let next = gcd(&free, &rest);
-        let exact = divide(&free, &next).0;
-        if level % 2 == 1 {
-            let mut t = vec![Q::zero(); odd.len() + exact.len() - 1];
-            for (i, a) in odd.iter().enumerate() {
-                for (j, b) in exact.iter().enumerate() {
-                    t[i + j] += a * b;
-                }
-            }
-            odd = t;
-        }
-        rest = divide(&rest, &next).0;
-        free = next;
-        level += 1;
-    }
+    let odd = factors(p)
+        .iter()
+        .step_by(2)
+        .fold(vec![Q::one()], |a, b| product(&a, b));
     // Sturm: no sign change may lie strictly inside.
     let mut chain = vec![odd.clone(), slope(&odd)];
     while chain.last().is_some_and(|p| !p.is_empty()) {

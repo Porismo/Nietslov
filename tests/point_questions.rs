@@ -306,23 +306,46 @@ fn a_question_that_writes_out_all_pairs_has_a_lean_proof() {
     let dots = "(a*c+b*d)^2+(a*e+b*f)^2+(a*g+b*h)^2+(c*e+d*f)^2+(c*g+d*h)^2+(e*g+f*h)^2";
     let inverses = "q*((a-e)^2+(b-f)^2)=1; p*((a-c)^2+(b-d)^2)=1; 3*r*((a-g)^2+(b-h)^2)=3; \
         s*((e-c)^2+(f-d)^2)=1; t*((c-g)^2+(h-d)^2)=1; u*((e-g)^2+(f-h)^2)=1";
+    // Only points whose mark is one have to be apart.
+    let marks = "a,b,c,d,e,f,m,n,p; a^2+b^2=1; c^2+d^2=1; e^2+f^2=1; m^2=m; n^2=n; p^2=p";
     let names = "a,b,c,d,e,f,g,h";
-    for (q, value) in [
+    let sum = "places.sum_nonneg";
+    for (q, value, by) in [
         (
             format!("Model real {names}; {square}; minimum 3*({dots})-1"),
             "23",
+            sum,
         ),
         (
             format!("Model positive p,q,r,s,t,u; real {names}; {square}; {inverses}; minimum p+q+r+s+t+u"),
             "5/4",
+            sum,
         ),
         // Radon's theorem, with one pair that is farther apart.
-        (apart(5, 3, 2).replacen("t<=", "t<", 1), "4"),
+        (apart(5, 3, 2).replacen("t<=", "t<", 1), "4", sum),
+        // One coordinate is fixed.
+        (
+            format!(
+                "Model real {marks}; (a-c)^2+(b-d)^2>=7/2*m*n; (a-e)^2+(b-f)^2>=7/2*m*p; \
+                    (c-e)^2+(d-f)^2>=7/2*n*p; a=0; maximum m+2*n+3*p"
+            ),
+            "5",
+            "places.count",
+        ),
+        // Fewer because of a row.
+        (
+            format!(
+                "Model real {marks}; m*n*(a*c+b*d+1/3)<=0; m*p*(a*e+b*f+1/3)<=0; \
+                    n*p*(c*e+d*f+1/3)<=0; 2*(m+n+p)<5; minimum 7-m-2*n-3*p"
+            ),
+            "2",
+            "places.limit",
+        ),
     ] {
         let c = discover(&q, 10 * WORK).certificate.unwrap();
         let answer = serde_json::to_value(&c.answer).unwrap();
         assert_eq!(answer["value"], value, "{q}");
-        assert!(c.lean_source().unwrap().contains("places.sum_nonneg"), "{q}");
+        assert!(c.lean_source().unwrap().contains(by), "{q}");
         assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }
 }

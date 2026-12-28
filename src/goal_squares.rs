@@ -88,7 +88,6 @@ pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use point::Dice;
 use polynomial::bounded;
 pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, Terms, DEGREE, WIDTH};
-pub(in crate::goal) use powers::lean::lean as powers_lean;
 pub use powers::Balance;
 use steps::Stage;
 pub use steps::{Move, Step};

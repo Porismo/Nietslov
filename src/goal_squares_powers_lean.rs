@@ -8,17 +8,14 @@ use crate::{
     goal::{
         input::Tree,
         squares::{
-            example_point,
             lean::{
-                after, common, definition, example, point as at, refused, theorem, tree, value,
-                Claim, Kind, Part, Question, ROOTS,
+                after, common, definition, point as at, refused, tree, value, Claim, Kind, Part,
+                Question,
             },
-            long,
             number::{rational, Field},
             polynomial::{Monomial, Poly, Ring, Term},
-            sign,
             wide::Wide,
-            Statement, BAD, GRAIN,
+            Statement, BAD,
         },
     },
     Rational as Q, Result,
@@ -26,7 +23,7 @@ use crate::{
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
-const CHECKER: &str = include_str!("../lean/Powers.lean");
+pub(in crate::goal) const CHECKER: &str = include_str!("../lean/Powers.lean");
 /// Longer numbers would only keep Lean busy.
 const BITS: u64 = 1 << 25;
 
@@ -353,35 +350,11 @@ fn ratio(p: &Wide, q: &Wide) -> Option<Q> {
     (*p == times(q, &k)).then_some(k)
 }
 
-pub(in crate::goal) fn lean(
-    question: &str,
-    best: &str,
-    point: &BTreeMap<String, String>,
-    proof: &Balance,
-    work: usize,
-) -> Result<String> {
-    let left = &mut work.saturating_mul(GRAIN);
-    let (p, s) = long(question, left)?.ok_or(BAD)?;
-    let mut field = Field::default();
-    let x = example_point(&p, point, &proof.hidden, &mut field)?;
-    let best = field.read(best)?;
-    let question = Question::new(&p, &s.exact, (&field, best), left)?;
-    if x.len() != question.names.len() || x.len() != s.names.len() {
-        return Err(refused("a bound with hidden unknowns"));
-    }
-    let shown = example(&question, &x, left)?;
-    let large = sign(p.task).is_negative();
-    let part = bound(&question, large, s, &mut field, x, proof, left)?;
-    let roots = if field.len() == 0 { "" } else { ROOTS };
-    theorem(&question, &shown, &part, &[CHECKER], roots, left)
-}
-
-fn bound(
+pub(in crate::goal) fn bound(
     question: &Question,
     large: bool,
     s: Statement<Wide>,
-    field: &mut Field,
-    mut x: Vec<Poly>,
+    (field, mut x): (&mut Field, Vec<Poly>),
     proof: &Balance,
     left: &mut usize,
 ) -> Result<Part> {

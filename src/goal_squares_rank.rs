@@ -18,13 +18,13 @@ use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) struct Fit {
-    scale: Q,
-    rest: Q,
+    pub scale: Q,
+    pub rest: Q,
     /// No more rows than columns.
-    table: Vec<Vec<Q>>,
+    pub table: Vec<Vec<Q>>,
     /// The unknowns that hold the coordinates of each point.
-    rows: Vec<Vec<usize>>,
-    columns: Vec<Vec<usize>>,
+    pub rows: Vec<Vec<usize>>,
+    pub columns: Vec<Vec<usize>>,
 }
 
 fn product(a: usize, b: usize) -> Term {
@@ -153,12 +153,7 @@ impl Fit {
         cut: &Poly,
         left: &mut usize,
     ) -> Result<Option<Poly>> {
-        let at = |list: &[Vec<usize>]| {
-            list.iter()
-                .map(|p| p.iter().map(|&i| x[i].clone()).collect())
-                .collect::<Table>()
-        };
-        let (v, w) = (at(&self.rows), at(&self.columns));
+        let (v, w) = (at(x, &self.rows), at(x, &self.columns));
         let minus = Poly::constant(-Q::one());
         let miss = plus(
             field,
@@ -197,6 +192,33 @@ impl Fit {
             &square,
         );
         Ok((field.positive(&wide, left)? && field.positive(&narrow, left)?).then_some(value))
+    }
+
+    /// Why no other point is better: with the square S = A * A^T of the given
+    /// table, neither this matrix `kept` nor `cut` + `kept` - S is negative
+    /// along any direction. So along r directions S adds up to at most r * `cut`
+    /// and the sum of the diagonal of `kept`. A table that is a product itself
+    /// keeps all of S.
+    pub fn weights(
+        &self,
+        field: &Field,
+        x: &[Poly],
+        cut: &Poly,
+        left: &mut usize,
+    ) -> Result<(Poly, Table)> {
+        let (v, w) = (at(x, &self.rows), at(x, &self.columns));
+        let (table, minus) = (self.exact(), Poly::constant(-Q::one()));
+        let product = times(field, &v, &turned(&w), left)?;
+        if vanishes(&plus(field, &table, &minus, &product)) {
+            let square = times(field, &table, &turned(&table), left)?;
+            return Ok((Poly::default(), square));
+        }
+        let turn = inverse(field, &times(field, &turned(&v), &v, left)?, left)?;
+        let turn = turn.ok_or("invalid rank certificate")?;
+        let wide = times(field, &turned(&w), &w, left)?;
+        let wide = plus(field, &wide, &field.times(&minus, cut), &turn);
+        let kept = times(field, &times(field, &v, &wide, left)?, &turned(&v), left)?;
+        Ok((cut.clone(), kept))
     }
 
     fn exact(&self) -> Table {
@@ -264,6 +286,12 @@ impl Fit {
         };
         Ok(cut.map(|cut| (x, cut)))
     }
+}
+
+/// The coordinates of some points.
+fn at(x: &[Poly], points: &[Vec<usize>]) -> Table {
+    let own = |p: &Vec<usize>| p.iter().map(|&i| x[i].clone()).collect();
+    points.iter().map(own).collect()
 }
 
 /// Exact vectors that span the same directions as the computed ones, each one

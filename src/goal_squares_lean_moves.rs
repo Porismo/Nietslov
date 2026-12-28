@@ -21,7 +21,7 @@ use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
 const TURN: &str = include_str!("../lean/Turn.lean");
-const SCALE: &str = include_str!("../lean/Scale.lean");
+pub(super) const SCALE: &str = include_str!("../lean/Scale.lean");
 const SORT: &str = include_str!("../lean/Sort.lean");
 /// Small steps reach every distance.
 pub(super) const LIMIT: &str = " (archimedean : Archimedean K)";
@@ -390,9 +390,9 @@ impl Writer {
     fn restate(&mut self, known: &Known, names: &[String]) -> Result<()> {
         let (k, at, fixed) = (self.claims.len(), self.places.len(), self.aim.fixed);
         let mut poly = self.stage.s.objective.clone();
-        let objective = tree(&poly, 0);
-        poly.combine(&self.aim.worth, &-Q::one());
-        let aim = Tree::both('-', &objective, &tree(&self.aim.worth, 0));
+        let (objective, worth) = (tree(&poly, 0), self.numbers.named(&self.aim.worth));
+        poly.combine(&worth, &-Q::one());
+        let aim = Tree::both('-', &objective, &tree(&worth, 0));
         let (by, degree) = measure(&aim, &[]);
         let how = if fixed { "still" } else { "back" };
         let row = vec![Some(Row {

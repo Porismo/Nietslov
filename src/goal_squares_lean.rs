@@ -1,7 +1,6 @@
 //! A certificate as Lean source: the question, the steps and the identities
 //! as data for the checker in `lean/Squares.lean`, which Lean evaluates.
 use super::{
-    draft, example_point, named,
     number::{rational, Field},
     polynomial::{Monomial, Poly, Ring, Terms, WIDTH},
     scalar::{Extension, Rationals, Scalars},
@@ -13,7 +12,7 @@ use crate::{
     goal::{
         input::{Divided, Tree},
         projection::{number, ORDERED},
-        Goal, PointTable, Problem,
+        Goal, Problem,
     },
     Int, Rational as Q, Result,
 };
@@ -21,13 +20,25 @@ use num_integer::Integer;
 use num_traits::{One, Pow, Signed, Zero};
 use std::{cmp::Ordering, collections::BTreeMap, iter::repeat_n};
 
+#[path = "goal_squares_lean_answer.rs"]
+mod answer;
+pub(in crate::goal) use answer::{lean, By, Claimed};
+#[path = "goal_squares_lean_determinant.rs"]
+mod determinant;
+#[path = "goal_squares_lean_inner.rs"]
+mod inner;
 #[path = "goal_squares_lean_moves.rs"]
 mod moves;
+use answer::Asked;
 use moves::{turns, Solved, Turned, LIMIT};
+#[path = "goal_squares_lean_pieces.rs"]
+mod pieces;
 #[path = "goal_squares_lean_points.rs"]
 mod points;
 #[path = "goal_squares_lean_quotients.rs"]
 mod quotients;
+#[path = "goal_squares_lean_rank.rs"]
+mod rank;
 #[path = "goal_squares_lean_signs.rs"]
 mod signs;
 use quotients::Factor;
@@ -202,6 +213,7 @@ struct Row {
 }
 
 /// A multiple of a square times rows.
+#[derive(Clone)]
 struct Square {
     by: Q,
     rows: Vec<usize>,
@@ -209,6 +221,7 @@ struct Square {
 }
 
 /// A multiple of a product of rows that are zero.
+#[derive(Clone)]
 struct Zeros {
     by: Poly,
     rows: Vec<usize>,
@@ -355,9 +368,20 @@ impl Known {
         zeros: &[Zeros],
         fixed: bool,
     ) -> Result<String> {
+        self.at(&self.point(), tree, size, (squares, zeros), fixed)
+    }
+
+    /// The same for other values of the unknowns.
+    fn at(
+        &self,
+        point: &str,
+        tree: &str,
+        size: (&Q, u64),
+        (squares, zeros): (&[Square], &[Zeros]),
+        fixed: bool,
+    ) -> Result<String> {
         let mut used = Default::default();
         let own = self.data(size, squares, zeros, &mut used)?;
-        let point = self.point();
         let (equal, second) = Self::rows(&self.zero, &used[1]);
         let (size, squares, zeros) = (own.size, own.squares, own.zeros);
         Ok(if fixed {
@@ -369,6 +393,15 @@ impl Known {
             format!("(bound {point} [{least}] [{equal}] {tree} {size} [{squares}] [{zeros}] (by decide +kernel) {first} {second})")
         })
     }
+}
+
+/// How an expression compares with zero, by these squares and equations. The
+/// first number is the inverse of a gap that is left.
+struct Compared {
+    part: Int,
+    size: (Q, u64),
+    squares: Vec<Square>,
+    zeros: Vec<Zeros>,
 }
 
 /// An identity as data for the checker.
@@ -474,6 +507,8 @@ struct Writer {
     names: Vec<Option<String>>,
     places: Vec<(usize, Tree)>,
     turned: Option<Turned>,
+    /// From where the last identity measures these unknowns after a turn.
+    origin: Vec<(usize, Q)>,
     aim: Aim,
     numbers: Numbers,
     data: String,
@@ -489,7 +524,7 @@ struct Aim {
     fixed: bool,
     /// The lemma that gives the relation that the question asks for.
     how: &'static str,
-    /// The best value of the objective of the statement.
+    /// The best value of the objective of the statement, in the roots.
     worth: Poly,
 }
 
@@ -633,60 +668,32 @@ impl Writer {
         block: &SquareBlock,
         left: &mut usize,
     ) -> Result<(Vec<Square>, Vec<Zeros>)> {
-        let (s, numbers) = (&self.stage.s, &self.numbers);
-        let (basis, gram) = read(block, &s.names)?;
-        let mut rest = matrix(&gram, |p| self.stage.number(p)).ok_or_else(irrational)?;
-        let from = numbers.known.from;
-        let named = (from..from + numbers.field.len()).collect();
-        let by = Extension::new(numbers.field.clone(), named).ok_or_else(irrational)?;
-        let mut squares = vec![];
-        for (pivot, row) in split(&by, rest.clone(), left)? {
-            let mut form = Poly::default();
-            for (c, b) in row.iter().zip(&basis) {
-                form.combine(&by.level(c).product(b, left)?, &Q::one());
-            }
-            let (_, own) = numbers
-                .positive(&pivot, false, left)?
-                .ok_or_else(irrational)?;
-            squares.extend(own.into_iter().map(|own| {
-                let bounds = own.rows.iter().map(|r| s.least.len() + r);
-                Square {
-                    by: own.by,
-                    rows: block.rows.iter().copied().chain(bounds).collect(),
-                    form: form.clone(),
-                }
-            }));
-            for (line, c) in rest.iter_mut().zip(&row) {
-                let c = pivot.product(c, left)?;
-                for (x, d) in line.iter_mut().zip(&row) {
-                    x.combine(&c.product(d, left)?, &-Q::one());
-                }
-            }
-        }
+        let (basis, gram) = read(block, &self.stage.s.names)?;
+        let gram = matrix(&gram, |p| self.stage.number(p)).ok_or_else(irrational)?;
+        self.completed((&block.rows, &basis), gram, left)
+    }
+
+    /// The same for a matrix of numbers.
+    fn completed(
+        &self,
+        (rows, basis): (&[usize], &[Poly]),
+        gram: Vec<Vec<Poly>>,
+        left: &mut usize,
+    ) -> Result<(Vec<Square>, Vec<Zeros>)> {
+        let least = &self.stage.s.least;
         let mut factor = Poly::constant(Q::one());
-        for r in &block.rows {
-            factor = factor.product(s.least.get(*r).ok_or(BAD)?, left)?;
+        for r in rows {
+            factor = factor.product(least.get(*r).ok_or(BAD)?, left)?;
         }
-        let mut sums = vec![Poly::default(); numbers.field.len()];
-        for (line, a) in rest.into_iter().zip(&basis) {
-            let a = a.product(&factor, left)?;
-            for (x, b) in line.into_iter().zip(&basis) {
-                let (none, zeros) = numbers.reduce(x, left)?;
-                if !none.is_zero() {
-                    return Err(BAD.into());
-                }
-                for z in zeros {
-                    let by = numbers.named(&z.by).product(b, left)?;
-                    sums[z.rows[0]].combine(&by.product(&a, left)?, &Q::one());
-                }
-            }
+        let (mut squares, mut zeros) = self.numbers.completed((&factor, basis), gram, left)?;
+        for own in &mut squares {
+            let bounds = own.rows.iter().map(|r| least.len() + r);
+            own.rows = rows.iter().copied().chain(bounds).collect();
         }
-        let zeros = sums.into_iter().enumerate().filter(|x| !x.1.is_zero());
-        let zeros = zeros.map(|(r, by)| Zeros {
-            by,
-            rows: vec![self.equation(r)],
-        });
-        Ok((squares, zeros.collect()))
+        for own in &mut zeros {
+            own.rows = vec![self.equation(own.rows[0])];
+        }
+        Ok((squares, zeros))
     }
 
     fn replace(&mut self, i: usize, by: Tree) {
@@ -849,7 +856,7 @@ impl Writer {
         let turned = self.turned.is_some();
         let goes = matches!(
             step,
-            Step::Solve { .. } | Step::Root { .. } | Step::Express { .. }
+            Step::Solve { .. } | Step::Root { .. } | Step::Express { .. } | Step::Shift { .. }
         );
         if turned && !goes {
             return Err(refused("this order of steps"));
@@ -906,6 +913,12 @@ impl Writer {
                 self.replace(i, by);
             }
             Step::Express { .. } => self.stage.apply(step.clone(), left)?,
+            Step::Shift { from } if turned => {
+                // Only the last identity counts from here.
+                for (n, c) in from {
+                    self.origin.push((self.index(n)?, number(c)?));
+                }
+            }
             Step::Shift { from } => {
                 for (n, c) in from {
                     self.shift(self.index(n)?, &Tree::number(&number(c)?))?;
@@ -974,6 +987,96 @@ impl Writer {
     }
 }
 
+impl Writer {
+    /// The last identity, and the end of the proof.
+    fn close(
+        self,
+        squares: Vec<Square>,
+        mut zeros: Vec<Zeros>,
+        limit: &str,
+        left: &mut usize,
+    ) -> Result<Part> {
+        if zeros.iter().any(|z| z.rows.is_empty()) || self.aim.fixed && !squares.is_empty() {
+            return Err(BAD.into());
+        }
+        let (count, fixed) = (self.numbers.known.from, self.aim.fixed);
+        let mut least = self.aim.worth.clone();
+        if let Some((c, d)) = &self.stage.squared {
+            least = least.scaled(c);
+            least.add(Monomial::ONE, d.clone());
+            // The identity has the power of this number in lowest terms.
+            let power =
+                (1..self.stage.power).try_fold(least.clone(), |p, _| p.product(&least, left));
+            let taken = self.numbers.reduce(power?, left)?.1;
+            zeros.extend(taken.into_iter().map(|z| Zeros {
+                by: self.numbers.named(&z.by).scaled(&-Q::one()),
+                rows: z.rows.iter().map(|r| self.equation(*r)).collect(),
+            }));
+        }
+        let known = self.known()?;
+        let (at, start) = match &self.turned {
+            Some(t) => (t.at, &t.before),
+            None => (self.places.len(), &known),
+        };
+        let aim = &self.aim;
+        let own = Writer::present(&aim.name, aim.since, at);
+        // The last identity, for a tree with the unknowns after so many places.
+        let last = |own: &str, t: &Tree, since: usize| match &self.turned {
+            Some(_) if fixed => Err(refused("this order of steps")),
+            Some(turn) => self.rests(turn, (own, t, since), &squares, &zeros, limit),
+            None => {
+                let (by, degree) = after(t, &self.places[since..], count);
+                known.show(own, (&by.into(), degree), &squares, &zeros, fixed)
+            }
+        };
+        let bounded = if let Some(row) = self.squared {
+            // The row and its least value, by their powers.
+            let (c, _) = self.stage.squared.clone().ok_or(BAD)?;
+            let one = Poly::constant(Q::one());
+            let row_of = start.least[row].as_ref();
+            let row_of = row_of.ok_or_else(|| refused("a row of another form"))?;
+            let (a, b) = (tree(&row_of.poly, 0), tree(&least, self.numbers.known.from));
+            let power = |t: &Tree| Tree::Power(t.clone().into(), self.stage.power);
+            let single = |by: Q, rows: Vec<usize>| Square {
+                by,
+                rows,
+                form: one.clone(),
+            };
+            let (by, degree) = measure(&a, &[]);
+            let itself = [single(Q::one(), vec![row])];
+            let first = start.show(&a.data(), (&by.into(), degree), &itself, &[], false)?;
+            let powers = Tree::both('-', &power(&a), &power(&b));
+            let second = last(&powers.data(), &powers, at)?;
+            let gap = Tree::both('-', &a, &b);
+            let (unit, top) = measure(&gap, &[]);
+            let above = Known {
+                names: start.names.clone(),
+                least: vec![Some(Row {
+                    tree: gap.data(),
+                    proof: format!("(above {first} {second})"),
+                    by: unit.into(),
+                    degree: top,
+                    poly: Poly::default(),
+                })],
+                ..Known::default()
+            };
+            let all = [single(c.recip(), vec![0])];
+            let (by, degree) = after(&aim.tree, &self.places[aim.since..at], count);
+            above.show(&own, (&by.into(), degree), &all, &[], false)?
+        } else {
+            last(&own, &aim.tree, aim.since)?
+        };
+        let script = format!(
+            "{}    have g := {} {bounded}\n    exact g\n",
+            self.script, aim.how
+        );
+        Ok(Part {
+            data: self.data,
+            script,
+        })
+    }
+}
+
 /// Roots of polynomials, with bounds and equations. Their numbers follow those
 /// of the unknowns of a question.
 #[derive(Clone)]
@@ -1008,6 +1111,12 @@ impl Numbers {
             premises: String::new(),
             given: String::new(),
         }
+    }
+
+    /// The names of the unknowns and of the roots that are there.
+    fn present(&self) -> Vec<(usize, String)> {
+        let all = self.obtained().into_iter().enumerate();
+        all.filter_map(|(i, n)| Some((i, n?))).collect()
     }
 
     /// The same roots, for a part of the proof that may need more.
@@ -1068,13 +1177,8 @@ impl Numbers {
                 ));
                 let gap = Tree::both('-', &b, &a);
                 let own = (&gap.data()[..], &gap);
-                shown.push(stated(&self.claim(
-                    own,
-                    Kind::Least(false),
-                    &roots,
-                    &[],
-                    left,
-                )?));
+                let least = Kind::Least(false);
+                shown.push(stated(&self.claim(own, least, &roots, left)?));
             }
             let d = self.field.equation(r).len() as u32 - 1;
             let mut rest = Poly::default();
@@ -1090,7 +1194,7 @@ impl Numbers {
             ));
             let gap = Tree::both('-', &a, &b);
             let own = (&gap.data()[..], &gap);
-            shown.push(stated(&self.claim(own, Kind::Equal, &roots, &[], left)?));
+            shown.push(stated(&self.claim(own, Kind::Equal, &roots, left)?));
         }
         Ok((texts, shown))
     }
@@ -1167,20 +1271,27 @@ impl Numbers {
 
     /// The value in terms of low powers of the roots, and the multiples of
     /// their equations that this takes away.
-    fn reduce(&self, mut p: Poly, left: &mut usize) -> Result<(Poly, Vec<Zeros>)> {
+    fn reduce(&self, p: Poly, left: &mut usize) -> Result<(Poly, Vec<Zeros>)> {
+        self.reduced(p, 0, left)
+    }
+
+    /// The same for a polynomial whose unknowns from this number on stand for
+    /// the roots.
+    fn reduced(&self, mut p: Poly, from: usize, left: &mut usize) -> Result<(Poly, Vec<Zeros>)> {
         let mut out = vec![];
         for r in (0..self.bounds.len()).rev() {
             let Some(row) = &self.known.zero[r] else {
                 continue;
             };
-            let row = &row.poly;
+            let named = (from > 0).then(|| self.named(&row.poly));
+            let (row, i) = (named.as_ref().unwrap_or(&row.poly), from + r);
             let d = self.field.equation(r).len() as u32 - 1;
-            let sign = row.get(Monomial::power(r, d));
+            let sign = row.get(Monomial::power(i, d));
             let mut all = Poly::default();
-            while let Some(k) = p.0.keys().map(|m| m.get(r)).max().filter(|k| *k >= d) {
+            while let Some(k) = p.0.keys().map(|m| m.get(i)).max().filter(|k| *k >= d) {
                 let mut by = Poly::default();
-                for (m, c) in p.0.iter().filter(|t| t.0.get(r) == k) {
-                    by.add(m.over(Monomial::power(r, d)), c / &sign);
+                for (m, c) in p.0.iter().filter(|t| t.0.get(i) == k) {
+                    by.add(m.over(Monomial::power(i, d)), c / &sign);
                 }
                 p = p.minus(&by.product(row, left)?);
                 all.combine(&by, &Q::one());
@@ -1193,6 +1304,69 @@ impl Numbers {
             }
         }
         Ok((p, out))
+    }
+
+    /// Squares with this matrix, in terms of the roots.
+    fn split(&self, a: Vec<Vec<Poly>>, left: &mut usize) -> Result<Split<Poly>> {
+        let Some(a) = matrix(&a, rational) else {
+            let named = (0..self.field.len()).collect();
+            let by = Extension::new(self.field.clone(), named).ok_or_else(irrational)?;
+            return split(&by, a, left);
+        };
+        let own = |(by, row): (Q, Vec<Q>)| {
+            let row = row.into_iter().map(Poly::constant).collect();
+            (Poly::constant(by), row)
+        };
+        Ok(split(&Rationals, a, left)?.into_iter().map(own).collect())
+    }
+
+    /// The same as squares of these forms, times a factor. The bounds of the
+    /// roots show that none is negative, and multiples of their equations make
+    /// up the difference to the matrix.
+    fn completed(
+        &self,
+        (factor, basis): (&Poly, &[Poly]),
+        mut rest: Vec<Vec<Poly>>,
+        left: &mut usize,
+    ) -> Result<(Vec<Square>, Vec<Zeros>)> {
+        let row = |r: &Vec<Poly>| r.iter().map(|x| self.field.reduce(x.clone())).collect();
+        let mut squares = vec![];
+        for (pivot, row) in self.split(rest.iter().map(row).collect(), left)? {
+            let mut form = Poly::default();
+            for (c, b) in row.iter().zip(basis) {
+                form.combine(&self.named(c).product(b, left)?, &Q::one());
+            }
+            let (_, own) = self.positive(&pivot, false, left)?.ok_or_else(irrational)?;
+            squares.extend(own.into_iter().map(|own| Square {
+                form: form.clone(),
+                ..own
+            }));
+            for (line, c) in rest.iter_mut().zip(&row) {
+                let c = pivot.product(c, left)?;
+                for (x, d) in line.iter_mut().zip(&row) {
+                    x.combine(&c.product(d, left)?, &-Q::one());
+                }
+            }
+        }
+        let mut sums = vec![Poly::default(); self.field.len()];
+        for (line, a) in rest.into_iter().zip(basis) {
+            let a = a.product(factor, left)?;
+            for (x, b) in line.into_iter().zip(basis) {
+                for z in self.vanishing(x, left)? {
+                    let by = self.named(&z.by).product(b, left)?;
+                    sums[z.rows[0]].combine(&by.product(&a, left)?, &Q::one());
+                }
+            }
+        }
+        let zeros = sums.into_iter().enumerate().filter(|x| !x.1.is_zero());
+        let zeros = zeros.map(|(r, by)| Zeros { by, rows: vec![r] });
+        Ok((squares, zeros.collect()))
+    }
+
+    /// The multiples of equations that make up a number that is zero.
+    fn vanishing(&self, p: Poly, left: &mut usize) -> Result<Vec<Zeros>> {
+        let (none, zeros) = self.reduce(p, left)?;
+        none.is_zero().then_some(zeros).ok_or_else(|| BAD.into())
     }
 
     fn root(&mut self, r: usize, left: &mut usize) -> Result<()> {
@@ -1341,54 +1515,71 @@ impl Numbers {
         let (number, roots) = (tree(number, self.known.from), own.point(&[]));
         let above = Tree::both('-', &number, &Tree::Number(Int::zero()));
         let text = format!("(.sub {name} (.num 0))");
-        let above = own.claim((&text, &above), Kind::Least(true), &roots, &[], left)?;
+        let above = own.claim((&text, &above), Kind::Least(true), &roots, left)?;
         let power = Tree::Power(number.clone().into(), e);
         let power = Tree::both('-', &power, &Tree::number(q));
         let text = format!("(.sub (.pow {name} {e}) (.num ({q} : Nat)))");
-        let power = own.claim((&text, &power), Kind::Equal, &roots, &[], left)?;
+        let power = own.claim((&text, &power), Kind::Equal, &roots, left)?;
         Ok([number.data(), above, power])
     }
 
-    /// How an expression compares with zero at such a point.
+    /// How an expression compares with zero at such a point: a gap that a
+    /// strict one leaves, squares and equations, and the measure of all.
+    fn compared(
+        &self,
+        tree: &Tree,
+        kind: Kind,
+        x: &[Poly],
+        point: &[(usize, Tree)],
+        left: &mut usize,
+    ) -> Result<Compared> {
+        let (p, zeros) = self.reduce(value(tree, x, left)?, left)?;
+        let (by, degree) = after(tree, point, point.len());
+        let (mut part, mut squares) = (Int::one(), vec![]);
+        if kind != Kind::Equal {
+            let strict = kind != Kind::Least(false);
+            let own = self.positive(&p, strict, left)?;
+            (part, squares) = own.ok_or_else(|| refused("this example"))?;
+        } else if !p.is_zero() {
+            return Err(BAD.into());
+        }
+        Ok(Compared {
+            size: (by.lcm(&part).into(), degree),
+            part,
+            squares,
+            zeros,
+        })
+    }
+
+    /// A proof that a number is not negative.
+    fn above(&self, own: &str, tree: &Tree, left: &mut usize) -> Result<String> {
+        let (least, roots) = (Kind::Least(false), self.point(&[]));
+        let c = self.compared(tree, least, &roots, &[], left)?;
+        let size = (&c.size.0, c.size.1);
+        self.known.show(own, size, &c.squares, &c.zeros, false)
+    }
+
+    /// The same as a proof.
     fn claim(
         &self,
         (own, tree): (&str, &Tree),
         kind: Kind,
         x: &[Poly],
-        point: &[(usize, Tree)],
         left: &mut usize,
     ) -> Result<String> {
-        let (p, zeros) = self.reduce(value(tree, x, left)?, left)?;
-        let (by, degree) = after(tree, point, point.len());
-        if kind == Kind::Equal {
-            if !p.is_zero() {
-                return Err(BAD.into());
-            }
-            return Ok(format!(
-                "eq {}",
-                self.known
-                    .show(own, (&by.into(), degree), &[], &zeros, true)?
-            ));
-        }
-        let strict = kind != Kind::Least(false);
-        let squares = self.positive(&p, strict, left)?;
-        let (part, squares) = squares.ok_or_else(|| refused("this example"))?;
-        if !strict {
-            return Ok(format!(
-                "le {}",
-                self.known
-                    .show(own, (&by.into(), degree), &squares, &zeros, false)?
-            ));
-        }
-        let own = format!("(.sub {own} (.over (.num 1) {}))", &part - 1);
-        let shown = self.known.show(
-            &own,
-            (&by.lcm(&part).into(), degree),
-            &squares,
-            &zeros,
-            false,
-        )?;
-        Ok(format!("lt {shown}"))
+        let c = self.compared(tree, kind, x, &[], left)?;
+        let size = (&c.size.0, c.size.1);
+        let (how, own) = match kind {
+            Kind::Equal => ("eq", own.to_string()),
+            Kind::Least(false) => ("le", own.to_string()),
+            _ => (
+                "lt",
+                format!("(.sub {own} (.over (.num 1) {}))", &c.part - 1),
+            ),
+        };
+        let equal = kind == Kind::Equal;
+        let shown = (self.known).show(&own, size, &c.squares, &c.zeros, equal)?;
+        Ok(format!("{how} {shown}"))
     }
 }
 
@@ -1538,6 +1729,58 @@ fn hypothesis(claim: usize, count: usize) -> String {
     format!("h{}{last}", ".2".repeat(claim))
 }
 
+impl Question {
+    /// The objective and the best value, the smaller one first.
+    fn sides(&self) -> [&Tree; 2] {
+        match self.task {
+            Goal::Maximum => [&self.target, &self.best],
+            _ => [&self.best, &self.target],
+        }
+    }
+
+    /// How much worse the objective is than the best value, and how much
+    /// better, for the checker.
+    fn gaps(&self) -> [&'static str; 2] {
+        let gaps = ["(.sub objective best)", "(.sub best objective)"];
+        match self.task {
+            Goal::Maximum => [gaps[1], gaps[0]],
+            _ => gaps,
+        }
+    }
+
+    /// The last step: the gap to the best value is the sum of these facts with
+    /// their factors, and of multiples of the equations of some roots.
+    fn last(&self, facts: Vec<(Row, Q)>, (numbers, zeros): (&Numbers, &[Zeros])) -> Result<String> {
+        let one = |(i, (_, by)): (usize, &(Row, Q))| Square {
+            by: by.clone(),
+            rows: vec![i],
+            form: Poly::constant(Q::one()),
+        };
+        let squares: Vec<_> = facts.iter().enumerate().map(one).collect();
+        let known = Known {
+            names: numbers.present(),
+            least: facts.into_iter().map(|f| Some(f.0)).collect(),
+            ..numbers.known.clone()
+        };
+        let [a, b] = self.sides();
+        let (by, degree) = measure(&Tree::both('-', b, a), &[]);
+        let gap = self.gaps()[0];
+        let shown = known.show(gap, (&by.into(), degree), &squares, zeros, false)?;
+        Ok(format!("    have g := le {shown}\n    exact g\n"))
+    }
+}
+
+/// A fact that the checker states itself, for the last step.
+fn found(tree: String, name: &str, (by, degree): (Int, u64)) -> Row {
+    Row {
+        tree,
+        proof: name.into(),
+        by: by.into(),
+        degree,
+        poly: Poly::default(),
+    }
+}
+
 /// Definitions that stand before the theorem, and lines of its proof.
 #[derive(Default)]
 pub(in crate::goal) struct Part {
@@ -1566,168 +1809,53 @@ pub(in crate::goal) fn example(question: &Question, x: &[Poly], left: &mut usize
         .iter()
         .map(|t| t.1.text(&e.names))
         .collect::<Result<Vec<_>>>()?;
-    let (x, field) = (&e.point(x)[..], &e.field);
-    let mut shown = vec![];
-    if !question.whole.is_empty() {
-        let all = vec!["by decide"; question.whole.len()].join(", ");
-        let one = question.whole.len() == 1;
-        shown.push(if one { all } else { format!("⟨{all}⟩") });
-    }
-    for (k, c) in question.claims.iter().enumerate() {
-        let negative = c.kind == Kind::Apart
-            && field.sign(&field.reduce(value(&c.tree, x, left)?)) == Some(Ordering::Less);
-        let (name, tree) = match &c.tree {
-            Tree::Both(_, a, b) if negative => (
-                format!("(.sub {} {})", b.data(), a.data()),
-                Tree::both('-', b, a),
-            ),
-            _ => (format!("row{k}"), c.tree.clone()),
-        };
-        let name = format!("(.at point.get {name})");
-        let fact = e.claim((&name, &tree), c.kind, x, &place, left)?;
-        e.script += &format!("    have g{k} := {fact}\n");
-        shown.push(match c.kind {
-            Kind::Apart if negative => format!("(Std.ne_of_lt g{k}).symm"),
-            Kind::Apart => format!("Std.ne_of_lt g{k}"),
-            _ => format!("g{k}"),
-        });
-    }
+    let x = &e.point(x)[..];
+    // All rows are checked at once: inverses, the rows as the question lists
+    // them, and the best value.
+    let own = |(k, c): (usize, &Claim)| (format!("row{k}"), c.tree.clone(), c.kind);
+    let (claims, inverses) = (question.claims.iter(), question.inverses.iter());
+    let mut rows: Vec<_> = (claims.len()..).zip(inverses).map(own).collect();
+    rows.extend((0..).zip(claims).map(own));
     let last = Tree::both('-', &question.target, &question.best);
-    let own = "(.at point.get (.sub objective best))";
-    let fact = e.claim((own, &last), Kind::Equal, x, &place, left)?;
-    e.script += &format!("    have g := {fact}\n");
-    shown.push("g".into());
-    let mut inverses = vec![];
-    for (i, c) in question.inverses.iter().enumerate() {
-        let k = question.claims.len() + i;
-        let name = format!("(.at point.get row{k})");
-        let fact = e.claim((&name, &c.tree), c.kind, x, &place, left)?;
-        e.script += &format!("    have g{k} := {fact}\n");
-        inverses.push(format!("g{k}"));
+    rows.push(("(.sub objective best)".into(), last, Kind::Equal));
+    let (mut facts, mut used) = (vec![], Default::default());
+    for (name, tree, kind) in rows {
+        let negative = kind == Kind::Apart && {
+            let p = e.field.reduce(value(&tree, x, left)?);
+            e.field.sign(&p) == Some(Ordering::Less)
+        };
+        let tree = match &tree {
+            Tree::Both(_, a, b) if negative => Tree::both('-', b, a),
+            _ => tree,
+        };
+        let own = e.compared(&tree, kind, x, &place, left)?;
+        let gap = &own.part - 1;
+        let says = match kind {
+            Kind::Least(false) => ".le".to_string(),
+            Kind::Equal => ".eq".to_string(),
+            Kind::Least(true) => format!(".lt {gap}"),
+            Kind::Apart if negative => format!(".down {gap}"),
+            Kind::Apart => format!(".up {gap}"),
+        };
+        let size = (&own.size.0, own.size.1);
+        let own = (e.known).data(size, &own.squares, &own.zeros, &mut used)?;
+        let size = own.size.replace(' ', ", ");
+        let (squares, zeros) = (own.squares, own.zeros);
+        facts.push(format!("⟨{says}, {name}, {size}, [{squares}], [{zeros}]⟩"));
     }
-    e.script += &question.closing(&texts, &inverses, &shown)?;
+    let (known, [least, equal]) = (&e.known, &used);
+    let (least, first) = Known::rows(&known.least, least);
+    let (equal, second) = Known::rows(&known.zero, equal);
+    e.data += &format!("def facts : List Fact := [{}]\n", facts.join(",\n  "));
+    e.script += &format!(
+        "    have g := facts_hold {} point.get [{least}] [{equal}] facts (by decide +kernel) {first} {second}\n",
+        known.point()
+    );
+    e.script += &question.closing(&texts)?;
     Ok(Part {
         data: e.data,
         script: e.script,
     })
-}
-
-/// The whole source. The proof of the bound may use further checkers that
-/// follow the common one, and further premises on the field.
-pub(in crate::goal) fn theorem(
-    question: &Question,
-    example: &Part,
-    bound: &Part,
-    checkers: &[&str],
-    premises: &str,
-    left: &mut usize,
-) -> Result<String> {
-    let mut data = format!(
-        "def objective : Tree := {}\ndef best : Tree := {}\n",
-        question.target.data(),
-        question.best.data()
-    );
-    let claims = question.claims.iter().chain(&question.inverses);
-    for (k, c) in claims.enumerate() {
-        data += &format!("def row{k} : Tree := {}\n", c.tree.data());
-    }
-    let mut every: Vec<_> = question.claims.iter().map(|c| c.text.clone()).collect();
-    every.push(question.says(Side::Equal)?);
-    let mut every = every.join(" ∧ ");
-    let (mut given, mut names) = (format!("({})", question.given()), "h");
-    if let Some(whole) = question.integral() {
-        every = format!("({whole}) ∧ {every}");
-        given = format!("({whole}) → {given}");
-        names = "_ h";
-    }
-    let bounded = question.says(match question.task {
-        Goal::Maximum => Side::Most,
-        Goal::Minimum => Side::Least,
-        _ => Side::Equal,
-    })?;
-    let mut bounds = question.listed(false);
-    bounds.push(&bounded);
-    let bounded = bounds.join(" ∧ ");
-    let (kind, any) = if question.exact {
-        ("abbrev K := Rat\n", "")
-    } else {
-        ("", ORDERED)
-    };
-    let all = question.all();
-    // An irrational best value is named first.
-    let numbers = &question.numbers;
-    let (mut value, mut first) = (String::new(), "  constructor\n".to_string());
-    if !numbers.given.is_empty() {
-        let (texts, shown) = numbers.facts(left)?;
-        let roots = numbers.known.names.iter().map(|n| n.1.as_str());
-        let roots = roots.collect::<Vec<_>>();
-        value = format!("\n    ∃ {} : K, ({}) ∧", roots.join(" "), texts.join(" ∧ "));
-        first = format!(
-            "{}  refine ⟨{}, ⟨{}⟩, ?_, ?_⟩\n",
-            numbers.script.replace("    ", "  "),
-            roots.join(", "),
-            shown.join(", ")
-        );
-    }
-    Ok(format!(
-        "{CHECKER}{}{OPTIONS}{}{data}{}{}{kind}theorem certified{any}{premises} :{value}
-    (∃ {all} : K, {every}) ∧
-    (∀ {all} : K, {given} → {bounded}) := by
-{first}  · skip\n{}  · intro {all} {names}\n{}#print axioms certified\n",
-        checkers.concat(),
-        numbers.data,
-        example.data,
-        bound.data,
-        example.script,
-        bound.script
-    ))
-}
-
-pub(in crate::goal) fn lean(
-    question: &str,
-    best: &str,
-    point: &BTreeMap<String, String>,
-    tables: &[PointTable],
-    proofs: &[Squares],
-    work: usize,
-) -> Result<String> {
-    let left = &mut work.saturating_mul(super::GRAIN);
-    if let Some(proof) = proofs.iter().find(|p| p.averages.is_some()) {
-        return points::lean(question, best, point, tables, proof, left);
-    }
-    let Ok(Some((p, s))) = draft(question, left) else {
-        return Err(refused("a bound with so many unknowns"));
-    };
-    if proofs.iter().any(|p| p.power > 0) {
-        return Err(refused("a bound with a common multiplier"));
-    }
-    let mut field = named(proofs)?;
-    let best = field.read(best)?;
-    let hidden = proofs.first().map_or(&[][..], |p| &p.hidden);
-    let x = example_point(&p, point, hidden, &mut field)?;
-    if x.len() + field.len() > WIDTH {
-        return Err(refused("a bound with so many unknowns"));
-    }
-    let question = Question::new(&p, &s.exact, (&field, best), left)?;
-    if x.len() != question.names.len() || x.len() != s.names.len() {
-        return Err(refused("a bound with hidden unknowns"));
-    }
-    let plain: Vec<Poly> = (0..x.len()).map(Poly::unknown).collect();
-    if value(&question.target, &plain, left)?.scaled(&super::sign(p.task)) != s.objective {
-        return Err(refused("an objective of another form"));
-    }
-    let shown = example(&question, &x, left)?;
-    let bound = Bounded::new(question, &s, left)?;
-    let part = bound.part(s, proofs, left)?;
-    let mut premises = String::new();
-    if field.len() > 0 {
-        premises += ROOTS;
-    }
-    let checkers = moves::checkers(proofs);
-    if turns(proofs) && !bound.question.exact {
-        premises += LIMIT;
-    }
-    theorem(&bound.question, &shown, &part, &checkers, &premises, left)
 }
 
 /// A question for one or two proofs.
@@ -1739,6 +1867,23 @@ struct Bounded {
 }
 
 impl Bounded {
+    fn stated(asked: &Asked, s: &Statement, field: &Field, left: &mut usize) -> Result<Self> {
+        let count = s.names.len();
+        if count + field.len() > WIDTH {
+            return Err(refused("a bound with so many unknowns"));
+        }
+        let question = asked.question(field, left)?;
+        if question.names.len() != count {
+            return Err(refused("a bound with hidden unknowns"));
+        }
+        let plain: Vec<Poly> = (0..count).map(Poly::unknown).collect();
+        let own = value(&question.target, &plain, left)?;
+        if own.scaled(&super::sign(question.task)) != s.objective {
+            return Err(refused("an objective of another form"));
+        }
+        Self::new(question, s, left)
+    }
+
     fn new(question: Question, s: &Statement, left: &mut usize) -> Result<Self> {
         let plain: Vec<Poly> = (0..question.names.len()).map(Poly::unknown).collect();
         let claims: Vec<&Claim> = question.claims.iter().chain(&question.inverses).collect();
@@ -1820,33 +1965,18 @@ impl Bounded {
         Ok(out)
     }
 
-    /// The data and the script that show one side.
-    fn prove(
-        &self,
-        side: Side,
-        s: Statement,
-        proof: &Squares,
-        limit: &str,
-        left: &mut usize,
-    ) -> Result<Part> {
+    /// The start of the proof of one side.
+    fn open(&self, side: Side, s: Statement, numbers: Numbers) -> Writer {
         let (own, fixed) = (&self.question, side == Side::Equal);
-        let count = own.names.len();
-        // The best value of the objective, which is minus the target if that
-        // is to be as large as possible.
-        let mut numbers = own.numbers.further();
-        for step in &proof.steps {
-            if let Step::Root { number } = step {
-                let root = numbers.field.clone().read(number)?;
-                numbers.need(&root, left)?;
-            }
-        }
         let start = "def at0 : List (Nat × Tree) := []\n".to_string();
         let (data, script) = (start + &numbers.data, numbers.script.clone());
+        // The best value of the objective, which is minus the target if that
+        // is to be as large as possible.
         let (worth, gain) = match side {
             Side::Most => (own.worth.scaled(&-Q::one()), "(.sub best objective)"),
             _ => (own.worth.clone(), "(.sub objective best)"),
         };
-        let mut w = Writer {
+        Writer {
             sources: (0..s.equal.len()).map(Source::Row).collect(),
             stage: Stage::new(s, numbers.field.clone()),
             paths: (0..own.claims.len() + own.inverses.len())
@@ -1859,18 +1989,38 @@ impl Bounded {
             names: numbers.obtained(),
             places: vec![],
             turned: None,
+            origin: vec![],
             aim: Aim {
                 name: gain.into(),
                 tree: Tree::both('-', &own.target, &own.best),
                 since: 0,
                 fixed,
                 how: if fixed { "eq" } else { "le" },
-                worth: numbers.named(&worth),
+                worth,
             },
             numbers,
             data,
             script,
-        };
+        }
+    }
+
+    /// The data and the script that show one side.
+    fn prove(
+        &self,
+        side: Side,
+        s: Statement,
+        proof: &Squares,
+        limit: &str,
+        left: &mut usize,
+    ) -> Result<Part> {
+        let mut numbers = self.question.numbers.further();
+        for step in &proof.steps {
+            if let Step::Root { number } = step {
+                let root = numbers.field.clone().read(number)?;
+                numbers.need(&root, left)?;
+            }
+        }
+        let mut w = self.open(side, s, numbers);
         let mut zeros = vec![];
         let last = proof
             .steps
@@ -1893,83 +2043,15 @@ impl Bounded {
             }
             w.step(step, left)?;
         }
-        let (squares, more) = w.sums(&proof.squares, &proof.equations, left)?;
+        let (mut squares, more) = w.sums(&proof.squares, &proof.equations, left)?;
         zeros.extend(more);
-        if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
-            return Err(BAD.into());
-        }
-        let mut least = worth;
-        if let Some((c, d)) = &w.stage.squared {
-            least = least.scaled(c);
-            least.add(Monomial::ONE, d.clone());
-            // The identity has the power of this number in lowest terms.
-            let power = (1..w.stage.power).try_fold(least.clone(), |p, _| p.product(&least, left));
-            let taken = w.numbers.reduce(power?, left)?.1;
-            zeros.extend(taken.into_iter().map(|z| Zeros {
-                by: w.numbers.named(&z.by).scaled(&-Q::one()),
-                rows: z.rows.iter().map(|r| w.equation(*r)).collect(),
-            }));
-        }
-        let known = w.known()?;
-        let (at, start) = match &w.turned {
-            Some(t) => (t.at, &t.before),
-            None => (w.places.len(), &known),
-        };
-        let aim = &w.aim;
-        let own = Writer::present(&aim.name, aim.since, at);
-        // The last identity, for a tree with the unknowns after so many places.
-        let last = |own: &str, t: &Tree, since: usize| match &w.turned {
-            Some(_) if fixed => Err(refused("this order of steps")),
-            Some(turn) => w.rests(turn, (own, t, since), &squares, &zeros, limit),
-            None => {
-                let (by, degree) = after(t, &w.places[since..], count);
-                known.show(own, (&by.into(), degree), &squares, &zeros, fixed)
+        for (i, c) in &w.origin {
+            let from = Poly::unknown(*i).minus(&Poly::constant(c.clone()));
+            let forms = squares.iter_mut().map(|s| &mut s.form);
+            for p in forms.chain(zeros.iter_mut().map(|z| &mut z.by)) {
+                *p = p.substitute(*i, &from, left)?;
             }
-        };
-        let bounded = if let Some(row) = w.squared {
-            // The row and its least value, by their powers.
-            let (c, _) = w.stage.squared.clone().ok_or(BAD)?;
-            let one = Poly::constant(Q::one());
-            let row_of = start.least[row].as_ref();
-            let row_of = row_of.ok_or_else(|| refused("a row of another form"))?;
-            let (a, b) = (tree(&row_of.poly, 0), tree(&least, w.numbers.known.from));
-            let power = |t: &Tree| Tree::Power(t.clone().into(), w.stage.power);
-            let single = |by: Q, rows: Vec<usize>| Square {
-                by,
-                rows,
-                form: one.clone(),
-            };
-            let (by, degree) = measure(&a, &[]);
-            let itself = [single(Q::one(), vec![row])];
-            let first = start.show(&a.data(), (&by.into(), degree), &itself, &[], false)?;
-            let powers = Tree::both('-', &power(&a), &power(&b));
-            let second = last(&powers.data(), &powers, at)?;
-            let gap = Tree::both('-', &a, &b);
-            let (unit, top) = measure(&gap, &[]);
-            let above = Known {
-                names: start.names.clone(),
-                least: vec![Some(Row {
-                    tree: gap.data(),
-                    proof: format!("(above {first} {second})"),
-                    by: unit.into(),
-                    degree: top,
-                    poly: Poly::default(),
-                })],
-                ..Known::default()
-            };
-            let all = [single(c.recip(), vec![0])];
-            let (by, degree) = after(&aim.tree, &w.places[aim.since..at], count);
-            above.show(&own, (&by.into(), degree), &all, &[], false)?
-        } else {
-            last(&own, &aim.tree, aim.since)?
-        };
-        let script = format!(
-            "{}    have g := {} {bounded}\n    exact g\n",
-            w.script, aim.how
-        );
-        Ok(Part {
-            data: w.data,
-            script,
-        })
+        }
+        w.close(squares, zeros, limit, left)
     }
 }

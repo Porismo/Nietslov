@@ -749,7 +749,7 @@ pub const CATALOG: &[Experiment] = &[
     Experiment {
         name: "active-sphere",
         title: "Which weighted points fit on a sphere?",
-        requires: &[],
+        requires: LEAN,
         native: Some(experiments::active_sphere),
     },
     Experiment {

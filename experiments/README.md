@@ -270,7 +270,7 @@ and replay are measured here.
 nietslov run active-sphere --output selections
 ```
 
-No external dependencies. In twelve questions each point on a sphere has a
+Needs Lean 4.37.1. In twelve questions each point on a sphere has a
 yes/no unknown and a weight, and chosen points keep a distance. Radius,
 dimension, distance and the number of points vary. The controls are known
 numbers of points that fit: simplices, signed axes, pairs of opposite points
@@ -285,7 +285,9 @@ engine knows no such number. The two questions that need one state it with
 [`assume`](../docs/reference.md#assumptions), and the study checks that both
 stay open without it. Every certificate must replay within the work used for
 discovery, and a changed value must be refused. With one unit of work neither
-the search nor the check succeeds. See
+the search nor the check succeeds. Lean checks all twelve, from 20 unknowns
+for five points up to 125 for the 25 points in dimension four. An assumed
+theorem is a premise there. On b6a2993 none of them had an export. See
 [points as a whole](../docs/reference.md#points-as-a-whole).
 
 ## Can one method answer finite questions of every kind?
