@@ -1826,7 +1826,7 @@ equation that is checked or solved. The default budget is 16,384.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
 
-The graph of a model accepts up to 2 MiB of input, 128 scalars and 65,536
+The graph of a model accepts up to 2 MiB of input, 4,096 names and 65,536
 comparisons. It supports integer constants, addition, subtraction,
 multiplication, positive integral powers up to 32, `max` and square
 determinants of order at most 12.
