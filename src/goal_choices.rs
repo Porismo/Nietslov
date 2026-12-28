@@ -201,7 +201,9 @@ impl<'a> Reader<'a> {
     }
 
     fn pay(&mut self, left: &mut usize) -> Result<()> {
-        *left = left.checked_sub(self.toil / TOIL).ok_or(EXHAUSTED)?;
+        *left = std::mem::take(left)
+            .checked_sub(self.toil / TOIL)
+            .ok_or(EXHAUSTED)?;
         self.toil %= TOIL;
         Ok(())
     }

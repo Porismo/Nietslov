@@ -1336,8 +1336,10 @@ impl<'a, W: Weight> Solver<'a, W> {
         self.usage.proved = low.map(|v| (BoundDirection::Lower, v.into()));
     }
 
+    /// What does not suffice is used up too. Units that stay behind mean that
+    /// the search came to its end.
     fn spend(&mut self, n: usize) -> Result<()> {
-        *self.left = self.left.checked_sub(n).ok_or(EXHAUSTED)?;
+        *self.left = std::mem::take(self.left).checked_sub(n).ok_or(EXHAUSTED)?;
         self.steps += n;
         if self.steps > self.stop {
             return Err(TURN.into());

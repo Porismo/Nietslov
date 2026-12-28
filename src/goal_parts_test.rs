@@ -5,7 +5,7 @@ use super::{
         links::Link,
         name::{CASES, LINE},
         setup::{Factor, Question},
-        Cost, Total,
+        Cost, Total, EXHAUSTED,
     },
     *,
 };
@@ -336,6 +336,30 @@ fn every_rule_gives_what_a_list_has() {
         used.iter().all(|&n| n > 90) && stops.iter().all(|&n| n > 100),
         "{used:?} {stops:?}"
     );
+}
+
+/// The work that an answer reports is enough to find it again. A search that
+/// has less uses all of it up.
+#[test]
+fn a_budget_is_enough_or_used_up() {
+    let mut d = Dice(8);
+    let mut short = 0;
+    for turn in 0..300 {
+        let q = d.question(turn % 5);
+        let least = |budget: usize| {
+            let (mut left, mut usage) = (budget, ResourceUsage::new(Resources::default()));
+            let found = q.least(&mut left, &mut usage).unwrap();
+            (found.map(|c| c.0), budget - left)
+        };
+        let (found, work) = least(usize::MAX);
+        assert_eq!(least(work), (found, work), "{turn}");
+        let less = d.roll(work.max(1));
+        if less < work {
+            assert_eq!(least(less), (Err(EXHAUSTED.into()), less), "{turn}");
+            short += 1;
+        }
+    }
+    assert!(short > 100, "{short}");
 }
 
 /// Factors of either sign, some of them zero, several for one unknown.
