@@ -2,7 +2,7 @@
 //! Latin squares. `lean/Colours.lean` proves that values which the same open
 //! unknowns must not take have equally many continuations, so one step stands
 //! for all of them. This finds an order in which few steps are left.
-use super::{Question, Row, Term, PLAN};
+use super::{Question, Row, Term, PLAN, THEOREM};
 use crate::{Int, Nat};
 use indexmap::IndexMap;
 use std::{
@@ -10,21 +10,35 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-// A step with a class of values takes Lean as long as 33 units of a table, and
-// the general theorem another second. The time varies less than that of a
-// table, so half as many units more are safe.
-pub(super) const WORK: usize = 3 << 19;
+// A step with a class of values takes Lean as long as so many units of a table.
 const STEP: usize = 33;
-const THEOREM: usize = 1 << 17;
 
 /// The open unknowns that must not take a value, one digit for each, and how
 /// many values agree in them.
 type Classes = BTreeMap<Nat, usize>;
 
 pub(super) struct Colours {
-    pub(super) order: Vec<usize>,
-    pub(super) values: Vec<i64>,
-    pub(super) count: Int,
+    order: Vec<usize>,
+    values: Vec<i64>,
+    count: Int,
+}
+
+impl Colours {
+    pub(super) fn count(&self) -> Int {
+        self.count.clone()
+    }
+
+    /// The proof that `output` has as many entries as were counted.
+    pub(super) fn counted(&self, question: &Question) -> String {
+        format!(
+            "{}def values : List Int := {:?}
+theorem counted : output.length = {} :=
+  Nietslov.Colours.colours (vals := values) (order := order) reads (by decide +kernel)\n",
+            question.boxed("order", self.order.iter().copied()),
+            self.values,
+            self.count
+        )
+    }
 }
 
 /// What a question asks if no condition tells two values apart, except those
@@ -101,25 +115,28 @@ impl Question<'_> {
         })
     }
 
-    /// Count by classes of values if that takes at most `limit` units.
-    pub(super) fn colours(&self, limit: usize) -> Option<Colours> {
+    /// Count by classes of values if that takes at most `limit` units, and say
+    /// how many.
+    pub(super) fn colours(&self, limit: usize) -> Option<(Colours, usize)> {
         let apart = self.apart()?;
-        let mut limit = limit.checked_sub(apart.looks.saturating_add(THEOREM))? / STEP;
+        let fixed = apart.looks.saturating_add(THEOREM);
+        let mut limit = limit.checked_sub(fixed)? / STEP;
         let mut best = None;
         let few = apart.few();
         for order in self.orders().into_iter().chain(few) {
             if let Some((steps, count)) = apart.count(&order, limit) {
                 limit = steps.saturating_sub(1);
-                best = Some((order, count));
+                best = Some((order, count, fixed + STEP * steps));
             }
         }
-        let (order, count) = best?;
-        let values = apart.values;
-        Some(Colours {
+        let (order, count, cost) = best?;
+        let values = apart.values.into_iter().collect();
+        let found = Colours {
             order,
-            values: values.into_iter().collect(),
+            values,
             count,
-        })
+        };
+        Some((found, cost))
     }
 }
 
@@ -244,21 +261,14 @@ impl Apart {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{List, Test};
+    use super::super::{listing, List, Test};
     use super::*;
     use std::rc::Rc;
 
-    /// Random lists, pairs, draws and conditions on one unknown, each counted
-    /// one choice at a time as well.
+    /// Random lists, pairs, draws and conditions on one unknown.
     #[test]
     fn classes_of_values_count_every_choice() {
-        let mut state = 7u64;
-        let mut dice = |n: u64| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (state >> 33) % n
-        };
+        let mut dice = listing::dice();
         let mut seen = BTreeSet::new();
         for _ in 0..400 {
             let n = 1 + dice(6) as usize;
@@ -266,7 +276,7 @@ mod tests {
                 id,
                 of: (-2..3).filter(|_| dice(5) > 0).collect(),
             };
-            let domains = (0..n).map(list).map(Rc::new).collect::<Vec<_>>();
+            let domains = (0..n).map(list).map(Rc::new).collect();
             let mut tests = vec![];
             for i in 0..n {
                 for j in 0..i {
@@ -280,55 +290,21 @@ mod tests {
                     }
                 }
                 if dice(4) == 0 {
-                    let square = Term::Power(Term::Var(i).into(), 2);
-                    let right = Term::Num(dice(5).into());
-                    let left = square;
                     tests.push(Test {
-                        left,
+                        left: Term::Power(Term::Var(i).into(), 2),
                         op: "<=",
-                        right,
+                        right: Term::Num(dice(5).into()),
                     });
                 }
             }
-            let question = Question {
-                names: &[],
-                lists: domains.clone(),
-                values: vec![None; n],
-                groups: vec![(0..n).filter(|_| dice(3) == 0).collect()],
-                nets: vec![],
-                target: Term::Num(1),
-                digits: None,
-                long: None,
-                domains,
-                tests,
-            };
-            let mut choices = vec![vec![]];
-            for d in &question.domains {
-                let more = |c: Vec<i128>| {
-                    let next = d.of.iter().map(move |&v| [&c[..], &[v.into()]].concat());
-                    next.collect::<Vec<_>>()
-                };
-                choices = choices.into_iter().flat_map(more).collect();
-            }
-            choices.retain(|c| {
-                let apart = |g: &Vec<usize>| {
-                    let taken = g.iter().map(|&j| c[j]).collect::<BTreeSet<_>>();
-                    taken.len() == g.len()
-                };
-                question.groups.iter().all(apart)
-                    && question.tests.iter().all(|t| match (&t.left, &t.right) {
-                        (Term::Var(i), Term::Var(j)) => c[*i] != c[*j],
-                        (Term::Power(i, _), Term::Num(most)) => {
-                            matches!(**i, Term::Var(i) if c[i] * c[i] <= *most)
-                        }
-                        _ => unreachable!(),
-                    })
-            });
-            let mut found = question.colours(usize::MAX).unwrap();
-            assert_eq!(found.count, Int::from(choices.len()));
+            let group = (0..n).filter(|_| dice(3) == 0).collect();
+            let question = listing::question(domains, vec![group], tests);
+            let (mut found, _) = question.colours(usize::MAX).unwrap();
+            let count = listing::count(&question);
+            assert_eq!(found.count, Int::from(count));
             found.order.sort();
             assert!(found.order.into_iter().eq(0..n));
-            seen.insert(choices.len());
+            seen.insert(count);
         }
         assert!(seen.len() > 100, "{}", seen.len());
     }

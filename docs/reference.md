@@ -1939,9 +1939,18 @@ replay is fast.
 If the conditions only say that unknowns differ, apart from conditions
 about a single unknown, values are interchangeable as long as the same
 open unknowns may still take them. [`lean/Colours.lean`](../lean/Colours.lean)
-proves this, and counts with one step for all such values. The exporter
-uses it for colourings, Latin squares and draws if it takes Lean less time
-than a table. The question and the theorem stay the same.
+proves this, and counts with one step for all such values.
+
+If all unknowns are one draw and the conditions are linear equations,
+unknowns with the same factors in each equation form a team, and the
+equations may fix the sum of each team.
+[`lean/Values.lean`](../lean/Values.lean) then deals out one value after
+the other, the largest first, and proves that only the open places and the
+open sum of each team matter. If a mix of the equations has no solution in
+whole numbers, that is the proof that there is no choice.
+
+The exporter uses either way if it takes Lean less time than a table. The
+question and the theorem stay the same.
 
 [Joined points and loops](#joined-points-and-loops) are stated as
 `Joined directed points (chosen pairs)` and `LoopFree directed (chosen
