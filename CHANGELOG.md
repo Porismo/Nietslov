@@ -17,6 +17,9 @@ All of these came with [#PR](https://github.com/Porismo/Nietslov/pull/PR).
 - `verify` accepts a best value that is a product of the roots in its example, such as ½√5 for the largest x·y + 2·y·z on the unit sphere. It used to refuse the certificate of that right answer.
 - One unit of `work` stands for 1,024 small steps in [tables given by rules](docs/reference.md#tables-given-by-rules) and in counts of [fraction sums](docs/reference.md#integer-domains) too, as in sums of squares. The same budget reaches much further there. Reported amounts of `work` are smaller.
 - The search for [points as a whole](docs/reference.md#points-as-a-whole) moves only the first point of each orbit in symmetric starts, and it tries such starts first. 276 lines at one angle in 23 dimensions take 11,012 units instead of 513,927. The starts may also move blocks of coordinates alike. So 176 lines in 22 dimensions and 126 in 21 now meet the bound 1/25.
+- **Breaking.** `Factor` finds the [factors over the rationals that do not split further](docs/reference.md#irreducible-factors), in up to 8 unknowns. x⁴ + 4y⁴ is (x² − 2xy + 2y²)(x² + 2xy + 2y²). It used to know only linear factors. The answer `factors` has `variables`, and `terms` for each factor, in place of `variable`, `linear` and `constant`. Lean checks the answer when every factor is linear.
+- Totals and averages over finite choices take weights of 2⁵² and more, such as `expectation 1000000000000000000*a`. A `Model` over real unknowns may have more than 128 of them.
+- An exponent may be a whole constant in brackets, such as `2^(2^3)` or `x^(2+1)`. `all_different(x,y,z)` works in the one-line `Space` and `Model` too.
 
 ### 2026-12-27
 
