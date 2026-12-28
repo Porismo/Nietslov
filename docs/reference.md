@@ -1134,6 +1134,8 @@ comparison with composition disabled.
 
 Use single Latin letters, decimal or integer literals, parentheses, `+`,
 `-`, `*`, division by nonzero scalars and integer powers of magnitude 1–32.
+An exponent in brackets can be a whole constant, such as `2^(2^3)` or
+`x^(2+1)`, with the same limit on its value.
 In a [composed target](#composed-observations), divisors and bases of
 negative powers can also vary if each case proves them nonzero.
 Write explicit products when in
