@@ -972,14 +972,12 @@ fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     }
     let mut left = budget;
     let inner = budget > 0 && input::inner::reads(problem);
-    let real = match budget {
-        0 => None,
+    let (real, balanced) = match budget {
+        0 => (None, None),
         _ => squares::reads(problem, &mut left),
     };
-    // This one costs little, or it does not fit.
-    let balanced = (real.is_some()).then(|| squares::powers(problem, &mut left));
     let mut spent = budget - left;
-    if let Some(Some(c)) = balanced {
+    if let Some(c) = balanced {
         let mut result = Discovery {
             goal: input::algebra(problem.trim()).ok().map(|p| p.task),
             work: spent,
