@@ -3,6 +3,9 @@
 use super::*;
 use crate::Rational as Q;
 use num_traits::{One, Signed, Zero};
+#[path = "manifest_random_lean.rs"]
+mod lean;
+pub(super) use lean::Average;
 
 impl Compiler {
     fn exact(&mut self, x: &Entry) -> Result<Q> {
@@ -76,11 +79,26 @@ impl Compiler {
             moments.push(self.moments(&law, top)?);
         }
         let mut total = Q::zero();
-        for (m, c) in terms {
+        for (m, c) in &terms {
             let weights = m.iter().zip(&moments).map(|(&k, w)| &w[k]);
-            total += weights.fold(Q::from_integer(c), |v, w| v * w);
+            total += weights.fold(Q::from_integer(c.clone()), |v, w| v * w);
         }
-        Ok(format!("({})", total / den))
+        let value = total / &den;
+        let Some(kept) = &mut self.averages else {
+            return Ok(format!("({value})"));
+        };
+        let known = kept.iter().position(|a| a.body == expanded);
+        let at = known.unwrap_or(kept.len());
+        if known.is_none() {
+            kept.push(Average {
+                body: expanded,
+                names,
+                terms,
+                den,
+                value,
+            });
+        }
+        Ok(format!("({})", lean::name(at)))
     }
 
     /// An average leaves no random unknown behind.

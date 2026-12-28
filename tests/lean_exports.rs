@@ -1,6 +1,6 @@
 //! Whether a proof can be exported is a property of the certificate.
 //! The answer cannot depend on the Lean installed on this machine.
-use nietslov::{api, execute, lean};
+use nietslov::{execute, lean};
 use serde_json::{json, Value};
 use std::{
     io::Write,
@@ -38,34 +38,6 @@ fn refusal(certificate: &Value) -> String {
     reply["error"].as_str().unwrap().into()
 }
 
-fn no_export(request: &Value, expected: &str) {
-    let c = solved(request);
-    let native = json!({"operation":"verify","certificate":c,"budget":1000000});
-    assert_eq!(execute(&native).unwrap()["valid"], true, "{request}");
-    let source = json!({"operation":"lean_source","certificate":c});
-    assert_eq!(execute(&source).unwrap_err(), expected, "{request}");
-    assert_eq!(refusal(&c), expected, "{request}");
-}
-
-#[test]
-fn declared_changes_say_that_they_have_no_export() {
-    let examples = api::specification("manifest").unwrap();
-    no_export(
-        &examples["alike_example"],
-        "factored search has no Lean export",
-    );
-}
-
-// Lean would see the averages that the laws give, not how they arise.
-#[test]
-fn laws_say_that_they_have_no_export() {
-    let examples = api::specification("manifest").unwrap();
-    no_export(
-        &examples["random_example"],
-        "no Lean export for random unknowns",
-    );
-}
-
 #[test]
 fn a_bound_on_averages_says_it_has_no_export() {
     let request = json!({"operation":"manifest","budget":1000000,"manifest":{"version":1,
@@ -101,18 +73,22 @@ fn a_missing_lean_is_reported_only_where_lean_could_help() {
 
 #[test]
 fn a_refusal_does_not_wait_for_a_replay() {
-    let names: Vec<_> = (0..300).map(|i| format!("x{i}")).collect();
-    let once: Vec<_> = names
-        .chunks(3)
-        .map(|s| format!("{}=1", s.join("+")))
-        .collect();
-    let cover = json!({"operation":"construct","problem":format!(
-        "Space {} in 0..1; where {}; count", names.join(","), once.join(" & "))});
-    let missing = "factored search has no Lean export";
+    let names: Vec<_> = (1..=24i64).map(|i| (i.pow(5), format!("x{i}"))).collect();
+    let half = names.iter().map(|(p, _)| p).sum::<i64>() / 2;
+    let sum: Vec<_> = names.iter().map(|(p, x)| format!("{p}*{x}")).collect();
+    let names: Vec<_> = names.into_iter().map(|(_, x)| x).collect();
+    let split = json!({"operation":"construct","problem":format!(
+        "Space {} in 0..1; where {}={half}; count", names.join(","), sum.join("+"))});
     for (request, reason) in [
-        (worked::request("markov-triples"), missing),
-        (worked::request("largest-determinant-of-bits"), missing),
-        (cover, "Lean table limit"),
+        (
+            worked::request("markov-triples"),
+            "several long ranges have no Lean export",
+        ),
+        (
+            worked::request("largest-determinant-of-bits"),
+            "factored search has no Lean export",
+        ),
+        (split, "Lean table limit"),
         // This table has a proof, so its replay comes first.
         (worked::request("trees-on-five-points"), "budget exhausted"),
     ] {

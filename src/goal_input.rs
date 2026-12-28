@@ -132,6 +132,16 @@ impl Expr {
         }
     }
 
+    /// Does it use nothing but numbers, variables and their arithmetic?
+    fn arithmetic(&self) -> bool {
+        match self {
+            Self::Number(_) | Self::Variable(_) => true,
+            Self::Power(x, _) => x.arithmetic(),
+            Self::Apply(_, x, y) => x.arithmetic() && y.arithmetic(),
+            Self::Variance { .. } | Self::Scalar(..) => false,
+        }
+    }
+
     fn depends_on_variables(&self) -> bool {
         match self {
             Self::Number(_) => false,
@@ -642,11 +652,7 @@ fn notation(s: &str) -> Result<String> {
 /// Products of two terms that one expansion may take.
 pub(crate) const EXPANSION: usize = 1 << 20;
 
-pub(crate) fn polynomial_terms(
-    s: &str,
-    names: &[String],
-    left: &mut usize,
-) -> Result<(polynomial::Terms, crate::Int)> {
+fn arithmetic(s: &str, names: &[String]) -> Result<Expr> {
     let mut depth = 0usize;
     let deep = s.bytes().any(|c| {
         depth = match c {
@@ -666,10 +672,27 @@ pub(crate) fn polynomial_terms(
         .collect();
     let mut checks = vec![];
     let expr = model::read_expr(s, &symbols, &mut checks, ReadMode::Terms)?;
-    if !checks.is_empty() {
-        return Err(SYNTAX.into());
+    match checks.is_empty() {
+        true => Ok(expr),
+        false => Err(SYNTAX.into()),
     }
-    let terms = expr.expand(names.len(), left)?;
+}
+
+/// An expression for Lean, in which `v` and a number stand for each name.
+pub(crate) fn lean_formula(s: &str, names: &[String]) -> Result<String> {
+    let expr = arithmetic(s, names)?;
+    match expr.arithmetic() {
+        true => Ok(expr.lean()),
+        false => Err(SYNTAX.into()),
+    }
+}
+
+pub(crate) fn polynomial_terms(
+    s: &str,
+    names: &[String],
+    left: &mut usize,
+) -> Result<(polynomial::Terms, crate::Int)> {
+    let terms = arithmetic(s, names)?.expand(names.len(), left)?;
     let den = terms
         .values()
         .fold(crate::Int::one(), |d, c| d.lcm(c.denom()));
