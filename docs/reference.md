@@ -1887,11 +1887,19 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. Fractions, other functions, determinants, joined points, loops and
-declared changes have no table. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions, determinants and declared changes
+have no table. The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
+
+[Joined points and loops](#joined-points-and-loops) are stated as
+`Joined directed points (chosen pairs)` and `LoopFree directed (chosen
+pairs)`, where each pair has the condition under which it is chosen. Of the
+pairs that are already chosen the table keeps only which points lead to
+which. A point leaves as soon as no open pair touches it.
+[`lean/Paths.lean`](../lean/Paths.lean) proves that this changes no answer.
+The file contains it only if the question has such a condition.
 
 ### Attained bounds
 

@@ -48,11 +48,12 @@ fn no_export(request: &Value, expected: &str) {
 }
 
 #[test]
-fn joined_points_and_changes_say_that_they_have_no_export() {
+fn declared_changes_say_that_they_have_no_export() {
     let examples = api::specification("manifest").unwrap();
-    for name in ["pairs_example", "alike_example"] {
-        no_export(&examples[name], "factored search has no Lean export");
-    }
+    no_export(
+        &examples["alike_example"],
+        "factored search has no Lean export",
+    );
 }
 
 // Lean would see the averages that the laws give, not how they arise.

@@ -522,7 +522,10 @@ impl Tables {
             used.collect::<Result<Vec<_>>>()?.join(",\n  ")
         );
         let (theorem, axioms) = ("theorem certified", "#print axioms certified\n");
-        let body = question.strip_prefix("import Std\n").unwrap_or(question);
+        // Imports stand before all else.
+        let lines = question.split_inclusive('\n');
+        let imports = lines.take_while(|l| l.starts_with("import "));
+        let (imports, body) = question.split_at(imports.map(str::len).sum());
         let body = body
             .strip_suffix(axioms)
             .filter(|s| s.matches(theorem).count() == 1)
@@ -530,7 +533,7 @@ impl Tables {
         out += &body.replace(theorem, "theorem question");
         out +=
             "\ntheorem certified : type_of% @entries ∧ type_of% @question := ⟨entries, question⟩\n";
-        within(out + axioms)
+        within(imports.replace("import Std\n", "") + &out + axioms)
     }
 
     /// The rules and the entries, the proof for each table, and their levels.
