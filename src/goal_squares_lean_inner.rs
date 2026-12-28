@@ -186,9 +186,11 @@ impl Ladder<'_> {
                     _ => Tree::both('-', &end, &x),
                 };
                 let (by, degree) = measure(&gap, &[]);
+                // Lean completes the numbers of a list last, and only then
+                // can it compare them.
                 Row {
                     tree: gap.data(),
-                    proof: format!("(gap {name})"),
+                    proof: format!("(by exact gap {name})"),
                     by: by.into(),
                     degree,
                     poly: Poly::default(),

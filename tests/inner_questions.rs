@@ -121,6 +121,14 @@ fn the_way_from_an_inner_bound_has_a_lean_proof() {
             "81/16",
             "even_low 2 a",
         ),
+        // The only negative number is an end.
+        (
+            "Model real a,b,c,d,e,f; a^2+b^2+c^2<=2; d^2+e^2+f^2<=2; \
+             maximum (4-(a*d+b*e+c*f)^5)/3"
+                .into(),
+            "12",
+            "(by exact gap l)",
+        ),
         // The square of a determinant bounds it on both sides, and is all that
         // an even power needs.
         (
