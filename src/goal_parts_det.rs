@@ -1,7 +1,7 @@
 //! Determinants. Each row multiplies the size of a determinant by its
 //! distance from what the rows before it span. That bounds the size, and
 //! among rows that are still free one must do at least the average share.
-use super::{bits, name::put, Con, Op, Result, Solver, State, Step, Weight};
+use super::{bits, name::put, Con, Op, Rc, Result, Solver, State, Step, Weight};
 use crate::Nat;
 use num_integer::{Integer, Roots};
 use num_traits::{One, ToPrimitive};
@@ -384,7 +384,7 @@ impl Rows {
 
     /// The whole square in an order that depends on what it is alone, as far
     /// as its symmetry allows. Equal names mean equal sizes.
-    fn name(&self, classes: &[Class]) -> Box<[u8]> {
+    fn name(&self, classes: &[Class]) -> Rc<[u8]> {
         let done = self.done.len();
         let (r, c) = (done + self.free.len(), classes.len());
         fn mix(a: u64, b: u64) -> u64 {
@@ -466,7 +466,7 @@ impl Rows {
                 }
             }
         }
-        key.into_boxed_slice()
+        key.into()
     }
 }
 
@@ -538,7 +538,7 @@ impl<W: Weight> Solver<'_, W> {
         self.spend(1)?;
         if left > 1 && rows.seats.is_none() {
             let name = rows.name(&classes);
-            if let Some(k) = self.memo.get(&name) {
+            if let Some(k) = self.memo.get(&name[..]) {
                 let size = -i128::from(k.value.cost().unwrap_or(0));
                 if k.exact || size < least {
                     self.hits += 1;

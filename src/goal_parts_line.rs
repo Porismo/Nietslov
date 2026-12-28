@@ -1629,10 +1629,13 @@ impl<W: Weight> Solver<'_, W> {
         if self.held > limit / 2 {
             return false;
         }
-        if self.live + self.held > limit {
+        if self.live + self.held + self.drawn.bytes > limit {
+            self.drawn.forget();
             self.shrink(limit / 4);
         }
-        self.usage.table(self.live + self.held).is_ok()
+        self.usage
+            .table(self.live + self.held + self.drawn.bytes)
+            .is_ok()
     }
 }
 

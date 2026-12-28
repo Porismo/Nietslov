@@ -3,7 +3,7 @@ use super::{
     super::{
         form::{compact, Form, Look},
         links::Link,
-        name::{CASES, LINE},
+        name::{Drawn, Net, CASES, LINE},
         setup::{Factor, Question},
         Cost, Total, EXHAUSTED,
     },
@@ -358,6 +358,25 @@ fn a_budget_is_enough_or_used_up() {
         }
     }
     assert!(short > 100, "{short}");
+}
+
+/// Only the very same drawing has the name that was kept for it.
+#[test]
+fn a_kept_name_is_for_the_same_drawing() {
+    let one = Net::different(&[3; 4], &[vec![0, 1, 2]]);
+    let other = Net::different(&[3; 4], &[vec![0, 1, 3]]);
+    let mut drawn = Drawn::default();
+    assert_eq!(drawn.find(&one), None);
+    drawn.keep([1].into(), 1 << 12);
+    assert_eq!(drawn.find(&one).as_deref(), Some(&[1][..]));
+    assert_eq!(drawn.find(&other), None);
+    // One without room takes nothing, and the others go.
+    drawn.keep([2].into(), 8);
+    assert_eq!((drawn.find(&one), drawn.bytes), (None, 0));
+    // Where hardly any come back, none is kept.
+    (0..256).for_each(|_| assert_eq!(drawn.find(&other), None));
+    drawn.keep([2].into(), 1 << 12);
+    assert_eq!((drawn.find(&other), drawn.bytes), (None, 0));
 }
 
 /// Factors of either sign, some of them zero, several for one unknown.

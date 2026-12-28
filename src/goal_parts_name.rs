@@ -1,7 +1,7 @@
 //! Draw a part as a network of points: what an unknown can take, what
 //! excludes or requires what. Two parts with the same drawing have the same
 //! answer. The name is the complete drawing, so equal names prove it.
-use super::{bits, fill, map::Map, Con, Mask, Op, Shape, State, Step, Weight, GONE};
+use super::{bits, fill, map::Map, Con, Mask, Op, Rc, Shape, State, Step, Weight, GONE, KEPT};
 use std::cmp::Reverse;
 
 /// Settle one set after the other, the tightest first.
@@ -504,6 +504,64 @@ impl Net {
             }
             c.single();
         }
+    }
+}
+
+/// Drawings as they stood, with the names they got. Only a new one has to be
+/// named.
+#[derive(Default)]
+pub(super) struct Drawn {
+    names: Map<Box<[u64]>, Rc<[u8]>>,
+    pub(super) bytes: usize,
+    /// How many were looked up, and how many of them were there.
+    asked: usize,
+    met: usize,
+    /// The one at hand. Empty if it is not to be kept.
+    whole: Vec<u64>,
+}
+
+impl Drawn {
+    /// The name that the same drawing got before.
+    pub(super) fn find(&mut self, net: &Net) -> Option<Rc<[u8]>> {
+        self.whole.clear();
+        // Where hardly any come back, keeping them is not worth the time.
+        if self.asked > 255 && self.met < self.asked / 16 {
+            self.forget();
+            return None;
+        }
+        if net.ends.len() >> 24 > 0 || net.kinds.len() >> 16 > 0 {
+            return None;
+        }
+        let sizes = [&net.words.len(), &net.ends.len(), &net.kinds.len()];
+        self.whole.extend(sizes.map(|&n| n as u64));
+        self.whole.extend_from_slice(&net.words);
+        self.whole.extend_from_slice(&net.kinds);
+        self.whole.extend(net.ends.iter().map(|&e| u64::from(e)));
+        let line =
+            |&(a, b, k): &(u32, u32, u32)| u64::from(a) << 40 | u64::from(b) << 16 | u64::from(k);
+        self.whole.extend(net.lines.iter().map(line));
+        let name = self.names.get(&self.whole[..]).cloned();
+        self.asked += 1;
+        self.met += usize::from(name.is_some());
+        name
+    }
+
+    /// Keep the name of the drawing at hand. All of them take at most so many
+    /// bytes.
+    pub(super) fn keep(&mut self, name: Rc<[u8]>, most: usize) {
+        let size = 8 * self.whole.len() + name.len() + KEPT;
+        if self.bytes + size > most {
+            self.forget();
+        }
+        if size <= most && !self.whole.is_empty() {
+            self.names.insert(self.whole[..].into(), name);
+            self.bytes += size;
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.names.clear();
+        self.bytes = 0;
     }
 }
 

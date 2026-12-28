@@ -1299,7 +1299,8 @@ pub(super) struct Solver<'a, W> {
     /// found.
     pause: usize,
     found: Option<W>,
-    memo: Map<Box<[u8]>, Known<W>>,
+    memo: Map<Rc<[u8]>, Known<W>>,
+    drawn: name::Drawn,
     net: name::Net,
     classes: name::Classes,
     floor: Floor,
@@ -1330,6 +1331,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             pause: usize::MAX,
             found: None,
             memo: Map::default(),
+            drawn: name::Drawn::default(),
             net: name::Net::default(),
             classes: name::Classes::default(),
             floor: Floor::default(),
@@ -1871,21 +1873,30 @@ impl<'a, W: Weight> Solver<'a, W> {
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
         });
-        let key: Option<Box<[u8]>> = if small.is_some() || !may(Rule::Memory) {
+        let key: Option<Rc<[u8]>> = if small.is_some() || !may(Rule::Memory) {
             self.classes.rank.clear();
             None
         } else {
             self.spend(self.net.size() / 1024)?;
-            self.net.name(&mut self.classes, None, &[]);
-            if let Some(k) = self.memo.get(&self.classes.key[..]) {
-                let v = k.value.cost();
-                if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
-                    self.hits += 1;
-                    let over = !k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c);
-                    return Ok(if over { W::none() } else { k.value.clone() });
-                }
+            // The same drawing as before still has its name.
+            let old = self.drawn.find(&self.net);
+            if let Some(w) = old.as_ref().and_then(|key| self.known(key, cap)) {
+                return Ok(w);
             }
-            Some(self.classes.key[..].into())
+            self.net.name(&mut self.classes, None, &[]);
+            match old {
+                None => {
+                    let key: Rc<[u8]> = self.classes.key[..].into();
+                    let all = self.usage.limits.table_bytes;
+                    let free = all.saturating_sub(self.live + self.held);
+                    self.drawn.keep(key.clone(), free.min(all / 16));
+                    if let Some(w) = self.known(&key, cap) {
+                        return Ok(w);
+                    }
+                    Some(key)
+                }
+                old => old,
+            }
         };
         let before = self.steps;
         let step = |i: u32| self.first[st.vars[i as usize] as usize];
@@ -1945,6 +1956,17 @@ impl<'a, W: Weight> Solver<'a, W> {
         Ok(total)
     }
 
+    /// What was found out about the part with this name, if that is enough.
+    fn known(&mut self, key: &[u8], cap: Option<i64>) -> Option<W> {
+        let k = self.memo.get(key)?;
+        let past = cap.zip(k.value.cost()).is_some_and(|(c, v)| v >= c);
+        if !k.exact && !past {
+            return None;
+        }
+        self.hits += 1;
+        Some(if past { W::none() } else { k.value.clone() })
+    }
+
     /// Does every condition stay the same when the two change places?
     fn alike(&self, st: &State<W>, i: u32, j: u32) -> bool {
         let (i, j) = (i as usize, j as usize);
@@ -1999,9 +2021,9 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     // The table is a memory aid. When it is full, forget what was cheapest
     // to find.
-    fn store(&mut self, key: Box<[u8]>, value: W, exact: bool, steps: usize) {
+    fn store(&mut self, key: Rc<[u8]>, value: W, exact: bool, steps: usize) {
         let size = key.len() + KEPT;
-        let limit = self.usage.limits.table_bytes - self.held;
+        let limit = self.usage.limits.table_bytes - self.held - self.drawn.bytes;
         if size > limit / 4 {
             return;
         }
@@ -2016,7 +2038,7 @@ impl<'a, W: Weight> Solver<'a, W> {
         if self.memo.insert(key, known).is_none() {
             self.live += size;
         }
-        let _ = self.usage.table(self.live + self.held);
+        let _ = self.usage.table(self.live + self.held + self.drawn.bytes);
     }
 }
 
