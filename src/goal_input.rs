@@ -2,7 +2,7 @@
 use super::{calculus, finite::Domain, sum::Range, Goal, Problem};
 use crate::{polynomial, Rational as Q, Result};
 use num_integer::Integer;
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -533,6 +533,28 @@ impl Reader<'_> {
         self.text = tail;
         Ok(Expr::Number(polynomial::rational(&json!(s))?))
     }
+    /// A written exponent and whether it is negative. A constant in brackets
+    /// is folded here, so its value has the limit of a written one.
+    fn raised(&mut self) -> Result<(usize, bool)> {
+        let folded = |e: Expr| {
+            let k = e.constant().filter(Q::is_integer).ok_or(SYNTAX)?;
+            let n = k.numer().magnitude().to_usize().ok_or(SYNTAX)?;
+            Ok((n, k.is_negative()))
+        };
+        if self.eat('{') {
+            return folded(self.group('}')?);
+        }
+        let inverse = self.eat('-');
+        if self.peek() == Some('(') {
+            let (n, negative) = folded(self.atom()?)?;
+            return Ok((n, inverse != negative));
+        }
+        self.text = self.text.trim_start();
+        let len = self.text.bytes().take_while(u8::is_ascii_digit).count();
+        let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
+        self.text = &self.text[len..];
+        Ok((n, inverse))
+    }
     fn signed(&mut self) -> Result<Expr> {
         let negative = self.eat('-');
         let mut v = self.atom()?;
@@ -540,12 +562,7 @@ impl Reader<'_> {
             v = self.scalar("factorial", vec![v])?;
         }
         if self.eat('^') {
-            let braces = self.eat('{');
-            let inverse = self.eat('-');
-            self.text = self.text.trim_start();
-            let len = self.text.bytes().take_while(u8::is_ascii_digit).count();
-            let n = self.text[..len].parse::<usize>().map_err(|_| SYNTAX)?;
-            self.text = &self.text[len..];
+            let (n, inverse) = self.raised()?;
             let max = match self.mode {
                 // The remainder of a power needs no power.
                 ReadMode::Modular | ReadMode::Shared => 65536,
@@ -554,7 +571,7 @@ impl Reader<'_> {
                 ReadMode::Terms => EXPR_SIZE,
                 _ => 32,
             };
-            if n == 0 || n > max || (braces && !self.eat('}')) {
+            if n == 0 || n > max {
                 return Err(SYNTAX.into());
             }
             v = Expr::Power(Box::new(v), n);

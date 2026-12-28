@@ -744,9 +744,6 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
         };
         if let Some((ids, domain)) = declaration {
             for id in ids.split(',') {
-                if !finite && names.len() >= crate::goal::MODEL_AXES {
-                    return Err(LIMIT.into());
-                }
                 let var = g.nodes.insert_full(Node::Var(names.len())).0;
                 register(&mut symbols, id, var)?;
                 names.push(id.trim().to_owned());

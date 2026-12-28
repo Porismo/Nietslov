@@ -94,6 +94,23 @@ impl Predicate {
                 });
             }
         }
+        // Different values are different in every pair, as in a declaration.
+        if let Some(list) = s
+            .strip_prefix("all_different(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let xs = parts(list, ',')?;
+            if xs.len() < 2 {
+                return Err(BAD.into());
+            }
+            let mut pairs = vec![];
+            for (i, x) in xs.iter().enumerate() {
+                for y in &xs[..i] {
+                    pairs.push(atom(y.trim(), x.trim(), "!=")?);
+                }
+            }
+            return Ok(Self::All(pairs));
+        }
         let mut level = 0;
         for (i, c) in s.char_indices() {
             match c {

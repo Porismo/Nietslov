@@ -470,6 +470,7 @@ goal: {count: all}
 Four pairs satisfy this equation. The unknowns can be `integer`, `natural`
 or `positive_integer`. Constraints are equations, comparisons and
 exclusions between polynomials with integer or rational coefficients.
+`all_different(x,y,z)` excludes equal values in every pair.
 
 A count needs a finite range for every unknown whose value is not already
 fixed by the others. The solver removes unknowns through affine equations and
@@ -1127,13 +1128,15 @@ comparison with composition disabled.
 | Evaluate, Compute, Calculate or Find | An exact rational value for a closed expression |
 | Expand or Simplify | Polynomial coefficients with their exponent vectors in first variable order, or a scalar |
 | Solve | A unique assignment, the complete set of rational or real roots, all assignments or the empty set |
-| Factor | A scalar and primitive linear factors with multiplicities |
+| Factor | A scalar and irreducible factors over the rationals with multiplicities |
 | Sum *expression* for i=A..B | A polynomial in the upper endpoint, the empty-range result and a value when B is numeric |
 | Determine *expression* given *equations* | One value shared by all solutions and an example establishing existence |
 | Image *expression* given *equations* | Every value with a witness, or the finite complement of a coordinate image |
 
 Use single Latin letters, decimal or integer literals, parentheses, `+`,
 `-`, `*`, division by nonzero scalars and integer powers of magnitude 1–32.
+An exponent in brackets can be a whole constant, such as `2^(2^3)` or
+`x^(2+1)`, with the same limit on its value.
 In a [composed target](#composed-observations), divisors and bases of
 negative powers can also vary if each case proves them nonzero.
 Write explicit products when in
@@ -1329,7 +1332,8 @@ Each new declaration starts an independent group.
 | `alike (x,y)` | Choices that [count as the same](#counting-up-to-declared-changes) |
 
 Both ranges and lists work with all three binding forms. Use comparisons
-`=`, `!=`, `<`, `<=`, `>`, `>=`. Conjunction `&` binds tighter than
+`=`, `!=`, `<`, `<=`, `>`, `>=` and `all_different(x,y,z)` for values that
+differ in every pair. Conjunction `&` binds tighter than
 disjunction `|`. Retain [object declarations](#mathematical-objects)
 and their constraints if needed. Every unbound field must reduce to a
 function of the positions. Unknown continuous choices have no implied
@@ -1435,7 +1439,8 @@ Some general facts shorten this.
   read one unknown. Every factor goes along with its unknown. So a product needs
   no unknown of its own, and what independent parts add up to multiplies. If the
   target has several products, this way takes turns with carrying the target as
-  one number.
+  one number. Constant parts go into the coefficients exactly. A target too
+  large to carry goes this way even if it reads only one unknown.
 - The size of a determinant is the product of the distances of each row from
   the span of the rows before it (`volume`). This bounds what the free rows can
   add, and some free row has at least the average share. Exchanging or negating
@@ -1828,7 +1833,7 @@ equation that is checked or solved. The default budget is 16,384.
 Incomplete searches, table limits and arithmetic overflow leave the
 answer open.
 
-The graph of a model accepts up to 2 MiB of input, 128 scalars and 65,536
+The graph of a model accepts up to 2 MiB of input, 4,096 names and 65,536
 comparisons. It supports integer constants, addition, subtraction,
 multiplication, positive integral powers up to 32, `max` and square
 determinants of order at most 12.
@@ -2449,16 +2454,13 @@ general formula.
 
 ```sh
 nietslov construct '{"problem":"Solve y^4=4*y^2 over the reals"}'
-nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
 ```
 
 For one nonlinear equality in one variable, `Solve` can return `roots`
-as sorted pairs of exact values and positive multiplicities. The first
+as sorted pairs of exact values and positive multiplicities. The
 example gives `[["-2",1],["0",2],["2",1]]`. An explicit `over the reals`
 or `over the complex numbers` is supported when the conclusion holds over
-every field of characteristic zero. `Factor` returns the scalar times
-the product of `(linear * variable + constant)^multiplicity` for each
-factor. Append `over the integers` to require integral coefficients.
+every field of characteristic zero.
 
 The index searches for rational roots after clearing denominators. For
 primitive leading coefficient a > 0, every rational root x has integral
@@ -2467,10 +2469,43 @@ a·x and |a·x| is at most a plus the largest absolute nonleading coefficient.
 remaining degree. The index accepts degrees through 12 and a radius under
 2⁶⁴. Work counts states, addressed candidates and exact division attempts.
 Native verification of rational roots uses exact division without
-repeating the search. Lean checks the product identity, and for `Solve`
-also the equivalence between the equation and the stated solution set.
-`Factor` needs rational roots throughout. Any other factor gives the
-reason `unresolved factor`.
+repeating the search. Lean checks the product identity and the
+equivalence between the equation and the stated solution set.
+
+### Irreducible factors
+
+```sh
+nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
+nietslov construct '{"problem":"Factor x^4+4*y^4"}'
+```
+
+`Factor` writes a polynomial with rational coefficients as a rational
+`scalar` times powers of `factors` that no product of two polynomials
+with rational coefficients gives. Each factor lists its `terms` as
+exponent vectors in the order of `variables` with whole coefficients,
+in increasing order of the vectors. The coefficients have no common
+divisor and the last term is positive. Factors come in increasing total
+degree, then by their terms from the last one down, each with its
+`multiplicity`. The second example gives
+`(x^2-2*x*y+2*y^2)*(x^2+2*x*y+2*y^2)`. Append `over the integers` to
+require integral coefficients. The scalar is then whole as well.
+
+The search takes out the common divisor, the powers of each unknown and
+the repeated factors. It splits what is left modulo primes below 2³¹,
+lifts the pieces to a power of the prime and multiplies subsets of them
+in increasing size until the factors divide. Kronecker's substitution
+turns several unknowns into one, which needs (d₁+1)·…·(dₙ+1) ≤ 1024 for
+the degree dᵢ in each unknown. Work counts operations on machine words
+of the numbers, 1024 to a unit. A polynomial with many factors modulo
+every prime needs many subsets, and the budget limits them.
+
+The replay multiplies the factors out and compares the product with the
+polynomial. Then it factors every factor again and accepts it only if
+it stays whole. The degrees of its factors modulo a few primes usually
+prove this without lifting. Lean checks the product identity when every
+factor has degree one and refuses the others with the reason
+`Lean proves only that factors of degree one do not split`. Without the
+rule `factors` the reason is `unresolved factor`.
 
 ### Real solutions
 

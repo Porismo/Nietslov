@@ -1366,15 +1366,18 @@ The number of boundaries can grow linearly with the largest threshold.
 
 Run `nietslov run complete-roots --output roots` with Lean 4.37.1 on PATH.
 The [study](complete_roots.rs) passes ten questions to the public engine.
-The previous release answered none. The new engine solves four equations
-and factors two polynomials. Lean checks all six, including signs, scale
-and repeated roots. A separate control generates 91 expanded quadratics
-and checks the exact answers against the roots used to generate them.
+The previous release answered none. The engine solves four equations
+and factors three polynomials, one of them in two unknowns. Lean checks
+all seven, including signs, scale and repeated roots. A separate control
+generates 91 expanded quadratics and checks the exact answers against the
+roots used to generate them.
 
 On (x − 13)(x² + 2) = 0 the index finds 13. After exact division the
-residual degree is two. The solver withholds the list. The other three
-misses are a multivariate polynomial, the zero polynomial and an equation
-with irrational roots. The study below solves the latter. Inspect `roots/result.json` or run
+residual degree is two. The solver withholds the list. The other two
+misses are the zero polynomial and an equation with irrational roots.
+The study below solves the latter. `Factor` no longer searches for roots:
+it splits u² − v², which the search for roots refused, and needs 5 and 3
+units instead of 20 for the two polynomials in one unknown. Inspect `roots/result.json` or run
 `(cd roots && lean Proof2.lean)` to check the repeated root case separately.
 
 The median release time per ten requests through `agent --jsonl` rose
