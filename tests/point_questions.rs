@@ -1,7 +1,7 @@
 //! Questions about many points as a whole. One typical pair stands for all.
 use nietslov::{
     execute,
-    goal::{discover, Answer, Certificate},
+    goal::{discover, discover_with_resources, Answer, Certificate, Resources, Rule, Rules},
     lean,
 };
 use serde_json::{json, Value};
@@ -342,7 +342,13 @@ fn a_question_that_writes_out_all_pairs_has_a_lean_proof() {
             "places.limit",
         ),
     ] {
-        let c = discover(&q, 10 * WORK).certificate.unwrap();
+        // Squares alone prove some of these too, and which proof comes first
+        // depends on the rounding of the machine.
+        let limits = Resources {
+            without: Rules::NONE.with(Rule::Squares).with(Rule::Split),
+            ..Resources::with_work(10 * WORK)
+        };
+        let c = discover_with_resources(&q, limits).certificate.unwrap();
         let answer = serde_json::to_value(&c.answer).unwrap();
         assert_eq!(answer["value"], value, "{q}");
         assert!(c.lean_source().unwrap().contains(by), "{q}");
