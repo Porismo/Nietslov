@@ -132,6 +132,31 @@ impl Statement {
 }
 
 impl Stage {
+    /// Give an inverse the sign of what it is the inverse of. Programs of low
+    /// degree see it only where that is linear.
+    pub(super) fn inverses(&mut self, left: &mut usize) -> Result<()> {
+        for row in 0..self.s.equal.len() {
+            for i in 0..self.s.names.len() {
+                let (p, known) = (&self.s.equal[row], self.s.signs());
+                spend(left, p.0.len() + self.s.least.len())?;
+                let inverse = |m: &Monomial| (*m == Monomial::ONE) != (m.get(i) > 0);
+                if p.degree() > 2
+                    && known[i].is_none()
+                    && p.0.keys().all(inverse)
+                    && self.s.forced(&known, (true, row), i, left)?.is_some()
+                {
+                    let step = Step::Sign {
+                        equation: true,
+                        row,
+                        unknown: self.s.names[i].clone(),
+                    };
+                    self.apply(step, left)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Give unknowns and factors the signs that the rows force.
     fn sign(&mut self, left: &mut usize) -> Result<()> {
         'next: for _ in 0..SIGNS {
