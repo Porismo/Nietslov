@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod pieces;
 #[path = "goal_multiplier_points.rs"]
 mod points;
+#[path = "goal_multiplier_proof.rs"]
+mod proof;
+pub(in crate::goal) use proof::{Above, Parts, Shown, Sum};
 #[path = "goal_multiplier_search.rs"]
 mod search;
 #[path = "goal_surd.rs"]
@@ -23,7 +26,7 @@ mod surd;
 use surd::Surd;
 
 pub(super) type Monomial = Vec<(usize, u32)>;
-pub(super) type Poly = BTreeMap<Monomial, Surd>;
+pub(in crate::goal) type Poly = BTreeMap<Monomial, Surd>;
 const TERMS: usize = 20_000;
 const BAD: &str = "invalid multiplier bound";
 
@@ -57,16 +60,15 @@ pub(super) fn combine(p: &mut Poly, q: &Poly, scale: &Surd) {
     }
 }
 
-/// `p` less the multiple of `a` that removes the most terms.
-fn without(p: &Poly, a: &Poly) -> Poly {
+/// The multiple of `a` that removes the most terms of `p`, and what is left.
+fn without(p: &Poly, a: &Poly) -> (Surd, Poly) {
     let shared = a.iter().filter(|t| !t.0.is_empty());
     let factors: Vec<_> = shared.filter_map(|(m, c)| Some(p.get(m)? / c)).collect();
     let often = |f: &&Surd| factors.iter().filter(|g| g == f).count();
-    let mut q = p.clone();
-    if let Some(f) = factors.iter().max_by_key(often) {
-        combine(&mut q, a, &-f);
-    }
-    q
+    let most = factors.iter().max_by_key(often);
+    let (by, mut q) = (most.cloned().unwrap_or_else(Surd::zero), p.clone());
+    combine(&mut q, a, &-&by);
+    (by, q)
 }
 
 fn merge(a: &Monomial, b: &Monomial) -> Monomial {
@@ -120,6 +122,9 @@ pub(super) struct System {
     pub scale: Option<usize>,
     /// Whether another row was shortened with that one.
     pub tied: bool,
+    /// The multiples of equations that rows have lost, in this order: the
+    /// row, the factor and the equation. Numbers run over `equal` and `least`.
+    pub taken: Vec<(usize, Surd, usize)>,
 }
 
 struct Lower<'a> {
@@ -293,6 +298,7 @@ impl Graph {
             objective,
             scale: None,
             tied: false,
+            taken: vec![],
         };
         s.trim();
         s.fix_scale(left)?;
@@ -382,33 +388,50 @@ impl Graph {
         };
         let s = self.system(p.task, left)?.ok_or(BAD)?;
         let met = points.is_empty() && self.reaches(p, example, value, left)?;
-        let value = Surd::read(value)?;
-        let value = if p.task == Goal::Maximum {
-            -value
-        } else {
-            value
-        };
+        let (value, weights) = stated(p.task, value, weights)?;
         let met = met
             || !points.is_empty() && {
                 let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
                 s.attains(&mut point, &value, left)?
             };
-        let weights = weights
-            .iter()
-            .map(|(i, w)| Ok((*i, Surd::read(w)?)))
-            .collect::<Result<Vec<_>>>()?;
-        let mut roots = weights
-            .iter()
-            .map(|w| w.1.root())
-            .chain([value.root()])
-            .filter(|d| *d > 0);
-        let first = roots.next();
-        if roots.any(|d| Some(d) != first) {
-            return Err(BAD.into());
-        }
         let ok = met && s.proves(&value, &weights, left)?;
         ok.then_some(()).ok_or_else(|| BAD.into())
     }
+
+    /// The parts of such a proof, for its export.
+    pub(in crate::goal) fn explained(
+        &self,
+        task: Goal,
+        value: &str,
+        weights: &[(usize, String)],
+        left: &mut usize,
+    ) -> Result<Option<Parts>> {
+        let s = self.system(task, left)?.ok_or(BAD)?;
+        let (value, weights) = stated(task, value, weights)?;
+        s.explained(&value, &weights, left)
+    }
+}
+
+/// The least value of the objective, and the weights of the rows. All numbers
+/// share one root.
+fn stated(
+    task: Goal,
+    value: &str,
+    weights: &[(usize, String)],
+) -> Result<(Surd, Vec<(usize, Surd)>)> {
+    let value = Surd::read(value)?;
+    let value = if task == Goal::Maximum { -value } else { value };
+    let weights = weights
+        .iter()
+        .map(|(i, w)| Ok((*i, Surd::read(w)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let all = weights.iter().map(|w| w.1.root()).chain([value.root()]);
+    let mut roots = all.filter(|d| *d > 0);
+    let first = roots.next();
+    if roots.any(|d| Some(d) != first) {
+        return Err(BAD.into());
+    }
+    Ok((value, weights))
 }
 
 impl System {
@@ -513,11 +536,11 @@ impl System {
                         continue;
                     }
                     spend(left, a.len() + p.len())?;
-                    let q = without(p, a);
+                    let (f, q) = without(p, a);
                     let (before, after) = (support(p).len(), support(&q).len());
                     if after > 0 && after < before {
                         saved += before - after;
-                        next.push((j, q));
+                        next.push((j, f, q));
                     }
                 }
                 if saved > most {
@@ -529,7 +552,8 @@ impl System {
             }
             self.tied |= self.scale == Some(by);
             let all = self.equal.len();
-            for (j, q) in changed {
+            for (j, f, q) in changed {
+                self.taken.push((j, f, by));
                 match j.checked_sub(all) {
                     Some(k) => self.least[k] = q,
                     None => self.equal[j] = q,

@@ -3,7 +3,7 @@
 //! well.
 use super::{
     quotients::{minus, Signs},
-    ratio, refused, tree, Kind, Known, Monomial, Poly, Step, Writer, BAD,
+    ratio, refused, tree, Kind, Monomial, Poly, Step, Writer, BAD,
 };
 use crate::{goal::input::Tree, Rational as Q, Result};
 use num_traits::One;
@@ -12,23 +12,8 @@ impl Writer {
     /// What the rows say about signs, and lines for those of the unknowns.
     fn signs(&self, left: &mut usize) -> Result<(Signs, String)> {
         let all = self.known()?;
-        let known = Known {
-            names: all.names,
-            zero: all.zero.into_iter().filter(Option::is_some).collect(),
-            ..Known::default()
-        };
-        let mut out = Signs {
-            known,
-            above: vec![],
-            plain: (0..self.names.len()).map(Poly::unknown).collect(),
-        };
-        for (i, row) in all.least.into_iter().enumerate().filter(|r| r.1.is_some()) {
-            let claim = self.least.get(i).and_then(|f| Some(f.as_ref()?.0));
-            let claim = claim.filter(|c| self.claims[*c].kind == Kind::Least(true));
-            let proof = claim.map(|c| format!("(rise {})", self.path(c)));
-            out.known.least.push(row);
-            out.above.push(proof);
-        }
+        let mut out = self.above(&all, 0..all.least.len());
+        out.known.zero = all.zero.into_iter().filter(Option::is_some).collect();
         let (k, mut lines) = (self.claims.len(), String::new());
         for (v, sign) in self.stage.s.signs().into_iter().enumerate() {
             let row = out.position(&Poly::unknown(v));

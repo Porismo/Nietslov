@@ -3683,8 +3683,11 @@ is a premise of the bound instead.
 Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. An equation first
-shortens the other rows where it saves the most terms. Lean does not check it,
-so a short search for squares comes before it.
+shortens the other rows where it saves the most terms. A short search for
+squares comes before it. In Lean a piece that is no sum of squares gets a row
+of its own: something positive times the piece is a sum of squares, each times
+signs and rows, plus multiples of the equations. A piece that needs more than
+that is refused with `a piece of another form has no Lean export`.
 
 ### Bounds on sums of powers
 

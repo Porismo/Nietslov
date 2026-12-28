@@ -1050,6 +1050,37 @@ fn turn(
     Ok(())
 }
 
+/// The dot products of a table.
+fn products(table: &PointTable, field: &mut Field) -> Result<Vec<Vec<Poly>>> {
+    let mut read = |r: &Vec<String>| r.iter().map(|v| field.read(v)).collect();
+    table.products.iter().map(&mut read).collect()
+}
+
+/// The values of these unknowns. A table names the coordinates of its points.
+pub(super) fn values(
+    names: &[String],
+    example: &BTreeMap<String, String>,
+    tables: &[PointTable],
+    field: &mut Field,
+    left: &mut usize,
+) -> Result<Vec<Poly>> {
+    let mut all = BTreeMap::new();
+    for (name, v) in example {
+        all.insert(name, field.read(v)?);
+    }
+    for table in tables {
+        let order: Vec<usize> = (0..table.products.len()).collect();
+        let own = products(table, field)?;
+        let found = coordinates(field, own, &order, table.coordinates.len(), left)?;
+        for (axis, names) in table.coordinates.iter().enumerate() {
+            let own = found.iter().map(|x| x[axis].clone());
+            all.extend(names.iter().zip(own));
+        }
+    }
+    let own = |n: &String| all.get(n).cloned().ok_or_else(|| BAD.to_string());
+    names.iter().map(own).collect()
+}
+
 /// The example as values of all unknowns.
 fn placed(
     q: &Many,
@@ -1063,11 +1094,7 @@ fn placed(
     let (names, [table]) = (&whole.s.names, tables) else {
         return Err(refused("a bound on averages without points"));
     };
-    let read = |r: &Vec<String>, field: &mut Field| -> Result<Vec<Poly>> {
-        r.iter().map(|v| field.read(v)).collect()
-    };
-    let products = table.products.iter().map(|r| read(r, field));
-    let products = products.collect::<Result<Vec<_>>>()?;
+    let products = products(table, field)?;
     let mut hidden = hidden.iter();
     let mut out = vec![Poly::default(); names.len()];
     for (x, name) in out.iter_mut().zip(names) {

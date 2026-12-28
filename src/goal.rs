@@ -1970,6 +1970,20 @@ impl Certificate {
         {
             return squares::powers_lean(&self.problem, value, example, proof, work);
         }
+        if let Answer::Bound {
+            value,
+            example,
+            points,
+            proof: BoundProof::Split { weights },
+        } = &self.answer
+        {
+            let Some(input::Space::Factored(g)) = &p.space else {
+                return Err("invalid bound".into());
+            };
+            let parts = |left: &mut usize| g.explained(p.task, value, weights, left);
+            let answer = (&value[..], example, &points[..]);
+            return squares::lean::pieces_lean(&self.problem, answer, parts, work);
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);
         }
