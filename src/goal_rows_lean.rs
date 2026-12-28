@@ -1,7 +1,7 @@
 //! The rows and the objective of a question as trees, in the order in which
 //! its statement lists them. One tree gives both the Lean statement and the
 //! data for the checker, so the two always have the same shape.
-use super::{minors, Domain, Graph, Node, Problem};
+use super::{minors, Domain, Graph, Id, Node, Problem};
 use crate::{goal::input::Expr, Int, Rational as Q, Result};
 use num_traits::{One, Signed, Zero};
 use std::rc::Rc;
@@ -145,26 +145,6 @@ impl Tree {
             Self::Quotient(_, _, own) => own.data(),
         }
     }
-
-    /// The inverse of a divisor, with an unknown for each factor. The last
-    /// factor comes first, as in the statement that the engine solves.
-    fn inverse(&self, count: usize, factors: &mut Vec<Self>) -> Option<Self> {
-        Some(match self {
-            Self::Both('*', a, b) => {
-                let b = b.inverse(count, factors)?;
-                Self::both('*', &a.inverse(count, factors)?, &b)
-            }
-            Self::Power(a, k) => Self::Power(a.inverse(count, factors)?.into(), *k),
-            _ => match self.constant() {
-                Some(q) if q.is_zero() => return None,
-                Some(q) => Self::number(&q.recip()),
-                None => {
-                    factors.push(self.clone());
-                    Self::Unknown(count + factors.len() - 1)
-                }
-            },
-        })
-    }
 }
 
 /// A quotient whose divisor is not a number.
@@ -197,6 +177,29 @@ pub(in crate::goal) struct Rows {
 type Sized = (Tree, usize, usize);
 
 impl Graph {
+    /// The inverse of a divisor, with an unknown for each factor. The last
+    /// factor comes first, as in the statement that the engine solves.
+    fn inverse(&self, id: Id, done: &[Option<Sized>], factors: &mut Vec<Tree>) -> Option<Tree> {
+        Some(match &self.nodes[id] {
+            Node::Binary('*', a, b) => {
+                let b = self.inverse(*b, done, factors)?;
+                Tree::both('*', &self.inverse(*a, done, factors)?, &b)
+            }
+            Node::Power(a, k) => Tree::Power(self.inverse(*a, done, factors)?.into(), *k),
+            _ => {
+                let t = &done[id].as_ref()?.0;
+                match t.constant() {
+                    Some(q) if q.is_zero() => return None,
+                    Some(q) => Tree::number(&q.recip()),
+                    None => {
+                        factors.push(t.clone());
+                        Tree::Unknown(self.domains.len() + factors.len() - 1)
+                    }
+                }
+            }
+        })
+    }
+
     fn trees(&self, rows: &mut Rows) -> Vec<Option<Sized>> {
         let mut out: Vec<Option<Sized>> = vec![];
         for node in &self.nodes {
@@ -205,14 +208,13 @@ impl Graph {
             let next = match node {
                 Node::Var(i) => Some((Tree::Unknown(*i), 1, 1)),
                 Node::Num(n) => Some((Tree::Number(Int::from(*n)), 1, 1)),
-                Node::Binary(op, a, b) => get(*a).zip(get(*b)).and_then(|(a, b)| {
+                Node::Binary(op, a, of_b) => get(*a).zip(get(*of_b)).and_then(|(a, b)| {
                     let tree = match op {
                         '+' | '-' | '*' => Tree::both(*op, &a.0, &b.0),
                         '/' => match a.0.over(&b.0) {
                             Some(tree) => tree,
                             None => {
-                                let count = self.domains.len();
-                                let inverse = b.0.inverse(count, &mut rows.factors)?;
+                                let inverse = self.inverse(*of_b, &out, &mut rows.factors)?;
                                 let own = Tree::both('*', &a.0, &inverse).into();
                                 rows.quotients.push(Divided {
                                     top: a.0.clone(),

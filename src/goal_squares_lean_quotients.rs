@@ -346,7 +346,8 @@ impl Question {
             let x = Tree::Unknown(v);
             if let Some((below, proof)) = s.find(&x, left)? {
                 let text = zero(&x, below)?;
-                lines += &format!("    have b{v} : (0 : K) < {text} := {proof}\n");
+                lines +=
+                    &format!("    have b{v} : (0 : K) < {text} := by have g := {proof}; exact g\n");
                 s.unknown(v, below, format!("b{v}"), left)?;
             }
         }
@@ -354,7 +355,7 @@ impl Question {
             return Ok(None);
         };
         let text = zero(t, below)?;
-        lines += &format!("    have a{i} : (0 : K) < {text} := {proof}\n");
+        lines += &format!("    have a{i} : (0 : K) < {text} := by have g := {proof}; exact g\n");
         Ok(Some((below, lines)))
     }
 
@@ -406,8 +407,13 @@ impl Question {
             }
             (Tree::Power(a, k), Tree::Power(u, _)) => format!("(powered {} {k})", self.undo(a, u)?),
             _ => {
-                let (by, inverse) = (by.flat(&self.names)?, inverse.flat(&self.names)?);
-                format!("(show {inverse} * {by} = (1 : K) by grind)")
+                // Two numbers.
+                let all = Tree::both('*', inverse, by);
+                let text = all.flat(&self.names)?;
+                let all = Tree::both('-', &all, &Tree::Number(crate::Int::one()));
+                let size = (&measure(&all, &[]).0.into(), 0);
+                let shown = Known::default().show(&all.data(), size, &[], &[], true)?;
+                format!("(show {text} = (1 : K) by have g := eq {shown}; exact g)")
             }
         })
     }
