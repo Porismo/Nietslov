@@ -732,65 +732,76 @@ impl Row {
     }
 
     /// Write the row so that equal conditions look equal: weights start at
-    /// zero, share no divisor and exceed no slack. None: it says nothing.
-    fn shape(&self, get: impl Fn(u32) -> Mask) -> Option<Shape> {
-        let mut rhs = self.rhs;
-        let mut top = 0;
-        let mut terms: Vec<(u32, Vec<(usize, i64)>)> = self
-            .terms
-            .iter()
-            .map(|(v, xs)| {
-                let m = get(*v);
-                let (lo, hi) = xs.ends(m);
-                rhs -= lo;
-                top += hi - lo;
-                (*v, bits(m).map(|i| (i, xs[i] - lo)).collect())
-            })
-            .collect();
+    /// zero, share no divisor and exceed no slack. False if it says nothing.
+    /// `get` tells what an unknown can take and the first of its events.
+    fn shape(&self, get: impl Fn(u32) -> (Mask, u32), s: &mut Shape) -> bool {
+        let (mut rhs, mut top) = (self.rhs, 0);
+        s.worth.clear();
+        s.ends.clear();
+        for (v, xs) in &self.terms {
+            let (m, e) = get(*v);
+            let (lo, hi) = xs.ends(m);
+            rhs -= lo;
+            top += hi - lo;
+            s.worth
+                .extend(bits(m).zip(e..).map(|(p, e)| (e, xs[p] - lo)));
+            s.ends.push((s.worth.len() as u32, hi - lo));
+        }
         loop {
             if self.op == Op::AtMost {
                 if top <= rhs {
-                    return None;
+                    return false;
                 }
                 let slack = top - rhs;
-                for (_, xs) in &mut terms {
-                    let floor = xs.iter().map(|x| x.1).max().unwrap() - slack;
+                let mut from = 0;
+                for (end, most) in &mut s.ends {
+                    let floor = *most - slack;
                     if floor > 0 {
-                        for x in xs.iter_mut() {
+                        for x in &mut s.worth[from..*end as usize] {
                             x.1 = x.1.max(floor) - floor;
                         }
+                        *most = slack;
                         rhs -= floor;
                         top -= floor;
                     }
+                    from = *end as usize;
                 }
             }
-            let g = terms
+            let g = s
+                .worth
                 .iter()
-                .flat_map(|t| &t.1)
-                .fold(0, |g, x| if g == 1 { 1 } else { gcd(g, x.1) });
+                .try_fold(0, |g, x| Some(gcd(g, x.1)).filter(|&g| g != 1));
+            let g = g.unwrap_or(1);
             if g <= 1 || self.op != Op::AtMost && rhs % g != 0 {
                 break;
             }
             rhs = rhs.div_euclid(g);
             top /= g;
-            terms
-                .iter_mut()
-                .flat_map(|t| &mut t.1)
-                .for_each(|x| x.1 /= g);
+            s.worth.iter_mut().for_each(|x| x.1 /= g);
+            s.ends.iter_mut().for_each(|x| x.1 /= g);
         }
         if self.op != Op::AtMost && rhs > top - rhs {
             rhs = top - rhs;
-            for (_, xs) in &mut terms {
-                let w = xs.iter().map(|x| x.1).max().unwrap();
-                xs.iter_mut().for_each(|x| x.1 = w - x.1);
+            let mut from = 0;
+            for &(end, most) in &s.ends {
+                let own = &mut s.worth[from..end as usize];
+                own.iter_mut().for_each(|x| x.1 = most - x.1);
+                from = end as usize;
             }
         }
-        Some(Shape { rhs, terms })
+        s.rhs = rhs;
+        true
     }
 }
+
+/// A row in its plain form.
+#[derive(Default)]
 struct Shape {
     rhs: i64,
-    terms: Vec<(u32, Vec<(usize, i64)>)>,
+    /// What each event adds, one unknown after the other.
+    worth: Vec<(u32, i64)>,
+    /// Where the events of each unknown end, and the most they add.
+    ends: Vec<(u32, i64)>,
 }
 
 impl Pair {
@@ -1277,6 +1288,7 @@ pub(super) struct Solver<'a, W> {
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
     memo: Map<Box<[u8]>, Known<W>>,
+    net: name::Net,
     classes: name::Classes,
     floor: Floor,
     out: Out,
@@ -1303,6 +1315,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             first: vec![],
             whole: None,
             memo: Map::default(),
+            net: name::Net::default(),
             classes: name::Classes::default(),
             floor: Floor::default(),
             out: Out::default(),
@@ -1815,7 +1828,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             }
             return self.solve(st, cap, None);
         }
-        let net = self.net(&st);
+        self.net.draw(&st, &self.place);
         // Naming a small part costs more than solving it.
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
@@ -1824,8 +1837,8 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.classes.rank.clear();
             None
         } else {
-            self.spend(net.size() / 1024)?;
-            net.name(&mut self.classes, None, &[]);
+            self.spend(self.net.size() / 1024)?;
+            self.net.name(&mut self.classes, None, &[]);
             if let Some(k) = self.memo.get(&self.classes.key[..]) {
                 let v = k.value.cost();
                 if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
@@ -1842,6 +1855,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             name::SHARE => (0..st.vars.len() as u32).map(step).min(),
             _ => None,
         };
+        let net = &self.net;
         let ways = net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
         // Unknowns that can change places need only one of them tried.
         let mut kinds: Vec<(u32, Mask, u32)> = vec![];

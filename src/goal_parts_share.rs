@@ -174,7 +174,8 @@ impl<W: Weight> Solver<'_, W> {
             if last == 0 || step.iter().filter(|&&s| s == last).count() < 2 {
                 continue;
             }
-            let net = self.net(&p);
+            let mut net = Net::default();
+            net.draw(&p, &self.place);
             let who: Vec<u32> = (0..n as u32).collect();
             let top = last;
             while last > 0 {
