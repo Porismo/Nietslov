@@ -216,3 +216,49 @@ fn an_irrational_best_value_is_named_before_the_question() {
         assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }
 }
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn a_bound_on_quotients_has_a_lean_proof() {
+    for (q, value, part) in [
+        (
+            "Model positive a,b,c; a+b+c=1; minimum a/(1-a)+b/(1-b)+c/(1-c)",
+            "3/2",
+            "((1 : K) - v0) ≠ (0 : K) ∧ ",
+        ),
+        // Divisors below zero, by their own sign or by the rows.
+        (
+            "Model real x,y; x<0; y>0; maximum x/y+y/x",
+            "-2",
+            "undone (low ",
+        ),
+        (
+            "Model real x,y; x^2+y^2<=1; minimum 1/(x^2+y^2-4)",
+            "-1/3",
+            "undone (low ",
+        ),
+        // Powers, numbers and quotients inside a divisor.
+        (
+            "Model positive x,y; minimum x^2/(3*y^2)+(12*y^2)/x^2",
+            "4",
+            "powered ",
+        ),
+        (
+            "Model positive x,y; minimum (x/y+1)/(y/x+1)+y/x",
+            "2",
+            "undone_pos ",
+        ),
+        // Whole numbers live in a field of fractions.
+        (
+            "Model natural x,y; x>=1; y>=1; minimum (x+y)^2/(x*y)",
+            "4",
+            "abbrev K := Rat",
+        ),
+    ] {
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        let answer = serde_json::to_value(&c.answer).unwrap();
+        assert_eq!(answer["value"], value, "{q}");
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
+}

@@ -108,13 +108,26 @@ fn leaves(v: &Value, at: String, all: &mut Vec<String>) {
 // The steps become data for Lean. None that was altered may get that far.
 #[test]
 fn an_altered_step_is_refused_before_lean() {
-    for q in [
-        "Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; maximum (a*c+b*d)*(a*d-b*c)",
-        "Model positive a,b,c,p,q,r; p*(b+c)=a; q*(c+a)=b; r*(a+b)=c; minimum p+q+r",
-        "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; maximum (a-b)^2+(b-c)^2+(a-c)^2",
+    let steps = "/answer/proof/squares/steps";
+    for (q, steps) in [
+        (
+            "Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; maximum (a*c+b*d)*(a*d-b*c)",
+            steps,
+        ),
+        (
+            "Model positive a,b,c,p,q,r; p*(b+c)=a; q*(c+a)=b; r*(a+b)=c; minimum p+q+r",
+            steps,
+        ),
+        (
+            "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; maximum (a-b)^2+(b-c)^2+(a-c)^2",
+            steps,
+        ),
+        (
+            "Model real a,b; a>b; b>1; minimum a+1/((a-b)*(b-1))",
+            "/answer/proof/powers",
+        ),
     ] {
         let c = solved(&json!({"operation":"construct","problem":q}));
-        let steps = "/answer/proof/squares/steps";
         let mut all = vec![];
         leaves(c.pointer(steps).unwrap(), steps.into(), &mut all);
         let mut refused = 0;

@@ -3596,12 +3596,14 @@ each step on the original question.
 `vanish` finds equations that the inequalities hide. Of all points of the
 circle `x^2+y^2=1` only (1, 0) satisfies `x>=1`, so `find y` gives 0.
 
-The last three serve sums that a product keeps from being small. With positive
-x and y and `x*y>=16` no sum of squares bounds x + y itself. The rows give
-x + y ≥ 0, and then the square has a proof:
-(x + y)² − 64 = (x − y)² + 4(xy − 16). So the least sum is 8. The power is the
-one that makes products of the rows as large as the objective, such as the
-third for `x*y*z>=8`.
+The last three serve sums that grow without end where the rows have a higher
+degree. With positive x, y and z and `x*y+y*z+z*x>=12` no sum of squares
+bounds x + y + z itself. The rows give x + y + z ≥ 0, and then the square has
+a proof: (x + y + z)² − 36 = ½(x − y)² + ½(y − z)² + ½(z − x)² +
+3(xy + yz + zx − 12). So the least sum is 6. The power is the one that makes
+products of the rows as large as the objective, such as the third for
+`x^3+x*y*z>=2`. Rows with one product only, such as `x*y>=16`, belong to the
+[sums of powers](#bounds-on-sums-of-powers), which come first.
 
 **Search.** Three attempts share the work.
 
@@ -3669,12 +3671,64 @@ The sign of a factor, a common multiplier, averages and irrational numbers in
 the squares give `no Lean export` with the reason. So does an example whose
 rows do not follow from the bounds of its roots.
 
-Two more kinds of `proof` serve sums of many independent parts. `split`
+**Quotients in Lean.** The theorem keeps every quotient as the question states
+it and says that no divisor is zero. For `x+y=1` and positive unknowns the
+bound of `1/x+4/y` reads `v0 ≠ 0 ∧ v1 ≠ 0 ∧ 9 ≤ 1/v0 + 4/v1`. The rows prove
+the signs of the divisors first. Then every quotient becomes a product with
+an inverse. A divisor whose sign does not follow from the rows in a few steps
+is a premise of the bound instead.
+
+Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without
 common unknowns, and shows that no piece is negative. An equation first
-shortens the other rows where it saves the most terms. `powers` balances the
-logarithmic slopes of a sum of powers. Lean checks neither, so a short search
-for squares comes before them.
+shortens the other rows where it saves the most terms. Lean does not check it,
+so a short search for squares comes before it.
+
+### Bounds on sums of powers
+
+```sh
+nietslov examples product-no-less-than-the-sum | jq .request | nietslov agent
+nietslov construct '{"problem":"Model real a,b; a>b; b>0; minimum a+1/(b*(a-b))"}'
+```
+
+The first example asks for the least sum of three positive numbers whose
+product is at least their sum. It is 3√3, where all three are √3.
+
+This method serves sums of positive terms, each a product of powers of
+positive unknowns, and also a single such product that has to be large. In the
+logarithms of the unknowns these sums are convex, and so is every row that
+keeps one term above a sum of others. So a point is best as soon as the slope
+of the objective there is a combination of the slopes of such rows. Floating
+point finds the point and exact numbers check it, so the work hardly depends
+on the degree. The search runs before the one for squares.
+
+The `proof` of the answer is `powers`:
+
+| Field | Contents |
+|---|---|
+| `weights` | Pairs of a row and its weight in that combination. Rows count over the equations, then over the inequalities. |
+| `turned` | Inequalities of degree one that take the place of as many unknowns. |
+| `hidden` | Values of the example for unknowns that stand for inverses of divisors. |
+
+With `turned` the method also serves differences. The second question has
+falling numbers a > b > 0. The gaps a − b and b are positive, and a is their
+sum. So the objective is a sum of three terms whose product is one, and its
+least value is 3.
+
+The unknowns have to be positive, by their declaration or because the rows say
+so. Of `x>0` and `x*y>=16` the second row then shows that y is positive too.
+Rows of another form do not take part, but the example has to meet them.
+Replay evaluates the example and the slopes with exact numbers. Nothing is
+searched.
+
+**Lean.** [One theorem](../lean/Powers.lean) says that positive numbers with
+the product one add up to at least their number. Every term of the objective
+and of the rows gets a whole number, its share in the best value. The terms
+divided by their shares are such numbers. The kernel checks the powers and
+that all exponents cancel. An irrational best value is named first, as for
+[squares](#bounds-by-sums-of-squares). If the shares are no fractions of the
+best value, the reason is `a bound between irrational terms has no Lean
+export`.
 
 ### Points as a whole
 
