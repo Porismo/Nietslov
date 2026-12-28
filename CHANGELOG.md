@@ -8,7 +8,7 @@ What changed, newest first. Dates are those of the merge.
 
 ### 2026-12-28
 
-All of these came with [#174](https://github.com/Porismo/Nietslov/pull/174).
+All of these came with [#174](https://github.com/Porismo/Nietslov/pull/174) and [#175](https://github.com/Porismo/Nietslov/pull/175).
 
 - Sums of powers of positive unknowns have [a method of their own](docs/reference.md#bounds-on-sums-of-powers), the rule `powers`. The least x + y + z with `x*y*z>=x+y+z` is 3√3, and the least a + 1/((a − b)(b − c)c) for falling numbers above zero is 4. Neither had an answer within the default budget before. Most of these answers take fewer than twenty units of `work`, and Lean checks them.
 - The inverse of a positive divisor gets its sign before the search for squares starts. The least (a² + b² + c² + d²)/(ab + bc + cd + da) of positive numbers takes 22 units, where the default budget used to end without an answer.
