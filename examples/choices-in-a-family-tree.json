@@ -26,6 +26,20 @@
         "goal": {"count": "v"}
       },
       "expected": "255211775190703847597530955573826158592"
+    },
+    {
+      "change": "up to 20 for each of 127 people, and at most 20 for a parent and a child together",
+      "manifest": {
+        "version": 1,
+        "given": {"n": 127, "N": "1..n"},
+        "unknowns": {"v": {"type": "function", "from": "N", "to": "0..20"}},
+        "constraints": [
+          {"forall": {"i": "N"}, "where": "2*i<=n", "require": "v(i)+v(2*i)<=20"},
+          {"forall": {"i": "N"}, "where": "2*i+1<=n", "require": "v(i)+v(2*i+1)<=20"}
+        ],
+        "goal": {"count": "v"}
+      },
+      "expected": "859561009516664226829173502671735437661316571595041952673289919108315255220027437657184011339776628233409025270362750683651267287987931950648662532"
     }
   ]
 }
