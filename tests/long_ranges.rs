@@ -6,6 +6,9 @@ use nietslov::{
 };
 use serde_json::json;
 
+#[path = "common/proofs.rs"]
+mod proofs;
+
 /// The answer as text. The certificate needs exactly the work of the search.
 fn asked(text: &str) -> (String, usize, Certificate) {
     let d = discover(text, DEFAULT_BUDGET);
@@ -313,6 +316,32 @@ fn a_proof_goes_by_rounds() {
         ),
     ] {
         assert_eq!(asked(text).2.lean_source().unwrap_err(), reason, "{text}");
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn lean_refuses_another_claim_about_a_long_range() {
+    for (text, part, change) in [
+        (
+            ROUNDS[0],
+            ".length = 12629309556732",
+            ".length = 12629309556733",
+        ),
+        // The claim holds for this range only.
+        (
+            ROUNDS[0],
+            "def numbers : List Int := span 1 1000000000000",
+            "def numbers : List Int := span 1 1000000000039",
+        ),
+        (
+            ROUNDS[2],
+            "∀ a ∈ output, a ≥ (-5) :=",
+            "∀ a ∈ output, a ≥ (-4) :=",
+        ),
+    ] {
+        let source = asked(text).2.lean_source().unwrap();
+        proofs::rejects(&source, part, change);
     }
 }
 
