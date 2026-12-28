@@ -2093,7 +2093,7 @@ impl Certificate {
                     f.terms.iter().all(|(m, _)| m.iter().sum::<usize>() <= 1)
                 };
                 if !factors.iter().all(linear) {
-                    return Err("Lean proves only that factors of degree one do not split".into());
+                    return Err("a factor of a higher degree has no Lean export".into());
                 }
                 let mut product = format!("({scalar} : K)");
                 for f in factors {

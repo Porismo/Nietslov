@@ -2567,7 +2567,7 @@ polynomial. Then it factors every factor again and accepts it only if
 it stays whole. The degrees of its factors modulo a few primes usually
 prove this without lifting. Lean checks the product identity when every
 factor has degree one and refuses the others with the reason
-`Lean proves only that factors of degree one do not split`. Without the
+`a factor of a higher degree has no Lean export`. Without the
 rule `factors` the reason is `unresolved factor`.
 
 ### Real solutions
