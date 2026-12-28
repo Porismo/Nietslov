@@ -2,6 +2,7 @@
 use nietslov::{
     execute,
     goal::{discover, Answer, Certificate},
+    lean,
 };
 use serde_json::{json, Value};
 
@@ -294,6 +295,35 @@ fn one_strict_pair_keeps_the_value_if_a_pair_is_farther() {
         });
         assert_eq!(got, value, "{q}");
         assert!(c.is_none_or(|c| c.verify()), "{q}");
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn a_question_that_writes_out_all_pairs_has_a_lean_proof() {
+    // Rows in another form or order, and one more that changes nothing.
+    let square = "a^2+b^2=2; 2*d^2+2*c^2=4; e^2+f^2=2; h^2+g^2=2; a^2+1>0";
+    let dots = "(a*c+b*d)^2+(a*e+b*f)^2+(a*g+b*h)^2+(c*e+d*f)^2+(c*g+d*h)^2+(e*g+f*h)^2";
+    let inverses = "q*((a-e)^2+(b-f)^2)=1; p*((a-c)^2+(b-d)^2)=1; 3*r*((a-g)^2+(b-h)^2)=3; \
+        s*((e-c)^2+(f-d)^2)=1; t*((c-g)^2+(h-d)^2)=1; u*((e-g)^2+(f-h)^2)=1";
+    let names = "a,b,c,d,e,f,g,h";
+    for (q, value) in [
+        (
+            format!("Model real {names}; {square}; minimum 3*({dots})-1"),
+            "23",
+        ),
+        (
+            format!("Model positive p,q,r,s,t,u; real {names}; {square}; {inverses}; minimum p+q+r+s+t+u"),
+            "5/4",
+        ),
+        // Radon's theorem, with one pair that is farther apart.
+        (apart(5, 3, 2).replacen("t<=", "t<", 1), "4"),
+    ] {
+        let c = discover(&q, 10 * WORK).certificate.unwrap();
+        let answer = serde_json::to_value(&c.answer).unwrap();
+        assert_eq!(answer["value"], value, "{q}");
+        assert!(c.lean_source().unwrap().contains("places.sum_nonneg"), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }
 }
 

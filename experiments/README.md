@@ -851,10 +851,10 @@ bounds control the intervals and opposing sites. Positive barycentric
 weights give independent bounds for the triangle and tetrahedron.
 
 The solver bounds the square of the radius by an ordinary sum of squares,
-without a rule for this shape. The five rational optima pass native replay and Lean verification. The disk around (0, 0) and
-(1, 1) has the irrational radius √2/2, which native replay verifies. A missing
-lower branch restriction and a strict tangency leave the two remaining queries
-open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
+without a rule for this shape. The six optima pass native replay and Lean
+verification. The disk around (0, 0) and (1, 1) has the irrational radius
+√2/2. A missing lower branch restriction and a strict tangency leave the two
+remaining queries open. See the [proof](../docs/reference.md#proving-bounds-from-touching-quadratic-constraints).
 
 ## Can a few constraints certify sharp moment bounds?
 

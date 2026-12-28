@@ -88,7 +88,7 @@ fn a_bound_on_averages_says_it_has_no_export() {
     assert_eq!(c["proof"]["answer"]["value"], "12");
     let native = json!({"operation":"verify","certificate":c,"budget":1000000});
     assert_eq!(execute(&native).unwrap()["valid"], true);
-    let expected = "a bound on averages has no Lean export";
+    let expected = "a question about points as a whole has no Lean export";
     let source = json!({"operation":"lean_source","certificate":c});
     assert_eq!(execute(&source).unwrap_err(), expected);
     assert_eq!(refusal(&c), expected);
@@ -115,6 +115,8 @@ fn an_altered_proof_is_refused_before_lean() {
         "Model real x,y,z; x>0; x*(y-z)>=1; z>=0; x<=1; minimum y",
         "Model real x,y; x^2+y^2=1; maximum x*y+x",
         "Model real a,b; a>b; b>1; minimum a+1/((a-b)*(b-1))",
+        "Model real a,b,c,d,e,f,g,h; a^2+b^2=1; c^2+d^2=1; e^2+f^2=1; g^2+h^2=1; minimum \
+            (a*c+b*d)^2+(a*e+b*f)^2+(a*g+b*h)^2+(c*e+d*f)^2+(c*g+d*h)^2+(e*g+f*h)^2",
     ] {
         let c = solved(&json!({"operation":"construct","problem":q}));
         let proof = "/answer/proof";

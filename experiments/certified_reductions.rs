@@ -80,23 +80,13 @@ pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
         if got.as_deref() != expected {
             return Err(format!("unexpected result for {problem}: {d:?}"));
         }
-        // A best value needs to be rational for an export.
-        let solved = d
-            .certificate
-            .as_ref()
-            .is_some_and(|c| matches!(c.answer, Answer::RealRoots { .. }));
-        let native_only = !solved && expected.is_some_and(|v| v.contains("sqrt("));
         if let Some(c) = &d.certificate {
-            if c.problem != problem
-                || !c.verify()
-                || c.lean_source().is_err() != native_only
-                || !native_only && !lean::verify_goal(c)?
-            {
+            if c.problem != problem || !c.verify() || !lean::verify_goal(c)? {
                 return Err(format!("failed verification for {problem}"));
             }
             answered += 1;
         }
-        cases.push(json!({"problem":problem,"expected":expected,"certificate":d.certificate,"native_only":native_only,"reason":d.reason,"work":d.work}));
+        cases.push(json!({"problem":problem,"expected":expected,"certificate":d.certificate,"reason":d.reason,"work":d.work}));
     }
     let search = sample(1, || {
         Ok(inputs

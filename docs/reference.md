@@ -3483,7 +3483,7 @@ substitution, the step `solve`. What remains compares two quadratic forms. If
 the objective is xᵀAx and the row says xᵀBx = 1, then λ is the least value
 exactly when A − λB is positive semidefinite, and the certificate writes that
 matrix as squares. The square of a form needs degree four. The example of an
-irrational optimum names its roots, and Lean checks a rational value there.
+irrational optimum names its roots, and Lean checks it as well.
 
 Long sums in explicit real equality models can be read as balanced sums
 of smaller expressions within the existing polynomial expansion limits.
@@ -3510,8 +3510,7 @@ explicitly. Squaring a distance comparison alone can admit another branch.
 
 The rest is an ordinary [sum of squares](#bounds-by-sums-of-squares): the
 touching constraints with their weights and the squares of the distances to
-the center. An irrational radius is proved in the same way. Only its Lean
-export is missing.
+the center. An irrational radius is proved in the same way.
 
 ### Proving affine bounds by duality
 
@@ -3671,8 +3670,8 @@ get there in small steps. So a proof with `turn` has one more premise,
 `Archimedean K`: every number is at most some whole number. That is true of
 the real numbers.
 
-A common multiplier and averages give `no Lean export` with the reason. So
-does an example whose rows do not follow from the bounds of its roots.
+A common multiplier gives `no Lean export` with the reason. So does an example
+whose rows do not follow from the bounds of its roots.
 
 **Quotients in Lean.** The theorem keeps every quotient as the question states
 it and says that no divisor is zero. For `x+y=1` and positive unknowns the
@@ -3762,7 +3761,7 @@ change places.
 over all pairs. Besides squares and rows it may use matrices of zonal
 polynomials. Their average over all pairs of points in this dimension is
 nonnegative by the addition theorem for spherical harmonics. `averages.tables`
-lists them by degree `zone`. This theorem is assumed. The rest is replayed.
+lists them by degree `zone`. Replay relies on this theorem and checks the rest.
 The identity may also use the row that the goal is no worse than the claimed
 value, because elsewhere the bound holds anyway. If the value needs roots, the
 identity names them as numbers that all pairs share, held by their equations,
@@ -3786,7 +3785,15 @@ once it meets the bound of the lowest degree in floating point, such as 1/25
 for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
 The search for such arrangements can
 fail although the bound is right. Then the question stays open.
-There is no Lean export for averages.
+
+**Lean.** A model that writes out all coordinates has an export, and its
+theorem is about these unknowns. The [checker](../lean/Points.lean) proves
+Radon's theorem and that a sum of zonal polynomials over all pairs is not
+negative, for any number of points. For the addition formula it uses identities
+between polynomials, which Lean's kernel computes for the degrees that a proof
+needs. The data say in which row of the question each pair has its rows.
+Questions with `Model points`, chosen points, sums over all points and
+irrational values give `no Lean export` with the reason.
 
 **Chosen points.** A model that writes out all coordinates may mark each
 point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.
