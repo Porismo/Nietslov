@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{Int, Rational as Q, Result};
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// Exact points, given by their dot products.
 pub(super) struct Placed {
@@ -414,31 +414,23 @@ pub(super) fn read(field: &mut Field, v: f64) -> Option<Poly> {
     Some(out)
 }
 
-/// Whether the table with these entries is one of dot products of points in
-/// `rank` dimensions: a few of its rows span it, and their part is positive.
+/// Whether the table whose entry i, j is `values[at(i, j)]` is one of dot
+/// products of points in `rank` dimensions: a few of its rows span it, and
+/// their part is positive.
 pub(super) fn spans(
     field: &Field,
-    entry: &dyn Fn(usize, usize) -> Poly,
+    values: &[Poly],
+    at: &dyn Fn(usize, usize) -> usize,
     n: usize,
     rank: usize,
     left: &mut usize,
 ) -> Result<bool> {
-    let table: Vec<Vec<Poly>> = (0..n)
-        .map(|i| (0..n).map(|j| entry(i, j)).collect())
+    let index: Vec<Vec<usize>> = (0..n).map(|i| (0..n).map(|j| at(i, j)).collect()).collect();
+    let entry = |i: usize, j: usize| &values[index[i][j]];
+    let floats: Vec<f64> = values.iter().map(|p| field.float(p)).collect();
+    let mut near: Vec<Vec<f64>> = (index.iter())
+        .map(|r| r.iter().map(|k| floats[*k]).collect())
         .collect();
-    let mut floats: HashMap<String, f64> = HashMap::new();
-    let mut near: Vec<Vec<f64>> = vec![];
-    for row in &table {
-        near.push(
-            row.iter()
-                .map(|p| {
-                    *floats
-                        .entry(format!("{p:?}"))
-                        .or_insert_with(|| field.float(p))
-                })
-                .collect(),
-        );
-    }
     spend(left, 4 * n * n)?;
     let top = (0..n).fold(0.0f64, |a, i| a.max(near[i][i]));
     // Choose the rows by elimination in floating point.
@@ -461,7 +453,7 @@ pub(super) fn spans(
     let r = chosen.len();
     let part: Vec<Vec<Poly>> = chosen
         .iter()
-        .map(|&i| chosen.iter().map(|&j| table[i][j].clone()).collect())
+        .map(|&i| chosen.iter().map(|&j| entry(i, j).clone()).collect())
         .collect();
     if !field.positive(&part, left)? {
         return Ok(false);
@@ -496,16 +488,13 @@ pub(super) fn spans(
         }
     }
     let inverse: Vec<Vec<Poly>> = rows.into_iter().map(|r2| r2[r..].to_vec()).collect();
-    let exact: Option<Vec<Vec<Q>>> = table
-        .iter()
-        .map(|r| r.iter().map(rational).collect())
-        .collect();
+    let exact: Option<Vec<Q>> = values.iter().map(rational).collect();
     let small: Option<Vec<Vec<Q>>> = inverse
         .iter()
         .map(|r| r.iter().map(rational).collect())
         .collect();
     spend(left, 2 * n * n * r)?;
-    if let (Some(table), Some(inverse)) = (exact, small) {
+    if let (Some(exact), Some(inverse)) = (exact, small) {
         // Whole numbers after a common denominator is cleared.
         let clear = |m: &[Vec<Q>]| {
             let by = m
@@ -522,24 +511,26 @@ pub(super) fn spans(
                 .collect();
             Some((by.to_i128()?, list?))
         };
-        if let (Some((a, table)), Some((b, inverse))) = (clear(&table), clear(&inverse)) {
+        let whole = clear(std::slice::from_ref(&exact));
+        if let (Some((a, whole)), Some((b, inverse))) = (whole, clear(&inverse)) {
+            let table = |i: usize, j: usize| whole[0][index[i][j]];
             // table / a = (rows / a) * (inverse / b) * (rows / a)
             let ok = (0..n).all(|j| {
                 let own: Option<Vec<i128>> = inverse
                     .iter()
                     .map(|r| {
                         r.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| {
-                            s.checked_add(x.checked_mul(table[*k][j])?)
+                            s.checked_add(x.checked_mul(table(*k, j))?)
                         })
                     })
                     .collect();
                 own.is_some_and(|own| {
                     (0..=j).all(|i| {
                         let sum = own.iter().zip(&chosen).try_fold(0i128, |s, (x, k)| {
-                            s.checked_add(x.checked_mul(table[*k][i])?)
+                            s.checked_add(x.checked_mul(table(*k, i))?)
                         });
                         sum.is_some()
-                            && sum == a.checked_mul(b).and_then(|c| c.checked_mul(table[i][j]))
+                            && sum == a.checked_mul(b).and_then(|c| c.checked_mul(table(i, j)))
                     })
                 })
             });
@@ -549,7 +540,7 @@ pub(super) fn spans(
     let mut along = |x: &[Poly], i: usize, mut sum: Poly| -> Result<Poly> {
         spend(left, 4 * r)?;
         for (x, k) in x.iter().zip(&chosen) {
-            sum.combine(&field.product(x, &table[*k][i], left)?, &Q::one());
+            sum.combine(&field.product(x, entry(*k, i), left)?, &Q::one());
         }
         Ok(sum)
     };
@@ -557,8 +548,8 @@ pub(super) fn spans(
         let own: Vec<Poly> = (inverse.iter())
             .map(|r| along(r, j, Poly::default()))
             .collect::<Result<_>>()?;
-        for (i, row) in table.iter().enumerate().take(j + 1) {
-            if !along(&own, i, row[j].scaled(&-Q::one()))?.is_zero() {
+        for i in 0..=j {
+            if !along(&own, i, entry(i, j).scaled(&-Q::one()))?.is_zero() {
                 return Ok(false);
             }
         }
@@ -1135,15 +1126,13 @@ impl Crowd {
         }
         let value = self.average_of(&field, &points, left)?;
         let n = self.kinds[0].size;
-        let length = self.kinds[0].norm[0].clone().unwrap_or_default();
-        let entry = |i: usize, j: usize| {
-            if i == j {
-                return length.clone();
-            }
-            let (i, j) = (i.min(j), i.max(j));
-            points[pairs[j * (j - 1) / 2 + i]].0[t].clone()
+        let mut values: Vec<Poly> = points.iter().map(|p| p.0[t].clone()).collect();
+        values.push(self.kinds[0].norm[0].clone().unwrap_or_default());
+        let at = |i: usize, j: usize| match (i.min(j), i.max(j)) {
+            (i, j) if i == j => points.len(),
+            (i, j) => pairs[j * (j - 1) / 2 + i],
         };
-        if !spans(&field, &entry, n, self.dimension, left)? {
+        if !spans(&field, &values, &at, n, self.dimension, left)? {
             return Ok(None);
         }
         let placed = Placed {
