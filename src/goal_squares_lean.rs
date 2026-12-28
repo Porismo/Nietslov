@@ -2,7 +2,7 @@
 //! as data for the checker in `lean/Squares.lean`, which Lean evaluates.
 use super::{
     number::{rational, Field},
-    polynomial::{Monomial, Poly},
+    polynomial::{Monomial, Poly, Ring, Terms},
     read,
     steps::{Stage, Step},
     typical::symmetric,
@@ -27,9 +27,9 @@ set_option maxRecDepth 100000
 set_option linter.unusedVariables false
 ";
 /// Polynomials have a root where their values change sign.
-const ROOTS: &str = " (roots : ∀ (p : List K) (a b : K), a ≤ b → value p a ≤ 0 → 0 ≤ value p b → ∃ z : K, a ≤ z ∧ z ≤ b ∧ value p z = 0)";
+pub(super) const ROOTS: &str = " (roots : ∀ (p : List K) (a b : K), a ≤ b → value p a ≤ 0 → 0 ≤ value p b → ∃ z : K, a ≤ z ∧ z ≤ b ∧ value p z = 0)";
 
-fn refused(what: &str) -> String {
+pub(super) fn refused(what: &str) -> String {
     format!("{what} has no Lean export")
 }
 
@@ -55,7 +55,7 @@ fn split(mut a: Vec<Vec<Q>>) -> Vec<(Q, Vec<Q>)> {
 }
 
 /// The least number that makes all of them whole.
-fn common<'a>(all: impl IntoIterator<Item = &'a Q>) -> Int {
+pub(super) fn common<'a>(all: impl IntoIterator<Item = &'a Q>) -> Int {
     all.into_iter().fold(Int::one(), |n, q| n.lcm(q.denom()))
 }
 
@@ -73,18 +73,16 @@ fn whole(p: &Poly) -> (Poly, Q) {
 }
 
 /// A polynomial as a tree. Its first unknown has the number `from`.
-fn tree(p: &Poly, from: usize) -> Tree {
-    let term = |(m, c): (&Monomial, &Q)| {
-        let power = |(i, k)| match k {
-            1 => Tree::Unknown(from + i),
-            k => Tree::Power(Tree::Unknown(from + i).into(), k),
-        };
-        let first = Tree::number(c);
-        m.powers()
-            .map(power)
-            .fold(first, |a, b| Tree::both('*', &a, &b))
+pub(super) fn tree(p: &impl Terms, from: usize) -> Tree {
+    let power = |(i, k)| match k {
+        1 => Tree::Unknown(from + i),
+        k => Tree::Power(Tree::Unknown(from + i).into(), k),
     };
-    let all = p.0.iter().map(term).reduce(|a, b| Tree::both('+', &a, &b));
+    let times = |a: Tree, b: Tree| Tree::both('*', &a, &b);
+    let terms = p
+        .terms()
+        .map(|(m, c)| m.map(power).fold(Tree::number(c), times));
+    let all = terms.reduce(|a, b| Tree::both('+', &a, &b));
     all.unwrap_or(Tree::Number(Int::zero()))
 }
 
@@ -96,7 +94,7 @@ fn series(p: &[Tree], x: &Tree) -> Tree {
 
 /// The number that clears all divisors of a tree, and its degree, given both
 /// for each unknown.
-fn measure(t: &Tree, of: &[(Int, u64)]) -> (Int, u64) {
+pub(super) fn measure(t: &Tree, of: &[(Int, u64)]) -> (Int, u64) {
     match t {
         Tree::Number(_) => (Int::one(), 0),
         Tree::Unknown(i) => of.get(*i).cloned().unwrap_or((Int::one(), 1)),
@@ -119,7 +117,7 @@ fn measure(t: &Tree, of: &[(Int, u64)]) -> (Int, u64) {
 }
 
 /// The same after replacements in this order.
-fn after(t: &Tree, places: &[(usize, Tree)], unknowns: usize) -> (Int, u64) {
+pub(super) fn after(t: &Tree, places: &[(usize, Tree)], unknowns: usize) -> (Int, u64) {
     let mut of = vec![(Int::one(), 1); unknowns];
     for (i, by) in places.iter().rev() {
         of[*i] = measure(by, &of);
@@ -127,9 +125,9 @@ fn after(t: &Tree, places: &[(usize, Tree)], unknowns: usize) -> (Int, u64) {
     measure(t, &of)
 }
 
-fn value(t: &Tree, x: &[Poly], left: &mut usize) -> Result<Poly> {
+pub(super) fn value<P: Ring>(t: &Tree, x: &[P], left: &mut usize) -> Result<P> {
     Ok(match t {
-        Tree::Number(n) => Poly::constant(Q::from_integer(n.clone())),
+        Tree::Number(n) => P::constant(Q::from_integer(n.clone())),
         Tree::Unknown(i) => x[*i].clone(),
         Tree::Both(op, a, b) => {
             let (mut a, b) = (value(a, x, left)?, value(b, x, left)?);
@@ -141,10 +139,14 @@ fn value(t: &Tree, x: &[Poly], left: &mut usize) -> Result<Poly> {
             }
             a
         }
-        Tree::Over(a, n) => value(a, x, left)?.scaled(&Q::new(Int::one(), n.clone())),
+        Tree::Over(a, n) => {
+            let mut p = P::default();
+            p.combine(&value(a, x, left)?, &Q::new(Int::one(), n.clone()));
+            p
+        }
         Tree::Power(a, k) => {
             let a = value(a, x, left)?;
-            let mut p = Poly::constant(Q::one());
+            let mut p = P::constant(Q::one());
             for _ in 0..*k {
                 p = p.product(&a, left)?;
             }
@@ -160,7 +162,7 @@ fn ratio(p: &Poly, q: &Poly) -> Option<Q> {
     (!k.is_zero() && *p == q.scaled(&k)).then_some(k)
 }
 
-fn definition(list: &[(usize, Tree)]) -> String {
+pub(super) fn definition(list: &[(usize, Tree)]) -> String {
     let all: Vec<_> = list
         .iter()
         .map(|(i, t)| format!("({i}, {})", t.data()))
@@ -191,6 +193,18 @@ struct Zeros {
     rows: Vec<usize>,
 }
 
+/// The values of these unknowns, for the checker.
+pub(super) fn context(names: &[(usize, String)]) -> String {
+    match names {
+        [] => "(.leaf (0 : K))".into(),
+        [(_, x)] => format!("(.leaf {x})"),
+        _ => {
+            let (a, b) = names.split_at(names.len() / 2);
+            format!("(.branch {} {} {})", b[0].0, context(a), context(b))
+        }
+    }
+}
+
 /// What is known about some unknowns. The first one has the number `from`.
 #[derive(Default)]
 struct Known {
@@ -201,22 +215,6 @@ struct Known {
 }
 
 impl Known {
-    fn context(names: &[(usize, String)]) -> String {
-        match names {
-            [] => "(.leaf (0 : K))".into(),
-            [(_, x)] => format!("(.leaf {x})"),
-            _ => {
-                let (a, b) = names.split_at(names.len() / 2);
-                format!(
-                    "(.branch {} {} {})",
-                    b[0].0,
-                    Self::context(a),
-                    Self::context(b)
-                )
-            }
-        }
-    }
-
     /// A proof that a tree is not negative, or that it is zero if `fixed`.
     /// Without divisors the tree is `by` times the sum of these products.
     fn show(
@@ -318,7 +316,7 @@ impl Known {
                 format!("(row {} {all})", r.proof)
             })
         };
-        let context = Self::context(&self.names);
+        let context = context(&self.names);
         let size = format!("{tree} {} {}", most + 1, scale.to_integer() - 1);
         let (zeros, equal, second) = (zeros.join(", "), trees(&zero), proofs(&zero));
         Ok(if fixed {

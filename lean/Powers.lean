@@ -23,6 +23,7 @@ def upper (l : Items) : Nat := l.foldr (fun t s => t.2.1 ^ t.1 * s) 1
 def lower (l : Items) : Nat := l.foldr (fun t s => t.1 ^ t.1 * s) 1
 def amount (l : Items) : Nat := l.foldr (fun t n => t.1 + n) 0
 def count (s : Side) : Nat := s.foldr (fun t n => t.1 + n) 0
+def parts (s : Side) : Nat := s.foldr (fun t n => t.2.1 + n) 0
 def over (c : Nat) (big : List Nat) (s : Side) : Items := s.map fun t => (t.1, c * t.2.1, t.2.2, big)
 def items (rows : Rows) : Items := rows.flatMap fun r => over r.1 r.2.2.1 r.2.2.2
 
@@ -338,23 +339,131 @@ theorem all_eq (c : Context K) (vs : List Nat) : (s : Side) → (all vs s).denot
       rw [term_eq, all_eq c vs s]; rfl
 
 section
-variable [IsCharP K 0] {c : Context K}
+variable [IsCharP K 0] (c : Context K)
 
-theorem whole_nonneg {t : Tree} (h : 0 ≤ t.val c) : 0 ≤ t.whole.denote c := by
+theorem whole_nonneg {c : Context K} {t : Tree} (h : 0 ≤ t.val c) : 0 ≤ t.whole.denote c := by
   rw [t.clear c]; exact OrderedRing.mul_nonneg OrderedRing.natCast_nonneg h
-theorem val_nonneg {t : Tree} (h : 0 ≤ t.whole.denote c) : 0 ≤ t.val c := by
+theorem val_nonneg {c : Context K} {t : Tree} (h : 0 ≤ t.whole.denote c) : 0 ≤ t.val c := by
   rw [t.clear c] at h
   have h1 := cast_pos (K := K) t.by_pos
   by_cases g : 0 ≤ t.val c
   · exact g
   · have := OrderedRing.mul_pos h1 (b := - t.val c) (by grind)
     grind
-theorem part_nonneg {d : Expr} {n : Nat} (h : 0 ≤ (Expr.num (n + 1 : Nat)).denote c * d.denote c) : 0 ≤ d.denote c := by
+theorem part_nonneg {c : Context K} {d : Expr} {n : Nat} (h : 0 ≤ (Expr.num (n + 1 : Nat)).denote c * d.denote c) : 0 ≤ d.denote c := by
   rw [number] at h
   by_cases g : 0 ≤ d.denote c
   · exact g
   · have := OrderedRing.mul_pos (cast_pos (K := K) (Nat.succ_pos n)) (b := - d.denote c) (by grind)
     grind
+
+/-- A row keeps its large term above zero if it is strict, or if one of the
+terms in positive numbers is there. -/
+def Above (t : Tree) (s : Side) : Prop := 0 < t.val c ∨ 0 ≤ t.val c ∧ 0 < parts s
+
+theorem mono_nonneg : (zs : List K) → All (fun z => 0 ≤ z) zs → (s : List Nat) → 0 ≤ mono zs s
+  | [], _, s => by cases s <;> exact Std.le_of_lt OrderedRing.zero_lt_one
+  | _ :: _, _, [] => Std.le_of_lt OrderedRing.zero_lt_one
+  | z :: zs, h, e :: s => by
+      have h1 : (n : Nat) → 0 ≤ z ^ n := fun n => by
+        induction n with
+        | zero => rw [Semiring.pow_zero]; exact Std.le_of_lt OrderedRing.zero_lt_one
+        | succ n ih => rw [Semiring.pow_succ]; exact OrderedRing.mul_nonneg ih h.1
+      exact OrderedRing.mul_nonneg (h1 e) (mono_nonneg zs h.2 s)
+theorem sum_nonneg (zs : List K) (h : All (fun z => 0 ≤ z) zs) : (s : Side) → 0 ≤ sum zs s
+  | [] => Std.le_refl _
+  | t :: s => by
+      have h1 := OrderedRing.mul_nonneg (OrderedRing.natCast_nonneg (R := K) (a := t.2.1)) (mono_nonneg zs h t.2.2)
+      have h2 := sum_nonneg zs h s
+      show 0 ≤ ((t.2.1 : Nat) : K) * mono zs t.2.2 + sum zs s
+      grind
+theorem weaker : (zs : List K) → All (fun z => 0 < z) zs → All (fun z => 0 ≤ z) zs
+  | [], _ => trivial
+  | _ :: zs, h => ⟨Std.le_of_lt h.1, weaker zs h.2⟩
+theorem sum_pos (zs : List K) (h : All (fun z => 0 < z) zs) : (s : Side) → 0 < parts s → 0 < sum zs s
+  | [], g => by simp [parts] at g
+  | (_, 0, e) :: s, g => by
+      have h1 := sum_pos zs h s (by simpa [parts] using g)
+      show 0 < ((0 : Nat) : K) * mono zs e + sum zs s
+      rw [Semiring.natCast_zero]; grind
+  | (_, n + 1, e) :: s, _ => by
+      have h1 := OrderedRing.mul_pos (cast_pos (K := K) (Nat.succ_pos n)) (mono_pos zs h e)
+      have h2 := sum_nonneg zs (weaker zs h) s
+      show 0 < ((n + 1 : Nat) : K) * mono zs e + sum zs s
+      grind
+
+/-- What a row says about its large term. The unknowns of the first list are
+above zero, those of the second not below. -/
+theorem first (vs us : List Nat) (t : Tree) (B : Nat) (d : Expr) (s r : Side)
+    (h : equal B (.add (.add t.whole (all vs s)) (all us r)) d = true)
+    (pos : All (fun z => 0 < z) (values c vs)) (low : All (fun z => 0 ≤ z) (values c us)) :
+    (0 ≤ t.val c → 0 ≤ d.denote c) ∧ (Above c t s → 0 < d.denote c) := by
+  have h1 : t.whole.denote c + (all vs s).denote c + (all us r).denote c = d.denote c := equal_eq c h
+  have h2 := sum_nonneg _ (weaker _ pos) s
+  have h3 := sum_nonneg _ low r
+  rw [all_eq, all_eq] at h1
+  constructor
+  · intro g
+    have := whole_nonneg g
+    grind
+  · rintro (g | ⟨g, k⟩)
+    · have h4 := OrderedRing.mul_pos (cast_pos (K := K) t.by_pos) g
+      rw [t.clear c] at h1
+      grind
+    · have h4 := sum_pos _ pos s k
+      have := whole_nonneg g
+      grind
+
+/-- An odd power is above zero only if its base is. -/
+theorem rise (vs us : List Nat) (t : Tree) (B m v k : Nat) (big : List Nat) (s r : Side)
+    (h : equal B (.add (.add t.whole (all vs s)) (all us r)) (.mul (term m vs big) (.pow (.var v) (2 * k + 1))) = true)
+    (pos : All (fun z => 0 < z) (values c vs)) (low : All (fun z => 0 ≤ z) (values c us)) (g : Above c t s) :
+    0 < Var.denote c v := by
+  have h1 : 0 < (term m vs big).denote c * Var.denote c v ^ (2 * k + 1) := (first c vs us t B _ s r h pos low).2 g
+  rw [term_eq, Semiring.pow_succ, pow_twice] at h1
+  by_cases h2 : 0 < Var.denote c v
+  · exact h2
+  · have h3 := OrderedRing.mul_nonneg (OrderedRing.natCast_nonneg (R := K) (a := m)) (Std.le_of_lt (mono_pos _ pos big))
+    have h4 := OrderedRing.sq_nonneg (a := Var.denote c v ^ k)
+    have h5 : (Var.denote c v ^ 2) ^ k = (Var.denote c v ^ k) ^ 2 := by rw [← pow_twice, Nat.mul_comm, pow_twice]
+    have h6 := OrderedRing.mul_nonneg h3 (OrderedRing.mul_nonneg h4 (b := - Var.denote c v) (by grind))
+    exfalso
+    rw [h5] at h1
+    grind
+
+/-- The base is not below zero if the product is not. -/
+theorem floor (vs us : List Nat) (t : Tree) (B m v : Nat) (big : List Nat) (s r : Side)
+    (h : equal B (.add (.add t.whole (all vs s)) (all us r)) (.mul (term (m + 1) vs big) (.pow (.var v) 1)) = true)
+    (pos : All (fun z => 0 < z) (values c vs)) (low : All (fun z => 0 ≤ z) (values c us)) (g : 0 ≤ t.val c) :
+    0 ≤ Var.denote c v := by
+  have h1 : 0 ≤ (term (m + 1) vs big).denote c * Var.denote c v ^ 1 := (first c vs us t B _ s r h pos low).1 g
+  rw [term_eq] at h1
+  by_cases h2 : 0 ≤ Var.denote c v
+  · exact h2
+  · have h3 := OrderedRing.mul_pos (OrderedRing.mul_pos (cast_pos (K := K) (Nat.succ_pos m)) (mono_pos _ pos big))
+      (b := - Var.denote c v) (by grind)
+    grind
+
+/-- No factor of a product above zero is zero. -/
+theorem leaves (vs us : List Nat) (t : Tree) (B m v k : Nat) (big : List Nat) (s r : Side)
+    (h : equal B (.add (.add t.whole (all vs s)) (all us r)) (.mul (term m us big) (.pow (.var v) (k + 1))) = true)
+    (pos : All (fun z => 0 < z) (values c vs)) (low : All (fun z => 0 ≤ z) (values c us)) (g : Above c t s)
+    (e : 0 ≤ Var.denote c v) : 0 < Var.denote c v := by
+  have h1 : 0 < (term m us big).denote c * Var.denote c v ^ (k + 1) := (first c vs us t B _ s r h pos low).2 g
+  rw [Semiring.pow_succ] at h1
+  by_cases h2 : 0 < Var.denote c v
+  · exact h2
+  · have h3 : Var.denote c v = 0 := by grind
+    exfalso
+    rw [h3] at h1
+    grind
+
+theorem ahead {a b : K} (h : a < b) : 0 < b - a := by grind
+theorem keep {c : Context K} {t : Tree} (h : t.val c = 0) : 0 ≤ t.val c := by grind
+theorem flip {c : Context K} {t : Tree} (h : t.val c = 0) : 0 ≤ (Tree.sub (.num 0) t).val c := by
+  have h1 : (Tree.num 0).val c = (0 : K) := (number c 0).trans Semiring.natCast_zero
+  show 0 ≤ (Tree.num 0).val c - t.val c
+  grind
 
 /-- A row of the question as one large term and the others. -/
 theorem side (vs : List Nat) (t : Tree) (B w o : Nat) (big : List Nat) (s : Side)

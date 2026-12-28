@@ -1961,6 +1961,15 @@ impl Certificate {
         if let Some((value, example, _, proof)) = self.squares()? {
             return squares::lean::lean(&self.problem, value, example, proof, work);
         }
+        if let Answer::Bound {
+            value,
+            example,
+            proof: BoundProof::Powers(proof),
+            ..
+        } = &self.answer
+        {
+            return squares::powers_lean(&self.problem, value, example, proof, work);
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer);
         }

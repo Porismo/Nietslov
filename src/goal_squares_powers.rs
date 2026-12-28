@@ -3,6 +3,9 @@
 //! a convex set there. So the objective is least wherever its slope is a
 //! combination of the slopes of such rows. Floating point finds that point,
 //! exact numbers check it.
+#[path = "goal_squares_powers_lean.rs"]
+pub(super) mod lean;
+
 use super::{
     example_point, long,
     number::Field,
@@ -47,15 +50,13 @@ pub struct Balance {
 struct Side<'a> {
     one: (&'a Term, &'a Q),
     rest: Vec<(&'a Term, &'a Q)>,
-    /// Whether the row says so with its sign changed.
-    turned: bool,
 }
 
 fn sided(p: &Wide, turned: bool) -> Option<Side<'_>> {
     let one = |t: &(&Term, &Q)| t.1.is_positive() != turned;
     let (own, rest): (Vec<_>, Vec<_>) = p.0.iter().partition(one);
     let [one] = own[..] else { return None };
-    Some(Side { one, rest, turned })
+    Some(Side { one, rest })
 }
 
 /// The terms of an objective that grow or fall with the unknowns, if it is a
