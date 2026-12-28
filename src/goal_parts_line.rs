@@ -1622,11 +1622,11 @@ impl<W: Weight> Solver<'_, W> {
         Ok(Some(w.now.pop().map_or(W::none(), |s| s.1)))
     }
 
-    /// Walks can take half of the memory. What the other rules remember has
-    /// to go for them.
+    /// Walks can take three quarters of the memory. What the other rules
+    /// remember has to go for them.
     pub(super) fn room(&mut self) -> bool {
         let limit = self.usage.limits.table_bytes;
-        if self.held > limit / 2 {
+        if self.held > limit / 4 * 3 {
             return false;
         }
         if self.live + self.held + self.drawn.bytes > limit {
