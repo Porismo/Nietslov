@@ -1077,6 +1077,7 @@ pub(super) struct Solver<'a, W> {
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
     memo: Map<Box<[u8]>, Known<W>>,
+    classes: name::Classes,
     live: usize,
     /// The bytes of what goes along a line.
     held: usize,
@@ -1100,6 +1101,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             first: vec![],
             whole: None,
             memo: Map::default(),
+            classes: name::Classes::default(),
             live: 0,
             held: 0,
             steps: 0,
@@ -1608,12 +1610,13 @@ impl<'a, W: Weight> Solver<'a, W> {
         let small = st.dom.iter().try_fold(1u32, |n, m| {
             n.checked_mul(m.count_ones()).filter(|&n| n < 64)
         });
-        let (key, rank) = if small.is_some() || !may(Rule::Memory) {
-            (None, vec![])
+        let key: Option<Box<[u8]>> = if small.is_some() || !may(Rule::Memory) {
+            self.classes.rank.clear();
+            None
         } else {
             self.spend(net.size() / 1024)?;
-            let (key, rank) = net.name(None, &[]);
-            if let Some(k) = self.memo.get(&key[..]) {
+            net.name(&mut self.classes, None, &[]);
+            if let Some(k) = self.memo.get(&self.classes.key[..]) {
                 let v = k.value.cost();
                 if k.exact || cap.zip(v).is_some_and(|(c, v)| v >= c) {
                     self.hits += 1;
@@ -1621,7 +1624,7 @@ impl<'a, W: Weight> Solver<'a, W> {
                     return Ok(if over { W::none() } else { k.value.clone() });
                 }
             }
-            (Some(key), rank)
+            Some(self.classes.key[..].into())
         };
         let before = self.steps;
         let step = |i: u32| self.first[st.vars[i as usize] as usize];
@@ -1629,7 +1632,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             name::SHARE => (0..st.vars.len() as u32).map(step).min(),
             _ => None,
         };
-        let ways = net.choose(&rank, |i| now.is_none_or(|n| step(i) == n));
+        let ways = net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
         // Unknowns that can change places need only one of them tried.
         let mut kinds: Vec<(u32, Mask, u32)> = vec![];
         for (i, m) in ways {
