@@ -46,6 +46,8 @@ mod point;
 pub(super) mod points;
 #[path = "goal_squares_polynomial.rs"]
 mod polynomial;
+#[path = "goal_squares_powers.rs"]
+mod powers;
 #[path = "goal_squares_rank.rs"]
 mod rank;
 #[path = "goal_squares_rise.rs"]
@@ -85,6 +87,7 @@ pub(in crate::goal) use number::{rational, Field};
 pub(in crate::goal) use point::Dice;
 use polynomial::bounded;
 pub(in crate::goal) use polynomial::{price, Monomial, Poly, Ring, Terms, DEGREE, WIDTH};
+pub use powers::Balance;
 use steps::Stage;
 pub use steps::{Move, Step};
 pub(in crate::goal) use table::inverse;
@@ -311,6 +314,27 @@ pub(in crate::goal) fn program(text: &str, left: &mut usize) -> Result<Option<Ce
     metered(left, |left| {
         let found = added(text, left)?.filter(|(_, f)| f.point.is_some());
         Ok(found.and_then(|(p, f)| certificate(text, &p, f, None)))
+    })
+}
+
+/// The best value of a sum of powers of positive unknowns, or of a product.
+pub(in crate::goal) fn powers(text: &str, left: &mut usize) -> Option<Certificate> {
+    if !may(Rule::Powers) {
+        return None;
+    }
+    metered(left, |left| powers::answer(text, left).ok().flatten())
+}
+
+/// Check that a sum of powers is best at a point.
+pub(super) fn check_powers(
+    text: &str,
+    value: &str,
+    example: &BTreeMap<String, String>,
+    proof: &Balance,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        powers::check(text, value, example, proof, left)
     })
 }
 
@@ -837,7 +861,7 @@ pub(super) fn check_fit(
         let mut field = Field::default();
         let cut = field.read(cut)?;
         let value = field.read(value)?.scaled(&sign(p.task));
-        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let x = example_point(&p, example, &[], &mut field)?;
         let valid = fit.best(&field, &x, &cut, left)? == Some(value);
         valid.then_some(p).ok_or_else(|| BAD.into())
     })
@@ -891,7 +915,7 @@ pub(super) fn check_levels(
     metered(left, |left| {
         let (p, s, own) = alike(text, left)?.ok_or(BAD)?;
         let mut field = Field::default();
-        let x = example_point(&p, example, &Squares::default(), &mut field)?;
+        let x = example_point(&p, example, &[], &mut field)?;
         let value = field.read(value)?.scaled(&sign(p.task));
         let valid = s.attained(&field, &x, left)?
             && field.value(&s.objective, &x, left)? == value
@@ -956,7 +980,7 @@ fn check_short(
     let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
     let mut field = Field::default();
-    let x = example_point(&p, example, proof, &mut field)?;
+    let x = example_point(&p, example, &proof.hidden, &mut field)?;
     let value = field.read(value)?.scaled(&sign(p.task));
     // An identity without squares bounds the expression on both sides.
     let enough = match other {
@@ -985,7 +1009,7 @@ fn check_short(
 fn example_point(
     p: &Problem,
     example: &BTreeMap<String, String>,
-    proof: &Squares,
+    hidden: &[String],
     field: &mut Field,
 ) -> Result<Vec<Poly>> {
     let named = p.vars.iter().map(|n| example.get(n));
@@ -993,7 +1017,7 @@ fn example_point(
         return Err(BAD.into());
     }
     named
-        .chain(proof.hidden.iter().map(Some))
+        .chain(hidden.iter().map(Some))
         .map(|v| field.read(v.ok_or(BAD)?))
         .collect()
 }
@@ -1010,7 +1034,7 @@ fn check_long(
         return Err(BAD.into());
     };
     let mut field = Field::default();
-    let x = example_point(&p, example, proof, &mut field)?;
+    let x = example_point(&p, example, &proof.hidden, &mut field)?;
     let value = super::projection::number(value)? * sign(p.task);
     let valid = (p.task != Goal::Determine || proof.squares.is_empty())
         && x.len() == s.names.len()

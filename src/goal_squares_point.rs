@@ -235,7 +235,7 @@ fn descend(
     Ok((x, best))
 }
 
-fn triangular(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+pub(super) fn triangular(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     let mut t = b.to_vec();
     for i in 0..n {
         for k in 0..i {
@@ -252,9 +252,10 @@ fn triangular(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     t
 }
 
-/// A fraction this close by chance would have a larger denominator.
-pub(super) fn short(q: &Q, near: f64) -> bool {
-    let t = 1e-6 * near.abs().max(1.0);
+/// A fraction this close by chance would have a larger denominator. The other
+/// number has a relative error of `slack`.
+pub(super) fn short(q: &Q, near: f64, slack: f64) -> bool {
+    let t = slack * near.abs().max(1.0);
     let d = float(&Q::from_integer(q.denom().clone()));
     (float(q) - near).abs() < 10.0 * t && d * d * t < 1.0
 }
@@ -285,6 +286,8 @@ pub(super) struct Finder {
     price: usize,
     /// Whether a point with the right value was only excluded by a strict row.
     pub edge: Cell<bool>,
+    /// The relative error of a bound.
+    pub slack: f64,
 }
 
 impl Finder {
@@ -326,6 +329,7 @@ impl Finder {
             rows,
             s,
             edge: Cell::new(false),
+            slack: 1e-6,
         }
     }
 
@@ -457,7 +461,8 @@ impl Finder {
                 // Any fraction near the optimum has almost the same value.
                 // Only the optimum itself makes it short.
                 let value = field.value(&s.objective, &x, left)?;
-                let short = super::number::rational(&value).is_some_and(|v| short(&v, bound));
+                let short =
+                    super::number::rational(&value).is_some_and(|v| short(&v, bound, self.slack));
                 if short && self.meets(&field, &x, left)? {
                     return Ok(Some((field, x)));
                 }

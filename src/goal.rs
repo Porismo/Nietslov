@@ -193,8 +193,9 @@ pub enum BoundProof {
     /// Subtract these multiples of the rows. The rest falls apart into pieces
     /// that share no unknown, and each piece is nonnegative.
     Split { weights: Vec<(usize, String)> },
-    /// A sum of powers is least where its logarithmic slopes balance.
-    Powers,
+    /// A sum of powers of positive unknowns is convex in their logarithms, so
+    /// it is least where its slope is a combination of the slopes of rows.
+    Powers(squares::Balance),
     /// Squares and multiples of the rows add up to the objective less its
     /// value.
     Squares(Box<squares::Squares>),
@@ -911,8 +912,13 @@ fn check_bound(problem: &str, answer: &Answer, left: &mut usize) -> Result<Probl
         BoundProof::Levels { cases } if points.is_empty() => {
             return squares::check_levels(problem, value, example, cases, left);
         }
-        BoundProof::Rank { .. } | BoundProof::Levels { .. } => return Err("invalid bound".into()),
-        BoundProof::Split { .. } | BoundProof::Powers | BoundProof::Inner { .. } => {}
+        BoundProof::Powers(balance) if points.is_empty() => {
+            return squares::check_powers(problem, value, example, balance, left);
+        }
+        BoundProof::Rank { .. } | BoundProof::Levels { .. } | BoundProof::Powers(_) => {
+            return Err("invalid bound".into())
+        }
+        BoundProof::Split { .. } | BoundProof::Inner { .. } => {}
     }
     let p = if inner {
         input::algebra(problem.trim())?
@@ -970,7 +976,18 @@ fn rounds(problem: &str, usage: &mut ResourceUsage) -> Discovery {
         0 => None,
         _ => squares::reads(problem, &mut left),
     };
+    // This one costs little, or it does not fit.
+    let balanced = (real.is_some()).then(|| squares::powers(problem, &mut left));
     let mut spent = budget - left;
+    if let Some(Some(c)) = balanced {
+        let mut result = Discovery {
+            goal: input::algebra(problem.trim()).ok().map(|p| p.task),
+            work: spent,
+            ..Discovery::default()
+        };
+        result.settle(c);
+        return result;
+    }
     if real != Some(true) && !inner {
         usage.limits.work = left;
         let mut result = if real.is_some() {

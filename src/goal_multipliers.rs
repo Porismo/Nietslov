@@ -8,9 +8,8 @@ use crate::{
         squares::rows::holds,
         Answer, BoundProof, Goal, Problem,
     },
-    Rational as Q, Result,
+    Result,
 };
-use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "goal_multiplier_pieces.rs"]
@@ -128,7 +127,6 @@ struct Lower<'a> {
     names: Vec<Poly>,
     seen: BTreeMap<Vec<(Monomial, String)>, usize>,
     memo: BTreeMap<Id, Poly>,
-    name: bool,
 }
 
 impl Lower<'_> {
@@ -153,7 +151,7 @@ impl Lower<'_> {
         let wide = |p: &Poly| p.len() > 1 && support(p).len() > 1;
         let nonconstant = |p: &Poly| degree(p) > 0;
         let high = degree(a) + degree(b) > 2 || !same;
-        if self.name && high && nonconstant(a) && nonconstant(b) && (wide(a) || wide(b)) {
+        if high && nonconstant(a) && nonconstant(b) && (wide(a) || wide(b)) {
             let x = if wide(a) { self.named(a) } else { a.clone() };
             let y = if wide(b) { self.named(b) } else { b.clone() };
             return times(&x, &y, left);
@@ -202,7 +200,7 @@ impl Lower<'_> {
                 }
                 Node::Power(a, k) => {
                     let mut x = self.memo[&a].clone();
-                    if self.name && x.len() > 1 && support(&x).len() > 1 && degree(&x) * k > 2 {
+                    if x.len() > 1 && support(&x).len() > 1 && degree(&x) * k > 2 {
                         x = self.named(&x);
                     }
                     let mut p = constant(Surd::one());
@@ -221,7 +219,7 @@ impl Lower<'_> {
 }
 
 impl Graph {
-    fn system(&self, task: Goal, name: bool, left: &mut usize) -> Result<Option<System>> {
+    fn system(&self, task: Goal, left: &mut usize) -> Result<Option<System>> {
         let real = |d: &Domain| matches!(d, Domain::Real | Domain::Nonnegative | Domain::Positive);
         if !matches!(task, Goal::Minimum | Goal::Maximum)
             || !self.distinct.is_empty()
@@ -234,7 +232,6 @@ impl Graph {
             names: vec![],
             seen: BTreeMap::new(),
             memo: BTreeMap::new(),
-            name,
         };
         let Some(mut objective) = lower.read(self.target, left)? else {
             return Ok(None);
@@ -318,29 +315,10 @@ impl Graph {
                 v.clone()
             }
         };
-        let plain = match may(Rule::Powers) {
-            true => self.system(p.task, false, left)?,
-            false => None,
-        };
-        if let Some(s) = plain {
-            if let Some((value, x)) = s.powers(left)? {
-                let texts = x.iter().map(ToString::to_string);
-                let example = p.vars.iter().cloned().zip(texts).collect();
-                let value = signed(&value.into()).to_string();
-                if self.reaches(p, &example, &value, left)? {
-                    return Ok(Some(Answer::Bound {
-                        value,
-                        example,
-                        points: vec![],
-                        proof: BoundProof::Powers,
-                    }));
-                }
-            }
-        }
         if !may(Rule::Split) {
             return Ok(None);
         }
-        let Some(s) = self.system(p.task, true, left)? else {
+        let Some(s) = self.system(p.task, left)? else {
             return Ok(None);
         };
         let Some(mut search) = search::Search::new(&s) else {
@@ -397,13 +375,12 @@ impl Graph {
             value,
             example,
             points,
-            proof,
+            proof: BoundProof::Split { weights },
         } = a
         else {
             return Err(BAD.into());
         };
-        let split = matches!(proof, BoundProof::Split { .. });
-        let s = self.system(p.task, split, left)?.ok_or(BAD)?;
+        let s = self.system(p.task, left)?.ok_or(BAD)?;
         let met = points.is_empty() && self.reaches(p, example, value, left)?;
         let value = Surd::read(value)?;
         let value = if p.task == Goal::Maximum {
@@ -416,37 +393,20 @@ impl Graph {
                 let mut point = s.stated(&p.vars, example, points, left)?.ok_or(BAD)?;
                 s.attains(&mut point, &value, left)?
             };
-        let ok = met
-            && match proof {
-                BoundProof::Split { weights } => {
-                    let weights = weights
-                        .iter()
-                        .map(|(i, w)| Ok((*i, Surd::read(w)?)))
-                        .collect::<Result<Vec<_>>>()?;
-                    let mut roots = weights
-                        .iter()
-                        .map(|w| w.1.root())
-                        .chain([value.root()])
-                        .filter(|d| *d > 0);
-                    let first = roots.next();
-                    if roots.any(|d| Some(d) != first) {
-                        return Err(BAD.into());
-                    }
-                    s.proves(&value, &weights, left)?
-                }
-                BoundProof::Powers => {
-                    let x = p
-                        .vars
-                        .iter()
-                        .map(|v| crate::goal::projection::number(example.get(v).ok_or(BAD)?))
-                        .collect::<Result<Vec<_>>>()?;
-                    s.balanced(&x, left)?
-                }
-                BoundProof::Squares(_)
-                | BoundProof::Rank { .. }
-                | BoundProof::Levels { .. }
-                | BoundProof::Inner { .. } => false,
-            };
+        let weights = weights
+            .iter()
+            .map(|(i, w)| Ok((*i, Surd::read(w)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut roots = weights
+            .iter()
+            .map(|w| w.1.root())
+            .chain([value.root()])
+            .filter(|d| *d > 0);
+        let first = roots.next();
+        if roots.any(|d| Some(d) != first) {
+            return Err(BAD.into());
+        }
+        let ok = met && s.proves(&value, &weights, left)?;
         ok.then_some(()).ok_or_else(|| BAD.into())
     }
 }
@@ -645,140 +605,4 @@ impl System {
         }
         pieces::nonnegative(self, rest, &shares, left)
     }
-
-    /// A sum of positive powers under rules `power = constant * power` is
-    /// convex in the logarithms, so a balanced point is the least one.
-    pub(super) fn balanced(&self, x: &[Q], left: &mut usize) -> Result<bool> {
-        let Some((rules, terms)) = self.exponents() else {
-            return Ok(false);
-        };
-        if x.len() < self.width() || x.iter().any(|x| !x.is_positive()) {
-            return Ok(false);
-        }
-        let n = self.width();
-        spend(
-            left,
-            (rules.len() + 1) * (rules.len() + n) * n + terms.len() * n,
-        )?;
-        let mut target = vec![Q::zero(); n];
-        for (m, c) in &terms {
-            let v = m
-                .iter()
-                .fold(c.clone(), |a, &(v, k)| a * x[v].pow(k as i32));
-            for &(i, k) in m {
-                target[i] += &v * Q::from_integer(k.into());
-            }
-        }
-        // The gradient in the logarithms must be a combination of the rules.
-        let mut basis: Vec<(usize, Vec<Q>)> = vec![];
-        let reduce = |basis: &[(usize, Vec<Q>)], mut row: Vec<Q>| {
-            for (p, b) in basis {
-                if !row[*p].is_zero() {
-                    let c = row[*p].clone();
-                    for (x, y) in row.iter_mut().zip(b) {
-                        *x -= &c * y;
-                    }
-                }
-            }
-            row
-        };
-        for r in &rules {
-            let mut row = vec![Q::zero(); n];
-            for &(v, k) in &r.0 {
-                row[v] = Q::from_integer(k.into());
-            }
-            let row = reduce(&basis, row);
-            if let Some(p) = row.iter().position(|x| !x.is_zero()) {
-                let c = row[p].clone();
-                basis.push((p, row.into_iter().map(|x| x / &c).collect()));
-            }
-        }
-        Ok(reduce(&basis, target).iter().all(Zero::is_zero))
-    }
-
-    // Every rule as exponent differences and the logarithm's argument.
-    #[allow(clippy::type_complexity)]
-    fn exponents(&self) -> Option<(Vec<(Vec<(usize, i64)>, Q)>, Vec<(Monomial, Q)>)> {
-        if !self.positive.iter().all(|&p| p) || !self.least.is_empty() {
-            return None;
-        }
-        let mut rules = vec![];
-        for (i, p) in self.equal.iter().enumerate() {
-            if self.scale == Some(i) {
-                continue;
-            }
-            let v: Vec<_> = p.iter().collect();
-            let [(a, c), (b, d)] = v[..] else {
-                return None;
-            };
-            if c.is_positive() == d.is_positive() {
-                return None;
-            }
-            let mut e: BTreeMap<usize, i64> = a.iter().map(|&(v, k)| (v, k as i64)).collect();
-            for &(v, k) in b {
-                *e.entry(v).or_default() -= k as i64;
-            }
-            e.retain(|_, k| *k != 0);
-            rules.push((e.into_iter().collect(), -(d / c).rational()?));
-        }
-        let terms: Vec<_> = self
-            .objective
-            .iter()
-            .filter(|(m, _)| !m.is_empty())
-            .map(|(m, c)| Some((m.clone(), c.rational()?.clone())))
-            .collect::<Option<_>>()?;
-        (!terms.is_empty() && terms.iter().all(|t| t.1.is_positive())).then_some((rules, terms))
-    }
-
-    fn powers(&self, left: &mut usize) -> Result<Option<(Q, Vec<Q>)>> {
-        let Some((rules, terms)) = self.exponents() else {
-            return Ok(None);
-        };
-        let n = self.width();
-        let logs = |q: &Q| {
-            let f = |n: &crate::Int| {
-                let b = n.bits().saturating_sub(60);
-                (n >> b).to_f64().unwrap_or(1.0).ln() + b as f64 * std::f64::consts::LN_2
-            };
-            f(q.numer()) - f(q.denom())
-        };
-        let r: Vec<(Vec<(usize, f64)>, f64)> = rules
-            .iter()
-            .map(|(e, q)| (e.iter().map(|&(v, k)| (v, k as f64)).collect(), logs(q)))
-            .collect();
-        let t: Vec<(Vec<(usize, f64)>, f64)> = terms
-            .iter()
-            .map(|(m, c)| (m.iter().map(|&(v, k)| (v, k as f64)).collect(), logs(c)))
-            .collect();
-        let Some(y) = search::geometric(n, &r, &t, left)? else {
-            return Ok(None);
-        };
-        // Directions that change neither a rule nor a term are free. Move
-        // along them until as many unknowns as possible are one.
-        let rows: Vec<Vec<f64>> = r
-            .iter()
-            .chain(&t)
-            .map(|(e, _)| {
-                let mut row = vec![0.0; n];
-                for &(v, k) in e {
-                    row[v] = k;
-                }
-                row
-            })
-            .collect();
-        let y = search::gauge(rows, y);
-        let x: Vec<Q> = y.iter().map(|y| search::rational(y.exp(), 1e-9)).collect();
-        Ok(self
-            .balanced(&x, left)?
-            .then(|| (value(&self.objective, &x), x)))
-    }
-}
-
-pub(super) fn value(p: &Poly, x: &[Q]) -> Q {
-    p.iter()
-        .map(|(m, c)| {
-            let c = c.rational().cloned().unwrap_or_else(Q::zero);
-            m.iter().fold(c, |a, &(v, k)| a * x[v].pow(k as i32))
-        })
-        .sum()
 }
