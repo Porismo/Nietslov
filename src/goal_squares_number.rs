@@ -275,6 +275,23 @@ impl Field {
 
     /// The nonnegative square root.
     pub fn sqrt(&mut self, p: &Poly) -> Option<Poly> {
+        self.rooted(p, square_free)
+    }
+
+    /// The same also for numbers that are too large to look for squares in
+    /// them. The proof of an example has no other choice.
+    pub fn any_sqrt(&mut self, p: &Poly) -> Option<Poly> {
+        self.rooted(p, |n| {
+            let root = n.sqrt();
+            let whole = &root * &root == *n;
+            let whole = whole.then(|| (root, Int::one()));
+            square_free(n)
+                .or(whole)
+                .or_else(|| Some((Int::one(), n.clone())))
+        })
+    }
+
+    fn rooted(&mut self, p: &Poly, split: impl Fn(&Int) -> Option<(Int, Int)>) -> Option<Poly> {
         let p = self.reduce(p.clone());
         let mut outside = Q::one();
         let mut inside = p.clone();
@@ -282,7 +299,7 @@ impl Field {
             if q.is_zero() {
                 return Some(Poly::default());
             }
-            let (s, d) = square_free(&(q.numer() * q.denom()))?;
+            let (s, d) = split(&(q.numer() * q.denom()))?;
             let done = d.is_one();
             outside = Q::new(s, q.denom().clone());
             inside = Poly::constant(Q::from_integer(d));

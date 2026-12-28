@@ -478,15 +478,21 @@ impl Question {
 
     /// The example once its values and proofs are there. The quotients of the
     /// question come from the products that were computed.
-    pub(super) fn closing(
-        &self,
-        point: &[String],
-        inverses: &[String],
-        proofs: &[String],
-    ) -> Result<String> {
+    pub(super) fn closing(&self, point: &[String]) -> Result<String> {
+        let (mut all, count) = (point.to_vec(), self.inverses.len());
+        if self.whole.is_empty() {
+            all.push("g".into());
+        } else {
+            // That unknowns are whole numbers follows after the inverses.
+            all.extend((0..count).map(|i| format!("g{}.1", ".2".repeat(i))));
+            let one = vec!["by decide"; self.whole.len()].join(", ");
+            let several = self.whole.len() > 1;
+            all.push(if several { format!("⟨{one}⟩") } else { one });
+            all.push(format!("g{}", ".2".repeat(count)));
+        }
+        let all = all.join(", ");
         if self.quotients.is_empty() {
-            let (point, all) = (point.join(", "), proofs.join(", "));
-            return Ok(format!("    exact ⟨{point}, {all}⟩\n"));
+            return Ok(format!("    exact ⟨{all}⟩\n"));
         }
         let mut says = vec![];
         for (i, f) in self.factors.iter().enumerate() {
@@ -499,7 +505,7 @@ impl Question {
         let (target, best) = (self.target.flat(names)?, self.best.text(names)?);
         says.push(format!("{target} = {best}"));
         let given = self.claims.len();
-        let hs = (0..inverses.len()).map(|i| format!("h{}", given + i));
+        let hs = (0..count).map(|i| format!("h{}", given + i));
         let mut out = format!(
             "    obtain ⟨{}, f⟩ : ∃ {} : K, {} :=
       ⟨{}⟩
@@ -507,7 +513,7 @@ impl Question {
             Vec::from_iter(self.names.iter().cloned().chain(hs)).join(", "),
             self.names.join(" "),
             says.join(" ∧ "),
-            [point, inverses, proofs].concat().join(", "),
+            all,
             self.names[..self.count].join(", "),
         );
         for k in 0..self.quotients.len() {

@@ -117,6 +117,8 @@ fn an_altered_proof_is_refused_before_lean() {
         "Model real a,b; a>b; b>1; minimum a+1/((a-b)*(b-1))",
         "Model real a,b,c,d,e,f,g,h; a^2+b^2=1; c^2+d^2=1; e^2+f^2=1; g^2+h^2=1; minimum \
             (a*c+b*d)^2+(a*e+b*f)^2+(a*g+b*h)^2+(c*e+d*f)^2+(c*g+d*h)^2+(e*g+f*h)^2",
+        "Model real a,b,c,d,e,f,m,n,p; a^2+b^2=1; c^2+d^2=1; e^2+f^2=1; m^2=m; n^2=n; p^2=p; \
+            m*n*(a*c+b*d+3/4)<=0; m*p*(a*e+b*f+3/4)<=0; n*p*(c*e+d*f+3/4)<=0; maximum m+2*n+3*p",
     ] {
         let c = solved(&json!({"operation":"construct","problem":q}));
         let proof = "/answer/proof";

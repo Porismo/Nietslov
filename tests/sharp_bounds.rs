@@ -109,12 +109,12 @@ fn every_kind_of_row_has_a_lean_proof() {
         (
             "Model real x,y; x^2=3; y^2=2; x>0; y>0; x!=y; minimum x^2*y^2+(x+y)^2-2*x*y",
             "11",
-            "(Std.ne_of_lt g2).symm",
+            "⟨.down 3, row2,",
         ),
         (
             "Model real x,y; x^2+y^2=2; x*y!=1; minimum (x+y)^4+(x*y+1)^2",
             "0",
-            "Std.ne_of_lt g0,",
+            "⟨.up 0, row0,",
         ),
         (
             "Model real x,y; 1/3<x; x<=5/2; y^2<=x; minimum y^4+(x-1)^2-2*y^2",

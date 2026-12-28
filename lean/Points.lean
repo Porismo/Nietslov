@@ -826,3 +826,134 @@ theorem Places.sum_nonneg {l : Places} {d n B : Nat} {f : Tree} {p : Pair} (h : 
   rw [h4]; exact h3
 end
 end Nietslov.Squares
+/- Points that count only if their mark is one. -/
+namespace Nietslov.Squares
+open Lean.Grind Lean.Grind.CommRing
+
+/-- The equation of a mark that is zero or one. -/
+def mark (t : Tree) : Tree := .sub (.mul t t) t
+/-- Whether each element has the equation of its mark as a multiple of a row. -/
+noncomputable def Places.marks (l : Places) (rows : List Tree) (size : Nat) (w : List (Nat × Int × Nat)) (n : Nat) : Bool :=
+  upto (fun i =>
+    let k := w.getD i (0, 0, 0)
+    check [] [rows.getD k.1 (.num 0)] (mark (.var (pick l.other i 0))) size k.2.2 [] [(0, [], [(k.2.1, [])])]) n
+/-- How many marks more could be one. -/
+def Places.rest (l : Places) (n k : Nat) : Tree := .sub (.num k) (sumTree n fun i => .var (pick l.other i 0))
+/-- What each mark adds if it is one, and if it is zero. -/
+def Places.gains (l : Places) (n : Nat) (w : List (Nat × Nat)) : Tree := sumTree n fun i =>
+  let z := .var (pick l.other i 0)
+  .add (.mul (.num (w.getD i (0, 0)).1) z) (.mul (.num (w.getD i (0, 0)).2) (.sub (.num 1) z))
+/-- The same facts about a pair whose marks are one. -/
+def Pair.marked (p : Pair) : Pair := { p with zero := p.zero ++ [.sub (.var 5) (.num 1), .sub (.var 6) (.num 1)] }
+
+section
+attribute [local instance] Semiring.natCast Ring.intCast
+variable {K : Type} [Lean.Grind.Field K]
+
+theorem marked_one {z : K} (h : z * z - z = 0) : z = 0 ∨ z = 1 := by
+  have h1 : z * (z - 1) = 0 := by grind
+  rcases Field.of_mul_eq_zero h1 with e | e
+  · exact .inl e
+  · exact .inr (by grind)
+
+variable [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K]
+
+/-- Marks add up to a whole number. -/
+theorem sum_whole (z : Nat → K) : (n : Nat) → (∀ i, i < n → z i = 0 ∨ z i = 1) → ∃ k : Nat, sum n z = (k : K)
+  | 0, _ => ⟨0, Semiring.natCast_zero.symm⟩
+  | n + 1, h => by
+      have ⟨k, hk⟩ := sum_whole z n fun i hi => h i (by omega)
+      rcases h n (by omega) with e | e
+      · exact ⟨k, by show sum n z + z n = _; rw [hk, e, Semiring.add_zero]⟩
+      · exact ⟨k + 1, by show sum n z + z n = _; rw [hk, e, Semiring.natCast_succ]⟩
+
+/-- Either more than k marks are one, or they add up to at most k. -/
+theorem counted (z : Nat → K) : (n k : Nat) → (∀ i, i < n → z i = 0 ∨ z i = 1) →
+    (∃ s : Nat → Nat, (∀ i, i < k + 1 → s i < n ∧ z (s i) = 1) ∧ ∀ i, i < k + 1 → ∀ j, j < i → s j < s i) ∨ sum n z ≤ (k : K)
+  | 0, k, _ => .inr (OrderedRing.natCast_nonneg)
+  | n + 1, k, h => by
+      have hn := fun i (hi : i < n) => h i (by omega)
+      rcases h n (by omega) with e | e
+      · rcases counted z n k hn with ⟨s, h1, h2⟩ | h1
+        · exact .inl ⟨s, fun i hi => ⟨by have := (h1 i hi).1; omega, (h1 i hi).2⟩, h2⟩
+        · exact .inr (by show sum n z + z n ≤ _; rw [e, Semiring.add_zero]; exact h1)
+      · cases k with
+        | zero => exact .inl ⟨fun _ => n, fun _ _ => ⟨Nat.lt_succ_self n, e⟩, fun i hi j hj => by omega⟩
+        | succ k =>
+          rcases counted z n k hn with ⟨s, h1, h2⟩ | h1
+          · refine .inl ⟨fun i => if i < k + 1 then s i else n, fun i hi => ?_, fun i hi j hj => ?_⟩
+            · by_cases g : i < k + 1
+              · simp only [g, ite_true]; exact ⟨by have := (h1 i g).1; omega, (h1 i g).2⟩
+              · simp only [g, ite_false]; exact ⟨by omega, e⟩
+            · have hj' : j < k + 1 := by omega
+              by_cases g : i < k + 1
+              · simp only [g, hj', ite_true]; exact h2 i g j hj
+              · simp only [g, hj', ite_true, ite_false]; exact (h1 j hj').1
+          · exact .inr (by show sum n z + z n ≤ _; rw [e, Semiring.natCast_succ]; grind)
+
+theorem pairs_low {g : Nat → Nat → K} (n : Nat) (h : ∀ i j, g i j = 0 - 1) : pairs (n + 2) g < 0 := by
+  have h1 : pairs (n + 2) g = (0 - 1) * pairs (n + 2) fun _ _ => (1 : K) := by
+    rw [← pairs_mul]
+    exact congrArg (pairs (n + 2)) (funext fun i => funext fun j => by rw [h]; grind)
+  have one : (0 : K) < 1 := OrderedRing.zero_lt_one
+  have h2 : 0 ≤ pairs (n + 1) fun _ _ => (1 : K) := pairs_nonneg _ fun _ _ _ _ => Std.le_of_lt one
+  have h3 : 0 ≤ sum n fun _ => (1 : K) := sum_nonneg n fun _ _ => Std.le_of_lt one
+  have h4 : pairs (n + 2) (fun _ _ => (1 : K)) = pairs (n + 1) (fun _ _ => (1 : K)) + ((sum n fun _ => (1 : K)) + 1) := rfl
+  rw [h1, h4]; grind
+
+variable [IsCharP K 0]
+
+theorem Places.marks_hold {l : Places} {n B : Nat} {rows : List Tree} {w : List (Nat × Int × Nat)} (h : l.marks rows B w n = true)
+    {c : Nat → K} (g : All (fun t => t.val c = 0) rows) (i : Nat) (hi : i < n) : c (pick l.other i 0) = 0 ∨ c (pick l.other i 0) = 1 :=
+  marked_one (vanish c _ _ _ _ _ (upto_all n h i hi) (row (All.get (p := fun t => t.val c = 0) (run_zero c) rows g _) no_rows))
+
+theorem Places.gains_nonneg {l : Places} {n B : Nat} {zero : List Tree} {w} (m : l.marks zero B w n = true) {c : Nat → K}
+    (h : All (fun t => t.val c = 0) zero) (v : List (Nat × Nat)) : 0 ≤ (l.gains n v).val c := by
+  rw [Places.gains, sumTree_val]
+  refine Squares.sum_nonneg n fun i hi => ?_
+  show 0 ≤ run c (.num (v.getD i (0, 0)).1) * c (pick l.other i 0) + run c (.num (v.getD i (0, 0)).2) * (denoteInt 1 - c (pick l.other i 0))
+  have h1 := number_nonneg c (v.getD i (0, 0)).1
+  have h2 := number_nonneg c (v.getD i (0, 0)).2
+  rw [one_eq]
+  rcases l.marks_hold m h i hi with e | e <;> rw [e] <;> grind
+
+theorem Places.rest_val (l : Places) (c : Nat → K) (n k : Nat) : (l.rest n k).val c = (k : K) - sum n fun i => c (pick l.other i 0) := by
+  show denoteInt (k : Int) - (sumTree n _).val c = _
+  rw [sumTree_val, denoteInt_eq, Ring.intCast_natCast]; rfl
+
+/-- If the pair proof breaks for k + 2 points with mark one, no more than k + 1 marks are one. -/
+theorem Places.count {l : Places} {d n k B : Nat} {p : Pair} (h : p.marked.holds d k (.num (-1)) = true) {least zero : List Tree} {a b w}
+    (g : l.holds d n p least zero B a b = true) (m : l.marks zero B w n = true) {c : Nat → K} (h1 : All (fun t => 0 ≤ t.val c) least)
+    (h2 : All (fun t => t.val c = 0) zero) : 0 ≤ (l.rest n (k + 1)).val c := by
+  rw [l.rest_val]
+  rcases counted (fun i => c (pick l.other i 0)) n (k + 1) (l.marks_hold m h2) with ⟨s, h3, h4⟩ | h3
+  · have h5 := p.marked.alike h (fun i => l.x c (s i)) (fun i => l.u c (s i)) (l.g c) (fun i j => l.o c (s i) (s j)) fun i hi j hj => by
+      have h6 := l.hold g h1 h2 (s i) (h3 i hi).1 (s j) (h4 i hi j hj)
+      refine ⟨h6.1, All.append h6.2 ⟨?_, ?_, trivial⟩⟩
+      · show c (pick l.other (s i) 0) - denoteInt 1 = 0
+        rw [(h3 i hi).2, one_eq]; grind
+      · show c (pick l.other (s j) 0) - denoteInt 1 = 0
+        rw [(h3 j (by omega)).2, one_eq]; grind
+    have h6 := pairs_low (K := K) (g := fun _ _ => denoteInt (-1)) k fun _ _ => by
+      have : (denoteInt (-1) : K) = - denoteInt 1 := rfl
+      rw [this, one_eq]; grind
+    have h7 : 0 ≤ pairs (k + 2) fun _ _ => (denoteInt (-1) : K) := h5
+    exact absurd (Std.lt_of_le_of_lt h7 h6) Std.lt_irrefl
+  · exact gap h3
+
+/-- Marks whose sum is below k + 1 add up to at most k. -/
+theorem Places.limit {l : Places} {n k B : Nat} {zero : List Tree} {w} (m : l.marks zero B w n = true) {c : Nat → K}
+    (h : All (fun t => t.val c = 0) zero) (g : (sumTree n fun i => .var (pick l.other i 0)).val c < (Tree.num (k + 1 : Nat)).val c) :
+    0 ≤ (l.rest n k).val c := by
+  rw [l.rest_val]
+  have ⟨j, hj⟩ := sum_whole (fun i => c (pick l.other i 0)) n (l.marks_hold m h)
+  rw [sumTree_val] at g
+  have h1 : (sum n fun i => (Tree.var (pick l.other i 0)).val c) = (j : K) := hj
+  have h2 : (Tree.num (k + 1 : Nat)).val c = ((k + 1 : Nat) : K) := by
+    show denoteInt ((k + 1 : Nat) : Int) = _
+    rw [denoteInt_eq, Ring.intCast_natCast]
+  rw [h1, h2] at g
+  have h3 := OrderedRing.natCast_le_natCast_of_le (R := K) j k (Nat.le_of_lt_succ (OrderedRing.lt_of_natCast_lt_natCast _ _ g))
+  rw [hj]; exact gap h3
+end
+end Nietslov.Squares

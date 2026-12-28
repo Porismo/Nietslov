@@ -373,4 +373,70 @@ theorem lt [IsCharP K 0] {n : Nat} (h : 0 ≤ (Tree.sub (.sub b a) (.over (.num 
     have : (0 : K) < 1 := OrderedRing.zero_lt_one
     grind
 end
+
+/-- What a row says of its two sides. A strict one leaves a gap of 1 / (n + 1), and sides differ if
+one of the two is smaller. -/
+inductive Says where
+  | le | eq | lt (n : Nat) | up (n : Nat) | down (n : Nat)
+/-- A row of the question, and the identity that proves it for some values of the unknowns. -/
+structure Fact where
+  says : Says
+  row : Tree
+  size : Nat
+  scale : Nat
+  squares : List (Nat × List Nat × Terms)
+  zeros : List (Nat × List Nat × Terms)
+
+/-- What is not negative, or zero, if the row holds. -/
+def Says.gap : Says → Tree → Tree
+  | .lt n, t | .up n, t => .sub t (.over (.num 1) n)
+  | .down n, .sub b a => .sub (.sub a b) (.over (.num 1) n)
+  | _, t => t
+noncomputable def Fact.known (p : Nat → Tree) (least zero : List Tree) (f : Fact) : Bool :=
+  check least zero (f.says.gap (f.row.at p)) f.size f.scale (match f.says with | .eq => [] | _ => f.squares) f.zeros
+/-- All of these, joined as a question joins its rows. -/
+def Each {α : Type} (p : α → Prop) : List α → Prop
+  | [] => True
+  | [x] => p x
+  | x :: y :: l => p x ∧ Each p (y :: l)
+theorem each {α : Type} {p : α → Prop} : (l : List α) → (∀ x, x ∈ l → p x) → Each p l
+  | [], _ => trivial
+  | [x], h => h x (by simp)
+  | x :: y :: l, h => ⟨h x (by simp), each (y :: l) fun z hz => h z (by simp [hz])⟩
+
+section
+attribute [local instance] Semiring.natCast Ring.intCast
+variable {K : Type} [Lean.Grind.Field K] [LE K] [LT K]
+
+def Says.of (c : Nat → K) : Says → Tree → Prop
+  | .le, .sub b a => a.val c ≤ b.val c
+  | .eq, .sub a b => a.val c = b.val c
+  | .lt _, .sub b a => a.val c < b.val c
+  | .up _, .sub b a | .down _, .sub b a => a.val c ≠ b.val c
+  | _, _ => True
+
+variable [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K] [IsCharP K 0]
+
+theorem Says.hold {c : Nat → K} {says : Says} {t : Tree} (h : says = .eq → t.val c = 0) (g : says ≠ .eq → 0 ≤ (says.gap t).val c) : says.of c t := by
+  cases t <;> first | cases says <;> trivial | skip
+  cases says with
+  | le => exact Squares.le (g (by simp))
+  | eq => exact Squares.eq (h rfl)
+  | lt n => exact Squares.lt (g (by simp))
+  | up n => exact Std.ne_of_lt (Squares.lt (g (by simp)))
+  | down n => exact (Std.ne_of_lt (Squares.lt (g (by simp)))).symm
+
+theorem Fact.holds {c : Nat → K} {p : Nat → Tree} {least zero : List Tree} {f : Fact} (h : f.known p least zero = true)
+    (hl : All (fun t => 0 ≤ t.val c) least) (hz : All (fun t => t.val c = 0) zero) : f.says.of c (f.row.at p) := by
+  obtain ⟨says, t, B, n, s, m⟩ := f
+  refine Says.hold (fun e => ?_) fun e => ?_
+  · subst e; exact vanish c zero _ B n m h hz
+  · refine bound c least zero _ B n s m ?_ hl hz
+    cases says <;> first | exact h | exact absurd rfl e
+
+/-- The rows of a question for these values. -/
+theorem facts_hold (c : Nat → K) (p : Nat → Tree) (least zero : List Tree) (l : List Fact) (h : l.all (Fact.known p least zero) = true)
+    (hl : All (fun t => 0 ≤ t.val c) least) (hz : All (fun t => t.val c = 0) zero) : Each (fun f => f.says.of c (f.row.at p)) l :=
+  each l fun f hf => f.holds (List.all_eq_true.mp h f hf) hl hz
+end
 end Nietslov.Squares

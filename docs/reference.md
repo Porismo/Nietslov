@@ -3791,9 +3791,12 @@ theorem is about these unknowns. The [checker](../lean/Points.lean) proves
 Radon's theorem and that a sum of zonal polynomials over all pairs is not
 negative, for any number of points. For the addition formula it uses identities
 between polynomials, which Lean's kernel computes for the degrees that a proof
-needs. The data say in which row of the question each pair has its rows.
-Questions with `Model points`, chosen points, sums over all points and
-irrational values give `no Lean export` with the reason.
+needs. The data say in which row of the question each pair has its rows. For
+chosen points the bound for pairs is about those whose mark is one. More than
+`count` of them would make a sum negative that is not. So the marks add up to
+at most `count`, and each adds only what its weight has above the next one.
+Questions with `Model points`, sums over all points and irrational values give
+`no Lean export` with the reason.
 
 **Chosen points.** A model that writes out all coordinates may mark each
 point with a yes/no unknown, `b=b^2`, and add a weight for each chosen point.

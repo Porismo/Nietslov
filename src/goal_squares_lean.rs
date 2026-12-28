@@ -202,6 +202,7 @@ struct Row {
 }
 
 /// A multiple of a square times rows.
+#[derive(Clone)]
 struct Square {
     by: Q,
     rows: Vec<usize>,
@@ -209,6 +210,7 @@ struct Square {
 }
 
 /// A multiple of a product of rows that are zero.
+#[derive(Clone)]
 struct Zeros {
     by: Poly,
     rows: Vec<usize>,
@@ -371,6 +373,15 @@ impl Known {
     }
 }
 
+/// How an expression compares with zero, by these squares and equations. The
+/// first number is the inverse of a gap that is left.
+struct Compared {
+    part: Int,
+    size: (Q, u64),
+    squares: Vec<Square>,
+    zeros: Vec<Zeros>,
+}
+
 /// An identity as data for the checker.
 struct Identity {
     size: String,
@@ -474,6 +485,8 @@ struct Writer {
     names: Vec<Option<String>>,
     places: Vec<(usize, Tree)>,
     turned: Option<Turned>,
+    /// From where the last identity measures these unknowns after a turn.
+    origin: Vec<(usize, Q)>,
     aim: Aim,
     numbers: Numbers,
     data: String,
@@ -849,7 +862,7 @@ impl Writer {
         let turned = self.turned.is_some();
         let goes = matches!(
             step,
-            Step::Solve { .. } | Step::Root { .. } | Step::Express { .. }
+            Step::Solve { .. } | Step::Root { .. } | Step::Express { .. } | Step::Shift { .. }
         );
         if turned && !goes {
             return Err(refused("this order of steps"));
@@ -906,6 +919,12 @@ impl Writer {
                 self.replace(i, by);
             }
             Step::Express { .. } => self.stage.apply(step.clone(), left)?,
+            Step::Shift { from } if turned => {
+                // Only the last identity counts from here.
+                for (n, c) in from {
+                    self.origin.push((self.index(n)?, number(c)?));
+                }
+            }
             Step::Shift { from } => {
                 for (n, c) in from {
                     self.shift(self.index(n)?, &Tree::number(&number(c)?))?;
@@ -1068,13 +1087,8 @@ impl Numbers {
                 ));
                 let gap = Tree::both('-', &b, &a);
                 let own = (&gap.data()[..], &gap);
-                shown.push(stated(&self.claim(
-                    own,
-                    Kind::Least(false),
-                    &roots,
-                    &[],
-                    left,
-                )?));
+                let least = Kind::Least(false);
+                shown.push(stated(&self.claim(own, least, &roots, left)?));
             }
             let d = self.field.equation(r).len() as u32 - 1;
             let mut rest = Poly::default();
@@ -1090,7 +1104,7 @@ impl Numbers {
             ));
             let gap = Tree::both('-', &a, &b);
             let own = (&gap.data()[..], &gap);
-            shown.push(stated(&self.claim(own, Kind::Equal, &roots, &[], left)?));
+            shown.push(stated(&self.claim(own, Kind::Equal, &roots, left)?));
         }
         Ok((texts, shown))
     }
@@ -1341,54 +1355,63 @@ impl Numbers {
         let (number, roots) = (tree(number, self.known.from), own.point(&[]));
         let above = Tree::both('-', &number, &Tree::Number(Int::zero()));
         let text = format!("(.sub {name} (.num 0))");
-        let above = own.claim((&text, &above), Kind::Least(true), &roots, &[], left)?;
+        let above = own.claim((&text, &above), Kind::Least(true), &roots, left)?;
         let power = Tree::Power(number.clone().into(), e);
         let power = Tree::both('-', &power, &Tree::number(q));
         let text = format!("(.sub (.pow {name} {e}) (.num ({q} : Nat)))");
-        let power = own.claim((&text, &power), Kind::Equal, &roots, &[], left)?;
+        let power = own.claim((&text, &power), Kind::Equal, &roots, left)?;
         Ok([number.data(), above, power])
     }
 
-    /// How an expression compares with zero at such a point.
+    /// How an expression compares with zero at such a point: a gap that a
+    /// strict one leaves, squares and equations, and the measure of all.
+    fn compared(
+        &self,
+        tree: &Tree,
+        kind: Kind,
+        x: &[Poly],
+        point: &[(usize, Tree)],
+        left: &mut usize,
+    ) -> Result<Compared> {
+        let (p, zeros) = self.reduce(value(tree, x, left)?, left)?;
+        let (by, degree) = after(tree, point, point.len());
+        let (mut part, mut squares) = (Int::one(), vec![]);
+        if kind != Kind::Equal {
+            let strict = kind != Kind::Least(false);
+            let own = self.positive(&p, strict, left)?;
+            (part, squares) = own.ok_or_else(|| refused("this example"))?;
+        } else if !p.is_zero() {
+            return Err(BAD.into());
+        }
+        Ok(Compared {
+            size: (by.lcm(&part).into(), degree),
+            part,
+            squares,
+            zeros,
+        })
+    }
+
+    /// The same as a proof.
     fn claim(
         &self,
         (own, tree): (&str, &Tree),
         kind: Kind,
         x: &[Poly],
-        point: &[(usize, Tree)],
         left: &mut usize,
     ) -> Result<String> {
-        let (p, zeros) = self.reduce(value(tree, x, left)?, left)?;
-        let (by, degree) = after(tree, point, point.len());
-        if kind == Kind::Equal {
-            if !p.is_zero() {
-                return Err(BAD.into());
-            }
-            return Ok(format!(
-                "eq {}",
-                self.known
-                    .show(own, (&by.into(), degree), &[], &zeros, true)?
-            ));
-        }
-        let strict = kind != Kind::Least(false);
-        let squares = self.positive(&p, strict, left)?;
-        let (part, squares) = squares.ok_or_else(|| refused("this example"))?;
-        if !strict {
-            return Ok(format!(
-                "le {}",
-                self.known
-                    .show(own, (&by.into(), degree), &squares, &zeros, false)?
-            ));
-        }
-        let own = format!("(.sub {own} (.over (.num 1) {}))", &part - 1);
-        let shown = self.known.show(
-            &own,
-            (&by.lcm(&part).into(), degree),
-            &squares,
-            &zeros,
-            false,
-        )?;
-        Ok(format!("lt {shown}"))
+        let c = self.compared(tree, kind, x, &[], left)?;
+        let size = (&c.size.0, c.size.1);
+        let (how, own) = match kind {
+            Kind::Equal => ("eq", own.to_string()),
+            Kind::Least(false) => ("le", own.to_string()),
+            _ => (
+                "lt",
+                format!("(.sub {own} (.over (.num 1) {}))", &c.part - 1),
+            ),
+        };
+        let equal = kind == Kind::Equal;
+        let shown = (self.known).show(&own, size, &c.squares, &c.zeros, equal)?;
+        Ok(format!("{how} {shown}"))
     }
 }
 
@@ -1566,46 +1589,49 @@ pub(in crate::goal) fn example(question: &Question, x: &[Poly], left: &mut usize
         .iter()
         .map(|t| t.1.text(&e.names))
         .collect::<Result<Vec<_>>>()?;
-    let (x, field) = (&e.point(x)[..], &e.field);
-    let mut shown = vec![];
-    if !question.whole.is_empty() {
-        let all = vec!["by decide"; question.whole.len()].join(", ");
-        let one = question.whole.len() == 1;
-        shown.push(if one { all } else { format!("⟨{all}⟩") });
-    }
-    for (k, c) in question.claims.iter().enumerate() {
-        let negative = c.kind == Kind::Apart
-            && field.sign(&field.reduce(value(&c.tree, x, left)?)) == Some(Ordering::Less);
-        let (name, tree) = match &c.tree {
-            Tree::Both(_, a, b) if negative => (
-                format!("(.sub {} {})", b.data(), a.data()),
-                Tree::both('-', b, a),
-            ),
-            _ => (format!("row{k}"), c.tree.clone()),
-        };
-        let name = format!("(.at point.get {name})");
-        let fact = e.claim((&name, &tree), c.kind, x, &place, left)?;
-        e.script += &format!("    have g{k} := {fact}\n");
-        shown.push(match c.kind {
-            Kind::Apart if negative => format!("(Std.ne_of_lt g{k}).symm"),
-            Kind::Apart => format!("Std.ne_of_lt g{k}"),
-            _ => format!("g{k}"),
-        });
-    }
+    let x = &e.point(x)[..];
+    // All rows are checked at once: inverses, the rows as the question lists
+    // them, and the best value.
+    let own = |(k, c): (usize, &Claim)| (format!("row{k}"), c.tree.clone(), c.kind);
+    let (claims, inverses) = (question.claims.iter(), question.inverses.iter());
+    let mut rows: Vec<_> = (claims.len()..).zip(inverses).map(own).collect();
+    rows.extend((0..).zip(claims).map(own));
     let last = Tree::both('-', &question.target, &question.best);
-    let own = "(.at point.get (.sub objective best))";
-    let fact = e.claim((own, &last), Kind::Equal, x, &place, left)?;
-    e.script += &format!("    have g := {fact}\n");
-    shown.push("g".into());
-    let mut inverses = vec![];
-    for (i, c) in question.inverses.iter().enumerate() {
-        let k = question.claims.len() + i;
-        let name = format!("(.at point.get row{k})");
-        let fact = e.claim((&name, &c.tree), c.kind, x, &place, left)?;
-        e.script += &format!("    have g{k} := {fact}\n");
-        inverses.push(format!("g{k}"));
+    rows.push(("(.sub objective best)".into(), last, Kind::Equal));
+    let (mut facts, mut used) = (vec![], Default::default());
+    for (name, tree, kind) in rows {
+        let negative = kind == Kind::Apart && {
+            let p = e.field.reduce(value(&tree, x, left)?);
+            e.field.sign(&p) == Some(Ordering::Less)
+        };
+        let tree = match &tree {
+            Tree::Both(_, a, b) if negative => Tree::both('-', b, a),
+            _ => tree,
+        };
+        let own = e.compared(&tree, kind, x, &place, left)?;
+        let gap = &own.part - 1;
+        let says = match kind {
+            Kind::Least(false) => ".le".to_string(),
+            Kind::Equal => ".eq".to_string(),
+            Kind::Least(true) => format!(".lt {gap}"),
+            Kind::Apart if negative => format!(".down {gap}"),
+            Kind::Apart => format!(".up {gap}"),
+        };
+        let size = (&own.size.0, own.size.1);
+        let own = (e.known).data(size, &own.squares, &own.zeros, &mut used)?;
+        let size = own.size.replace(' ', ", ");
+        let (squares, zeros) = (own.squares, own.zeros);
+        facts.push(format!("⟨{says}, {name}, {size}, [{squares}], [{zeros}]⟩"));
     }
-    e.script += &question.closing(&texts, &inverses, &shown)?;
+    let (known, [least, equal]) = (&e.known, &used);
+    let (least, first) = Known::rows(&known.least, least);
+    let (equal, second) = Known::rows(&known.zero, equal);
+    e.data += &format!("def facts : List Fact := [{}]\n", facts.join(",\n  "));
+    e.script += &format!(
+        "    have g := facts_hold {} point.get [{least}] [{equal}] facts (by decide +kernel) {first} {second}\n",
+        known.point()
+    );
+    e.script += &question.closing(&texts)?;
     Ok(Part {
         data: e.data,
         script: e.script,
@@ -1859,6 +1885,7 @@ impl Bounded {
             names: numbers.obtained(),
             places: vec![],
             turned: None,
+            origin: vec![],
             aim: Aim {
                 name: gain.into(),
                 tree: Tree::both('-', &own.target, &own.best),
@@ -1893,8 +1920,15 @@ impl Bounded {
             }
             w.step(step, left)?;
         }
-        let (squares, more) = w.sums(&proof.squares, &proof.equations, left)?;
+        let (mut squares, more) = w.sums(&proof.squares, &proof.equations, left)?;
         zeros.extend(more);
+        for (i, c) in &w.origin {
+            let from = Poly::unknown(*i).minus(&Poly::constant(c.clone()));
+            let forms = squares.iter_mut().map(|s| &mut s.form);
+            for p in forms.chain(zeros.iter_mut().map(|z| &mut z.by)) {
+                *p = p.substitute(*i, &from, left)?;
+            }
+        }
         if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
             return Err(BAD.into());
         }
