@@ -2527,10 +2527,17 @@ values. What is left depends only on how many of each kind remain, and is
 remembered within `table_bytes`. Several workers each take every few
 choices at the top and share the same work allowance. Work includes visited
 remainders and attempted values. Checked overflow and budget exhaustion
-leave the question open. When the rows prove a box, as for two terms, the
-box is listed instead and Lean can check it. Otherwise these counts have
-native replay only.
-The two- and three-coordinate paths keep their existing Lean proofs.
+leave the question open.
+
+Lean checks these counts with a shorter argument. Some unknown is the
+smallest, and only finitely many values are small enough for all terms
+together to reach the sum. For each of them, say how many unknowns of each
+kind have it and count the others above it.
+[`lean/Fractions.lean`](../lean/Fractions.lean) proves once that this finds
+every solution once, and the kernel runs it. The exported theorem says that
+a list without repetitions holds exactly the solutions and has the given
+length. More than 100,000 choices give `Lean table limit`, which is about
+fifteen seconds. The two million sums of six unit fractions to 1 take 67,000.
 
 For other counts, `over positive integers` shifts each coordinate by one before
 inferring bounds. For example `Count 1/u+1/v=1/4 over positive integers`

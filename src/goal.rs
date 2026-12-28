@@ -1856,9 +1856,6 @@ impl Certificate {
             }
             g.check_example(&p, &self.answer)?;
         }
-        if export && finite::unexported_sum(&p) {
-            return Err(finite::UNEXPORTED.into());
-        }
         // Avoid replaying an expensive enumeration that cannot be exported.
         if let Some(s @ input::Space::Steps(_)) = p.space.as_ref().filter(|_| export) {
             s.proof(&self.problem, &p, &self.answer, 0)?;

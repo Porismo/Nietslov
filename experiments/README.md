@@ -1424,11 +1424,10 @@ Run `nietslov run certified-reductions --output reductions` with Lean
 `nietslov verify --verifier lean - < reductions/certificate0.json`.
 The [experiment](certified_reductions.rs) asks 24 independent questions
 through the public solver. It compares exact results and checks every
-answer natively, and all but one in Lean. The count of 1/u + 1/v + 1/w = 1
-now comes from the general count of fraction sums, which writes no Lean
-proof, so the study checks that its export is refused. The study tests power sums with repeated
+answer natively and in Lean. The study tests power sums with repeated
 roots, signed quadratic forms, interpolation, rational systems, symmetric
-extrema, ellipsoid sections, radical sets, integer counts and matrix traces.
+extrema, ellipsoid sections, radical sets, integer counts, a sum of
+fractions and matrix traces.
 On the first 20 questions, `c2ceb5a` answered two and the following
 release answered eleven. Now it is twelve, because `Solve` also leaves out
 the factors that have no real root. Eight controls remain unresolved,

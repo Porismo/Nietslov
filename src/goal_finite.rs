@@ -13,7 +13,6 @@ use serde_json::{json, Value};
 mod sums;
 
 pub(super) const NO_BOUND: &str = "no certified finite bound";
-pub(super) const UNEXPORTED: &str = "no Lean export for a count of fraction sums";
 
 #[derive(Clone, Copy)]
 pub(super) enum Domain {
@@ -263,12 +262,8 @@ pub(super) fn constrained(
     Ok((bounds, score, graph))
 }
 
-pub(super) fn unexported_sum(p: &Problem) -> bool {
-    p.finite.is_some_and(|d| fraction_sum(p, d).is_some())
-}
-
 // A sum of fractions without a box that the rows prove. A proved box is
-// listed instead, which Lean can check.
+// searched instead.
 fn fraction_sum(p: &Problem, domain: Domain) -> Option<sums::Sum> {
     let inferred = matches!(domain, Domain::Inferred) && domain.bounds(p).is_err();
     sums::Sum::read(p).filter(|_| inferred && may(Rule::FractionSums))
@@ -508,8 +503,10 @@ fn forced_axes(p: &Problem, bound: u32, leaf: &str) -> Option<String> {
 // Independently filter the original predicates. When the domain was not
 // bounded in the question, prove containment before using the enumeration.
 pub(super) fn proof(p: &Problem, domain: Domain, answer: &Answer) -> Result<String> {
-    if fraction_sum(p, domain).is_some() {
-        return Err(UNEXPORTED.into());
+    if matches!(domain, Domain::Inferred) {
+        if let Some(sum) = sums::Sum::read(p) {
+            return sum.proof(p, answer);
+        }
     }
     let bounds = domain.bounds(p)?;
     let vars: Vec<_> = (0..bounds.len()).map(|i| format!("v{i}")).collect();

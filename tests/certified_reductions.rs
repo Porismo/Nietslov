@@ -18,20 +18,6 @@ fn solve(problem: &str) -> Certificate {
     c
 }
 
-// A count of fraction sums replays, but writes no Lean proof.
-fn unexported(problem: &str) -> Certificate {
-    let d = discover(problem, DEFAULT_BUDGET);
-    let c = d
-        .certificate
-        .unwrap_or_else(|| panic!("{problem}: {:?}", d.reason));
-    assert!(c.verify(), "{problem}");
-    assert_eq!(
-        c.lean_source().unwrap_err(),
-        "no Lean export for a count of fraction sums"
-    );
-    c
-}
-
 #[test]
 fn check_reductions_against_the_input() {
     for key in [
@@ -46,6 +32,7 @@ fn check_reductions_against_the_input() {
         "two-circles",
         "trace-of-a-fifth-power",
         "equations-whose-squares-cancel",
+        "three-unit-fractions",
     ] {
         let req = &worked::request(key);
         let problem = req["problem"].as_str().unwrap();
@@ -62,7 +49,7 @@ fn check_reductions_against_the_input() {
             "nested-square-roots" => bad["answer"]["roots"][1]["multiplicity"] = json!(2),
             "equations-whose-squares-cancel" => bad["answer"]["values"][0] = json!("99"),
             "two-circles" => bad["projection"]["quadratic"]["square"] = json!("1"),
-            "points-on-an-ellipse" => bad["answer"]["count"] = json!("0"),
+            "points-on-an-ellipse" | "three-unit-fractions" => bad["answer"]["count"] = json!("0"),
             "sum-on-a-slice" => bad["answer"]["proof"]["squares"]["steps"] = json!([]),
             _ => bad["answer"]["value"] = json!("0"),
         }
@@ -70,16 +57,6 @@ fn check_reductions_against_the_input() {
         assert!(!tampered.verify(), "{key}");
         assert!(tampered.lean_source().is_err(), "{key}");
     }
-    let req = &worked::request("three-unit-fractions");
-    let problem = req["problem"].as_str().unwrap();
-    let c = unexported(problem);
-    assert_eq!(c.problem, problem);
-    assert_eq!(execute(req).unwrap()["certificate"], json!(c));
-    assert!(discover(problem, 0).certificate.is_none());
-    let mut bad = json!(c);
-    bad["answer"]["count"] = json!("0");
-    let tampered: Certificate = serde_json::from_value(bad).unwrap();
-    assert!(!tampered.verify());
 }
 
 #[test]
@@ -95,13 +72,7 @@ fn bounded_counts_agree_with_direct_enumeration() {
         assert_eq!(json!(c.answer)["count"], count.to_string());
     }
     for (m, n) in [(1, 1), (1, 2), (2, 3), (3, 4), (3, 1), (4, 1)] {
-        let problem = format!("Count {m}/{n}=1/v+1/u+1/w over positive integers");
-        // From 3 on the rows alone prove a box, which Lean checks.
-        let c = if m / n >= 3 {
-            solve(&problem)
-        } else {
-            unexported(&problem)
-        };
+        let c = solve(&format!("Count {m}/{n}=1/v+1/u+1/w over positive integers"));
         // Unsorted exhaustive control. In these cases the least denominator
         // is at most 6 and the least positive remainder is 1/6.
         let mut count = 0;
