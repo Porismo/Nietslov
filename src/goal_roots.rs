@@ -32,10 +32,7 @@ const UNRESOLVED: &str = "unresolved factor";
 
 pub(super) fn applies(p: &Problem) -> bool {
     equation::alone(p)
-        || matches!(
-            p.task,
-            Goal::Factor | Goal::Eigenvalues | Goal::IntegerSolutions
-        )
+        || matches!(p.task, Goal::Eigenvalues | Goal::IntegerSolutions)
         || (p.task == Goal::Solutions
             && p.finite.is_none()
             && p.rows.len() == 1
@@ -88,32 +85,26 @@ fn complete(
         if p.task == Goal::IntegerSolutions && root.is_integer() {
             values.push(root.to_string());
         }
-        match p.task {
-            Goal::Factor | Goal::IntegerSolutions => factors.push(LinearFactor {
+        if p.task == Goal::IntegerSolutions {
+            factors.push(LinearFactor {
                 linear: divisor[1].to_string(),
                 constant: divisor[0].to_string(),
                 multiplicity,
-            }),
-            _ => roots.push((root.to_string(), multiplicity)),
+            });
+        } else {
+            roots.push((root.to_string(), multiplicity));
         }
     }
     let mut rest = None;
     if poly.len() != 1 {
         // Integers only need a factor that none of them makes zero.
-        let integral = p.task != Goal::IntegerSolutions;
-        if integral || equation::gaps(&poly, left)?.is_none() {
+        if p.task != Goal::IntegerSolutions || equation::gaps(&poly, left)?.is_none() {
             return Err(UNRESOLVED.into());
         }
         rest = Some(poly.iter().map(Int::to_string).collect());
     }
     let variable = p.vars[0].clone();
-    Ok(if p.task == Goal::Factor {
-        Answer::Factors {
-            variable,
-            scalar: Q::new(poly.remove(0), p.rows[0].1.clone()).to_string(),
-            factors,
-        }
-    } else if p.task == Goal::IntegerSolutions {
+    Ok(if p.task == Goal::IntegerSolutions {
         Answer::IntegerRoots {
             variable,
             values,
@@ -238,20 +229,16 @@ pub(super) fn verify(p: &Problem, answer: &Answer, mut left: usize) -> Result<bo
                 })
                 .collect()
         }
-        Answer::Factors { factors, .. } | Answer::IntegerRoots { factors, .. }
-            if factors.len() <= LIMIT =>
-        {
-            factors
-                .iter()
-                .map(|f| {
-                    let d = small(&f.linear)?;
-                    if !d.is_positive() {
-                        return None;
-                    }
-                    Some(Q::new(-small(&f.constant)?, d))
-                })
-                .collect()
-        }
+        Answer::IntegerRoots { factors, .. } if factors.len() <= LIMIT => factors
+            .iter()
+            .map(|f| {
+                let d = small(&f.linear)?;
+                if !d.is_positive() {
+                    return None;
+                }
+                Some(Q::new(-small(&f.constant)?, d))
+            })
+            .collect(),
         _ => None,
     };
     let poly = match p.task {

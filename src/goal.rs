@@ -15,6 +15,9 @@ mod calculus;
 #[path = "goal_composition.rs"]
 mod composition;
 pub use composition::{Composition, Plan as CompositionPlan, Split as CompositionSplit};
+#[path = "goal_factor.rs"]
+mod factor;
+pub use factor::IrreducibleFactor;
 #[path = "goal_finite.rs"]
 mod finite;
 #[path = "goal_input.rs"]
@@ -310,10 +313,11 @@ pub enum Answer {
         variable: String,
         roots: Vec<RealRoot>,
     },
+    /// The number times the powers of the factors is the polynomial.
     Factors {
-        variable: String,
+        variables: Vec<String>,
         scalar: String,
-        factors: Vec<LinearFactor>,
+        factors: Vec<IrreducibleFactor>,
     },
     Sum {
         start: String,
@@ -764,6 +768,9 @@ impl Problem {
     }
 
     fn replay_budget(&self) -> usize {
+        if self.task == Goal::Factor {
+            return squares::REPLAY;
+        }
         self.space
             .as_ref()
             .map_or(DEFAULT_BUDGET, input::Space::replay_budget)
@@ -1344,12 +1351,13 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
-    if p.task == Goal::Observables || roots::applies(p) {
-        let attempt = if p.task == Goal::Observables {
-            p.observables(&mut left, &mut result.trials, false)
-                .map(|(answer, _)| answer)
-        } else {
-            roots::discover(p, &mut left, &mut result.root_search)
+    if matches!(p.task, Goal::Observables | Goal::Factor) || roots::applies(p) {
+        let attempt = match p.task {
+            Goal::Observables => p
+                .observables(&mut left, &mut result.trials, false)
+                .map(|(answer, _)| answer),
+            Goal::Factor => factor::discover(p, &mut left),
+            _ => roots::discover(p, &mut left, &mut result.root_search),
         };
         result.work = initial - left;
         match attempt {
@@ -1574,6 +1582,21 @@ fn prepare_observation<'a>(
         None
     };
     (parsed, reading)
+}
+
+/// A polynomial in Lean, term by term.
+fn lean_sum(terms: &[(Vec<usize>, String)]) -> String {
+    let mut sum = vec!["(0 : K)".to_string()];
+    for (powers, c) in terms {
+        let mut term = format!("({c} : K)");
+        for (i, power) in powers.iter().enumerate() {
+            if *power != 0 {
+                term += &format!(" * v{i} ^ {power}");
+            }
+        }
+        sum.push(term);
+    }
+    sum.join(" + ")
 }
 
 // Supply the affine combination explicitly. Direct elimination inside
@@ -1858,6 +1881,12 @@ impl Certificate {
             }
             return Ok(p);
         }
+        if p.task == Goal::Factor {
+            if self.depth != 0 || !factor::verify(&p, &self.answer, &mut limit)? {
+                return Err("invalid product".into());
+            }
+            return Ok(p);
+        }
         if roots::applies(&p) || matches!(self.answer, Answer::RealRoots { .. }) {
             if self.depth != 0 || !roots::verify(&p, &self.answer, limit)? {
                 return Err("invalid product".into());
@@ -2032,12 +2061,17 @@ impl Certificate {
             Answer::Factors {
                 scalar, factors, ..
             } => {
+                // A factor of degree one cannot split. Lean has no proof
+                // here that one of a higher degree does not.
+                let linear = |f: &IrreducibleFactor| {
+                    f.terms.iter().all(|(m, _)| m.iter().sum::<usize>() <= 1)
+                };
+                if !factors.iter().all(linear) {
+                    return Err("Lean proves only that factors of degree one do not split".into());
+                }
                 let mut product = format!("({scalar} : K)");
                 for f in factors {
-                    product += &format!(
-                        " * (({} : K) * v0 + ({} : K)) ^ {}",
-                        f.linear, f.constant, f.multiplicity
-                    );
+                    product += &format!(" * ({}) ^ {}", lean_sum(&f.terms), f.multiplicity);
                 }
                 product
             }
@@ -2065,19 +2099,7 @@ impl Certificate {
                 format!("({value} : K)")
             }
             Answer::Value { value } => format!("({value} : K)"),
-            Answer::Polynomial { terms, .. } => {
-                let mut sum = vec!["(0 : K)".to_string()];
-                for (powers, c) in terms {
-                    let mut term = format!("({c} : K)");
-                    for (i, power) in powers.iter().enumerate() {
-                        if *power != 0 {
-                            term += &format!(" * v{i} ^ {power}");
-                        }
-                    }
-                    sum.push(term);
-                }
-                sum.join(" + ")
-            }
+            Answer::Polynomial { terms, .. } => lean_sum(terms),
             Answer::Unique { values } => p
                 .vars
                 .iter()

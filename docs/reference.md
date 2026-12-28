@@ -1127,7 +1127,7 @@ comparison with composition disabled.
 | Evaluate, Compute, Calculate or Find | An exact rational value for a closed expression |
 | Expand or Simplify | Polynomial coefficients with their exponent vectors in first variable order, or a scalar |
 | Solve | A unique assignment, the complete set of rational or real roots, all assignments or the empty set |
-| Factor | A scalar and primitive linear factors with multiplicities |
+| Factor | A scalar and irreducible factors over the rationals with multiplicities |
 | Sum *expression* for i=A..B | A polynomial in the upper endpoint, the empty-range result and a value when B is numeric |
 | Determine *expression* given *equations* | One value shared by all solutions and an example establishing existence |
 | Image *expression* given *equations* | Every value with a witness, or the finite complement of a coordinate image |
@@ -2447,16 +2447,13 @@ general formula.
 
 ```sh
 nietslov construct '{"problem":"Solve y^4=4*y^2 over the reals"}'
-nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
 ```
 
 For one nonlinear equality in one variable, `Solve` can return `roots`
-as sorted pairs of exact values and positive multiplicities. The first
+as sorted pairs of exact values and positive multiplicities. The
 example gives `[["-2",1],["0",2],["2",1]]`. An explicit `over the reals`
 or `over the complex numbers` is supported when the conclusion holds over
-every field of characteristic zero. `Factor` returns the scalar times
-the product of `(linear * variable + constant)^multiplicity` for each
-factor. Append `over the integers` to require integral coefficients.
+every field of characteristic zero.
 
 The index searches for rational roots after clearing denominators. For
 primitive leading coefficient a > 0, every rational root x has integral
@@ -2465,10 +2462,43 @@ a·x and |a·x| is at most a plus the largest absolute nonleading coefficient.
 remaining degree. The index accepts degrees through 12 and a radius under
 2⁶⁴. Work counts states, addressed candidates and exact division attempts.
 Native verification of rational roots uses exact division without
-repeating the search. Lean checks the product identity, and for `Solve`
-also the equivalence between the equation and the stated solution set.
-`Factor` needs rational roots throughout. Any other factor gives the
-reason `unresolved factor`.
+repeating the search. Lean checks the product identity and the
+equivalence between the equation and the stated solution set.
+
+### Irreducible factors
+
+```sh
+nietslov construct '{"problem":"Factor 3y^4/7-12*y^2/7"}'
+nietslov construct '{"problem":"Factor x^4+4*y^4"}'
+```
+
+`Factor` writes a polynomial with rational coefficients as a rational
+`scalar` times powers of `factors` that no product of two polynomials
+with rational coefficients gives. Each factor lists its `terms` as
+exponent vectors in the order of `variables` with whole coefficients,
+in increasing order of the vectors. The coefficients have no common
+divisor and the last term is positive. Factors come in increasing total
+degree, then by their terms from the last one down, each with its
+`multiplicity`. The second example gives
+`(x^2-2*x*y+2*y^2)*(x^2+2*x*y+2*y^2)`. Append `over the integers` to
+require integral coefficients. The scalar is then whole as well.
+
+The search takes out the common divisor, the powers of each unknown and
+the repeated factors. It splits what is left modulo primes below 2³¹,
+lifts the pieces to a power of the prime and multiplies subsets of them
+in increasing size until the factors divide. Kronecker's substitution
+turns several unknowns into one, which needs (d₁+1)·…·(dₙ+1) ≤ 1024 for
+the degree dᵢ in each unknown. Work counts operations on machine words
+of the numbers, 1024 to a unit. A polynomial with many factors modulo
+every prime needs many subsets, and the budget limits them.
+
+The replay multiplies the factors out and compares the product with the
+polynomial. Then it factors every factor again and accepts it only if
+it stays whole. The degrees of its factors modulo a few primes usually
+prove this without lifting. Lean checks the product identity when every
+factor has degree one and refuses the others with the reason
+`Lean proves only that factors of degree one do not split`. Without the
+rule `factors` the reason is `unresolved factor`.
 
 ### Real solutions
 
