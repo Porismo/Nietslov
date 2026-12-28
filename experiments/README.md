@@ -3339,6 +3339,13 @@ in [`examples/`](../examples), replays each certificate natively and asks for
 its Lean source. A refusal must contain `no Lean export` or be
 `Lean table limit`, and `verify` with the `lean` verifier must repeat it.
 
+It also asks for eleven best values over real unknowns, each with another
+kind of proof: another point that is as good, another scale, sorted unknowns,
+the sign of a factor, a bound for the divisor, irrational squares, averages
+over the best choice, pieces, an inner expression, the widths of a table and
+alike unknowns. All of them must have a Lean source, and none may have one
+after its value is changed. On b6a2993 all eleven were refused.
+
 | Certificates with Lean source | On b6a2993 | Now |
 | --- | ---: | ---: |
 | Worked examples | 53 of 67 | 62 of 67 |

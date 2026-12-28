@@ -81,6 +81,7 @@ mod view;
 mod wide;
 pub use chosen::Choose;
 pub use divisors::Divisor;
+use divisors::Kept;
 pub(in crate::goal) use frame::{recognise, settle};
 pub(in crate::goal) use ideal::Ideal;
 pub use levels::CaseBound;

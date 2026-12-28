@@ -1,10 +1,13 @@
 //! Quotients in Lean source. A proof first shows that no divisor is zero. Then
 //! each quotient becomes a product with the inverses of the divisor's factors.
 use super::{
-    hypothesis, measure, ratio, tree, value, Kind, Known, Monomial, Poly, Question, Row, Square,
-    Tree, Zeros,
+    hypothesis, measure, parts, ratio, rational, tree, value, Kind, Known, Monomial, Poly,
+    Question, Row, Square, Tree, Zeros,
 };
-use crate::{goal::input::cheapest, Rational as Q, Result};
+use crate::{
+    goal::{input::cheapest, squares::Kept},
+    Rational as Q, Result,
+};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::{collections::BTreeSet, iter::repeat_n};
@@ -196,6 +199,75 @@ impl Signs {
         Ok(None)
     }
 
+    /// The same by a proof of the certificate, if that needs no more than
+    /// squares with rational numbers.
+    fn proved<'a>(
+        &self,
+        t: &Tree,
+        kept: &'a [Kept],
+        left: &mut usize,
+    ) -> Result<Option<(bool, String)>> {
+        let p = value(t, &self.plain, left)?;
+        let own = |k: &'a Kept| Some((k, ratio(&p, &k.s.objective)?));
+        let Some((own, k)) = kept.iter().find_map(own) else {
+            return Ok(None);
+        };
+        let (s, proof) = (&own.s, own.proof);
+        let plain = proof.steps.is_empty() && proof.power == 0;
+        let Some(least) = rational(&own.value).filter(|_| plain) else {
+            return Ok(None);
+        };
+        // A multiple of it is one more than something that is not negative.
+        let below = k.is_negative();
+        let times = (k.abs() * &least).recip().ceil();
+        let k = k.abs() * &times;
+        let mut squares = vec![Square {
+            by: &k * least - Q::one(),
+            rows: vec![],
+            form: Poly::constant(Q::one()),
+        }];
+        for block in &proof.squares {
+            let Some(own) = parts(block, &s.names, left)? else {
+                return Ok(None);
+            };
+            squares.extend(own.into_iter().map(|(own, _)| Square {
+                by: own.by * &k,
+                ..own
+            }));
+        }
+        let mut zeros = vec![];
+        for (i, by) in &proof.equations {
+            let (by, rows) = (Poly::read(by, &s.names)?.scaled(&k), vec![*i]);
+            zeros.push(Zeros { by, rows });
+        }
+        let named = |rows: &[Option<Row>], p: &Poly, equal: bool| {
+            rows.iter().flatten().find_map(|row| {
+                let more = ratio(&row.poly, p).filter(|k| equal || k.is_positive())?;
+                Some(Row {
+                    by: &row.by * more,
+                    poly: p.clone(),
+                    ..row.clone()
+                })
+            })
+        };
+        let rows = |own: &[Poly], rows: &[Option<Row>], equal| {
+            let own = own.iter().map(|p| named(rows, p, equal));
+            own.collect()
+        };
+        let known = Known {
+            least: rows(&s.least, &self.known.least, false),
+            zero: rows(&s.equal, &self.known.zero, true),
+            ..self.known.clone()
+        };
+        let own = if below { minus(t) } else { t.clone() };
+        let (by, degree) = measure(&own, &[]);
+        let tree = format!("(.sub (.mul (.num {times}) {}) (.num 1))", own.data());
+        // Some row may have another form in the question.
+        let shown = known.show(&tree, (&by.into(), degree), &squares, &zeros, false);
+        let proof = |shown| (below, format!("(more (n := {times}) {shown} one_pos)"));
+        Ok(shown.ok().map(proof))
+    }
+
     /// The proof that a tree is more than zero, or that it is not below: a
     /// multiple of it is a sum of parts, one of them more than zero. These
     /// terms can also occur in them.
@@ -295,7 +367,13 @@ fn alone(t: &Tree) -> Option<usize> {
 
 impl Question {
     /// Look for the signs of the divisors. Those without one stay premises.
-    pub(super) fn signs(&mut self, factors: Vec<Tree>, left: &mut usize) -> Result<()> {
+    /// The certificate may have proofs for some.
+    pub(super) fn signs(
+        &mut self,
+        factors: Vec<Tree>,
+        kept: &[Kept],
+        left: &mut usize,
+    ) -> Result<()> {
         let sign = || Some((false, String::new()));
         let new = |tree| Factor { tree, sign: sign() };
         self.factors = factors.into_iter().map(new).collect();
@@ -303,7 +381,7 @@ impl Question {
             let mut again = false;
             for i in 0..self.factors.len() {
                 if self.factors[i].sign.is_some() {
-                    let sign = self.sign(i, left)?;
+                    let sign = self.sign(i, kept, left)?;
                     again |= sign.is_none();
                     self.factors[i].sign = sign;
                 }
@@ -316,7 +394,7 @@ impl Question {
     }
 
     /// What the rows say about signs, with the inverses of the first divisors.
-    fn known(&self, i: usize, left: &mut usize) -> Result<Signs> {
+    pub(super) fn known(&self, i: usize, left: &mut usize) -> Result<Signs> {
         let count = self.count + i;
         let mut s = Signs {
             known: Known::default(),
@@ -375,7 +453,7 @@ impl Question {
         all.map(|f| f.tree.clone()).collect()
     }
 
-    fn sign(&self, i: usize, left: &mut usize) -> Result<Option<(bool, String)>> {
+    fn sign(&self, i: usize, kept: &[Kept], left: &mut usize) -> Result<Option<(bool, String)>> {
         let count = self.count + i;
         let mut s = self.known(i, left)?;
         let t = &self.factors[i].tree;
@@ -398,7 +476,11 @@ impl Question {
                 s.unknown(v, below, format!("b{v}"), left)?;
             }
         }
-        let Some((below, proof)) = s.find(t, left)? else {
+        let found = match s.find(t, left)? {
+            None => s.proved(t, kept, left)?,
+            own => own,
+        };
+        let Some((below, proof)) = found else {
             return Ok(None);
         };
         let text = zero(t, below)?;

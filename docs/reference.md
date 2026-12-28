@@ -3815,9 +3815,10 @@ whose rows do not follow from the bounds of its roots.
 **Quotients in Lean.** The theorem keeps every quotient as the question states
 it and says that no divisor is zero. For `x+y=1` and positive unknowns the
 bound of `1/x+4/y` reads `v0 ≠ 0 ∧ v1 ≠ 0 ∧ 9 ≤ 1/v0 + 4/v1`. The rows prove
-the signs of the divisors first. Then every quotient becomes a product with
-an inverse. A divisor whose sign does not follow from the rows in a few steps
-is a premise of the bound instead.
+the signs of the divisors first, or the bound that the certificate has for a
+divisor does. Then every quotient becomes a product with an inverse. A divisor
+is a premise of the bound instead if its sign takes more than a few steps from
+the rows and its own bound needs steps or irrational numbers.
 
 Another kind of `proof`, `split`, serves sums of many independent parts. It
 subtracts multiples of the rows until the rest falls apart into pieces without
@@ -3847,6 +3848,17 @@ lies at right angles to them. The squares of the widths are at least `cut` for
 the directions that it keeps and at most `cut` for all others. In Lean
 [one theorem](../lean/Rank.lean) takes r directions off the given columns, one
 after the other, and bounds what each of them can take away.
+
+The kind `levels` serves many unknowns that can change places, such as the
+product of eight numbers with a given sum. If the rows and the objective are of
+low degree in the sums of their powers, some best point has few different
+values between the ends of the common range. Replay lists these points. Where
+such values are not fixed by the rows, `cases` holds one proof for each case.
+In Lean [one theorem](../lean/Levels.lean) covers a group with a fixed sum and
+no open cases. Of two unknowns that differ, either both can move to their mean
+or one can move to an end, and the objective gets no worse. Other questions of
+this kind are refused with `a bound for alike unknowns with open cases has no
+Lean export` or a similar reason.
 
 ### Bounds on sums of powers
 

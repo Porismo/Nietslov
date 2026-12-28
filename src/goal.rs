@@ -1812,6 +1812,7 @@ impl Certificate {
                     BoundProof::Split { weights } => By::Split(weights),
                     BoundProof::Inner { weights, bounds } => By::Inner(weights, bounds),
                     BoundProof::Rank { cut } => By::Rank(cut),
+                    BoundProof::Levels { cases } => By::Levels(cases),
                     _ => return Ok(None),
                 };
                 (&value[..], example, &points[..], proof)

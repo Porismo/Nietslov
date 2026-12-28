@@ -225,11 +225,7 @@ impl Writer {
         if !rest.is_zero() {
             return Err(BAD.into());
         }
-        let of = |z: Zeros| Zeros {
-            rows: z.rows.iter().map(|r| self.equation(*r)).collect(),
-            ..z
-        };
-        Ok(more.into_iter().map(of).collect())
+        more.into_iter().map(|z| self.equation(z)).collect()
     }
 
     /// A new row that says that a piece is not negative.
