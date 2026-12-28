@@ -13,7 +13,7 @@ use crate::{
     goal::{
         input::{Divided, Tree},
         projection::{number, ORDERED},
-        Goal, Problem,
+        Goal, PointTable, Problem,
     },
     Int, Rational as Q, Result,
 };
@@ -24,6 +24,8 @@ use std::{cmp::Ordering, collections::BTreeMap, iter::repeat_n};
 #[path = "goal_squares_lean_moves.rs"]
 mod moves;
 use moves::{turns, Solved, Turned, LIMIT};
+#[path = "goal_squares_lean_points.rs"]
+mod points;
 #[path = "goal_squares_lean_quotients.rs"]
 mod quotients;
 #[path = "goal_squares_lean_signs.rs"]
@@ -214,16 +216,18 @@ struct Zeros {
 
 /// The values of these unknowns, for the checker.
 pub(super) fn point(names: &[(usize, String)]) -> String {
-    format!("(values {})", context(names))
+    format!("(values {})", branches(names, "(0 : K)"))
 }
 
-fn context(names: &[(usize, String)]) -> String {
-    match names {
-        [] => "(.leaf (0 : K))".into(),
+/// These values, each by its number, or this one if there are none.
+fn branches(values: &[(usize, String)], none: &str) -> String {
+    match values {
+        [] => format!("(.leaf {none})"),
         [(_, x)] => format!("(.leaf {x})"),
         _ => {
-            let (a, b) = names.split_at(names.len() / 2);
-            format!("(.branch {} {} {})", b[0].0, context(a), context(b))
+            let (a, b) = values.split_at(values.len() / 2);
+            let [a, b] = [a, b].map(|v| branches(v, none));
+            format!("(.branch {} {a} {b})", values[values.len() / 2].0)
         }
     }
 }
@@ -1551,7 +1555,13 @@ pub(in crate::goal) fn example(question: &Question, x: &[Poly], left: &mut usize
     }
     let count = x.len();
     let place: Vec<_> = x.iter().map(|p| tree(p, count)).enumerate().collect();
-    e.data += &format!("def point : List (Nat × Tree) := {}\n", definition(&place));
+    // Roots stand for themselves.
+    let roots = (count..e.names.len()).map(|i| (i, Tree::Unknown(i)));
+    let list: Vec<_> = (place.iter().cloned().chain(roots))
+        .map(|(i, t)| (i, t.data()))
+        .collect();
+    let list = branches(&list, "(.num 0)");
+    e.data += &format!("def point : Lean.RArray Tree := {list}\n");
     let texts = place
         .iter()
         .map(|t| t.1.text(&e.names))
@@ -1573,7 +1583,7 @@ pub(in crate::goal) fn example(question: &Question, x: &[Poly], left: &mut usize
             ),
             _ => (format!("row{k}"), c.tree.clone()),
         };
-        let name = format!("(.after {name} point)");
+        let name = format!("(.at point.get {name})");
         let fact = e.claim((&name, &tree), c.kind, x, &place, left)?;
         e.script += &format!("    have g{k} := {fact}\n");
         shown.push(match c.kind {
@@ -1583,14 +1593,14 @@ pub(in crate::goal) fn example(question: &Question, x: &[Poly], left: &mut usize
         });
     }
     let last = Tree::both('-', &question.target, &question.best);
-    let own = "(.after (.sub objective best) point)";
+    let own = "(.at point.get (.sub objective best))";
     let fact = e.claim((own, &last), Kind::Equal, x, &place, left)?;
     e.script += &format!("    have g := {fact}\n");
     shown.push("g".into());
     let mut inverses = vec![];
     for (i, c) in question.inverses.iter().enumerate() {
         let k = question.claims.len() + i;
-        let name = format!("(.after row{k} point)");
+        let name = format!("(.at point.get row{k})");
         let fact = e.claim((&name, &c.tree), c.kind, x, &place, left)?;
         e.script += &format!("    have g{k} := {fact}\n");
         inverses.push(format!("g{k}"));
@@ -1677,12 +1687,13 @@ pub(in crate::goal) fn lean(
     question: &str,
     best: &str,
     point: &BTreeMap<String, String>,
+    tables: &[PointTable],
     proofs: &[Squares],
     work: usize,
 ) -> Result<String> {
     let left = &mut work.saturating_mul(super::GRAIN);
-    if proofs.iter().any(|p| p.averages.is_some()) {
-        return Err(refused("a bound on averages"));
+    if let Some(proof) = proofs.iter().find(|p| p.averages.is_some()) {
+        return points::lean(question, best, point, tables, proof, left);
     }
     let Ok(Some((p, s))) = draft(question, left) else {
         return Err(refused("a bound with so many unknowns"));

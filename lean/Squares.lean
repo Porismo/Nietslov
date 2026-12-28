@@ -27,6 +27,15 @@ def Tree.put (i : Nat) (x : Tree) : Tree → Tree
   | .pow a k => .pow (.put i x a) k
 
 def Tree.after (t : Tree) (l : List (Nat × Tree)) : Tree := l.foldl (fun t x => .put x.1 x.2 t) t
+/-- An expression for every unknown. -/
+def Tree.at (f : Nat → Tree) : Tree → Tree
+  | .num n => .num n
+  | .var i => f i
+  | .add a b => .add (a.at f) (b.at f)
+  | .sub a b => .sub (a.at f) (b.at f)
+  | .mul a b => .mul (a.at f) (b.at f)
+  | .over a n => .over (a.at f) n
+  | .pow a k => .pow (a.at f) k
 
 /-- A polynomial with these coefficients. -/
 def series (p : List Tree) (x : Tree) : Tree := p.foldr (fun c s => .add c (.mul x s)) (.num 0)

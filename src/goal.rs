@@ -1956,8 +1956,8 @@ impl Certificate {
             return self.composed(proof, true, work);
         }
         let p = self.checked(true, limits)?;
-        if let Some((value, example, _, proof)) = self.squares()? {
-            return squares::lean::lean(&self.problem, value, example, proof, work);
+        if let Some((value, example, points, proof)) = self.squares()? {
+            return squares::lean::lean(&self.problem, value, example, points, proof, work);
         }
         if let Answer::Bound {
             value,
