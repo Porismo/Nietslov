@@ -499,9 +499,20 @@ impl Certificate {
         Ok((same, limits.map(left)))
     }
 
-    /// Lean would see only the numbers that the rules of a table or the laws
-    /// of random unknowns give, so their replay stays native.
-    pub(crate) fn formal(&self) -> Result<()> {
+    /// A file for Lean that states the compiled problem and proves the answer.
+    /// For tables given by rules it states the rules.
+    pub fn lean_source(&self) -> Result<String> {
+        self.formal(self.bound(None, None)?)
+    }
+
+    pub fn lean_source_with_resources(&self, limits: goal::Resources) -> Result<String> {
+        self.formal(self.bound(None, Some(limits))?)
+    }
+
+    pub(crate) fn formal(&self, (bound, left): (bool, Option<goal::Resources>)) -> Result<String> {
+        if !bound {
+            return Err("manifest proof mismatch".into());
+        }
         let rules = self.manifest.tables.values().any(|t| !t.rules.is_empty());
         let random = |u: &Unknown| {
             let domain = match u {
@@ -512,10 +523,20 @@ impl Certificate {
             };
             matches!(domain, Domain::Random(_))
         };
-        if rules || self.manifest.unknowns.values().any(random) {
-            return Err("no Lean export for tables given by rules or random unknowns".into());
+        if self.manifest.unknowns.values().any(random) {
+            return Err("no Lean export for random unknowns".into());
         }
-        Ok(())
+        let compiled = || match left {
+            Some(limits) => self.proof.lean_source_with_resources(limits),
+            None => self.proof.lean_source(),
+        };
+        if !rules {
+            return compiled();
+        }
+        if !self.proof.verify_native(left)? {
+            return Err("answer does not follow".into());
+        }
+        compile::lean(&self.manifest, COMPILING, compiled)
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.

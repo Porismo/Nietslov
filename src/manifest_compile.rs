@@ -1717,6 +1717,29 @@ pub(super) fn declaration(
     Ok((text, used))
 }
 
+/// A proof in Lean that starts from the rules of the tables, not from the
+/// numbers that they lead to. `question` proves the compiled problem.
+pub(super) fn lean(
+    d: &Declaration,
+    limits: goal::Resources,
+    question: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    let mut c = Compiler {
+        tables: tables::Tables::new(limits.work, limits.table_bytes)
+            .in_order()
+            .into(),
+        ..Compiler::default()
+    };
+    let text = lower(&mut c, d, None)?;
+    let tables = c.tables.into_inner();
+    if let (Goal::Evaluate(s), Some(v)) = (&d.goal, text.strip_prefix("Evaluate ")) {
+        if let Some(proof) = tables.lean(s, v)? {
+            return Ok(proof);
+        }
+    }
+    tables.lean_with(&question()?)
+}
+
 fn lower(
     c: &mut Compiler,
     d: &Declaration,

@@ -809,8 +809,27 @@ Working out entries is part of `work`, and the kept entries are part of
 `table_bytes`. The search gets the rest. `compile_manifest` takes the
 same `budget` and allows 67,108,864 steps and 256 MiB without one. The
 compiled problem shows the numbers. Replay starts from the declaration
-and works out every used entry again. Lean would only see the numbers,
-so there is no Lean export.
+and works out every used entry again.
+
+[Lean](#portable-certificates) checks the rules too, not only the numbers
+they give. The exported file writes each rule the way it was declared. For
+the example above it reads:
+
+```lean
+def rule_T (table : Name → List Rat → Rat) (n : Rat) : Rat :=
+  if n < 0 then 0
+  else if n = 0 then 1
+  else table .T [n - 1] + table .T [n - 3]
+def goal (table : Name → List Rat → Rat) : Rat :=
+  table .T [30]
+```
+
+The theorem `certified` says that a table with these rules exists and that
+every such table gives the answer. It asks for the rules only at the entries
+that the goal leads to. If a question with unknowns uses entries, the file
+proves those entries first and then the question with their values.
+[`lean/Rules.lean`](../lean/Rules.lean) proves the arithmetic once for all
+rules. More than 8,192 entries or 524,288 steps give `Lean table limit`.
 
 ### Averages over random unknowns
 
@@ -838,8 +857,9 @@ The goal `expectation` takes a polynomial in the random unknowns. For other
 statistics use `expectation(...)` in `evaluate`, for example
 `expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
 and cannot stand next to other unknowns. A law with a joint density is a
-quotient of [constant terms or integrals](#constant-terms). Work, replay
-and Lean follow the same rules as for tables.
+quotient of [constant terms or integrals](#constant-terms). Work and replay
+follow the same rules as for tables. Lean would only see the averages that
+the laws give, so there is no Lean export.
 
 ### Constant terms
 

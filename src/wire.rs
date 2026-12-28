@@ -956,41 +956,37 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 admit(raw, &mut left, 0)?;
             }
             let limits = optional(args, "budget", goal_resources)?;
-            let (c, bound, limits) = if wrapped {
+            let lean = op == "lean_source" || args["verifier"] == "lean";
+            let (c, bound, limits, source) = if wrapped {
                 let outer: crate::manifest::Certificate =
                     serde::Deserialize::deserialize(&args["certificate"])
                         .map_err(|e: serde_json::Error| e.to_string())?;
                 let expected = args.get("manifest").map(|_| declared(args)).transpose()?;
-                let (bound, left) = outer.bound(expected.as_ref(), limits)?;
-                if !bound && op == "lean_source" {
-                    return Err("manifest proof mismatch".into());
-                }
-                if op == "lean_source" || args["verifier"] == "lean" {
-                    outer.formal()?;
-                }
-                (outer.proof, bound, left)
+                let bound = outer.bound(expected.as_ref(), limits)?;
+                // Another declaration needs no proof to be told apart.
+                let source = match lean && (bound.0 || op == "lean_source") {
+                    true => Some(outer.formal(bound)?),
+                    false => None,
+                };
+                (outer.proof, bound.0, bound.1, source)
             } else {
-                (
-                    serde::Deserialize::deserialize(raw)
-                        .map_err(|e: serde_json::Error| e.to_string())?,
-                    true,
-                    limits,
-                )
+                let c: crate::goal::Certificate = serde::Deserialize::deserialize(raw)
+                    .map_err(|e: serde_json::Error| e.to_string())?;
+                let source = match (lean, limits) {
+                    (false, _) => None,
+                    (_, Some(limits)) => Some(c.lean_source_with_resources(limits)?),
+                    _ => Some(c.lean_source()?),
+                };
+                (c, true, limits, source)
             };
             if op == "lean_source" {
-                return Ok(V::String(match limits {
-                    Some(limits) => c.lean_source_with_resources(limits)?,
-                    None => c.lean_source()?,
-                }));
+                return Ok(V::String(source.ok_or("missing proof")?));
             }
             let verifier = args.get("verifier").map_or(Some("native"), V::as_str);
             let valid = bound
-                && match (verifier, limits) {
-                    (Some("native"), limits) => c.verify_native(limits)?,
-                    (Some("lean"), None) => crate::lean::verify_goal(&c)?,
-                    (Some("lean"), Some(limits)) => {
-                        crate::lean::verify_goal_with_resources(&c, limits)?
-                    }
+                && match (verifier, source) {
+                    (Some("native"), _) => c.verify_native(limits)?,
+                    (Some("lean"), Some(source)) => crate::lean::verify_source(&source, "goal")?,
                     _ => return Err("expected verifier native or lean".into()),
                 };
             let mut verdict =

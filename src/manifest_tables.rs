@@ -12,6 +12,8 @@ use std::{
     mem::{size_of, take},
     rc::Rc,
 };
+#[path = "manifest_tables_lean.rs"]
+mod lean;
 
 pub(super) const WORK: &str = "budget exhausted";
 pub(super) const BYTES: &str = "table budget exhausted";
@@ -207,6 +209,8 @@ struct Code {
     /// The indices of the table come first in its slots.
     takes: usize,
     slots: usize,
+    /// The indices of the table and then those of its totals, as they open.
+    names: Vec<String>,
     ops: Vec<Op>,
 }
 
@@ -274,6 +278,7 @@ struct Reader<'a> {
     tokens: Vec<&'a str>,
     at: usize,
     indices: Vec<&'a str>,
+    names: Vec<String>,
     slots: usize,
     nesting: usize,
     ops: Vec<Op>,
@@ -283,12 +288,22 @@ impl<'a> Reader<'a> {
     fn new(scope: &'a Scope, indices: Vec<&'a str>) -> Self {
         Self {
             slots: indices.len(),
+            names: indices.iter().map(|s| s.to_string()).collect(),
             scope,
             tokens: vec![],
             at: 0,
             indices,
             nesting: 0,
             ops: vec![],
+        }
+    }
+    fn code(self, name: String, takes: usize) -> Code {
+        Code {
+            name,
+            takes,
+            slots: self.slots,
+            names: self.names,
+            ops: self.ops,
         }
     }
     fn read(&mut self, text: &'a str, kind: Kind) -> Result<()> {
@@ -543,6 +558,7 @@ impl<'a> Reader<'a> {
             };
             opened.push(self.jump(Op::Open(self.indices.len(), list, 0)));
             self.indices.push(id);
+            self.names.push(id.into());
             self.slots = self.slots.max(self.indices.len());
             if self.eat(&[","]).is_none() {
                 break;
@@ -610,12 +626,23 @@ fn short(v: &Num) -> String {
     }
 }
 
+/// Entries by table and key.
+#[derive(Default)]
+struct Order {
+    /// Each entry stands after those that it needs.
+    done: Vec<(usize, Box<[i64]>)>,
+    /// Those that came into the question itself.
+    asked: Vec<(usize, Box<[i64]>)>,
+}
+
 #[derive(Default)]
 pub(super) struct Tables {
     scope: Scope,
     codes: Vec<Code>,
     /// No value yet marks an entry that is being worked out.
     memo: Vec<HashMap<Box<[i64]>, Option<Num>>>,
+    /// Only a proof has to list the entries.
+    order: Option<Order>,
     limits: (usize, usize),
     work: usize,
     bytes: usize,
@@ -628,6 +655,14 @@ impl Tables {
             limits: (work, bytes),
             work,
             ..Self::default()
+        }
+    }
+
+    /// Keep the order of the entries for a proof.
+    pub(super) fn in_order(self) -> Self {
+        Self {
+            order: Some(Order::default()),
+            ..self
         }
     }
 
@@ -677,6 +712,9 @@ impl Tables {
         if key.len() != takes {
             return Some(Err(format!("{id} takes {takes} values, not {}", key.len())));
         }
+        if let Some(order) = &mut self.order {
+            order.asked.push((table, key.into()));
+        }
         Some(self.work_out(table, key))
     }
 
@@ -685,16 +723,15 @@ impl Tables {
         let mut r = Reader::new(&self.scope, vec![]);
         r.read(text, Kind::Number).ok()?;
         r.ops.push(Op::Return);
-        self.codes.push(Code {
-            name: "goal".into(),
-            takes: 0,
-            slots: r.slots,
-            ops: r.ops,
-        });
+        let code = r.code("goal".into(), 0);
+        self.codes.push(code);
         self.memo.push(HashMap::new());
         let value = self.work_out(self.codes.len() - 1, &[]);
         self.codes.pop();
         self.memo.pop();
+        if let (Ok(_), Some(order)) = (&value, &mut self.order) {
+            order.done.pop();
+        }
         Some(value)
     }
 
@@ -955,6 +992,9 @@ impl Tables {
                     let f = m.frames.pop().unwrap();
                     let key = self.key(m, &f);
                     *self.memo[f.table].get_mut(key).unwrap() = Some(v.clone());
+                    if let Some(order) = &mut self.order {
+                        order.done.push((f.table, key.into()));
+                    }
                     m.slots.truncate(f.base);
                     self.push(m, v)?;
                 }
@@ -1091,10 +1131,5 @@ fn code(id: &str, table: &Table, scope: &Scope) -> Result<Code> {
         }
     }
     r.ops.push(Op::Missing);
-    Ok(Code {
-        name: id.into(),
-        takes: table.indices.len(),
-        slots: r.slots,
-        ops: r.ops,
-    })
+    Ok(r.code(id.into(), table.indices.len()))
 }

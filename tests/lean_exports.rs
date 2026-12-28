@@ -55,26 +55,14 @@ fn joined_points_and_changes_say_that_they_have_no_export() {
     }
 }
 
-// Lean would see the numbers that rules and laws give, not how they arise.
+// Lean would see the averages that the laws give, not how they arise.
 #[test]
-fn rules_and_laws_say_that_they_have_no_export() {
+fn laws_say_that_they_have_no_export() {
     let examples = api::specification("manifest").unwrap();
-    for name in ["rules_example", "random_example", "shared_rules_example"] {
-        let request = &examples[name];
-        let c = solved(request);
-        let mut again = json!({"operation":"verify","certificate":c,"budget":1000000});
-        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
-        again["manifest"] = request["manifest"].clone();
-        again["include"] = request["include"].clone();
-        if again["include"].is_null() {
-            again.as_object_mut().unwrap().remove("include");
-        }
-        assert_eq!(execute(&again).unwrap()["valid"], true, "{name}");
-        let expected = "no Lean export for tables given by rules or random unknowns";
-        let source = json!({"operation":"lean_source","certificate":c});
-        assert_eq!(execute(&source).unwrap_err(), expected, "{name}");
-        assert_eq!(refusal(&c), expected, "{name}");
-    }
+    no_export(
+        &examples["random_example"],
+        "no Lean export for random unknowns",
+    );
 }
 
 #[test]
