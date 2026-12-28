@@ -1663,8 +1663,9 @@ impl<'a, W: Weight> Solver<'a, W> {
             self.stop = usize::MAX;
             *shared = Some(self.shared(plain)?);
         }
-        // Where it applies, it is the most likely to settle a long search.
-        self.stop = self.steps + if slice > SLICE { 4 * slice } else { slice };
+        // Where it applies, it is the most likely to settle a long search. One
+        // long turn costs less than two that begin anew.
+        self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
         Ok(shared.as_ref().unwrap().as_ref())
     }
 
