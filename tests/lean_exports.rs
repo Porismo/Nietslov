@@ -86,7 +86,7 @@ fn a_refusal_does_not_wait_for_a_replay() {
         ),
         (
             worked::request("largest-determinant-of-bits"),
-            "factored search has no Lean export",
+            "a determinant has no Lean export",
         ),
         (split, "Lean table limit"),
         // This table has a proof, so its replay comes first.

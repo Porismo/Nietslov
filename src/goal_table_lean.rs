@@ -34,7 +34,8 @@ const CLASSES: &str = include_str!("../lean/Classes.lean");
 const COLOURS: &str = include_str!("../lean/Colours.lean");
 const VALUES: &str = include_str!("../lean/Values.lean");
 const LIMIT: &str = "Lean table limit";
-const MISSING: &str = "factored search has no Lean export";
+const ENDLESS: &str = "a search over all whole numbers has no Lean export";
+const KIND: &str = "a bound of this kind has no Lean export";
 const SEVERAL: &str = "several long ranges have no Lean export";
 const REMAINDERS: &str = "a long range has no Lean export unless only remainders of it matter";
 // One unit takes Lean about ten microseconds. Trying a value costs three
@@ -1288,7 +1289,11 @@ impl Graph {
                 self.written_out(a, values, room)?.into(),
                 self.written_out(b, values, room)?.into(),
             ),
-            _ => return Err(MISSING.into()),
+            Node::Binary(..) => return Err("a quotient has no Lean export".into()),
+            Node::Det(_) => return Err("a determinant has no Lean export".into()),
+            Node::Call(ref name, _) => {
+                return Err(format!("the function {name} has no Lean export"))
+            }
         };
         // No choice settles a constant, so write its value.
         Ok(match term.known() {
@@ -1521,7 +1526,8 @@ impl Graph {
                     List { id, of }.into()
                 }
                 Domain::Long(..) => return Err(SEVERAL.into()),
-                _ => return Err(MISSING.into()),
+                Domain::Natural | Domain::Integer => return Err(ENDLESS.into()),
+                _ => return Err(KIND.into()),
             });
         }
         let is_long = |j: &usize| long.is_some_and(|l| l.axis == *j);

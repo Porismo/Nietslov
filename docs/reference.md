@@ -887,7 +887,7 @@ theorem certified {K : Type} [Lean.Grind.Field K] [Lean.Grind.IsCharP K 0]
 [`lean/Means.lean`](../lean/Means.lean) proves that the moments then settle the
 average of every polynomial. Sums, products, quotients and powers of averages
 have a proof. A question whose polynomials have more than 8,192 exponents
-gives `Lean average limit`.
+gives `Lean table limit`.
 
 ### Constant terms
 

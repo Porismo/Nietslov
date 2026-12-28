@@ -2913,7 +2913,8 @@ The first two controls cover every smaller possible minimum because
 the target bounds the inputs. A one-unit budget must leave the first
 question open. Lean can check the count of distinct sums
 [from a table](#can-lean-check-a-count-or-an-optimum-that-comes-from-a-table).
-The other three have no Lean export.
+The first two search over all whole numbers and the last one has a
+determinant, so these three have no Lean export.
 
 The same study asks for the maximum of `(100+x)^32` over `10^7` to `10^11`
 choices of ten-value axes. The number is far too large for machine words.
@@ -3328,24 +3329,34 @@ nietslov run lean-exports --output exports
 ```
 
 No external dependencies. Lean is not needed either. [The study](lean_exports.rs)
-solves every worked example of `construct` and `manifest`, replays each
-certificate natively and asks for its Lean source. A refusal must contain
-`no Lean export` or be `Lean table limit`, and `verify` with the `lean`
-verifier must repeat it.
+solves every worked example of `construct` and `manifest` and every question
+in [`examples/`](../examples), replays each certificate natively and asks for
+its Lean source. A refusal must contain `no Lean export` or be
+`Lean table limit`, and `verify` with the `lean` verifier must repeat it.
 
-The worked examples give 67 certificates. Lean source exists for 53, and 14
-have native replay only. On 4c90d09 there were 143 certificates, 103 of them
-with Lean source. The list is shorter now, because special cases are
-[examples](../examples) of their own. All seven examples for
-[ordinary questions](#can-ordinary-questions-be-settled-without-a-special-method)
-have it, and so does `impossible_example` of `manifest`. On d3467e4 only
-the long sum had it. The other seven were refused with
-`turning point has no Lean export` (3),
-`no Lean export for an integer count` (2) and
-`no Lean export for model infeasibility` (2).
-On e32467b nine closed measures were refused as an `unsupported request`
-or `unsupported expression`. Without the pinned Lean, `verify` asked for
-its installation in every refused case, which could not have helped.
+| Certificates with Lean source | On b6a2993 | Now |
+| --- | ---: | ---: |
+| Worked examples | 53 of 67 | 62 of 67 |
+| Questions in `examples/` | 116 of 198 | 136 of 198 |
+
+What still has native replay only, with the reason that the refusal gives:
+
+| Reason | Certificates |
+| --- | ---: |
+| `Lean table limit` | 20 |
+| A best value over real numbers, by a kind of proof without an export | 29 |
+| `a search over all whole numbers` | 10 |
+| `a determinant` (3), `the function gcd` (2), `a quotient` (1) | 6 |
+| `several long ranges` | 2 |
+
+Counts, sums, means and optima over finite lists have a Lean proof if a table
+or one of the ways to [count without
+one](../docs/reference.md#checking-a-table-in-lean) is small enough. These
+kinds came last: joined points and loops, tables given by rules, averages over
+random unknowns, sums of fractions, counts up to declared changes, one long
+range seen through remainders, images with a finite complement or with
+comparisons, colourings and Latin squares by classes of values, and draws
+whose teams have given sums.
 
 ## Can Lean check a count or an optimum that comes from a table?
 
@@ -3373,10 +3384,12 @@ and an altered answer must be refused.
 | Probability that ten dice add up to 35 | 6¹⁰ | Count by total | 7631/104976 |
 | Mean square of a die when eight add up to 28 | 6⁸ | Count by total | 291887/19422 |
 
-All nine pass. On an Apple M1 Max Lean took 2.4 to 3.0 s and up
-to 392 MB for eight of them and 5.9 s for the mean of the largest die.
-About 2.3 s of each check goes into the general theorem, which every file
-proves anew.
+All nine pass. On an Apple M1 Max Lean took 2.8 to 3.2 s and up to 611 MB.
+About 2.7 s of each check goes into the general theorem, which every file
+proves anew. On b6a2993 the same questions took 2.7 to 3.6 s and up to
+401 MB, and the mean of the largest die 6.2 s: the kernel now looks through a
+list of values once, and calculates with integers in fewer steps. The larger
+memory is Lean's own library, which a tactic in the files needs.
 
 On d4f338c none of the nine could be checked. Seven had no export. The
 other two were exported as lists of choices, on which Lean gave no answer
