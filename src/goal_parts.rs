@@ -1283,6 +1283,9 @@ struct Known<W> {
     steps: usize,
 }
 
+/// A question, what it may cost, and how far it is along a line.
+type Along<W> = Box<(State<W>, Option<i64>, Track<W>)>;
+
 pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
@@ -1291,8 +1294,7 @@ pub(super) struct Solver<'a, W> {
     first: Vec<u32>,
     /// The question with conditions on few unknowns left whole.
     whole: Option<State<W>>,
-    /// How far this question is along a line, and what it may cost.
-    line: Option<Box<(State<W>, Option<i64>, Track<W>)>>,
+    line: Option<Along<W>>,
     /// When the search by cases pauses for a look along it, and what that has
     /// found.
     pause: usize,
