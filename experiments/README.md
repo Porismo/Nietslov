@@ -49,7 +49,7 @@ that theorem as an assumption, and the certificate repeats it. The report
 counts both kinds and lists every question that stays open, with the reason.
 
 All 847 keep their answer: 438 in the same words, 294 in other words and 115
-with a stated theorem. Of these, 3 need more than the default budget.
+with a stated theorem. Of these, 2 need more than the default budget.
 
 ## Shared integer impossibility declarations
 
@@ -309,24 +309,24 @@ its own work. One unit less must stop, and a changed answer must fail.
 | Separate points of a ring | 10 | 10²⁴ | Lucas numbers, half of the points | 40 | 5 |
 | Products of a set | 8 | 10¹⁸ | (n + 1)! | 507580… (84 digits) | 3 |
 | Products of neighbours | 8 | 10¹⁰ | The average of all pairs | 770 | 4,274 |
-| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 4,114 |
-| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 704 |
+| Dominoes on a board | 10 | 10³⁴ | Fill the first free cell, keep the profile | 21,001,799 | 279 |
+| Trees on named points | 8 | 10⁶ | nⁿ⁻² | 16,807 | 357 |
 | Trees inside a board | 6 | 10³ | List only | 192 | 100 |
-| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 792 |
+| Closed tours of a board | 8 | 10¹⁸ | Walk from one cell | 1,072 | 335 |
 | Two joined points | 8 | 10¹² | (3/4)ⁿ for n steps with two sides each | 3486784401/1099511627776 | 3 |
-| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 10,110 |
+| Orders with given descents | 8 | 10⁸ | Insert the largest number | 162,512,286 | 8,652 |
 | The best full bag | 8 | 10⁹ | Best gain for each weight | 288 | 6 |
-| The total of dice | 8 | 10³¹ | Count by total | a fraction | 4,244 |
-| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 162 |
-| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 5 |
+| The total of dice | 8 | 10³¹ | Count by total | a fraction | 403 |
+| Queens on a board | 8 | 10⁷ | Place queen by queen | 92 | 186 |
+| The cheapest assignment | 8 | 10⁸ | Least price for each set of used tasks | 55 | 7 |
 | The largest determinant | 6 | 10⁴ | List only | 16 | 5 |
-| Partial orders | 8 | 10⁶ | List only | 4,231 | 505 |
+| Partial orders | 8 | 10⁶ | List only | 4,231 | 302 |
 | Squares with equal sums | 6 | 10⁵ | List only | 8 | 18 |
-| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,662 |
+| Equal sums of squares | 8 | 10⁷ | Count by total | 11,080 | 3,876 |
 | Rings of beads | 6 | 10⁷ | Average over the turns | 1,398,500 | 25 |
-| Arrays of different labels | 9 | 10⁷⁷ | Fill cell by cell, a published number for 9 by 9 | 6,670,903,752,021,072,936,960 | 40,096 |
-| Orders without a pattern | 8 | 10⁶ | Insert the largest number | 591,950 | 4,276 |
-| Orders without a mean between | 8 | 10⁸ | Place number by number | 6,128 | 4,415 |
+| Arrays of different labels | 9 | 10⁷⁷ | Fill cell by cell, a published number for 9 by 9 | 6,670,903,752,021,072,936,960 | 38,461 |
+| Orders without a pattern | 8 | 10⁶ | Insert the largest number | 591,950 | 440 |
+| Orders without a mean between | 8 | 10⁸ | Place number by number | 6,128 | 4,441 |
 | Maps by a rule | 9 | 10³ | List only | 196 | 2 |
 
 On 4c90d09 about thirty solvers each recognised one kind of finite question.
@@ -343,22 +343,22 @@ on an Apple M1 Max that had other work as well.
 
 | Study | Before | Now |
 | --- | ---: | ---: |
-| cycle-seams | 1.2 | 31.3 |
-| exact-covers | 0.3 | 18.8 |
-| affine-caps | 1.4 | 16.0 |
-| sum-streams | 0.1 | 8.0 |
-| binary-selections | 0.1 | 6.6 |
-| determinant-bounds | 1.2 | 2.6 |
-| edge-counts | 0.1 | 1.7 |
-| order-relations | 0.1 | 1.6 |
-| conditional-choices | 0.6 | 1.2 |
-| rank-gaps | 0.0 | 1.2 |
-| cyclic-words | 0.0 | 1.0 |
-| block-arrays | 0.0 | 0.9 |
-| finite-orders | 0.1 | 0.6 |
-| finite-frontiers | 0.1 | 0.4 |
-| latin-rectangles | 0.0 | 0.2 |
+| affine-caps | 1.4 | 5.0 |
+| exact-covers | 0.3 | 4.6 |
+| cycle-seams | 1.2 | 3.6 |
+| determinant-bounds | 1.2 | 2.5 |
+| sum-streams | 0.1 | 2.5 |
+| binary-selections | 0.1 | 1.8 |
+| order-relations | 0.1 | 1.5 |
+| edge-counts | 0.1 | 1.4 |
+| cyclic-words | 0.0 | 0.7 |
+| conditional-choices | 0.6 | 0.7 |
+| finite-orders | 0.1 | 0.5 |
+| rank-gaps | 0.0 | 0.5 |
+| finite-frontiers | 0.1 | 0.2 |
 | orbit-intervals | 0.1 | 0.2 |
+| latin-rectangles | 0.0 | 0.1 |
+| block-arrays | 0.0 | 0.1 |
 
 ## Can transitivity recover a labeled order?
 
@@ -440,20 +440,19 @@ settles a few points first and then ever larger sets around them, by
 trade places without changing a condition, so some best choice takes at least the
 average share of such a set. 4c90d09 had a solver that reconstructed the
 coordinates of the lines and knew nothing else. Changed questions rename and
-reorder the unknowns, turn inequalities around, repeat rows and combine other
-parts.
+reorder the unknowns, turn inequalities around and repeat rows.
 
 | Workload | Work limit | Answered | Work | Processor seconds |
 |---|---:|---:|---:|---:|
-| Study | 16,384 | 16 → 16 / 17 | 67,813 → 23,416 | 0.11 → 1.03 |
-| Study | 1 billion | 17 → 17 / 17 | 466,408,370 → 177,084 | 0.54 → 6.43 |
-| Changed questions | 16,384 | 23 → 23 / 24 | 83,348 → 25,441 | 0.14 → 1.25 |
-| Changed questions | 1 billion | 24 → 24 / 24 | 466,423,922 → 332,441 | 0.62 → 12.31 |
+| Study | 16,384 | 16 → 16 / 17 | 67,781 → 25,235 | 0.00 → 0.52 |
+| Study | 1 billion | 17 → 17 / 17 | 466,408,336 → 92,121 | 0.45 → 1.62 |
+| Changed questions | 16,384 | 16 → 16 / 17 | 69,274 → 25,079 | 0.00 → 0.56 |
+| Changed questions | 1 billion | 17 → 17 / 17 | 466,410,552 → 92,667 | 0.44 → 1.74 |
 
-The general solver is slower here. The 81 points alone take 6 processor
+The general solver is slower here. The 81 points alone take 1.5 processor
 seconds instead of half a second. It needs the trades. With one point given it
-takes 375,196 units and 11 seconds, with one point left out 2,482,577 units and
-83 seconds. With one triple left out it gave no answer within a minute. The old
+takes 124,954 units and 1.9 seconds, with one point left out 187,484 units and
+2.6 seconds, and with one triple left out 315,680 units and 5.1 seconds. The old
 solver answered none of these three.
 
 ## Can a selection meet coverage and capacity constraints together?
@@ -789,8 +788,8 @@ matrix row by row, and a bound on the volume discards what cannot win.
 
 | Work limit per question | Answered | Total work | Processor seconds |
 | ---: | ---: | ---: | ---: |
-| 16,384 | 9 → 18 / 21 | 54,541 → 56,049 | 0.13 → 0.62 |
-| 500,000,000 | 16 → 21 / 21 | 290,445,553 → 100,467 | 0.66 → 1.05 |
+| 16,384 | 9 → 18 / 21 | 54,541 → 56,156 | 0.13 → 0.54 |
+| 500,000,000 | 16 → 21 / 21 | 290,445,553 → 91,774 | 0.66 → 0.93 |
 
 ## Can tight constraints prove a global quadratic bound?
 
@@ -2982,10 +2981,10 @@ installation. Sublevel certificates currently have native replay only.
 
 The residue windows have since given way to the general
 [growing search](../docs/reference.md#factored-search). It finds all ten
-minima with 20,113 work units instead of 23,914, the largest question
-taking 5,941 instead of 6,389. It keeps no table, so a run without table
-bytes now finds the same minimum. One unit short of the work still stays
-open without excluding the true minimum.
+minima with 5,750 work units instead of 23,914, the largest question
+taking 3,463 instead of 6,389. A run without table bytes finds the same
+minima with 6,449 units. One unit short of the work still stays open
+without excluding the true minimum.
 
 ## Can search limits change independently?
 
@@ -2996,8 +2995,8 @@ is computed independently and successful results undergo native replay.
 | Resource varied | Control | Observation on a 64-bit host |
 | --- | --- | --- |
 | Work | Maximum four-digit base-12 number | The answer 20,735 takes two units. One unit gives the bound 20,735 without an answer. |
-| Table bytes | Enumerate positive triples of cubes through the first cube sum | With the 392 bytes a full run remembers, 391, 196 or none, the minimum is 6 in 1,465 units. |
-| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 19 units. |
+| Table bytes | Enumerate positive triples of cubes through the first cube sum | With the 816 bytes a full run remembers, the minimum is 6 in 139 units. With 815, 408 or none it is found in 155, 153 or 152 units. |
+| Workers | Enumerate two disjoint ordered triples of sum 15 among 1 through 9 and permute within triples | One and up to two workers both count 2,592 orderings in 14 units. |
 
 The storage threshold is measured again on each platform. The experiment also
 records the excluded range and the first table entry that did not fit.
@@ -3115,8 +3114,8 @@ bisects 64 rows even with 63 fixed factors. The report times the
 public calls separately from these checks.
 
 Compared with `78a843b`, both the unguarded maximum and its witness
-fell from 65,536 work units to 48, matching the guarded value.
-The current bracelet count of 812 orbits uses 450 units and 442 table
+fell from 65,536 work units to 18, matching the guarded value.
+The current bracelet count of 812 orbits uses 188 units and 101,218 table
 bytes at default work, 13⁴ − 1 and 13⁴. On a tied optimum the
 frontier preserves the first assignment in the old enumeration order.
 

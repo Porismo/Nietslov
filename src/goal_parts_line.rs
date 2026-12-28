@@ -1443,8 +1443,8 @@ impl<W: Weight> Solver<'_, W> {
                 let ranked = w.line.ranks.is_some();
                 self.stop = if ranked { long } else { from + slice };
                 let mut result = self.go(w, room);
-                // Who is soon done goes on.
-                let soon = w.need().is_some_and(|n| n <= 4 * slice);
+                // Who needs no more than all did so far goes on.
+                let soon = w.need().is_some_and(|n| n <= self.steps);
                 if soon && result.as_ref().is_err_and(|e| *e == TURN) {
                     self.stop = long;
                     result = self.go(w, room);
@@ -1622,11 +1622,11 @@ impl<W: Weight> Solver<'_, W> {
         Ok(Some(w.now.pop().map_or(W::none(), |s| s.1)))
     }
 
-    /// Walks can take half of the memory. What the other rules remember has
-    /// to go for them.
+    /// Walks can take three quarters of the memory. What the other rules
+    /// remember has to go for them.
     pub(super) fn room(&mut self) -> bool {
         let limit = self.usage.limits.table_bytes;
-        if self.held > limit / 2 {
+        if self.held > limit / 4 * 3 {
             return false;
         }
         if self.live + self.held + self.drawn.bytes > limit {
