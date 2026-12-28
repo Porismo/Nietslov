@@ -10,8 +10,8 @@ use crate::{
         squares::{
             example_point,
             lean::{
-                after, common, context, definition, example, hypothesis, refused, theorem,
-                tree, value, Kind, Part, Question, ROOTS,
+                after, common, context, definition, example, refused, theorem, tree, value, Kind,
+                Part, Question, ROOTS,
             },
             long,
             number::{rational, Field},
@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const CHECKER: &str = include_str!("../lean/Powers.lean");
 /// Longer numbers would only keep Lean busy.
-const BITS: u64 = 1 << 22;
+const BITS: u64 = 1 << 25;
 
 /// A row of the question times a whole number, and the proofs that it is not
 /// negative or even above zero.
@@ -243,13 +243,13 @@ pub(in crate::goal) fn lean(
 ) -> Result<String> {
     let left = &mut work.saturating_mul(GRAIN);
     let (p, s) = long(question, left)?.ok_or(BAD)?;
-    if s.names.len() != p.vars.len() {
+    let mut field = Field::default();
+    let x = example_point(&p, point, &proof.hidden, &mut field)?;
+    let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
+    let question = Question::new(&p, &s.exact, best, left)?;
+    if x.len() != question.names.len() || x.len() != s.names.len() {
         return Err(refused("a bound with hidden unknowns"));
     }
-    let mut field = Field::default();
-    let x = example_point(&p, point, &[], &mut field)?;
-    let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
-    let question = Question::new(&p, &s.exact, best)?;
     let shown = example(&question, &field, &x, left)?;
     let large = sign(p.task).is_negative();
     let part = bound(&question, large, s, &mut field, x, proof, left)?;
@@ -313,23 +313,22 @@ fn bound(
     let mut used: Vec<_> = (0..n).map(|i| (to(i), names[to(i)].clone())).collect();
     used.sort();
 
+    let start = turned.script(&names)?;
     let mut w = Writer {
         context: context(&used),
         names,
         rows: vec![],
         above: BTreeMap::new(),
         plus: BTreeMap::new(),
-        script: String::new(),
+        script: question.opening("h")? + &question.shown() + &start.script,
     };
     let zero = |t: &Tree| matches!(t, Tree::Number(n) if n.is_zero());
-    for (k, c) in question.claims.iter().enumerate() {
+    let claims = question.claims.iter().chain(&question.inverses);
+    for (k, c) in claims.enumerate() {
         let (by, degree) = after(&c.tree, places, 2 * n);
         let by = Q::from_integer(by);
         let form = whole(&value(&c.tree, &own, left)?, &by);
-        let (tree, h) = (
-            after_turn(&format!("row{k}")),
-            hypothesis(k, question.claims.len()),
-        );
+        let (tree, h) = (after_turn(&format!("row{k}")), question.path(k));
         match (c.kind, &c.tree) {
             (Kind::Least(strict), Tree::Both(_, a, b)) => {
                 if let (Tree::Unknown(i), true, true) = (&**a, zero(b), places.is_empty()) {
@@ -483,12 +482,8 @@ fn bound(
         data += &format!("def aim : Side := {}\n", side(parts, &vs));
         format!("fewest {own} {last} aim used {checks} {pos} {holds}")
     };
-    let start = turned.script(&w.names)?;
     Ok(Part {
         data: start.data + &data,
-        script: format!(
-            "{}{}    have g := le ({shown})\n    exact g\n",
-            start.script, w.script
-        ),
+        script: format!("{}    have g := le ({shown})\n    exact g\n", w.script),
     })
 }

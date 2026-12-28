@@ -1,16 +1,16 @@
 //! A certificate as Lean source: the question, the steps and the identities
 //! as data for the checker in `lean/Squares.lean`, which Lean evaluates.
 use super::{
+    draft, example_point,
     number::{rational, Field},
     polynomial::{Monomial, Poly, Ring, Terms},
-    read,
     steps::{Stage, Step},
     typical::symmetric,
     SquareBlock, Squares, Statement, BAD,
 };
 use crate::{
     goal::{
-        input::Tree,
+        input::{Divided, Tree},
         projection::{number, ORDERED},
         Goal, Problem,
     },
@@ -19,6 +19,10 @@ use crate::{
 use num_integer::Integer;
 use num_traits::{One, Pow, Signed, Zero};
 use std::{cmp::Ordering, collections::BTreeMap, iter::repeat_n};
+
+#[path = "goal_squares_lean_quotients.rs"]
+mod quotients;
+use quotients::Factor;
 
 const CHECKER: &str = include_str!("../lean/Squares.lean");
 const OPTIONS: &str = "open Nietslov.Squares
@@ -113,6 +117,7 @@ pub(super) fn measure(t: &Tree, of: &[(Int, u64)]) -> (Int, u64) {
             let a = measure(a, of);
             (a.0.pow(*k), a.1 * u64::from(*k))
         }
+        Tree::Quotient(_, _, own) => measure(own, of),
     }
 }
 
@@ -152,6 +157,7 @@ pub(super) fn value<P: Ring>(t: &Tree, x: &[P], left: &mut usize) -> Result<P> {
             }
             p
         }
+        Tree::Quotient(_, _, own) => value(own, x, left)?,
     })
 }
 
@@ -332,6 +338,8 @@ impl Known {
 #[derive(Clone)]
 pub(in crate::goal) struct Claim {
     text: String,
+    /// The same with products for all quotients.
+    flat: String,
     /// The second side less the first, or the other way round if they are
     /// equal.
     pub tree: Tree,
@@ -405,7 +413,8 @@ struct Writer {
     stage: Stage,
     /// The rows of the question, and then the rows that were found.
     claims: Vec<Claim>,
-    given: usize,
+    /// The proofs of the rows of the question.
+    paths: Vec<String>,
     /// The row of which a power is the objective.
     squared: Option<usize>,
     /// The row of the question behind each row of the statement, and how many
@@ -422,10 +431,9 @@ struct Writer {
 
 impl Writer {
     fn proof(&self, claim: usize) -> String {
-        let path = if claim < self.given {
-            hypothesis(claim, self.given)
-        } else {
-            format!("h{claim}")
+        let path = match self.paths.get(claim) {
+            Some(path) => path.clone(),
+            None => format!("h{claim}"),
         };
         let how = match self.claims[claim].kind {
             Kind::Least(true) => "wide",
@@ -537,6 +545,7 @@ impl Writer {
         let since = self.places.len();
         self.claims.push(Claim {
             text,
+            flat: String::new(),
             tree,
             kind,
             since,
@@ -978,7 +987,15 @@ impl Example<'_> {
 /// The question as the theorem states it.
 pub(in crate::goal) struct Question {
     pub claims: Vec<Claim>,
+    /// Equations between factors of divisors and their inverses.
+    pub inverses: Vec<Claim>,
+    quotients: Vec<Divided>,
+    /// The last claims are about these, one for each.
+    factors: Vec<Factor>,
+    /// The names of all unknowns. Those of inverses follow the declared ones.
     pub names: Vec<String>,
+    /// How many are declared.
+    count: usize,
     pub target: Tree,
     pub worth: Q,
     best: Tree,
@@ -992,7 +1009,7 @@ pub(in crate::goal) struct Question {
 impl Question {
     /// The rows and the objective in the order in which the question lists
     /// them. `exact` names the unknowns that are whole numbers or fractions.
-    pub fn new(p: &Problem, exact: &[(usize, bool)], worth: Q) -> Result<Self> {
+    pub fn new(p: &Problem, exact: &[(usize, bool)], worth: Q, left: &mut usize) -> Result<Self> {
         let count = p.vars.len();
         let exact = match (0..count)
             .filter(|i| exact.iter().any(|e| e.0 == *i))
@@ -1003,11 +1020,27 @@ impl Question {
             _ => return Err(refused("a bound for unknowns of two kinds")),
         };
         let rows = p.lean_rows()?;
-        let names: Vec<_> = (0..count).map(|i| format!("v{i}")).collect();
+        let mut names: Vec<_> = (0..count).map(|i| format!("v{i}")).collect();
+        names.extend((0..rows.factors.len()).map(|i| format!("u{i}")));
+        let inverses = rows.factors.iter().enumerate().map(|(i, f)| Claim {
+            text: String::new(),
+            flat: String::new(),
+            tree: Tree::both(
+                '-',
+                &Tree::both('*', &Tree::Unknown(count + i), f),
+                &Tree::Number(Int::one()),
+            ),
+            kind: Kind::Equal,
+            since: 0,
+        });
+        let inverses = inverses.collect();
         let least = rows.least.into_iter();
         let least = least.map(|(a, b, strict)| (a, b, Kind::Least(strict)));
         let apart = rows.apart.into_iter().map(|(a, b)| (a, b, Kind::Apart));
         let equal = rows.equal.into_iter().map(|(a, b)| (a, b, Kind::Equal));
+        let zero = Tree::Number(Int::zero());
+        let factors = rows.factors.iter().cloned();
+        let factors = factors.map(|f| (f, zero.clone(), Kind::Apart));
         let claim = |(a, b, kind): (Tree, Tree, Kind)| {
             let sign = match kind {
                 Kind::Least(false) => "≤",
@@ -1017,6 +1050,7 @@ impl Question {
             };
             Ok(Claim {
                 text: format!("{} {sign} {}", a.text(&names)?, b.text(&names)?),
+                flat: format!("{} {sign} {}", a.flat(&names)?, b.flat(&names)?),
                 tree: if kind == Kind::Equal {
                     Tree::both('-', &a, &b)
                 } else {
@@ -1026,12 +1060,12 @@ impl Question {
                 since: 0,
             })
         };
-        Ok(Self {
-            claims: least
-                .chain(apart)
-                .chain(equal)
-                .map(claim)
-                .collect::<Result<_>>()?,
+        let claims = least.chain(apart).chain(equal).chain(factors).map(claim);
+        let mut out = Self {
+            claims: claims.collect::<Result<_>>()?,
+            inverses,
+            quotients: rows.quotients,
+            factors: vec![],
             target: rows.target.ok_or(BAD)?,
             best: Tree::number(&worth),
             worth,
@@ -1039,12 +1073,28 @@ impl Question {
             whole: rows.whole,
             exact,
             names,
-        })
+            count,
+        };
+        out.signs(rows.factors, left)?;
+        Ok(out)
     }
 
-    /// What the hypothesis `h` says, which joins all rows.
+    /// The declared unknowns.
+    fn all(&self) -> String {
+        self.names[..self.count].join(" ")
+    }
+
+    /// The unknowns that are whole numbers.
+    fn integral(&self) -> Option<String> {
+        let whole = self.whole.iter();
+        let whole: Vec<_> = whole
+            .map(|i| format!("{}.den = 1", self.names[*i]))
+            .collect();
+        (!whole.is_empty()).then(|| whole.join(" ∧ "))
+    }
+
     fn given(&self) -> String {
-        let all: Vec<_> = self.claims.iter().map(|c| c.text.as_str()).collect();
+        let all = self.listed(true);
         if all.is_empty() {
             "True".into()
         } else {
@@ -1063,7 +1113,7 @@ impl Question {
 }
 
 /// The proof of one row of a question that has this many, given `h`.
-pub(in crate::goal) fn hypothesis(claim: usize, count: usize) -> String {
+fn hypothesis(claim: usize, count: usize) -> String {
     let last = if claim + 1 == count { "" } else { ".1" };
     format!("h{}{last}", ".2".repeat(claim))
 }
@@ -1136,7 +1186,14 @@ pub(in crate::goal) fn example(
     let fact = e.claim(own, &last, Kind::Equal, x, &place, left)?;
     e.script += &format!("    have g := {fact}\n");
     shown.push("g".into());
-    e.script += &format!("    exact ⟨{}, {}⟩\n", texts.join(", "), shown.join(", "));
+    let mut inverses = vec![];
+    for (i, c) in question.inverses.iter().enumerate() {
+        let k = question.claims.len() + i;
+        let fact = e.claim(&format!("row{k}"), &c.tree, c.kind, x, &place, left)?;
+        e.script += &format!("    have g{k} := {fact}\n");
+        inverses.push(format!("g{k}"));
+    }
+    e.script += &question.closing(&texts, &inverses, &shown)?;
     Ok(Part {
         data: e.data,
         script: e.script,
@@ -1157,19 +1214,15 @@ pub(in crate::goal) fn theorem(
         question.target.data(),
         question.best.data()
     );
-    for (k, c) in question.claims.iter().enumerate() {
+    let claims = question.claims.iter().chain(&question.inverses);
+    for (k, c) in claims.enumerate() {
         data += &format!("def row{k} : Tree := {}\n", c.tree.data());
     }
     let mut every: Vec<_> = question.claims.iter().map(|c| c.text.clone()).collect();
     every.push(question.says(Side::Equal)?);
     let mut every = every.join(" ∧ ");
     let (mut given, mut names) = (format!("({})", question.given()), "h");
-    let whole = question.whole.iter();
-    let whole: Vec<_> = whole
-        .map(|i| format!("{}.den = 1", question.names[*i]))
-        .collect();
-    if !whole.is_empty() {
-        let whole = whole.join(" ∧ ");
+    if let Some(whole) = question.integral() {
         every = format!("({whole}) ∧ {every}");
         given = format!("({whole}) → {given}");
         names = "_ h";
@@ -1179,12 +1232,15 @@ pub(in crate::goal) fn theorem(
         Goal::Minimum => Side::Least,
         _ => Side::Equal,
     })?;
+    let mut bounds = question.listed(false);
+    bounds.push(&bounded);
+    let bounded = bounds.join(" ∧ ");
     let (kind, any) = if question.exact {
         ("abbrev K := Rat\n", "")
     } else {
         ("", ORDERED)
     };
-    let all = question.names.join(" ");
+    let all = question.all();
     Ok(format!(
         "{CHECKER}{}{OPTIONS}{data}{}{}{kind}theorem certified{any}{premises} :
     (∃ {all} : K, {every}) ∧
@@ -1210,22 +1266,20 @@ pub(in crate::goal) fn lean(
     if proofs.iter().any(|p| p.averages.is_some()) {
         return Err(refused("a bound on averages"));
     }
-    let Ok(Some((p, s))) = read(question, left) else {
+    let Ok(Some((p, s))) = draft(question, left) else {
         return Err(refused("a bound with so many unknowns"));
     };
-    if s.names.len() != p.vars.len() {
-        return Err(refused("a bound with hidden unknowns"));
-    }
     if proofs.iter().any(|p| p.power > 0) {
         return Err(refused("a bound with a common multiplier"));
     }
     let mut field = Field::default();
-    let mut x = vec![];
-    for n in &p.vars {
-        x.push(field.read(point.get(n).ok_or(BAD)?)?);
-    }
+    let hidden = proofs.first().map_or(&[][..], |p| &p.hidden);
+    let x = example_point(&p, point, hidden, &mut field)?;
     let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
-    let question = Question::new(&p, &s.exact, best)?;
+    let question = Question::new(&p, &s.exact, best, left)?;
+    if x.len() != question.names.len() || x.len() != s.names.len() {
+        return Err(refused("a bound with hidden unknowns"));
+    }
     let plain: Vec<Poly> = (0..x.len()).map(Poly::unknown).collect();
     if value(&question.target, &plain, left)?.scaled(&super::sign(p.task)) != s.objective {
         return Err(refused("an objective of another form"));
@@ -1248,7 +1302,7 @@ struct Bounded {
 impl Bounded {
     fn new(question: Question, s: &Statement, left: &mut usize) -> Result<Self> {
         let plain: Vec<Poly> = (0..question.names.len()).map(Poly::unknown).collect();
-        let claims = &question.claims;
+        let claims: Vec<&Claim> = question.claims.iter().chain(&question.inverses).collect();
         let values = claims.iter().map(|c| value(&c.tree, &plain, left));
         let values = values.collect::<Result<Vec<_>>>()?;
         let origin = |p: &Poly, equal: bool| {
@@ -1280,11 +1334,14 @@ impl Bounded {
             (Goal::Minimum, [_]) => vec![Side::Least],
             _ => return Err(BAD.into()),
         };
+        let first = self.question.opening("h")?;
         if let ([side], [proof]) = (&sides[..], proofs) {
-            return self.prove(*side, s, proof, left);
+            let own = self.prove(*side, s, proof, left)?;
+            let script = first + &self.question.shown() + &own.script;
+            return Ok(Part { script, ..own });
         }
         // Each proof has its own names.
-        let (all, given) = (self.question.names.join(" "), self.question.given());
+        let (all, given) = (self.question.all(), self.question.given());
         let mut out = Part::default();
         for ((side, proof), name) in sides.into_iter().zip(proofs).zip(["Lower", "Upper"]) {
             let own = self.prove(side, s.clone(), proof, left)?;
@@ -1293,14 +1350,18 @@ impl Bounded {
                 "namespace {name}
 {}theorem holds {ORDERED} : ∀ {all} : K, ({given}) → {says} := by
     intro {all} h
-{}end {name}
+{first}{}end {name}
 ",
                 own.data, own.script
             );
             s.objective = s.objective.scaled(&-Q::one());
         }
-        out.script =
-            format!("    exact Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)\n");
+        out.script = format!(
+            "    have g := Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)
+{}{}    exact g\n",
+            self.question.opening("h g")?,
+            self.question.shown()
+        );
         Ok(out)
     }
 
@@ -1317,8 +1378,10 @@ impl Bounded {
         let mut w = Writer {
             sources: (0..s.equal.len()).map(Source::Row).collect(),
             stage: Stage::new(s, Field::default()),
-            given: own.claims.len(),
-            claims: own.claims.clone(),
+            paths: (0..own.claims.len() + own.inverses.len())
+                .map(|k| own.path(k))
+                .collect(),
+            claims: own.claims.iter().chain(&own.inverses).cloned().collect(),
             squared: None,
             least: self.least.clone(),
             equal: self.equal.clone(),

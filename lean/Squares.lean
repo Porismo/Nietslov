@@ -273,6 +273,45 @@ theorem above {c : Context K} {a b : Tree} {k : Nat} (ha : 0 ≤ a.val c)
   · grind
 
 theorem shift (x a : K) : ∃ w : K, x = w + a := ⟨x - a, by grind⟩
+
+/- Signs, and quotients as products with inverses. -/
+theorem undone {d : K} (h : d ≠ 0) : ∃ u : K, u * d = 1 := ⟨1 / d, by grind⟩
+theorem inverse {d u : K} (h : u * d = 1) (a : K) : a / d = a * u := by grind
+theorem inverses {a b u v : K} (h : u * a = 1) (g : v * b = 1) : u * v * (a * b) = 1 := by grind
+theorem powered {a u : K} (h : u * a = 1) (k : Nat) : u ^ k * a ^ k = 1 := by
+  rw [← CommSemiring.mul_pow, h, Semiring.one_pow]
+theorem high {a : K} (h : 0 < a) : a ≠ 0 := by grind
+theorem low {a : K} (h : 0 < 0 - a) : a ≠ 0 := by grind
+theorem mul_pos {a b : K} (h : 0 < a) (g : 0 < b) : 0 < a * b := OrderedRing.mul_pos h g
+theorem pow_pos {a : K} (h : 0 < a) : (n : Nat) → 0 < a ^ n
+  | 0 => by rw [Semiring.pow_zero]; exact OrderedRing.zero_lt_one
+  | n + 1 => by rw [Semiring.pow_succ]; exact OrderedRing.mul_pos (pow_pos h n) h
+theorem ahead {a b : K} (h : a < b) : 0 < b - a := by grind
+theorem undone_pos {d u : K} (h : u * d = 1) (g : 0 < d) : 0 < u := by
+  rcases Std.lt_trichotomy u 0 with p | p | p
+  · have := mul_pos (show 0 < -u by grind) g
+    grind
+  · grind
+  · exact p
+theorem undone_neg {d u : K} (h : u * d = 1) (g : 0 < 0 - d) : 0 < 0 - u :=
+  undone_pos (show (0 - u) * (0 - d) = 1 by grind) g
+theorem denote_pos (n : Nat) : (0 : K) < denoteInt ((n + 1 : Nat) : Int) := by
+  rw [denoteInt_eq, Ring.intCast_natCast]
+  exact OrderedRing.pos_natCast_of_pos (R := K) _ (Nat.succ_pos n)
+theorem one_pos {c : Context K} : 0 < (Tree.num 1).val c := denote_pos 0
+/-- More than zero if a positive multiple of `s` is taken away. -/
+def beyond (d s : Tree) (n m : Nat) : Tree :=
+  .sub (.mul (.num (n + 1 : Nat)) d) (.mul (.num (m + 1 : Nat)) s)
+theorem more (c : Context K) (d s : Tree) (n m : Nat) (h : 0 ≤ (beyond d s n m).val c) (g : 0 < s.val c) : 0 < d.val c := by
+  have a := denote_pos (K := K) n
+  have b := mul_pos (denote_pos (K := K) m) g
+  have e : 0 ≤ denoteInt ((n + 1 : Nat) : Int) * d.val c - denoteInt ((m + 1 : Nat) : Int) * s.val c := h
+  rcases Std.lt_trichotomy (d.val c) 0 with p | p | p
+  · have := mul_pos a (show 0 < -d.val c by grind)
+    grind
+  · rw [p] at e
+    grind
+  · exact p
 theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind
 theorem wide {a b : K} (h : a < b) : 0 ≤ b - a := by grind
 theorem level {a b : K} (h : a = b) : a - b = 0 := by grind

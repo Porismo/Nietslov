@@ -141,9 +141,6 @@ theorem mono_scale (n : Nat) : (zs : List K) → (s : List Nat) → mono zs (s.m
   | z :: zs, a :: s => by
       show z ^ (n * a) * mono zs (s.map (n * ·)) = (z ^ a * mono zs s) ^ n
       rw [mono_scale n zs s, CommSemiring.mul_pow, Nat.mul_comm, pow_twice]
-theorem pow_pos {a : K} (h : 0 < a) : (n : Nat) → 0 < a ^ n
-  | 0 => by rw [Semiring.pow_zero]; exact OrderedRing.zero_lt_one
-  | n + 1 => by rw [Semiring.pow_succ]; exact OrderedRing.mul_pos (pow_pos h n) h
 theorem mono_pos : (zs : List K) → All (fun z => 0 < z) zs → (s : List Nat) → 0 < mono zs s
   | [], _, s => by cases s <;> exact OrderedRing.zero_lt_one
   | _ :: _, _, [] => OrderedRing.zero_lt_one
@@ -458,7 +455,6 @@ theorem leaves (vs us : List Nat) (t : Tree) (B m v k : Nat) (big : List Nat) (s
     rw [h3] at h1
     grind
 
-theorem ahead {a b : K} (h : a < b) : 0 < b - a := by grind
 theorem keep {c : Context K} {t : Tree} (h : t.val c = 0) : 0 ≤ t.val c := by grind
 theorem flip {c : Context K} {t : Tree} (h : t.val c = 0) : 0 ≤ (Tree.sub (.num 0) t).val c := by
   have h1 : (Tree.num 0).val c = (0 : K) := (number c 0).trans Semiring.natCast_zero

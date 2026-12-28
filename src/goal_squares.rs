@@ -197,11 +197,6 @@ impl<P: Ring> Statement<P> {
     }
 }
 
-/// Read a model where no divisor needs a proof.
-pub(in crate::goal) fn read(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
-    Ok(draft(text, left)?.filter(|x| x.1.open.is_empty()))
-}
-
 /// Read a model. Search and replay share this reading.
 fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
     if let Ok(p) = input::algebra(text.trim()) {
@@ -1417,7 +1412,7 @@ mod tests {
     fn long_texts_are_read_in_pieces() {
         let objective = |e: &str| {
             let text = format!("Model real x,y,z; minimum {e}");
-            read(&text, &mut { 1 << 24 })
+            draft(&text, &mut { 1 << 24 })
                 .unwrap_or_else(|e| panic!("{text}: {e}"))
                 .unwrap()
                 .1

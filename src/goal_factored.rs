@@ -40,7 +40,7 @@ mod products;
 mod ranges;
 #[path = "goal_rows_lean.rs"]
 mod rows_lean;
-pub(in crate::goal) use rows_lean::Tree;
+pub(in crate::goal) use rows_lean::{Divided, Tree};
 #[path = "goal_signs.rs"]
 mod signs;
 #[path = "goal_table_lean.rs"]

@@ -684,7 +684,8 @@ fn search(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let Some((p, s)) = long(text, left)? else {
         return Ok(None);
     };
-    if !matches!(p.task, Goal::Minimum | Goal::Maximum) {
+    // The turning points of one unknown say more.
+    if !matches!(p.task, Goal::Minimum | Goal::Maximum) || p.vars.len() < 2 {
         return Ok(None);
     }
     let mut turned = vec![];
