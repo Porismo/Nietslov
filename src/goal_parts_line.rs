@@ -1443,8 +1443,8 @@ impl<W: Weight> Solver<'_, W> {
                 let ranked = w.line.ranks.is_some();
                 self.stop = if ranked { long } else { from + slice };
                 let mut result = self.go(w, room);
-                // Who is soon done goes on.
-                let soon = w.need().is_some_and(|n| n <= 4 * slice);
+                // Who needs no more than all did so far goes on.
+                let soon = w.need().is_some_and(|n| n <= self.steps);
                 if soon && result.as_ref().is_err_and(|e| *e == TURN) {
                     self.stop = long;
                     result = self.go(w, room);
