@@ -809,8 +809,27 @@ Working out entries is part of `work`, and the kept entries are part of
 `table_bytes`. The search gets the rest. `compile_manifest` takes the
 same `budget` and allows 67,108,864 steps and 256 MiB without one. The
 compiled problem shows the numbers. Replay starts from the declaration
-and works out every used entry again. Lean would only see the numbers,
-so there is no Lean export.
+and works out every used entry again.
+
+[Lean](#portable-certificates) checks the rules too, not only the numbers
+they give. The exported file writes each rule the way it was declared. For
+the example above it reads:
+
+```lean
+def rule_T (table : Name → List Rat → Rat) (n : Rat) : Rat :=
+  if n < 0 then 0
+  else if n = 0 then 1
+  else table .T [n - 1] + table .T [n - 3]
+def goal (table : Name → List Rat → Rat) : Rat :=
+  table .T [30]
+```
+
+The theorem `certified` says that a table with these rules exists and that
+every such table gives the answer. It asks for the rules only at the entries
+that the goal leads to. If a question with unknowns uses entries, the file
+proves those entries first and then the question with their values.
+[`lean/Rules.lean`](../lean/Rules.lean) proves the arithmetic once for all
+rules. More than 8,192 entries or 524,288 steps give `Lean table limit`.
 
 ### Averages over random unknowns
 
@@ -838,8 +857,9 @@ The goal `expectation` takes a polynomial in the random unknowns. For other
 statistics use `expectation(...)` in `evaluate`, for example
 `expectation(x^4)-expectation(x^2)^2`. Random unknowns take no constraints
 and cannot stand next to other unknowns. A law with a joint density is a
-quotient of [constant terms or integrals](#constant-terms). Work, replay
-and Lean follow the same rules as for tables.
+quotient of [constant terms or integrals](#constant-terms). Work and replay
+follow the same rules as for tables. Lean would only see the averages that
+the laws give, so there is no Lean export.
 
 ### Constant terms
 
@@ -1867,11 +1887,19 @@ contains nothing from the native table except the order of the variables.
 
 The supported operations are addition, subtraction, multiplication,
 powers, `min`, `max`, absolute value and remainders by a positive
-constant. Fractions, other functions, determinants, joined points, loops and
-declared changes have no table. The exporter fills the same table first. A wrong answer gives
+constant. Fractions, other functions, determinants and declared changes
+have no table. The exporter fills the same table first. A wrong answer gives
 `answer does not follow`. A table that would take Lean more than about
 fifteen seconds or two gigabytes gives `Lean table limit`, even if native
 replay is fast.
+
+[Joined points and loops](#joined-points-and-loops) are stated as
+`Joined directed points (chosen pairs)` and `LoopFree directed (chosen
+pairs)`, where each pair has the condition under which it is chosen. Of the
+pairs that are already chosen the table keeps only which points lead to
+which. A point leaves as soon as no open pair touches it.
+[`lean/Paths.lean`](../lean/Paths.lean) proves that this changes no answer.
+The file contains it only if the question has such a condition.
 
 ### Attained bounds
 
@@ -2507,10 +2535,17 @@ values. What is left depends only on how many of each kind remain, and is
 remembered within `table_bytes`. Several workers each take every few
 choices at the top and share the same work allowance. Work includes visited
 remainders and attempted values. Checked overflow and budget exhaustion
-leave the question open. When the rows prove a box, as for two terms, the
-box is listed instead and Lean can check it. Otherwise these counts have
-native replay only.
-The two- and three-coordinate paths keep their existing Lean proofs.
+leave the question open.
+
+Lean checks these counts with a shorter argument. Some unknown is the
+smallest, and only finitely many values are small enough for all terms
+together to reach the sum. For each of them, say how many unknowns of each
+kind have it and count the others above it.
+[`lean/Fractions.lean`](../lean/Fractions.lean) proves once that this finds
+every solution once, and the kernel runs it. The exported theorem says that
+a list without repetitions holds exactly the solutions and has the given
+length. More than 100,000 choices give `Lean table limit`, which is about
+fifteen seconds. The two million sums of six unit fractions to 1 take 67,000.
 
 For other counts, `over positive integers` shifts each coordinate by one before
 inferring bounds. For example `Count 1/u+1/v=1/4 over positive integers`

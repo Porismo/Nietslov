@@ -14,6 +14,7 @@ const CASES:&[(&str,Option<&str>)]=&[
     ("Model positive a,b,c; a+b+c=9; a*b+a*c+b*c=25; minimum (a*b*c-21)^2+a+b+c",Some("9")),
     ("Solve (t^4-6*t^2+7)*(t^4-8*t^2+13)=0 over the reals",Some("-sqrt(4+sqrt(3)),-sqrt(3+sqrt(2)),-sqrt(4-sqrt(3)),-sqrt(3-sqrt(2)),sqrt(3-sqrt(2)),sqrt(4-sqrt(3)),sqrt(3+sqrt(2)),sqrt(4+sqrt(3))")),
     ("Model real x,y,z; x^2+2*x*y+3*y^2+z^2=13; z=2; minimum x+y+z",Some("-1")),
+    ("Count 1/u+1/v+1/w=1 over positive integers",Some("10")),
     ("Count 2*i^2+3*j^2=50 over nonnegative integers",Some("2")),
     ("Model real x,y; nonnegative d; d=4; x^2+y^2=9; (x-d)^2+y^2=9; find y^2",Some("5")),
     ("Model real a,b,c,d,e,f,g,h,k; trace([[a,b,c],[d,e,f],[g,h,k]]^3)=34; trace([[a,b,c],[d,e,f],[g,h,k]])=4; trace([[a,b,c],[d,e,f],[g,h,k]]^2)=14; find trace([[a,b,c],[d,e,f],[g,h,k]]^5)",Some("274")),
@@ -45,26 +46,8 @@ fn value(a: &Answer) -> Result<String> {
     }
 }
 
-// A count of fraction sums replays, but its method writes no Lean proof.
-const NATIVE: &[(&str, &str)] = &[("Count 1/u+1/v+1/w=1 over positive integers", "10")];
-
 pub fn study() -> Result<Value> {
-    let mut report = check(CASES)?;
-    let mut native = vec![];
-    for &(problem, expected) in NATIVE {
-        let d = discover(problem, DEFAULT_BUDGET);
-        let c = d.certificate.as_ref().ok_or("missing count")?;
-        if value(&c.answer)? != expected
-            || c.problem != problem
-            || !c.verify()
-            || c.lean_source().is_ok()
-        {
-            return Err(format!("unexpected result for {problem}: {d:?}"));
-        }
-        native.push(json!({"problem":problem,"expected":expected,"certificate":c,"work":d.work}));
-    }
-    report["native"] = json!(native);
-    Ok(report)
+    check(CASES)
 }
 
 pub(super) fn check(inputs: &[(&str, Option<&str>)]) -> Result<Value> {
