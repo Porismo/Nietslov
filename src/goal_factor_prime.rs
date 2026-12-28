@@ -90,6 +90,8 @@ pub(super) fn powers(f: &[Int], left: &mut usize) -> Result<Vec<(Poly, usize)>> 
 /// Coefficients modulo a prime from the constant upwards, without zeros at
 /// the top. The prime is below 2^32, so that products fit.
 type Fp = Vec<u64>;
+/// A prime, the factors of each degree modulo it and how many there are.
+type Split = (u64, Vec<(usize, Fp)>, usize);
 
 fn tidy(mut a: Fp) -> Fp {
     while a.last() == Some(&0) {
@@ -358,7 +360,7 @@ fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
             (image, modulus, least) = (vec![Int::zero(); g.len()], Int::one(), g.len() - 1);
         }
         // The image of lead times the monic gcd, joined to the others.
-        let g = scale(&g, reduce(&[lead.clone()], p)[0], p);
+        let g = scale(&g, reduce(std::slice::from_ref(&lead), p)[0], p);
         let back = Int::from(inverse((&modulus % p).to_u64().unwrap_or_default(), p));
         let prime = Int::from(p);
         for (x, c) in image.iter_mut().zip(g.iter().chain(std::iter::repeat(&0))) {
@@ -405,7 +407,7 @@ fn times_mod(a: &[Int], b: &[Int], m: &Int, left: &mut usize) -> Result<Poly> {
 /// exceeds `bound`. The factors stay monic, with coefficients from 0 to m-1.
 fn lift(f: &[Int], u: &[Fp], p: u64, bound: &Int, left: &mut usize) -> Result<(Vec<Poly>, Int)> {
     let lead = f.last().unwrap();
-    let below = inverse(reduce(&[lead.clone()], p)[0], p);
+    let below = inverse(reduce(std::slice::from_ref(lead), p)[0], p);
     // Each s_i times the other factors is 1/lead modulo u_i. Their sum is
     // 1/lead, because its degree is less than that of the product.
     let mut s = vec![];
@@ -542,7 +544,7 @@ pub(super) fn irreducible(f: &[Int], left: &mut usize) -> Result<Vec<Poly>> {
         return Ok(vec![f.to_vec()]);
     }
     let mut can = vec![true; n + 1];
-    let mut best: Option<(u64, Vec<(usize, Fp)>, usize)> = None;
+    let mut best: Option<Split> = None;
     let mut tried = 0;
     for p in primes() {
         if tried == if n > LONG { PRIMES / 2 } else { PRIMES } {
