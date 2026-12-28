@@ -154,6 +154,8 @@ pub(super) fn small(n: i64) -> bool {
 }
 /// The first turn of a way to go on.
 const SLICE: usize = 1 << 12;
+/// So many bytes a part that is remembered takes besides its name.
+const KEPT: usize = 96;
 /// More choices than this are not listed to find the sums they have.
 const MEET: i64 = 1 << 20;
 /// So often the prices of conditions are improved.
@@ -1709,13 +1711,6 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn split(&mut self, st: State<W>, total: &mut W) -> Vec<State<W>> {
         let n = st.vars.len();
         let mut root: Vec<u32> = (0..n as u32).collect();
-        fn find(root: &mut [u32], mut i: u32) -> u32 {
-            while root[i as usize] != i {
-                root[i as usize] = root[root[i as usize] as usize];
-                i = root[i as usize];
-            }
-            i
-        }
         let mut used = vec![false; n];
         for c in st.cons.iter().filter(|c| !c.implied()) {
             let mut head = None;
@@ -1951,25 +1946,27 @@ impl<'a, W: Weight> Solver<'a, W> {
             })
     }
 
+    /// Forget the parts that took the least work until the others fit.
+    fn shrink(&mut self, limit: usize) {
+        while self.live > limit {
+            let mut costs: Vec<usize> = self.memo.values().map(|k| k.steps).collect();
+            let mid = costs.len() / 2;
+            let (_, &mut line, _) = costs.select_nth_unstable(mid);
+            self.memo.retain(|_, k| k.steps > line);
+            self.live = self.memo.keys().map(|k| k.len() + KEPT).sum();
+        }
+    }
+
     // The table is a memory aid. When it is full, forget what was cheapest
     // to find.
     fn store(&mut self, key: Box<[u8]>, value: W, exact: bool, steps: usize) {
-        let bytes = |k: &[u8]| k.len() + 96;
-        let size = bytes(&key);
+        let size = key.len() + KEPT;
         let limit = self.usage.limits.table_bytes - self.held;
         if size > limit / 4 {
             return;
         }
         if self.live + size > limit {
-            let mut costs: Vec<usize> = self.memo.values().map(|k| k.steps).collect();
-            let mid = costs.len() / 2;
-            let (_, &mut line, _) = costs.select_nth_unstable(mid);
-            self.memo.retain(|_, k| k.steps > line);
-            self.live = self.memo.keys().map(|k| bytes(k)).sum();
-            if self.live > limit / 2 {
-                self.memo.clear();
-                self.live = 0;
-            }
+            self.shrink(limit / 2);
         }
         let known = Known {
             value,
@@ -1981,6 +1978,15 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let _ = self.usage.table(self.live + self.held);
     }
+}
+
+/// The one that stands for all that are tied to this one.
+fn find(root: &mut [u32], mut i: u32) -> u32 {
+    while root[i as usize] != i {
+        root[i as usize] = root[root[i as usize] as usize];
+        i = root[i as usize];
+    }
+    i
 }
 
 /// Put a pair in its place. Two about the same unknowns become one.

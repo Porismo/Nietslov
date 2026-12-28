@@ -1377,9 +1377,13 @@ of a [rule](#the-rules-of-the-search) that a budget can leave out.
    - *The tightest condition first.* It is always there.
    - *Along a line* (`line`). All choices settle the unknowns in the same order.
      Of each choice only what it leaves of the conditions is kept. Choices that
-     leave the same go on as one. If all unknowns take different labels and only
-     the order of the labels counts, the remaining labels get new numbers after
-     every choice, and more choices leave the same (`ranks`).
+     leave the same go on as one. Several orders are compared by how many
+     different choices they are likely to meet, and the one with the fewest is
+     taken. If it is soon done, it gets the time to finish. If it would take far
+     too long, it waits. This estimate changes the time and never the answer. If
+     all unknowns take different labels and only the order of the labels counts,
+     the remaining labels get new numbers after every choice, and more choices
+     leave the same (`ranks`).
    - *By blocks* (`blocks`). This is for questions that only ask for different
      labels. The
      unknowns are cut into blocks. A table says for each block in how many ways

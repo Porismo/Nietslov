@@ -280,10 +280,8 @@ fn by<W: Weight>(q: &Question, way: Option<u8>, d: &mut Dice, stops: &mut [usize
                         return None;
                     };
                     stops[0] += 1;
-                    if l.walks.len() > 1 {
-                        l.walks.swap_remove(d.roll(2));
-                    }
-                    stops[1] += usize::from(l.walks.iter().any(|w| w.line.ranks.is_some()));
+                    let ranks = l.walk.as_ref().map(|w| w.line.ranks.is_some());
+                    stops[1] += usize::from(ranks == Some(true));
                     continue;
                 }
             },
