@@ -72,6 +72,18 @@ struct Points {
     x: Vec<f64>,
     d: usize,
     radius: f64,
+    /// Orbits under maps of the coordinates. Only their first points move on
+    /// their own.
+    orbits: Option<Orbits>,
+}
+
+/// Points that maps of the coordinates permute. Point i is the first point
+/// s of its orbit with its coordinates moved: x_i[k] = x_s[map[k]].
+#[derive(Clone)]
+struct Orbits {
+    /// The first point of each orbit and the size of the orbit.
+    seeds: Vec<(usize, usize)>,
+    maps: Vec<(usize, Vec<usize>)>,
 }
 
 /// A point with rational coordinates on the unit sphere near the direction
@@ -107,26 +119,93 @@ impl Points {
             let by = (self.radius / dot(p, p).max(1e-300)).sqrt();
             p.iter_mut().for_each(|v| *v *= by);
         }
+        self.follow();
     }
 
-    /// The energy and its slope along the sphere.
+    /// The other points of each orbit follow its first one.
+    fn follow(&mut self) {
+        let (d, Some(o)) = (self.d, &self.orbits) else {
+            return;
+        };
+        for (i, (first, map)) in o.maps.iter().enumerate() {
+            for (k, at) in map.iter().enumerate() {
+                self.x[i * d + k] = self.x[first * d + at];
+            }
+        }
+    }
+
+    /// The points that move on their own.
+    fn moving(&self) -> Vec<usize> {
+        match &self.orbits {
+            Some(o) => o.seeds.iter().map(|s| s.0).collect(),
+            None => (0..self.x.len() / self.d).collect(),
+        }
+    }
+
+    /// Their coordinates.
+    fn free(&self) -> Vec<f64> {
+        let d = self.d;
+        let at = |i: &usize| self.x[i * d..(i + 1) * d].iter().copied();
+        self.moving().iter().flat_map(at).collect()
+    }
+
+    fn set(&mut self, free: &[f64]) {
+        let d = self.d;
+        for (i, p) in self.moving().into_iter().zip(free.chunks(d)) {
+            self.x[i * d..(i + 1) * d].copy_from_slice(p);
+        }
+        self.follow();
+    }
+
+    /// The dot product of two moves, in which the first point of an orbit
+    /// counts for all of its points. A walk then takes the same steps as with
+    /// every point on its own.
+    fn inner(&self, a: &[f64], b: &[f64]) -> f64 {
+        let Some(o) = &self.orbits else {
+            return dot(a, b);
+        };
+        let d = self.d;
+        let part = |(k, s): (usize, &(usize, usize))| {
+            s.1 as f64 * dot(&a[k * d..(k + 1) * d], &b[k * d..(k + 1) * d])
+        };
+        o.seeds.iter().enumerate().map(part).sum()
+    }
+
+    /// The energy and its slope along the sphere, for the points that move.
     fn energy(&self, pull: &Pull, slope: &mut [f64]) -> f64 {
         let d = self.d;
         slope.fill(0.0);
         let mut sum = 0.0;
-        for (i, p) in self.x.chunks(d).enumerate() {
-            let (before, own) = slope.split_at_mut(i * d);
-            let own = &mut own[..d];
-            for (q, other) in self.x.chunks(d).zip(before.chunks_mut(d)) {
-                let (e, by) = pull.at(dot(p, q));
-                sum += e;
-                for k in 0..d {
-                    own[k] += by * q[k];
-                    other[k] += by * p[k];
+        if let Some(o) = &self.orbits {
+            // Every point of an orbit sees the others alike.
+            for ((first, size), own) in o.seeds.iter().zip(slope.chunks_mut(d)) {
+                let p = &self.x[first * d..(first + 1) * d];
+                let mut part = 0.0;
+                for (j, q) in self.x.chunks(d).enumerate() {
+                    if j != *first {
+                        let (e, by) = pull.at(dot(p, q));
+                        part += e;
+                        own.iter_mut().zip(q).for_each(|(g, q)| *g += by * q);
+                    }
+                }
+                sum += 0.5 * *size as f64 * part;
+            }
+        } else {
+            for (i, p) in self.x.chunks(d).enumerate() {
+                let (before, own) = slope.split_at_mut(i * d);
+                let own = &mut own[..d];
+                for (q, other) in self.x.chunks(d).zip(before.chunks_mut(d)) {
+                    let (e, by) = pull.at(dot(p, q));
+                    sum += e;
+                    for k in 0..d {
+                        own[k] += by * q[k];
+                        other[k] += by * p[k];
+                    }
                 }
             }
         }
-        for (p, g) in self.x.chunks(d).zip(slope.chunks_mut(d)) {
+        for (i, g) in self.moving().into_iter().zip(slope.chunks_mut(d)) {
+            let p = &self.x[i * d..(i + 1) * d];
             let c = dot(p, g) / self.radius;
             g.iter_mut().zip(p).for_each(|(g, x)| *g -= c * x);
         }
@@ -136,8 +215,13 @@ impl Points {
     /// Walk downhill with the curvature seen on the last steps.
     fn settle(&mut self, pull: &Pull, rounds: usize, left: &mut usize) -> Result<f64> {
         self.normal();
-        let m = self.x.len();
-        let price = m * m / self.d / 16 + 1;
+        let all = self.x.len();
+        let price = match &self.orbits {
+            Some(o) => o.seeds.len() * all / 8 + 1,
+            None => all * all / self.d / 16 + 1,
+        };
+        let mut x = self.free();
+        let m = x.len();
         let mut g = vec![0.0; m];
         let mut e = self.energy(pull, &mut g);
         let mut seen: Vec<(Vec<f64>, Vec<f64>, f64)> = vec![];
@@ -145,7 +229,7 @@ impl Points {
         // and leave the squared gradient above half its last mark.
         let (mut mark, mut idle) = (f64::INFINITY, 0);
         for _ in 0..rounds {
-            let size = dot(&g, &g);
+            let size = self.inner(&g, &g);
             if size <= 1e-22 * (1.0 + e * e) || idle >= 10 {
                 break;
             }
@@ -156,41 +240,43 @@ impl Points {
             let mut q = g.clone();
             let mut used = vec![];
             for (s, y, by) in seen.iter().rev() {
-                let a = by * dot(s, &q);
+                let a = by * self.inner(s, &q);
                 used.push(a);
                 q.iter_mut().zip(y).for_each(|(q, y)| *q -= a * y);
             }
             let by = seen
                 .last()
                 .map_or(0.1 * (self.radius / size).sqrt(), |(s, y, _)| {
-                    dot(s, y) / dot(y, y)
+                    self.inner(s, y) / self.inner(y, y)
                 });
             q.iter_mut().for_each(|v| *v *= by);
             for ((s, y, by), a) in seen.iter().zip(used.iter().rev()) {
-                let b = by * dot(y, &q);
+                let b = by * self.inner(y, &q);
                 q.iter_mut().zip(s).for_each(|(q, s)| *q += (a - b) * s);
             }
-            let mut fall = -dot(&g, &q);
+            let mut fall = -self.inner(&g, &q);
             if fall >= 0.0 {
                 seen.clear();
                 let by = 0.1 * (self.radius / size).sqrt();
                 q = g.iter().map(|v| v * by).collect();
-                fall = -dot(&g, &q);
+                fall = -self.inner(&g, &q);
             }
-            let old = self.x.clone();
+            let old = x.clone();
             let mut next = vec![0.0; m];
             let mut step = 1.0;
             let mut moved = false;
             for _ in 0..30 {
                 spend(left, price)?;
-                self.x = old.iter().zip(&q).map(|(x, q)| x - step * q).collect();
+                let trial: Vec<f64> = old.iter().zip(&q).map(|(x, q)| x - step * q).collect();
+                self.set(&trial);
                 self.normal();
                 let now = self.energy(pull, &mut next);
                 if now <= e + 1e-4 * step * fall {
-                    let s: Vec<f64> = self.x.iter().zip(&old).map(|(a, b)| a - b).collect();
+                    x = self.free();
+                    let s: Vec<f64> = x.iter().zip(&old).map(|(a, b)| a - b).collect();
                     let y: Vec<f64> = next.iter().zip(&g).map(|(a, b)| a - b).collect();
-                    let both = dot(&s, &y);
-                    if both > 1e-14 * dot(&y, &y) {
+                    let both = self.inner(&s, &y);
+                    if both > 1e-14 * self.inner(&y, &y) {
                         seen.push((s, y, 1.0 / both));
                     }
                     if seen.len() > 10 {
@@ -205,7 +291,7 @@ impl Points {
                 step *= 0.4;
             }
             if !moved {
-                self.x = old;
+                self.set(&old);
                 break;
             }
             g = next;
@@ -214,11 +300,11 @@ impl Points {
     }
 }
 
-/// The start of one search. After random points come points that the shifts
-/// of the coordinates and some multiplications of their places permute.
-fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
-    let random =
-        |count: usize, dice: &mut Dice| (0..count).map(|_| dice.normal()).collect::<Vec<f64>>();
+/// Groups of maps k -> k u + s modulo d of the places of the coordinates, one
+/// for each cyclic subgroup of the units u. Their orbits hold all n points:
+/// large ones, and one small orbit of points that the multiplications fix.
+/// Largest first.
+fn groups(n: usize, d: usize) -> Vec<Vec<usize>> {
     let mut groups = vec![];
     if n > d {
         for unit in 2..d {
@@ -242,11 +328,28 @@ fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
         }
     }
     groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
-    if tries % 4 < 2 || groups.is_empty() {
-        return random(n * d, dice);
-    }
-    let powers = &groups[tries / 4 % groups.len()];
+    groups
+}
+
+/// The start of one search on a sphere: random points, or orbits of random
+/// points under the maps of one group.
+fn start(n: usize, d: usize, radius: f64, powers: Option<&[usize]>, dice: &mut Dice) -> Points {
+    let random =
+        |count: usize, dice: &mut Dice| (0..count).map(|_| dice.normal()).collect::<Vec<f64>>();
+    let Some(powers) = powers else {
+        let x = random(n * d, dice);
+        return Points {
+            x,
+            d,
+            radius,
+            orbits: None,
+        };
+    };
     let mut x = vec![];
+    let mut o = Orbits {
+        seeds: vec![],
+        maps: vec![],
+    };
     while x.len() < n * d {
         let small = n * d - x.len() == d * d;
         let mut p = random(d, dice);
@@ -256,13 +359,23 @@ fn start(n: usize, d: usize, tries: usize, dice: &mut Dice) -> Vec<f64> {
                 .map(|k| powers.iter().map(|u| p[k * u % d]).sum())
                 .collect();
         }
-        for u in &powers[..if small { 1 } else { powers.len() }] {
+        let first = x.len() / d;
+        let by = &powers[..if small { 1 } else { powers.len() }];
+        o.seeds.push((first, by.len() * d));
+        for u in by {
             for s in 0..d {
-                x.extend((0..d).map(|k| p[(k * u + s) % d]));
+                let map: Vec<usize> = (0..d).map(|k| (k * u + s) % d).collect();
+                x.extend(map.iter().map(|k| p[*k]));
+                o.maps.push((first, map));
             }
         }
     }
-    x
+    Points {
+        x,
+        d,
+        radius,
+        orbits: Some(o),
+    }
 }
 
 /// A number that is zero or a root of a short linear or quadratic equation.
@@ -485,6 +598,7 @@ struct Found {
     total: f64,
     dots: Vec<f64>,
     x: Vec<f64>,
+    orbits: Option<Orbits>,
     pull: usize,
 }
 
@@ -601,7 +715,8 @@ impl<'a> Seeker<'a> {
         fits: &mut dyn FnMut(&mut Placed, &mut usize) -> Result<bool>,
     ) -> Result<Option<Placed>> {
         if let Some(f) = floor {
-            if self.until(f + 1e-7 * f.abs().max(1.0), left)? {
+            let stop = f + 1e-7 * f.abs().max(1.0);
+            if self.shapes(stop, left)? || self.until(stop, left)? {
                 if let Some(out) = self.read(left, fits)? {
                     self.early = true;
                     return Ok(Some(out));
@@ -637,8 +752,7 @@ impl<'a> Seeker<'a> {
         // Equally good points may move freely. A small pull towards large
         // dot products picks a simple one among them.
         for k in list.into_iter().take(3) {
-            let (pull, x) = (self.found[k].pull, self.found[k].x.clone());
-            if self.simplest(pull, x, left)? {
+            if self.simplest(k, left)? {
                 let last = self.found.len() - 1;
                 if near(self.found[last].total, low) {
                     if let Some(out) = self.exact(last, fits, left)? {
@@ -670,11 +784,19 @@ impl<'a> Seeker<'a> {
         Ok(fits(&mut out, left)?.then_some(out))
     }
 
-    /// Settle again with a pull towards a large sum of fourth powers of the
-    /// dot products that fades away. Whether the points count as found.
-    fn simplest(&mut self, pull: usize, x: Vec<f64>, left: &mut usize) -> Result<bool> {
-        let d = self.crowd.dimension;
-        let radius = self.radius;
+    /// Settle the points found at `k` again with a pull towards a large sum
+    /// of fourth powers of the dot products that fades away. Whether the
+    /// points count as found.
+    fn simplest(&mut self, k: usize, left: &mut usize) -> Result<bool> {
+        let (d, radius) = (self.crowd.dimension, self.radius);
+        let (x, orbits) = (self.found[k].x.clone(), self.found[k].orbits.clone());
+        let pull = self.found[k].pull;
+        let mut p = Points {
+            x,
+            d,
+            radius,
+            orbits,
+        };
         let base = &self.soft[pull];
         let (low, high) = base
             .values
@@ -683,7 +805,6 @@ impl<'a> Seeker<'a> {
                 (a.min(v.0), b.max(v.0))
             });
         let spread = (high - low).max(1e-9);
-        let mut p = Points { x, d, radius };
         for by in [1e-2, 1e-4, 1e-6, 0.0] {
             let pull = Pull::new(radius, |t| {
                 Some(base.at(t).0 - by * spread * (t / radius).powi(4))
@@ -795,14 +916,36 @@ impl<'a> Seeker<'a> {
         best
     }
 
+    /// Starts that a group permutes cost little, since only one point of
+    /// each orbit moves on its own. Given a floor, a few of them come first,
+    /// and they count only once one of them meets it.
+    fn shapes(&mut self, stop: f64, left: &mut usize) -> Result<bool> {
+        let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
+        let groups = groups(n, d);
+        let mut dice = Dice::new(2);
+        for k in 0..4 * groups.len() {
+            let powers = &groups[k % groups.len()];
+            let mut p = start(n, d, self.radius, Some(powers), &mut dice);
+            let pull = k % self.plain;
+            p.settle(&self.soft[pull], 1500, left)?;
+            let before = self.found.len();
+            if self.measure(&p, pull)? && self.found[before].total < stop {
+                return Ok(true);
+            }
+            self.found.truncate(before);
+        }
+        Ok(false)
+    }
+
     fn search(&mut self, left: &mut usize) -> Result<()> {
         let (n, d) = (self.crowd.kinds[0].size, self.crowd.dimension);
-        let x = start(n, d, self.tries, &mut self.dice);
-        let mut p = Points {
-            x,
-            d,
-            radius: self.radius,
-        };
+        // After two random starts come two that one group permutes.
+        let groups = groups(n, d);
+        let k = self.tries;
+        let powers = groups
+            .get(k / 4 % groups.len().max(1))
+            .filter(|_| k % 4 >= 2);
+        let mut p = start(n, d, self.radius, powers.map(|g| &g[..]), &mut self.dice);
         let pulls = if self.pushing {
             self.plain..self.soft.len()
         } else {
@@ -847,6 +990,7 @@ impl<'a> Seeker<'a> {
             total,
             dots,
             x: p.x.clone(),
+            orbits: p.orbits.clone(),
             pull,
         });
         Ok(true)
@@ -1158,5 +1302,42 @@ mod tests {
         }
         assert!(on_sphere(&[0.0, 0.0], 8).is_none());
         assert!(on_sphere(&[f64::NAN, 1.0], 8).is_none());
+    }
+
+    #[test]
+    fn a_walk_of_the_first_points_of_orbits_is_a_walk_of_all_points() {
+        // 28 points in 7 dimensions: orbits of 21 and 7 points under the maps
+        // k -> u k + s with u in 1, 2, 4.
+        let pull = Pull::new(1.0, |t| Some(t.powi(4) + 0.3 * t)).unwrap();
+        let mut p = start(28, 7, 1.0, Some(&[1, 2, 4]), &mut Dice::new(5));
+        p.normal();
+        let all = |p: &Points| Points {
+            x: p.x.clone(),
+            d: 7,
+            radius: 1.0,
+            orbits: None,
+        };
+        let mut whole = all(&p);
+        let (mut own, mut every) = (vec![0.0; 2 * 7], vec![0.0; 28 * 7]);
+        let (e, f) = (p.energy(&pull, &mut own), whole.energy(&pull, &mut every));
+        assert!((e - f).abs() <= 1e-9 * f.abs(), "{e} {f}");
+        let first: Vec<usize> = p.moving();
+        assert_eq!(first, [0, 21]);
+        for (k, i) in first.iter().enumerate() {
+            let miss = (0..7).map(|j| (own[k * 7 + j] - every[i * 7 + j]).abs());
+            assert!(miss.fold(0.0, f64::max) <= 1e-9);
+        }
+        let size = dot(&every, &every);
+        assert!((p.inner(&own, &own) - size).abs() <= 1e-9 * size);
+        // The same steps, and the points stay in their orbits.
+        let mut left = 1 << 40;
+        let e = p.settle(&pull, 5, &mut left).unwrap();
+        let f = whole.settle(&pull, 5, &mut left).unwrap();
+        assert!((e - f).abs() <= 1e-6 * f.abs(), "{e} {f}");
+        let miss = p.x.iter().zip(&whole.x).map(|(a, b)| (a - b).abs());
+        assert!(miss.fold(0.0, f64::max) <= 1e-6);
+        let walked = p.x.clone();
+        p.follow();
+        assert_eq!(p.x, walked);
     }
 }

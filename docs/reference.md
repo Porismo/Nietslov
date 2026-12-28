@@ -3715,9 +3715,12 @@ as when no dot product may be positive, those rows push too, harder and harder,
 where they break. Many bounds are known to be sharp only for arrangements with
 much symmetry. Some starts are therefore orbits of a group that moves the
 coordinates, k to u k + s modulo the dimension, with the multipliers u from
-one subgroup of the units. No points lie below a bound, so the search stops
-once it meets the bound of the lowest degree in floating point, such as 1/25
-for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
+one subgroup of the units. Only the first point of each orbit moves on its
+own and the others follow it, so a step costs a fraction of one that moves all
+points. No points lie below a bound, so the search tries these starts first
+and stops once it meets the bound of the lowest degree in floating point, such
+as 1/25 for 276 lines in 23 dimensions. If no exact bound holds there, it goes
+on.
 The search for such arrangements can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.
