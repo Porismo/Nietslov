@@ -17,7 +17,10 @@ use super::{
     Statement, BAD, FAST, GRAIN,
 };
 use crate::{
-    goal::{input::cheapest, Answer, BoundProof, Certificate, Goal, Problem},
+    goal::{
+        input::{self, cheapest},
+        Answer, BoundProof, Certificate, Goal, Problem,
+    },
     Int, Rational as Q, Result,
 };
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -680,12 +683,18 @@ pub(super) fn answer(text: &str, left: &mut usize) -> Result<Option<Certificate>
     found
 }
 
+/// Whether the equations leave one unknown free. Its turning points say more.
+fn alone(text: &str, p: &Problem, s: &Statement<Wide>, left: &mut usize) -> bool {
+    p.vars.len() < 2
+        || s.names.len() < s.equal.len() + 2
+            && input::parse(text).is_ok_and(|p| matches!(p.parameter(left), Ok(Some(_))))
+}
+
 fn search(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     let Some((p, s)) = long(text, left)? else {
         return Ok(None);
     };
-    // The turning points of one unknown say more.
-    if !matches!(p.task, Goal::Minimum | Goal::Maximum) || p.vars.len() < 2 {
+    if !matches!(p.task, Goal::Minimum | Goal::Maximum) || alone(text, &p, &s, left) {
         return Ok(None);
     }
     let mut turned = vec![];

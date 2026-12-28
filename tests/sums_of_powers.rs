@@ -36,7 +36,7 @@ fn slopes_that_balance_give_the_best_value() {
         ("real x,y; x>1; y>1; minimum x^2/(y-1)+y^2/(x-1)", "8"),
         // A number beside the terms, and a value below zero.
         ("positive x,y; x*y>=2; maximum 7-x-3*y", "7 + -2*sqrt(6)"),
-        ("positive x,y; x+y=1; maximum x*y^2/7-1/2", "-181/378"),
+        ("positive x,y,z; x+y+z=1; maximum x*y*z^2/7-1/2", "-223/448"),
         ("natural x,y; x>=1; y>=1; x*y>=36; minimum x+y", "12"),
     ] {
         let q = format!("Model {q}");
@@ -140,7 +140,11 @@ fn a_balance_has_a_lean_proof() {
             "1/4",
             "(flip (level ",
         ),
-        ("positive x,y; x*y=4; minimum x+y", "4", "(keep (level "),
+        (
+            "positive x,y,z; x*y*z=8; minimum x+y+z",
+            "6",
+            "(keep (level ",
+        ),
         // Signs that the rows show.
         (
             "real x,y,z; x>0; x*y>=4; y*z>=1; minimum x+2*y+4*z",
