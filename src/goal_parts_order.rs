@@ -34,7 +34,7 @@ struct Near {
     pull: Vec<i64>,
 }
 
-/// A condition that remembers one number of its settled unknowns.
+/// A condition that remembers one thing about its settled unknowns.
 struct Sum {
     who: Vec<u32>,
     terms: usize,
@@ -42,9 +42,28 @@ struct Sum {
     span: i64,
     rhs: i64,
     wide: bool,
-    /// Not a sum but a point of a web. How the open ones are joined is hard
-    /// to foresee. They count just enough to prefer few of them.
-    point: bool,
+    kind: Kind,
+}
+
+enum Kind {
+    Sum,
+    /// A point of a web. How the open ones are joined is hard to foresee. They
+    /// count just enough to prefer few of them.
+    Point,
+    /// Which labels are taken, no matter by whom.
+    Labels(Vec<u32>),
+}
+
+/// The bits that tell apart the sets of 0, 1, 2, … of so many labels, each
+/// less than the given size. Beyond 2^40 sets all are alike.
+fn sets(labels: usize, sizes: usize) -> Vec<u32> {
+    let mut count = 1;
+    let next = |k| {
+        let left = (labels as u64).saturating_sub(k);
+        let more = (count * left / (k + 1)).min(1 << 40);
+        log(std::mem::replace(&mut count, more))
+    };
+    (0..sizes as u64).map(next).collect()
 }
 
 /// How far an order has got with a sum: the open terms, how far the settled
@@ -57,11 +76,14 @@ impl Sum {
         if open == 0 || open == self.terms {
             return 0;
         }
-        if self.point {
-            return 1;
+        match &self.kind {
+            Kind::Sum => {
+                let count = met.min(self.rhs) - (self.rhs - (self.span - met)).max(0) + 1;
+                log(count.max(1) as u64).min(bits)
+            }
+            Kind::Point => 1,
+            Kind::Labels(sets) => sets[self.terms - open].min(bits),
         }
-        let count = met.min(self.rhs) - (self.rhs - (self.span - met)).max(0) + 1;
-        log(count.max(1) as u64).min(bits)
     }
 }
 
@@ -428,7 +450,7 @@ impl<W: Weight> Solver<'_, W> {
                         span,
                         rhs,
                         wide,
-                        point: false,
+                        kind: Kind::Sum,
                     });
                     if !wide {
                         near.tie(&scope, 0);
@@ -456,9 +478,25 @@ impl<W: Weight> Solver<'_, W> {
                             span: 0,
                             rhs: 0,
                             wide: false,
-                            point: true,
+                            kind: Kind::Point,
                         });
                     }
+                    if !wide {
+                        near.tie(&scope, 0);
+                    }
+                }
+                Con::Group(g) => {
+                    let k = near.sums.len() as u32;
+                    let moves = &mut near.moves;
+                    (g.terms.iter()).for_each(|t| moves[at(t.0) as usize].push((k, 0)));
+                    near.sums.push(Sum {
+                        who: scope.clone(),
+                        terms: g.terms.len(),
+                        span: 0,
+                        rhs: 0,
+                        wide,
+                        kind: Kind::Labels(sets(g.labels, g.terms.len())),
+                    });
                     if !wide {
                         near.tie(&scope, 0);
                     }
@@ -564,9 +602,23 @@ mod tests {
             span: 120,
             rhs: 60,
             wide: true,
-            point: false,
+            kind: Kind::Sum,
         });
         near.moves = vec![vec![(0, 3)]; 40];
         assert!(most(&near).unwrap() <= 2 * log(4) + log(61));
+        // Of a chain of different labels, the last one and which are taken.
+        let mut near = grid(1, 12);
+        near.bits = vec![log(12); 12];
+        near.sums.push(Sum {
+            who: (0..12).collect(),
+            terms: 12,
+            span: 0,
+            rhs: 0,
+            wide: false,
+            kind: Kind::Labels(sets(12, 12)),
+        });
+        near.moves = vec![vec![(0, 0)]; 12];
+        near.tie(&(0..12).collect::<Vec<_>>(), 0);
+        assert_eq!(most(&near).unwrap(), log(12) + log(924));
     }
 }
