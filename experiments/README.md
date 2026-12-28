@@ -3348,18 +3348,20 @@ after its value is changed. On b6a2993 all eleven were refused.
 
 | Certificates with Lean source | On b6a2993 | Now |
 | --- | ---: | ---: |
-| Worked examples | 53 of 67 | 62 of 67 |
-| Questions in `examples/` | 116 of 198 | 136 of 198 |
+| Worked examples | 53 of 67 | 64 of 67 |
+| Questions in `examples/` | 116 of 198 | 166 of 210 |
 
 What still has native replay only, with the reason that the refusal gives:
 
 | Reason | Certificates |
 | --- | ---: |
 | `Lean table limit` | 20 |
-| A best value over real numbers, by a kind of proof without an export | 29 |
 | `a search over all whole numbers` | 10 |
+| `a question about points as a whole` | 3 |
 | `a determinant` (3), `the function gcd` (2), `a quotient` (1) | 6 |
+| `a factor of a higher degree` | 2 |
 | `several long ranges` | 2 |
+| `a bound for alike unknowns with open cases`, `a bound with so many unknowns`, `a bound with sums over all elements`, `turning point`, one each | 4 |
 
 Counts, sums, means and optima over finite lists have a Lean proof if a table
 or one of the ways to [count without
