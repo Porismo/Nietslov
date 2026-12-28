@@ -1187,6 +1187,7 @@ pub(super) struct Solver<'a, W> {
     whole: Option<State<W>>,
     memo: Map<Box<[u8]>, Known<W>>,
     classes: name::Classes,
+    floor: Floor,
     live: usize,
     /// The bytes of what goes along a line.
     held: usize,
@@ -1211,6 +1212,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             whole: None,
             memo: Map::default(),
             classes: name::Classes::default(),
+            floor: Floor::default(),
             live: 0,
             held: 0,
             steps: 0,
@@ -1325,7 +1327,10 @@ impl<'a, W: Weight> Solver<'a, W> {
                 clock,
             };
             let floor = match cap {
-                Some(cap) => Self::floor(&st.vars, &st.gain, &old, &pairs, &mut f, cap),
+                Some(cap) => {
+                    let b = &mut self.floor;
+                    Self::floor(b, &st.vars, &st.gain, &old, &pairs, &mut f, cap)
+                }
                 None => Some((false, 0)),
             };
             clock = f.clock;
@@ -1345,6 +1350,7 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// Drop values that cost too much with all conditions priced. None: nothing
     /// is cheap enough.
     fn floor(
+        b: &mut Floor,
         vars: &[u32],
         gain: &[Option<Rc<Vec<W>>>],
         cons: &[(Con, u32)],
@@ -1357,9 +1363,10 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let (place, cons) = (f.place, || cons.iter().map(|c| &c.0));
         let at = |v: u32| place[v as usize] as usize;
-        let Some(mut b) = Floor::new(f.dom, gain, cons(), pairs.iter().map(|p| &p.0), at) else {
+        let pairs = pairs.iter().map(|p| &p.0);
+        if b.read(f.dom, gain, cons(), pairs, at).is_none() {
             return Some((false, 0));
-        };
+        }
         let goal = b.goal(cap - 1);
         let (low, rounds) = b.climb(goal, ROUNDS);
         b.keep(cons());
@@ -1433,16 +1440,15 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let at = |v: u32| self.place[v as usize] as usize;
         let least = || (0..p.vars.len()).filter_map(|i| p.weigh(i, p.dom[i]).cost());
-        let floor = Floor::new(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at);
-        match floor.filter(|_| may(Rule::Prices)) {
-            None => least().sum(),
-            Some(mut b) => {
-                let (low, rounds) = b.climb(b.goal(b.top), rounds);
-                b.keep(p.cons.iter());
-                self.toil += (b.size() * rounds) >> 14;
-                b.up(low)
-            }
+        let b = &mut self.floor;
+        let read = b.read(&p.dom, &p.gain, p.cons.iter(), p.pairs.iter(), at);
+        if read.is_none() || !may(Rule::Prices) {
+            return least().sum();
         }
+        let (low, rounds) = b.climb(b.goal(b.top), rounds);
+        b.keep(p.cons.iter());
+        self.toil += (b.size() * rounds) >> 14;
+        b.up(low)
     }
 
     /// Look for something that hardly costs more than the floor, then for
