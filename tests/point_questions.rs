@@ -331,7 +331,7 @@ fn a_search_stops_once_it_meets_the_bound() {
     // As many lines at one angle as the bound of the lowest degree allows. A
     // search that went on after it met the bound would need more work.
     let goal = "all i<j: dot(v(i),v(j))^2<1; minimum max(i<j: dot(v(i),v(j))^2)";
-    for (count, dimension, expected, work) in [(28, 7, "1/9", 500), (276, 23, "1/25", 2_000_000)] {
+    for (count, dimension, expected, work) in [(28, 7, "1/9", 500), (276, 23, "1/25", 50_000)] {
         let problem = sphere(count, dimension, goal);
         let d = discover(&problem, work);
         let c = d.certificate.unwrap_or_else(|| panic!("{problem}"));

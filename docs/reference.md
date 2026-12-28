@@ -3780,10 +3780,16 @@ points of the search. If none of the points it finds meets the rows of a pair,
 as when no dot product may be positive, those rows push too, harder and harder,
 where they break. Many bounds are known to be sharp only for arrangements with
 much symmetry. Some starts are therefore orbits of a group that moves the
-coordinates, k to u k + s modulo the dimension, with the multipliers u from
-one subgroup of the units. No points lie below a bound, so the search stops
-once it meets the bound of the lowest degree in floating point, such as 1/25
-for 276 lines in 23 dimensions. If no exact bound holds there, it goes on.
+coordinates. Their places fall into blocks of m, with m dividing the
+dimension, and in every block alike place k goes to u k + s modulo m, with the
+multipliers u from one subgroup of the units. Only the first point of each
+orbit moves on its own and the others follow it, so a step costs a fraction of
+one that moves all points, and as many starts as an orbit holds points on
+average cost about as much as two random starts. No points lie below a bound,
+so the search tries that many starts of each group first and stops once one
+meets the bound of the lowest degree in floating point. Thus it finds 1/25
+for 276 lines in 23 dimensions, for 176 lines in 22 with two blocks of 11
+places, and for 126 lines in 21. If no exact bound holds there, it goes on.
 The search for such arrangements can
 fail although the bound is right. Then the question stays open.
 There is no Lean export for averages.

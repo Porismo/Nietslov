@@ -1,6 +1,6 @@
 {
   "title": "The smallest largest squared cosine between 276 lines in 23 dimensions",
-  "source": "Lemmens and Seidel, Equiangular lines (1973): 276 lines in 23 dimensions meet at angles whose cosines are all 1/5 up to sign. For n lines in d dimensions the relative bound keeps the mean squared cosine at least (n - d)/(d(n - 1)), here 1/25. 28 lines in 7 dimensions and 16 lines in 6 dimensions with the cosine 1/3 meet the same bound. The 12 corners of an icosahedron, the points of 6 such lines in 3 dimensions, are farthest apart with the cosine 1/sqrt(5) (Fejes Toth 1943).",
+  "source": "Lemmens and Seidel, Equiangular lines (1973): 276 lines in 23 dimensions, 176 lines in 22 and 126 lines in 21 meet at angles whose cosines are all 1/5 up to sign. For n lines in d dimensions the relative bound keeps the mean squared cosine at least (n - d)/(d(n - 1)), here 1/25 each time. 28 lines in 7 dimensions and 16 lines in 6 dimensions with the cosine 1/3 meet the same bound. The 12 corners of an icosahedron, the points of 6 such lines in 3 dimensions, are farthest apart with the cosine 1/sqrt(5) (Fejes Toth 1943).",
   "budget": 2097152,
   "manifest": {
     "version": 1,
@@ -14,6 +14,34 @@
   },
   "expected": "1/25",
   "changed": [
+    {
+      "change": "176 lines in 22 dimensions",
+      "manifest": {
+        "version": 1,
+        "given": {"L": "1..176"},
+        "unknowns": {"v": {"type": "vectors", "count": 176, "dimension": 22}},
+        "constraints": [
+          {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+          {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))^2<1"}
+        ],
+        "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
+      },
+      "expected": "1/25"
+    },
+    {
+      "change": "126 lines in 21 dimensions",
+      "manifest": {
+        "version": 1,
+        "given": {"L": "1..126"},
+        "unknowns": {"v": {"type": "vectors", "count": 126, "dimension": 21}},
+        "constraints": [
+          {"forall": {"i": "L"}, "require": "norm2(v(i))=1"},
+          {"forall": {"i": "L", "j": "L"}, "where": "i<j", "require": "dot(v(i),v(j))^2<1"}
+        ],
+        "goal": {"minimum": "max(i in L,j in L where i<j: dot(v(i),v(j))^2)"}
+      },
+      "expected": "1/25"
+    },
     {
       "change": "28 lines in 7 dimensions",
       "manifest": {

@@ -101,6 +101,9 @@ type Settle<'a> =
 /// The highest degree of a proof.
 pub(super) const TOP: u32 = 24;
 
+/// The different numbers of a table, and the place of each entry among them.
+type Places = (Vec<Poly>, Vec<Vec<usize>>);
+
 /// A program with its numerical solution, for these sizes of the unknowns.
 pub(super) struct Solved {
     pub r: Relaxation,
@@ -863,28 +866,37 @@ impl Crowd {
         t: &PointTable,
         n: usize,
         left: &mut usize,
-    ) -> Result<Option<Vec<Vec<Poly>>>> {
+    ) -> Result<Option<Places>> {
         if t.products.len() != n || t.products.iter().any(|r| r.len() != n) {
             return Ok(None);
         }
-        let mut known: HashMap<&String, Poly> = HashMap::new();
-        let mut table: Vec<Vec<Poly>> = vec![];
+        // Each entry by the place of its number, the same for equal numbers.
+        let mut known: HashMap<&String, usize> = HashMap::new();
+        let mut places: HashMap<Poly, usize> = HashMap::new();
+        let mut values = vec![];
+        let mut index: Vec<Vec<usize>> = vec![];
         for r in &t.products {
             let mut row = vec![];
             for v in r {
                 spend(left, 1)?;
                 if !known.contains_key(v) {
-                    known.insert(v, field.read(v)?);
+                    let p = field.read(v)?;
+                    let next = places.len();
+                    let k = *places.entry(p.clone()).or_insert(next);
+                    if k == next {
+                        values.push(p);
+                    }
+                    known.insert(v, k);
                 }
-                row.push(known[v].clone());
+                row.push(known[v]);
             }
-            table.push(row);
+            index.push(row);
         }
-        if (0..n).any(|i| (0..i).any(|j| table[i][j] != table[j][i])) {
+        if (0..n).any(|i| (0..i).any(|j| index[i][j] != index[j][i])) {
             return Ok(None);
         }
-        let real = spans(field, &|i, j| table[i][j].clone(), n, self.dimension, left)?;
-        Ok(real.then_some(table))
+        let real = spans(field, &values, &|i, j| index[i][j], n, self.dimension, left)?;
+        Ok(real.then_some((values, index)))
     }
 
     /// The same if the question names only the points.
@@ -905,7 +917,7 @@ impl Crowd {
             rest.push(field.read(v)?);
         }
         let mut rest = rest.into_iter();
-        let Some(table) = self.read_table(field, t, n, left)? else {
+        let Some((values, index)) = self.read_table(field, t, n, left)? else {
             return Ok(None);
         };
         if !t.coordinates.is_empty() {
@@ -917,11 +929,11 @@ impl Crowd {
         }
         let norms: Vec<Poly> = self.kinds[0].norm.iter().flatten().cloned().collect();
         let [a, b] = &norms[..] else { return Ok(None) };
-        let mut seen: Vec<([&Poly; 3], usize, Poly)> = vec![];
+        let mut seen: Vec<([usize; 3], usize, Poly)> = vec![];
         for j in 0..n {
             for i in 0..j {
                 spend(left, 1)?;
-                let key = [&table[i][i], &table[j][j], &table[i][j]];
+                let key = [index[i][i], index[j][j], index[i][j]];
                 if let Some(k) = seen.iter_mut().find(|x| x.0 == key) {
                     k.1 += 1;
                     continue;
@@ -931,7 +943,8 @@ impl Crowd {
                 }
                 let mut x = start.clone();
                 // The lengths are unknowns or known numbers.
-                (x[0], x[1], x[*dot]) = (key[0].clone(), key[1].clone(), key[2].clone());
+                let [first, second, both] = key.map(|k| values[k].clone());
+                (x[0], x[1], x[*dot]) = (first, second, both);
                 for k in open {
                     x[*k] = rest.next().ok_or(BAD)?;
                 }
@@ -1006,10 +1019,12 @@ impl Crowd {
             } else {
                 None
             };
-            let Some(table) = table else { return Ok(None) };
-            for (j, row) in table.into_iter().enumerate() {
-                for (i, v) in row.into_iter().enumerate().take(j + 1) {
-                    at.insert(base + super::wide::pair(i, j), v);
+            let Some((values, index)) = table else {
+                return Ok(None);
+            };
+            for (j, row) in index.iter().enumerate() {
+                for (i, k) in row.iter().enumerate().take(j + 1) {
+                    at.insert(base + super::wide::pair(i, j), values[*k].clone());
                 }
             }
         }
