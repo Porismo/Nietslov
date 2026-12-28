@@ -470,6 +470,7 @@ goal: {count: all}
 Four pairs satisfy this equation. The unknowns can be `integer`, `natural`
 or `positive_integer`. Constraints are equations, comparisons and
 exclusions between polynomials with integer or rational coefficients.
+`all_different(x,y,z)` excludes equal values in every pair.
 
 A count needs a finite range for every unknown whose value is not already
 fixed by the others. The solver removes unknowns through affine equations and
@@ -1329,7 +1330,8 @@ Each new declaration starts an independent group.
 | `alike (x,y)` | Choices that [count as the same](#counting-up-to-declared-changes) |
 
 Both ranges and lists work with all three binding forms. Use comparisons
-`=`, `!=`, `<`, `<=`, `>`, `>=`. Conjunction `&` binds tighter than
+`=`, `!=`, `<`, `<=`, `>`, `>=` and `all_different(x,y,z)` for values that
+differ in every pair. Conjunction `&` binds tighter than
 disjunction `|`. Retain [object declarations](#mathematical-objects)
 and their constraints if needed. Every unbound field must reduce to a
 function of the positions. Unknown continuous choices have no implied
