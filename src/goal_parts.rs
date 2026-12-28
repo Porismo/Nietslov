@@ -577,6 +577,7 @@ struct Out {
     cons: Vec<Con>,
     pairs: Vec<Pair>,
     toil: usize,
+    takers: Takers,
 }
 
 impl Row {
@@ -837,181 +838,271 @@ impl Pair {
 
 impl Group {
     fn revise(self: &Rc<Self>, f: &mut Field, out: &mut Out) -> bool {
-        let mut terms: Vec<&(u32, Rc<[u16]>)> = self.terms.iter().collect();
+        let g = &mut out.takers;
+        g.open.clear();
+        g.open.extend(0..self.terms.len() as u32);
+        g.taken.clear();
+        g.taken.resize(self.labels, false);
         // A label that is taken leaves the others.
-        let mut at = 0;
-        while at < terms.len() {
-            let (v, xs) = terms[at];
-            let m = f.get(*v);
-            let l = xs[first(m)];
-            if !(single(m) || bits(m).all(|i| xs[i] == l)) {
-                at += 1;
-                continue;
+        loop {
+            let (before, mut clash) = (g.open.len(), false);
+            g.open.retain(|&t| {
+                let (v, xs) = &self.terms[t as usize];
+                let m = f.get(*v);
+                let l = xs[first(m)];
+                let sure = single(m) || bits(m).all(|i| xs[i] == l);
+                if sure {
+                    clash |= std::mem::replace(&mut g.taken[l as usize], true);
+                }
+                !sure
+            });
+            if clash {
+                return false;
             }
-            terms.swap_remove(at);
-            for (u, ys) in &terms {
-                let d = f.get(*u);
-                let gone = bits(d).filter(|&i| ys[i] == l).fold(0, |s, i| s | 1 << i);
-                if gone != 0 {
-                    if !f.keep(*u, !gone) {
-                        return false;
-                    }
-                    at = 0;
+            if g.open.len() == before {
+                break;
+            }
+            for &t in &g.open {
+                let (v, xs) = &self.terms[t as usize];
+                let free = bits(f.get(*v)).filter(|&i| !g.taken[xs[i] as usize]);
+                if !f.keep(*v, free.fold(0, |s, i| s | 1 << i)) {
+                    return false;
                 }
             }
         }
-        let n = terms.len();
+        let n = g.open.len();
         if n < 2 {
             return true;
         }
-        let comp = match may(Rule::Matching) {
-            true => matched(&terms, self.labels, f),
-            false => Some(vec![0; n]),
-        };
-        let Some(comp) = comp else {
+        if !may(Rule::Matching) {
+            g.part.clear();
+            g.part.resize(n, 0);
+        } else if !g.matched(&self.terms, self.labels, f) {
             return false;
-        };
+        }
         // Only a shared label ties two unknowns.
-        let parts = comp.iter().max().unwrap() + 1;
-        for p in 0..parts {
-            let some: Vec<_> = (0..n).filter(|&i| comp[i] == p).map(|i| terms[i]).collect();
-            match some[..] {
-                [] | [_] => {}
-                [(a, xs), (b, ys)] if a == b => {
-                    // One unknown gives both labels.
-                    let same = bits(f.get(*a)).filter(|&i| xs[i] == ys[i]);
-                    let same = same.fold(0, |s, i| s | 1 << i);
-                    if same != 0 && !f.keep(*a, !same) {
-                        return false;
-                    }
-                }
-                [(a, xs), (b, ys)] => {
-                    let db = f.get(*b);
-                    let mut ok = vec![0; xs.len()];
-                    for i in bits(f.get(*a)) {
-                        ok[i] = bits(db)
-                            .filter(|&j| xs[i] != ys[j])
-                            .fold(0, |s, j| s | 1 << j);
-                    }
-                    out.pairs.push(Pair { a: *a, b: *b, ok });
-                }
-                _ if some.len() == self.terms.len() => out.cons.push(Con::Group(self.clone())),
-                _ => out.cons.push(Con::Group(Rc::new(Group {
-                    terms: some.into_iter().cloned().collect(),
-                    labels: self.labels,
-                }))),
+        for p in 0..n {
+            let mut some = (0..n).filter(|&i| g.part[i] as usize == p);
+            let count = some.clone().count();
+            if count < 2 {
+                continue;
             }
+            if count == self.terms.len() {
+                out.cons.push(Con::Group(self.clone()));
+                continue;
+            }
+            let mut some = some.by_ref().map(|i| &self.terms[g.open[i] as usize]);
+            if count > 2 {
+                let terms = some.cloned().collect();
+                let labels = self.labels;
+                out.cons.push(Con::Group(Rc::new(Group { terms, labels })));
+                continue;
+            }
+            let ((a, xs), (b, ys)) = (some.next().unwrap(), some.next().unwrap());
+            if a == b {
+                // One unknown gives both labels.
+                let other = bits(f.get(*a)).filter(|&i| xs[i] != ys[i]);
+                if !f.keep(*a, other.fold(0, |s, i| s | 1 << i)) {
+                    return false;
+                }
+                continue;
+            }
+            let db = f.get(*b);
+            let mut ok = vec![0; xs.len()];
+            for i in bits(f.get(*a)) {
+                let other = bits(db).filter(|&j| xs[i] != ys[j]);
+                ok[i] = other.fold(0, |s, j| s | 1 << j);
+            }
+            out.pairs.push(Pair { a: *a, b: *b, ok });
         }
         true
     }
 }
 
-/// Give every unknown a label of its own, then drop the labels that fit no
-/// complete assignment. Returns which unknowns still share labels.
-fn matched(terms: &[&(u32, Rc<[u16]>)], labels: usize, f: &mut Field) -> Option<Vec<usize>> {
-    let n = terms.len();
-    let mut slot = vec![usize::MAX; labels];
-    let mut names = 0;
-    let mut near: Vec<Vec<usize>> = Vec::with_capacity(n);
-    for (v, xs) in terms {
-        let mut mine: Vec<usize> = vec![];
-        for i in bits(f.get(*v)) {
-            let l = xs[i] as usize;
-            if slot[l] == usize::MAX {
-                slot[l] = names;
-                names += 1;
+/// The open unknowns of a group and the labels they can take. The lists are
+/// kept from one group to the next.
+#[derive(Default)]
+struct Takers {
+    open: Vec<u32>,
+    taken: Vec<bool>,
+    /// The labels of number `i` are `near[from[i]..from[i + 1]]`.
+    from: Vec<u32>,
+    near: Vec<u32>,
+    /// The same the other way round.
+    back: Vec<u32>,
+    wants: Vec<u32>,
+    /// Who takes each label, and which one each unknown takes.
+    owner: Vec<u32>,
+    mine: Vec<u32>,
+    seen: Vec<bool>,
+    last: Vec<u32>,
+    stack: Vec<u32>,
+    /// Numbers that share labels are in the same part.
+    part: Vec<u32>,
+}
+
+fn fill<T: Clone>(list: &mut Vec<T>, n: usize, x: T) {
+    list.clear();
+    list.resize(n, x);
+}
+
+impl Takers {
+    fn labels(&self, i: usize) -> std::ops::Range<usize> {
+        self.from[i] as usize..self.from[i + 1] as usize
+    }
+
+    /// Give every unknown a label of its own, then drop the labels that fit no
+    /// complete assignment. False if there is none.
+    fn matched(&mut self, terms: &[(u32, Rc<[u16]>)], labels: usize, f: &mut Field) -> bool {
+        let n = self.open.len();
+        fill(&mut self.last, labels, GONE);
+        fill(&mut self.back, labels + 1, 0);
+        self.near.clear();
+        self.from.clear();
+        self.from.push(0);
+        for (i, &t) in (0..).zip(&self.open) {
+            let (v, xs) = &terms[t as usize];
+            for p in bits(f.get(*v)) {
+                let l = xs[p] as usize;
+                if std::mem::replace(&mut self.last[l], i) != i {
+                    self.near.push(l as u32);
+                    self.back[l] += 1;
+                }
             }
-            if !mine.contains(&slot[l]) {
-                mine.push(slot[l]);
+            self.from.push(self.near.len() as u32);
+        }
+        if self.back.iter().filter(|&&k| k > 0).count() < n {
+            return false;
+        }
+        // Whoever has a label that no one else can take leaves all others to
+        // the rest. If all do, every label fits.
+        let own = |i| {
+            self.near[self.labels(i)]
+                .iter()
+                .any(|&l| self.back[l as usize] == 1)
+        };
+        let mut cut = false;
+        if !(0..n).all(own) {
+            if !self.assign(n, labels) {
+                return false;
+            }
+            self.free(labels);
+            let loops = self.loops(n);
+            for i in 0..n {
+                let (v, xs) = &terms[self.open[i] as usize];
+                let m = f.get(*v);
+                let fits = |p: &usize| {
+                    let l = u32::from(xs[*p]);
+                    let owner = self.owner[l as usize];
+                    l == self.mine[i] || self.seen[l as usize] || loops[owner as usize] == loops[i]
+                };
+                let keep = bits(m).filter(fits).fold(0, |s, p| s | 1 << p);
+                if keep != m {
+                    // One unknown can stand for two labels of the group.
+                    if !f.keep(*v, keep) {
+                        return false;
+                    }
+                    cut = true;
+                }
             }
         }
-        near.push(mine);
+        self.part.clear();
+        self.part.extend(0..n as u32);
+        fill(&mut self.last, labels, GONE);
+        for i in 0..n {
+            let (v, xs) = &terms[self.open[i] as usize];
+            for k in self.labels(i) {
+                let l = self.near[k];
+                if cut && !bits(f.get(*v)).any(|p| u32::from(xs[p]) == l) {
+                    continue;
+                }
+                let j = std::mem::replace(&mut self.last[l as usize], i as u32);
+                if j != GONE && self.part[i] != self.part[j as usize] {
+                    let (a, b) = (self.part[i], self.part[j as usize]);
+                    self.part[..=i]
+                        .iter_mut()
+                        .filter(|p| **p == a)
+                        .for_each(|p| *p = b);
+                }
+            }
+        }
+        true
     }
-    if names < n {
-        return None;
-    }
-    let mut owner = vec![usize::MAX; names];
-    let mut mine = vec![usize::MAX; n];
-    fn place(
-        i: usize,
-        near: &[Vec<usize>],
-        owner: &mut [usize],
-        mine: &mut [usize],
-        seen: &mut [bool],
-    ) -> bool {
-        for &l in &near[i] {
-            if std::mem::replace(&mut seen[l], true) {
+
+    fn assign(&mut self, n: usize, labels: usize) -> bool {
+        fill(&mut self.owner, labels, GONE);
+        fill(&mut self.mine, n, GONE);
+        for i in 0..n {
+            let mut own = self.near[self.labels(i)].iter();
+            if let Some(&l) = own.find(|&&l| self.owner[l as usize] == GONE) {
+                (self.owner[l as usize], self.mine[i]) = (i as u32, l);
                 continue;
             }
-            if owner[l] == usize::MAX || place(owner[l], near, owner, mine, seen) {
-                owner[l] = i;
-                mine[i] = l;
+            fill(&mut self.seen, labels, false);
+            if !self.place(i) {
+                return false;
+            }
+        }
+        true
+    }
+    fn place(&mut self, i: usize) -> bool {
+        for k in self.labels(i) {
+            let l = self.near[k];
+            if std::mem::replace(&mut self.seen[l as usize], true) {
+                continue;
+            }
+            let owner = self.owner[l as usize];
+            if owner == GONE || self.place(owner as usize) {
+                (self.owner[l as usize], self.mine[i]) = (i as u32, l);
                 return true;
             }
         }
         false
     }
-    let mut seen = vec![false; names];
-    for i in 0..n {
-        if let Some(&l) = near[i].iter().find(|&&l| owner[l] == usize::MAX) {
-            owner[l] = i;
-            mine[i] = l;
-            continue;
+
+    /// An unknown can take another label if it lies on an alternating walk
+    /// that ends in a free label or closes. These are the labels on walks to
+    /// a free one, left in `seen`.
+    fn free(&mut self, labels: usize) {
+        let mut sum = 0;
+        for b in &mut self.back {
+            sum += *b;
+            *b = sum;
         }
-        seen.fill(false);
-        if !place(i, &near, &mut owner, &mut mine, &mut seen) {
-            return None;
+        fill(&mut self.wants, self.near.len(), 0);
+        for i in 0..self.mine.len() {
+            for k in self.labels(i) {
+                let b = &mut self.back[self.near[k] as usize];
+                *b -= 1;
+                self.wants[*b as usize] = i as u32;
+            }
         }
-    }
-    // An unknown can take another label if it lies on an alternating walk
-    // that ends in a free label or closes. Free labels first.
-    let mut wants: Vec<Vec<usize>> = vec![vec![]; names];
-    for (i, ls) in near.iter().enumerate() {
-        ls.iter().for_each(|&l| wants[l].push(i));
-    }
-    let mut free = vec![false; names];
-    let mut stack: Vec<usize> = (0..names).filter(|&l| owner[l] == usize::MAX).collect();
-    stack.iter().for_each(|&l| free[l] = true);
-    while let Some(l) = stack.pop() {
-        for &i in &wants[l] {
-            if !free[mine[i]] {
-                free[mine[i]] = true;
-                stack.push(mine[i]);
+        fill(&mut self.seen, labels, false);
+        self.stack.clear();
+        for l in 0..labels {
+            if self.owner[l] == GONE {
+                self.seen[l] = true;
+                self.stack.push(l as u32);
+            }
+        }
+        while let Some(l) = self.stack.pop() {
+            for k in self.back[l as usize]..self.back[l as usize + 1] {
+                let l = self.mine[self.wants[k as usize] as usize];
+                if !std::mem::replace(&mut self.seen[l as usize], true) {
+                    self.stack.push(l);
+                }
             }
         }
     }
-    let loops = cycles(n, |i| near[i].iter().map(|&l| owner[l]).filter(|&j| j < n));
-    let mut cut = false;
-    for (i, (v, xs)) in terms.iter().enumerate() {
-        let drop = bits(f.get(*v))
-            .filter(|&p| {
-                let l = slot[xs[p] as usize];
-                l != mine[i] && !free[l] && loops[owner[l]] != loops[i]
-            })
-            .fold(0, |s, p| s | 1 << p);
-        if drop != 0 {
-            // One unknown can stand for two labels of the group.
-            if !f.keep(*v, !drop) {
-                return None;
-            }
-            cut = true;
-        }
+
+    /// Number the unknowns that could all pass their labels around.
+    fn loops(&self, n: usize) -> Vec<usize> {
+        cycles(n, |i| {
+            let owners = self.near[self.labels(i)].iter();
+            let owners = owners.map(|&l| self.owner[l as usize] as usize);
+            owners.filter(|&j| j < n)
+        })
     }
-    let mut comp: Vec<usize> = (0..n).collect();
-    let mut last = vec![usize::MAX; names];
-    for (i, (v, xs)) in terms.iter().enumerate() {
-        for l in near[i].iter().copied() {
-            if cut && !bits(f.get(*v)).any(|p| slot[xs[p] as usize] == l) {
-                continue;
-            }
-            let j = std::mem::replace(&mut last[l], i);
-            if j != usize::MAX {
-                let (a, b) = (comp[i], comp[j]);
-                comp.iter_mut().filter(|c| **c == a).for_each(|c| *c = b);
-            }
-        }
-    }
-    Some(comp)
 }
 
 /// Number the groups of nodes that can all reach each other.
@@ -1188,6 +1279,7 @@ pub(super) struct Solver<'a, W> {
     memo: Map<Box<[u8]>, Known<W>>,
     classes: name::Classes,
     floor: Floor,
+    out: Out,
     live: usize,
     /// The bytes of what goes along a line.
     held: usize,
@@ -1213,6 +1305,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             memo: Map::default(),
             classes: name::Classes::default(),
             floor: Floor::default(),
+            out: Out::default(),
             live: 0,
             held: 0,
             steps: 0,
@@ -1256,14 +1349,16 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let mut old: Vec<(Con, u32)> = st.cons.drain(..).map(|c| (c, done)).collect();
         let mut pairs: Vec<(Rc<Pair>, u32)> = st.pairs.drain(..).map(|p| (p, done)).collect();
+        self.out.cons.clear();
+        self.out.pairs.clear();
         loop {
+            let out = &mut self.out;
             let mut f = Field {
                 place: &self.place,
                 dom: &mut st.dom,
                 when: &mut when,
                 clock,
             };
-            let mut out = Out::default();
             loop {
                 let mut idle = true;
                 let mut next = Vec::with_capacity(old.len());
@@ -1279,11 +1374,11 @@ impl<'a, W: Weight> Solver<'a, W> {
                             out.pairs.push((**p).clone());
                             true
                         }
-                        Con::Row(r) => r.revise(&mut f, &mut out),
-                        Con::Group(g) => g.revise(&mut f, &mut out),
-                        Con::Table(t) => t.revise(&mut f, &mut out),
-                        Con::Form(x) => x.revise(&mut f, &mut out),
-                        Con::Links(l) => l.revise(&mut f, &mut out),
+                        Con::Row(r) => r.revise(&mut f, out),
+                        Con::Group(g) => g.revise(&mut f, out),
+                        Con::Table(t) => t.revise(&mut f, out),
+                        Con::Form(x) => x.revise(&mut f, out),
+                        Con::Links(l) => l.revise(&mut f, out),
                     };
                     self.toil += std::mem::take(&mut out.toil);
                     if !sound {
