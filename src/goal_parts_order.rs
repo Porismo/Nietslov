@@ -168,10 +168,10 @@ impl<'a> Trail<'a> {
     }
 
     /// Go on where the fewest bits are added. Of these, who can move sums
-    /// the furthest leaves the least open. Then who has waited longest.
-    fn next(&self, by: usize) -> usize {
+    /// the furthest may leave the least open. Then who has waited longest.
+    fn next(&self, by: usize, far: bool) -> usize {
         let edge = self.edge.iter().map(|&v| v as usize);
-        let pull = |v: usize| std::cmp::Reverse(self.near.pull[v]);
+        let pull = |v: usize| std::cmp::Reverse(if far { self.near.pull[v] } else { 0 });
         let next = edge.min_by_key(|&v| (self.gain(v, by), pull(v), self.since[v], v));
         next.unwrap_or_else(|| {
             let rest = (0..self.done.len()).filter(|&v| !self.done[v]);
@@ -202,7 +202,7 @@ impl Near {
     fn from(
         &self,
         start: usize,
-        by: usize,
+        (by, far): (usize, bool),
         most: u128,
         steps: &mut usize,
     ) -> Option<(u128, Vec<u32>)> {
@@ -220,7 +220,7 @@ impl Near {
             let ties =
                 |&v: &u32| self.with[by][v as usize].len() + 2 * self.moves[v as usize].len();
             *steps += trail.edge.iter().map(|v| 4 + ties(v)).sum::<usize>();
-            next = trail.next(by);
+            next = trail.next(by, far);
         }
     }
 
@@ -530,6 +530,10 @@ impl Near {
         let slim = (0..n).min_by_key(|&v| (self.with[0][v].len(), v)).unwrap();
         let end = self.far(slim);
         let starts = [0, slim, end, self.far(end)].into_iter().chain(0..n);
+        // Where all can move sums as far, that tells none apart.
+        let same = self.pull.iter().all(|&p| p == self.pull[0]);
+        let ways = [(0, true), (1, true), (0, false), (1, false)];
+        let ways = &ways[..if same { 2 } else { 4 }];
         let (mut most, mut best) = (NARROW, None);
         for (k, start) in starts.enumerate() {
             // Look on for as long as that is cheap for what it can save.
@@ -537,8 +541,8 @@ impl Near {
             if k > 0 && *steps > enough || k >= 4 && best.is_none() {
                 break;
             }
-            for by in 0..2 {
-                if let Some(new) = self.from(start, by, most, steps) {
+            for &way in ways {
+                if let Some(new) = self.from(start, way, most, steps) {
                     (most, best) = (new.0, Some(new.1));
                 }
             }
