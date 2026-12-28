@@ -112,7 +112,8 @@ grades the distinct rational values after squaring. Each case records
 the control, work and replayable proof. Zero work must yield no proof.
 On c3e9585 the compiler rejected all 14 guarded inputs. Native replay
 now verifies all 14 in 3,490 work units. Removing the comparisons gives
-14 proofs in 2,912 units on both versions.
+14 proofs in 2,912 units on both versions. All 14 guarded images also have a
+Lean proof, which they had not before.
 
 ## Cofinite coordinate images
 
@@ -122,7 +123,8 @@ two independent linear equations in hidden variables. The first coefficient
 has a repeated root. A vanishing residual restores that point unless the
 second equation rules it out. The grader computes the exclusions directly.
 Previously all six images were unresolved. All six now replay natively
-at default work, while a zero allowance yields no proof.
+at default work and have a [Lean proof](../docs/reference.md#more-mathematical-objects), while a
+zero allowance yields no proof.
 
 ## Empty finite optimizers
 
@@ -1736,9 +1738,9 @@ At 10d9d819 none of the 40 requests returned a result. The first 16
 already used the published determination language. The next 16 introduce
 a new request. The updated engine answers all 32 with native and Lean
 checks. The eight controls returned unknown at first. Later versions
-answer two of them. If xy = 12, x takes every value but zero, which has
-native replay only. If x² = 4, 1/x is ±1/2. Check a single stored proof
-with `nietslov verify --verifier lean - < images/certificate16.json`.
+answer two of them, which Lean checks as well. If xy = 12, x takes every
+value but zero. If x² = 4, 1/x is ±1/2. Check a single stored proof with
+`nietslov verify --verifier lean - < images/certificate16.json`.
 
 A separate population mixes the sum and product of two hidden numbers
 by an invertible linear change. The two possible orderings have the

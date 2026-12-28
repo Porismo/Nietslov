@@ -20,7 +20,7 @@ mod finite;
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) const MODEL_AXES: usize = 128;
-pub(crate) use input::{fits, parts, polynomial_terms, series, EXPANSION, LIMIT};
+pub(crate) use input::{fits, lean_formula, parts, polynomial_terms, series, EXPANSION, LIMIT};
 #[path = "goal_operator.rs"]
 mod identities;
 #[path = "goal_parts.rs"]
@@ -1942,7 +1942,7 @@ impl Certificate {
             return squares::lean::lean(&self.problem, value, example, proof, work);
         }
         if let Some(proof) = &self.projection {
-            return proof.lean(&p, &self.answer);
+            return proof.lean(&p, &self.answer, &mut { work });
         }
         if p.space.is_none() && matches!(p.task, Goal::Minimum | Goal::Maximum) {
             return p.turning_point_lean(&self.answer, &mut { work });
@@ -2022,7 +2022,7 @@ impl Certificate {
             | Answer::Inverse { .. }
             | Answer::Singular { .. } => return Err("missing matrix".into()),
             Answer::Observables { .. } => return Err("missing observable basis".into()),
-            Answer::Cofinite { .. } => return Err("cofinite image has no Lean export".into()),
+            Answer::Cofinite { .. } => return projection::cofinite::lean(&p, &mut { work }),
             Answer::Image { .. } => return Err("missing projection".into()),
             Answer::Count { .. } => return p.integer_lean(&self.answer, None, &mut { work }),
             Answer::Points { .. } => return Err("missing finite domain".into()),
