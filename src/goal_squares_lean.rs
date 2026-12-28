@@ -1463,7 +1463,8 @@ impl Numbers {
             poly.add(Monomial::ONE, end);
             self.known.least[2 * r + i] = Some(Row {
                 tree: own.data(),
-                // Lean compares the numbers last, when it knows the row.
+                // Lean completes the numbers of a list last, and only then
+                // can it compare them.
                 proof: format!("(by exact gap {name}{r})"),
                 by: measure(&own, &[]).0.into(),
                 degree: 1,
