@@ -102,6 +102,9 @@ const GRAIN: usize = 1024;
 pub(in crate::goal) const FAST: usize = 128;
 /// A question with at most this many unknowns looks for a direct proof first.
 const SMALL: usize = 6;
+/// Work to read a question before any search. Most take less than a hundredth
+/// of it. A long product is only read as far as a search needs it.
+const READING: usize = 1 << 10;
 /// Work for a replay without limits.
 pub(super) const REPLAY: usize = 1 << 20;
 
@@ -214,23 +217,39 @@ fn draft(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement)>> {
 }
 
 /// Whether a question has such a reading, before any search. If so, whether
-/// all of its unknowns are any real numbers.
-pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> Option<bool> {
+/// all of its unknowns are any real numbers. A sum of powers is answered at
+/// once, which costs little, or it does not fit.
+pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> (Option<bool>, Option<Certificate>) {
     if !text.trim_start().starts_with("Model ") {
-        return None;
+        return (None, None);
     }
-    let all = left.saturating_mul(GRAIN);
+    let all = (*left).min(READING) * GRAIN;
     let mut own = all;
     let short = |left: &mut usize| {
         let (_, s) = draft(text, left).ok()??;
         matches!(s.sides(left), Ok(Some(_))).then_some(s.exact.is_empty())
     };
-    let found = match long(text, &mut own) {
+    let read = long(text, &mut own);
+    let real = match &read {
         Ok(Some((_, s))) => Some(s.exact.is_empty()),
+        // Only the length of its products is in the way.
+        Err(e) if e == SPENT => {
+            let p = input::algebra(text.trim()).ok();
+            p.and_then(|p| match &p.space {
+                Some(input::Space::Factored(g)) => Some(g.real()),
+                _ => None,
+            })
+        }
         _ => short(&mut own),
     };
     *left -= (all - own) / GRAIN;
-    found
+    let found = read.ok().flatten().filter(|_| may(Rule::Powers));
+    let found = found.and_then(|(p, s)| {
+        metered(left, |left| {
+            powers::answer(text, &p, &s, left).ok().flatten()
+        })
+    });
+    (real, found)
 }
 
 /// A maximum is the negative of the least value of the negative objective.
@@ -311,14 +330,6 @@ pub(in crate::goal) fn program(text: &str, left: &mut usize) -> Result<Option<Ce
         let found = added(text, left)?.filter(|(_, f)| f.point.is_some());
         Ok(found.and_then(|(p, f)| certificate(text, &p, f, None)))
     })
-}
-
-/// The best value of a sum of powers of positive unknowns, or of a product.
-pub(in crate::goal) fn powers(text: &str, left: &mut usize) -> Option<Certificate> {
-    if !may(Rule::Powers) {
-        return None;
-    }
-    metered(left, |left| powers::answer(text, left).ok().flatten())
 }
 
 /// Check that a sum of powers is best at a point.

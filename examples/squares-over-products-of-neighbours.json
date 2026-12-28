@@ -1,0 +1,23 @@
+{
+  "title": "Least ratio of four squares to the products of neighbours in a ring",
+  "source": "Twice the difference of the two sums is (a-b)^2+(b-c)^2+(c-d)^2+(d-a)^2. For cubes, 2*a^3+b^3 is at least 3*a^2*b.",
+  "problem": "Model positive a,b,c,d; minimum (a^2+b^2+c^2+d^2)/(a*b+b*c+c*d+d*a)",
+  "expected": "1",
+  "changed": [
+    {
+      "change": "five numbers, a factor and a summand",
+      "problem": "Model positive a,b,c,d,e; minimum 3+2*(a^2+b^2+c^2+d^2+e^2)/(a*b+b*c+c*d+d*e+e*a)",
+      "expected": "5"
+    },
+    {
+      "change": "cubes over squares times neighbours",
+      "problem": "Model positive a,b,c,d; minimum (a^3+b^3+c^3+d^3)/(a^2*b+b^2*c+c^2*d+d^2*a)",
+      "expected": "1"
+    },
+    {
+      "change": "all numbers but zero, turned over",
+      "problem": "Model real a,b,c,d; a^2+b^2+c^2+d^2!=0; maximum (a*b+b*c+c*d+d*a)/(a^2+b^2+c^2+d^2)",
+      "expected": "1"
+    }
+  ]
+}

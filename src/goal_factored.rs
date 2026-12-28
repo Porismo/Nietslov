@@ -952,6 +952,12 @@ fn determinant(ids: &[Id], values: &[i128]) -> Result<i128> {
 }
 
 impl Graph {
+    /// Whether no unknown has to be a whole number.
+    pub(in crate::goal) fn real(&self) -> bool {
+        let real = |d: &Domain| matches!(d, Domain::Real | Domain::Nonnegative | Domain::Positive);
+        self.domains.iter().all(real)
+    }
+
     /// The question as polynomials over the reals, if it is one and no divisor
     /// needs a proof that it is never zero.
     pub(in crate::goal) fn statement<P: Ring + Terms>(

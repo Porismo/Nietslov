@@ -675,10 +675,15 @@ impl Statement<Wide> {
 }
 
 /// The best value of a sum of powers, or of one product, with its proof.
-pub(super) fn answer(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
+pub(super) fn answer(
+    text: &str,
+    p: &Problem,
+    s: &Statement<Wide>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
     let share = (SHARE * GRAIN).min(*left);
     let mut own = share;
-    let found = search(text, &mut own);
+    let found = search(text, p, s, &mut own);
     *left -= share - own;
     found
 }
@@ -690,11 +695,13 @@ fn alone(text: &str, p: &Problem, s: &Statement<Wide>, left: &mut usize) -> bool
             && input::parse(text).is_ok_and(|p| matches!(p.parameter(left), Ok(Some(_))))
 }
 
-fn search(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
-    let Some((p, s)) = long(text, left)? else {
-        return Ok(None);
-    };
-    if !matches!(p.task, Goal::Minimum | Goal::Maximum) || alone(text, &p, &s, left) {
+fn search(
+    text: &str,
+    p: &Problem,
+    s: &Statement<Wide>,
+    left: &mut usize,
+) -> Result<Option<Certificate>> {
+    if !matches!(p.task, Goal::Minimum | Goal::Maximum) || alone(text, p, s, left) {
         return Ok(None);
     }
     let mut turned = vec![];

@@ -90,6 +90,7 @@ impl Statement {
 
     fn search(&self, mut climb: Climb, left: &mut usize) -> Result<Option<Found>> {
         let mut stage = Stage::new(self.clone(), Field::default());
+        stage.inverses(left)?;
         stage.settle(true, left)?;
         let mut samples = Finder::plain(&stage.s).samples(&mut climb.dice, left)?;
         if stage.tighten(&samples, left)? {

@@ -356,12 +356,23 @@ fn a_larger_budget_finds_what_a_smaller_one_finds() {
         sum(2),
         sum(4)
     );
-    let small = discover(&q, DEFAULT_BUDGET);
-    let large = discover(&q, 1 << 40);
-    let c = large.certificate.unwrap();
-    assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == "48"));
-    assert_eq!(c.answer, small.certificate.unwrap().answer);
-    assert_eq!(large.work, small.work);
+    // Written out, this power has millions of terms.
+    let v: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
+    let squares: Vec<String> = v.iter().map(|x| format!("{x}^2")).collect();
+    let long = format!(
+        "Model real {}; {}=1; maximum ({})^16",
+        v.join(","),
+        squares.join("+"),
+        v.join("+")
+    );
+    for (q, best) in [(q, "48"), (long, "429981696")] {
+        let small = discover(&q, DEFAULT_BUDGET);
+        let large = discover(&q, 1 << 40);
+        let c = large.certificate.unwrap();
+        assert!(matches!(&c.answer, Answer::Bound { value, .. } if value == best));
+        assert_eq!(c.answer, small.certificate.unwrap().answer);
+        assert_eq!(large.work, small.work);
+    }
 }
 
 #[test]

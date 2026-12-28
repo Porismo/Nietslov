@@ -219,7 +219,9 @@ fn descend(
                 let s = residual(&next);
                 let now = size(&s);
                 if now < best {
-                    let slow = now > 0.999_999 * best && best < 1e-6;
+                    // Rounding errors allow no more.
+                    let slow =
+                        now > 0.999_999 * best && best < 1e-6 || now > 0.5 * best && best < 1e-12;
                     (x, r, best) = (next, s, now);
                     damp = (damp * 0.1f64).max(1e-14 * best);
                     moved = !slow;
@@ -557,7 +559,15 @@ impl Finder {
         Ok((fits && near && self.feasible(&z[..n], 1e-9)).then_some(z))
     }
 
-    /// Give simple values to coordinates that can still move.
+    /// Whether no strict row comes close to zero.
+    fn clear(&self, x: &[f64]) -> bool {
+        let strict = self.s.least.iter().zip(&self.s.strict).filter(|r| *r.1);
+        let mut all = strict.map(|r| r.0).chain(&self.s.apart);
+        all.all(|p| p.at(x).abs() > 1e-6)
+    }
+
+    /// Give simple values to coordinates that can still move. No strict row
+    /// may become zero on the way.
     fn pin(
         &self,
         system: &mut System,
@@ -566,38 +576,58 @@ impl Finder {
         left: &mut usize,
     ) -> Result<()> {
         let n = self.s.names.len();
+        let inside = self.clear(z);
+        // The slopes and their inverse, until the system changes.
+        let mut known = None;
         for i in 0..n {
-            let j = system.slope(z);
-            spend(left, 4 * z.len() * j.len() * j.len() / FAST + 1)?;
+            if known.is_none() {
+                let j = system.slope(z);
+                spend(left, 4 * z.len() * j.len() * j.len() / FAST + 1)?;
+                known = Some((inverse(j.clone(), z.len(), 1e-8), j));
+            }
+            let (back, j) = known.as_ref().unwrap();
             // A coordinate is fixed if the rows give it back.
-            let back = &inverse(j.clone(), z.len(), 1e-8)[i];
-            let part = |k: usize| back.iter().zip(&j).map(|(a, r)| a * r[k]).sum::<f64>();
+            let part = |k: usize| back[i].iter().zip(j).map(|(a, r)| a * r[k]).sum::<f64>();
             if (0..z.len()).all(|k| (part(k) - f64::from(u8::from(k == i))).abs() < 1e-6) {
                 continue;
             }
             let v = z[i];
-            let choices = [
-                0.0,
-                v.round(),
-                (2.0 * v).round() / 2.0,
-                (8.0 * v).round() / 8.0,
-                (64.0 * v).round() / 64.0,
-                1.0,
-                -1.0,
-            ];
-            for c in choices {
+            let near = [1.0, 2.0, 8.0, 64.0].map(|k: f64| (k * v).round() / k);
+            // A simple value that is already there needs only a few steps.
+            let there = near.iter().filter(|c| (*c - v).abs() < 1e-3);
+            let zero = [0.0];
+            let choices = zero.iter().chain(there).chain(&near).chain(&[1.0, -1.0]);
+            let choices: Vec<f64> = choices.copied().collect();
+            for (k, &c) in choices.iter().enumerate() {
+                if choices[..k].contains(&c) || !self.allows(i, c, inside) {
+                    continue;
+                }
                 let p = Sum::from(i, Q::from_f64(c).unwrap());
                 system.rows.push(vec![System::part(n, None, p)]);
                 let mut start = z.clone();
                 start[i] = c;
-                if let Some(next) = self.polish(system, start, bound, left)? {
+                let next = self.polish(system, start, bound, left)?;
+                if let Some(next) = next.filter(|x| !inside || self.clear(x)) {
                     *z = next;
+                    known = None;
                     break;
                 }
                 system.rows.pop();
             }
         }
         Ok(())
+    }
+
+    /// Whether the rows about this coordinate alone hold at a value.
+    fn allows(&self, i: usize, v: f64, inside: bool) -> bool {
+        let mut x = vec![0.0; self.s.names.len()];
+        x[i] = v;
+        let alone = |p: &Sum| p.uses(i) && (0..x.len()).all(|k| k == i || !p.uses(k));
+        let mut rows = self.s.least.iter().zip(&self.s.strict);
+        rows.all(|(p, strict)| {
+            let least = if inside && *strict { 1e-6 } else { -1e-9 };
+            !alone(p) || p.at(&x) > least
+        })
     }
 }
 

@@ -1,0 +1,18 @@
+{
+  "title": "Least sum of four quotients around a ring",
+  "source": "Shapiro's inequality for four numbers. The sum is at least (a+b+c+d)^2 over a*(b+c)+b*(c+d)+c*(d+a)+d*(a+b), and that divisor is at most half the square.",
+  "problem": "Model positive a,b,c,d; minimum a/(b+c)+b/(c+d)+c/(d+a)+d/(a+b)",
+  "expected": "2",
+  "changed": [
+    {
+      "change": "the other way around, with a factor and a summand",
+      "problem": "Model positive a,b,c,d; minimum 5+3*d/(a+b)+3*c/(d+a)+3*b/(c+d)+3*a/(b+c)",
+      "expected": "11"
+    },
+    {
+      "change": "three numbers",
+      "problem": "Model positive a,b,c; minimum a/(b+c)+b/(c+a)+c/(a+b)",
+      "expected": "3/2"
+    }
+  ]
+}
