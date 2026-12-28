@@ -12,7 +12,7 @@ use crate::{
     goal::{
         input::Tree,
         projection::{number, ORDERED},
-        Goal,
+        Goal, Problem,
     },
     Int, Rational as Q, Result,
 };
@@ -332,18 +332,18 @@ impl Known {
 
 /// A row of the question, as it stands there.
 #[derive(Clone)]
-struct Claim {
+pub(in crate::goal) struct Claim {
     text: String,
     /// The second side less the first, or the other way round if they are
     /// equal.
-    tree: Tree,
-    kind: Kind,
+    pub tree: Tree,
+    pub kind: Kind,
     /// How many unknowns had another expression when the row was found.
     since: usize,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Kind {
+pub(in crate::goal) enum Kind {
     Least(bool),
     Apart,
     Equal,
@@ -424,9 +424,8 @@ struct Writer {
 
 impl Writer {
     fn proof(&self, claim: usize) -> String {
-        let last = claim + 1 == self.given;
         let path = if claim < self.given {
-            "h".to_string() + &".2".repeat(claim) + if last { "" } else { ".1" }
+            hypothesis(claim, self.given)
         } else {
             format!("h{claim}")
         };
@@ -978,6 +977,230 @@ impl Example<'_> {
     }
 }
 
+/// The question as the theorem states it.
+pub(in crate::goal) struct Question {
+    pub claims: Vec<Claim>,
+    pub names: Vec<String>,
+    pub target: Tree,
+    pub worth: Q,
+    best: Tree,
+    task: Goal,
+    /// The unknowns that have to be whole numbers.
+    whole: Vec<usize>,
+    /// Whether the unknowns are numbers of the field `Rat`.
+    exact: bool,
+}
+
+impl Question {
+    /// The rows and the objective in the order in which the question lists
+    /// them. `exact` names the unknowns that are whole numbers or fractions.
+    pub fn new(p: &Problem, exact: &[(usize, bool)], worth: Q) -> Result<Self> {
+        let count = p.vars.len();
+        let exact = match (0..count)
+            .filter(|i| exact.iter().any(|e| e.0 == *i))
+            .count()
+        {
+            0 => false,
+            k if k == count => true,
+            _ => return Err(refused("a bound for unknowns of two kinds")),
+        };
+        let rows = p.lean_rows()?;
+        let names: Vec<_> = (0..count).map(|i| format!("v{i}")).collect();
+        let least = rows.least.into_iter();
+        let least = least.map(|(a, b, strict)| (a, b, Kind::Least(strict)));
+        let apart = rows.apart.into_iter().map(|(a, b)| (a, b, Kind::Apart));
+        let equal = rows.equal.into_iter().map(|(a, b)| (a, b, Kind::Equal));
+        let claim = |(a, b, kind): (Tree, Tree, Kind)| {
+            let sign = match kind {
+                Kind::Least(false) => "≤",
+                Kind::Least(true) => "<",
+                Kind::Apart => "≠",
+                Kind::Equal => "=",
+            };
+            Ok(Claim {
+                text: format!("{} {sign} {}", a.text(&names)?, b.text(&names)?),
+                tree: if kind == Kind::Equal {
+                    Tree::both('-', &a, &b)
+                } else {
+                    Tree::both('-', &b, &a)
+                },
+                kind,
+                since: 0,
+            })
+        };
+        Ok(Self {
+            claims: least
+                .chain(apart)
+                .chain(equal)
+                .map(claim)
+                .collect::<Result<_>>()?,
+            target: rows.target.ok_or(BAD)?,
+            best: Tree::number(&worth),
+            worth,
+            task: p.task,
+            whole: rows.whole,
+            exact,
+            names,
+        })
+    }
+
+    /// What the hypothesis `h` says, which joins all rows.
+    fn given(&self) -> String {
+        let all: Vec<_> = self.claims.iter().map(|c| c.text.as_str()).collect();
+        if all.is_empty() {
+            "True".into()
+        } else {
+            all.join(" ∧ ")
+        }
+    }
+
+    fn says(&self, side: Side) -> Result<String> {
+        let (own, number) = (self.target.text(&self.names)?, self.best.text(&[])?);
+        Ok(match side {
+            Side::Least => format!("{number} ≤ {own}"),
+            Side::Most => format!("{own} ≤ {number}"),
+            Side::Equal => format!("{own} = {number}"),
+        })
+    }
+}
+
+/// The proof of one row of a question that has this many, given `h`.
+pub(in crate::goal) fn hypothesis(claim: usize, count: usize) -> String {
+    let last = if claim + 1 == count { "" } else { ".1" };
+    format!("h{}{last}", ".2".repeat(claim))
+}
+
+/// Definitions that stand before the theorem, and lines of its proof.
+#[derive(Default)]
+pub(in crate::goal) struct Part {
+    pub data: String,
+    pub script: String,
+}
+
+/// The first half of the theorem: with these values of the unknowns every row
+/// holds, and the target has its best value.
+pub(in crate::goal) fn example(
+    question: &Question,
+    field: &Field,
+    x: &[Poly],
+    left: &mut usize,
+) -> Result<Part> {
+    let count = x.len();
+    let names = question.names.iter().cloned();
+    let mut e = Example {
+        field,
+        bounds: vec![],
+        known: Known {
+            from: count,
+            ..Known::default()
+        },
+        names: names
+            .chain((0..field.len()).map(|r| format!("z{r}")))
+            .collect(),
+        data: String::new(),
+        script: String::new(),
+    };
+    for r in 0..field.len() {
+        e.root(r, left)?;
+    }
+    let place: Vec<_> = x.iter().map(|p| tree(p, count)).enumerate().collect();
+    e.data += &format!("def point : List (Nat × Tree) := {}\n", definition(&place));
+    let texts = place
+        .iter()
+        .map(|t| t.1.text(&e.names))
+        .collect::<Result<Vec<_>>>()?;
+    let mut shown = vec![];
+    if !question.whole.is_empty() {
+        let all = vec!["by decide"; question.whole.len()].join(", ");
+        let one = question.whole.len() == 1;
+        shown.push(if one { all } else { format!("⟨{all}⟩") });
+    }
+    for (k, c) in question.claims.iter().enumerate() {
+        let negative = c.kind == Kind::Apart
+            && field.sign(&field.reduce(value(&c.tree, x, left)?)) == Some(Ordering::Less);
+        let (name, tree) = match &c.tree {
+            Tree::Both(_, a, b) if negative => (
+                format!("(.sub {} {})", b.data(), a.data()),
+                Tree::both('-', b, a),
+            ),
+            _ => (format!("row{k}"), c.tree.clone()),
+        };
+        let fact = e.claim(&name, &tree, c.kind, x, &place, left)?;
+        e.script += &format!("    have g{k} := {fact}\n");
+        shown.push(match c.kind {
+            Kind::Apart if negative => format!("(Std.ne_of_lt g{k}).symm"),
+            Kind::Apart => format!("Std.ne_of_lt g{k}"),
+            _ => format!("g{k}"),
+        });
+    }
+    let last = Tree::both('-', &question.target, &question.best);
+    let own = "(.sub objective best)";
+    let fact = e.claim(own, &last, Kind::Equal, x, &place, left)?;
+    e.script += &format!("    have g := {fact}\n");
+    shown.push("g".into());
+    e.script += &format!("    exact ⟨{}, {}⟩\n", texts.join(", "), shown.join(", "));
+    Ok(Part {
+        data: e.data,
+        script: e.script,
+    })
+}
+
+/// The whole source. The proof of the bound may use further checkers that
+/// follow the common one, and further premises on the field.
+pub(in crate::goal) fn theorem(
+    question: &Question,
+    example: &Part,
+    bound: &Part,
+    checkers: &[&str],
+    premises: &str,
+) -> Result<String> {
+    let mut data = format!(
+        "def objective : Tree := {}\ndef best : Tree := {}\n",
+        question.target.data(),
+        question.best.data()
+    );
+    for (k, c) in question.claims.iter().enumerate() {
+        data += &format!("def row{k} : Tree := {}\n", c.tree.data());
+    }
+    let mut every: Vec<_> = question.claims.iter().map(|c| c.text.clone()).collect();
+    every.push(question.says(Side::Equal)?);
+    let mut every = every.join(" ∧ ");
+    let (mut given, mut names) = (format!("({})", question.given()), "h");
+    let whole = question.whole.iter();
+    let whole: Vec<_> = whole
+        .map(|i| format!("{}.den = 1", question.names[*i]))
+        .collect();
+    if !whole.is_empty() {
+        let whole = whole.join(" ∧ ");
+        every = format!("({whole}) ∧ {every}");
+        given = format!("({whole}) → {given}");
+        names = "_ h";
+    }
+    let bounded = question.says(match question.task {
+        Goal::Maximum => Side::Most,
+        Goal::Minimum => Side::Least,
+        _ => Side::Equal,
+    })?;
+    let (kind, any) = if question.exact {
+        ("abbrev K := Rat\n", "")
+    } else {
+        ("", ORDERED)
+    };
+    let all = question.names.join(" ");
+    Ok(format!(
+        "{CHECKER}{}{OPTIONS}{data}{}{}{kind}theorem certified{any}{premises} :
+    (∃ {all} : K, {every}) ∧
+    (∀ {all} : K, {given} → {bounded}) := by
+  constructor
+  · skip\n{}  · intro {all} {names}\n{}#print axioms certified\n",
+        checkers.concat(),
+        example.data,
+        bound.data,
+        example.script,
+        bound.script
+    ))
+}
+
 pub(in crate::goal) fn lean(
     question: &str,
     best: &str,
@@ -1004,267 +1227,104 @@ pub(in crate::goal) fn lean(
         x.push(field.read(point.get(n).ok_or(BAD)?)?);
     }
     let best = rational(&field.read(best)?).ok_or_else(|| refused("an irrational best value"))?;
-    let count = p.vars.len();
-    // Whole numbers and fractions are numbers of the field `Rat`.
-    let exact = (0..count).filter(|i| s.exact.iter().any(|e| e.0 == *i));
-    let exact = match exact.count() {
-        0 => false,
-        k if k == count => true,
-        _ => return Err(refused("a bound for unknowns of two kinds")),
-    };
-
-    // The question.
-    let rows = p.lean_rows()?;
-    let target = rows.target.ok_or(BAD)?;
-    let names: Vec<_> = (0..count).map(|i| format!("v{i}")).collect();
-    let mut claims = vec![];
-    let sides = rows
-        .least
-        .into_iter()
-        .map(|(a, b, strict)| (a, b, Kind::Least(strict)));
-    let sides = sides.chain(rows.apart.into_iter().map(|(a, b)| (a, b, Kind::Apart)));
-    for (a, b, kind) in sides.chain(rows.equal.into_iter().map(|(a, b)| (a, b, Kind::Equal))) {
-        let sign = match kind {
-            Kind::Least(false) => "≤",
-            Kind::Least(true) => "<",
-            Kind::Apart => "≠",
-            Kind::Equal => "=",
-        };
-        claims.push(Claim {
-            text: format!("{} {sign} {}", a.text(&names)?, b.text(&names)?),
-            tree: if kind == Kind::Equal {
-                Tree::both('-', &a, &b)
-            } else {
-                Tree::both('-', &b, &a)
-            },
-            kind,
-            since: 0,
-        });
-    }
-    let plain: Vec<Poly> = (0..count).map(Poly::unknown).collect();
-    let values = claims
-        .iter()
-        .map(|c| value(&c.tree, &plain, left))
-        .collect::<Result<Vec<_>>>()?;
-    let origin = |p: &Poly, equal: bool| {
-        let mut all = claims.iter().zip(&values).enumerate();
-        all.find_map(|(i, (c, v))| {
-            let k = ratio(v, p).filter(|k| equal || k.is_positive())?;
-            let same = if equal {
-                c.kind == Kind::Equal
-            } else {
-                matches!(c.kind, Kind::Least(_))
-            };
-            same.then_some((i, k))
-        })
-    };
-    let least = s.least.iter().map(|p| origin(p, false)).collect();
-    let equal = s.equal.iter().map(|p| origin(p, true)).collect();
-    if value(&target, &plain, left)?.scaled(&super::sign(p.task)) != s.objective {
+    let question = Question::new(&p, &s.exact, best)?;
+    let plain: Vec<Poly> = (0..x.len()).map(Poly::unknown).collect();
+    if value(&question.target, &plain, left)?.scaled(&super::sign(p.task)) != s.objective {
         return Err(refused("an objective of another form"));
     }
-
-    let worth = best;
-    let best = Tree::number(&worth);
-    let (own, number) = (target.text(&names)?, best.text(&[])?);
-    let says = |side| match side {
-        Side::Least => format!("{number} ≤ {own}"),
-        Side::Most => format!("{own} ≤ {number}"),
-        Side::Equal => format!("{own} = {number}"),
-    };
-    let mut data = format!(
-        "def objective : Tree := {}\ndef best : Tree := {}\n",
-        target.data(),
-        best.data()
-    );
-    for (k, c) in claims.iter().enumerate() {
-        data += &format!("def row{k} : Tree := {}\n", c.tree.data());
-    }
-    let mut every: Vec<_> = claims.iter().map(|c| c.text.clone()).collect();
-    let given = if every.is_empty() {
-        "True".to_string()
-    } else {
-        every.join(" ∧ ")
-    };
-    every.push(says(Side::Equal));
-    let whole = rows.whole.iter().map(|i| format!("{}.den = 1", names[*i]));
-    let whole = whole.collect::<Vec<_>>().join(" ∧ ");
-
-    // The example.
-    let mut e = Example {
-        field: &field,
-        bounds: vec![],
-        known: Known {
-            from: count,
-            ..Known::default()
-        },
-        names: names
-            .iter()
-            .cloned()
-            .chain((0..field.len()).map(|r| format!("z{r}")))
-            .collect(),
-        data: String::new(),
-        script: String::new(),
-    };
-    for r in 0..field.len() {
-        e.root(r, left)?;
-    }
-    let place: Vec<_> = x.iter().map(|p| tree(p, count)).enumerate().collect();
-    e.data += &format!("def point : List (Nat × Tree) := {}\n", definition(&place));
-    let texts = place
-        .iter()
-        .map(|t| t.1.text(&e.names))
-        .collect::<Result<Vec<_>>>()?;
-    let mut shown = vec![];
-    let mut facts = String::new();
-    for (k, c) in claims.iter().enumerate() {
-        let negative = c.kind == Kind::Apart
-            && field.sign(&field.reduce(value(&c.tree, &x, left)?)) == Some(Ordering::Less);
-        let (name, tree) = match &c.tree {
-            Tree::Both(_, a, b) if negative => (
-                format!("(.sub {} {})", b.data(), a.data()),
-                Tree::both('-', b, a),
-            ),
-            _ => (format!("row{k}"), c.tree.clone()),
-        };
-        let fact = e.claim(&name, &tree, c.kind, &x, &place, left)?;
-        facts += &format!("    have g{k} := {fact}\n");
-        shown.push(match c.kind {
-            Kind::Apart if negative => format!("(Std.ne_of_lt g{k}).symm"),
-            Kind::Apart => format!("Std.ne_of_lt g{k}"),
-            _ => format!("g{k}"),
-        });
-    }
-    let last = Tree::both('-', &target, &best);
-    let fact = e.claim(
-        "(.sub objective best)",
-        &last,
-        Kind::Equal,
-        &x,
-        &place,
-        left,
-    )?;
-    facts += &format!("    have g := {fact}\n");
-    shown.push("g".into());
-
-    // A value that is the least and the largest one needs both proofs.
-    let question = Bounded {
-        claims,
-        least,
-        equal,
-        names: &names,
-        target: &target,
-        best: &best,
-        worth,
-    };
-    let sides = match (p.task, proofs) {
-        (Goal::Determine, [_]) => vec![Side::Equal],
-        (Goal::Determine, [_, _]) => vec![Side::Least, Side::Most],
-        (Goal::Maximum, [_]) => vec![Side::Most],
-        (Goal::Minimum, [_]) => vec![Side::Least],
-        _ => return Err(BAD.into()),
-    };
-    let mut parts = vec![];
-    for (&side, proof) in sides.iter().zip(proofs) {
-        let mut s = s.clone();
-        if parts.len() == 1 {
-            s.objective = s.objective.scaled(&-Q::one());
-        }
-        parts.push(question.prove(side, s, proof, left)?);
-    }
-    let all = names.join(" ");
-    let mut script = parts.pop().ok_or(BAD)?;
-    if let Some(first) = parts.pop() {
-        // Each proof has its own names.
-        for (name, side, (own, lines)) in [("Lower", sides[0], first), ("Upper", sides[1], script)]
-        {
-            e.data += &format!(
-                "namespace {name}
-{own}theorem holds {ORDERED} : ∀ {all} : K, ({given}) → {} := by
-    intro {all} h
-{lines}end {name}
-",
-                says(side)
-            );
-        }
-        let both =
-            format!("    exact Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)\n");
-        script = (String::new(), both);
-    }
-    let bound = says(if sides.len() == 2 {
-        Side::Equal
-    } else {
-        sides[0]
-    });
+    let shown = example(&question, &field, &x, left)?;
+    let bound = Bounded::new(question, &s, left)?;
+    let part = bound.part(s, proofs, left)?;
     let roots = if field.len() == 0 { "" } else { ROOTS };
-    let mut every = every.join(" ∧ ");
-    let (mut given, mut names) = (format!("({given})"), "h");
-    if !whole.is_empty() {
-        every = format!("({whole}) ∧ {every}");
-        given = format!("({whole}) → {given}");
-        names = "_ h";
-        let shows = vec!["by decide"; rows.whole.len()].join(", ");
-        let one = rows.whole.len() == 1;
-        shown.insert(0, if one { shows } else { format!("⟨{shows}⟩") });
-    }
-    let (kind, any) = if exact {
-        ("abbrev K := Rat\n", "")
-    } else {
-        ("", ORDERED)
-    };
-    Ok(format!(
-        "{CHECKER}{OPTIONS}{data}{}{}{kind}theorem certified{any}{roots} :
-    (∃ {all} : K, {every}) ∧
-    (∀ {all} : K, {given} → {bound}) := by
-  constructor
-  · skip\n{}{facts}    exact ⟨{}, {}⟩
-  · intro {all} {names}\n{}#print axioms certified\n",
-        e.data,
-        script.0,
-        e.script,
-        texts.join(", "),
-        shown.join(", "),
-        script.1
-    ))
+    theorem(&bound.question, &shown, &part, &[], roots)
 }
 
-/// The question as the theorem states it, for one or two proofs.
-struct Bounded<'a> {
-    claims: Vec<Claim>,
+/// A question for one or two proofs.
+struct Bounded {
+    question: Question,
     /// The row of the question behind each row of the statement.
     least: Vec<Option<(usize, Q)>>,
     equal: Vec<Option<(usize, Q)>>,
-    names: &'a [String],
-    target: &'a Tree,
-    best: &'a Tree,
-    worth: Q,
 }
 
-impl Bounded<'_> {
+impl Bounded {
+    fn new(question: Question, s: &Statement, left: &mut usize) -> Result<Self> {
+        let plain: Vec<Poly> = (0..question.names.len()).map(Poly::unknown).collect();
+        let claims = &question.claims;
+        let values = claims.iter().map(|c| value(&c.tree, &plain, left));
+        let values = values.collect::<Result<Vec<_>>>()?;
+        let origin = |p: &Poly, equal: bool| {
+            let mut all = claims.iter().zip(&values).enumerate();
+            all.find_map(|(i, (c, v))| {
+                let k = ratio(v, p).filter(|k| equal || k.is_positive())?;
+                let same = if equal {
+                    c.kind == Kind::Equal
+                } else {
+                    matches!(c.kind, Kind::Least(_))
+                };
+                same.then_some((i, k))
+            })
+        };
+        Ok(Self {
+            least: s.least.iter().map(|p| origin(p, false)).collect(),
+            equal: s.equal.iter().map(|p| origin(p, true)).collect(),
+            question,
+        })
+    }
+
+    /// The proof of the bound. A value that is the least and the largest one
+    /// may need two.
+    fn part(&self, mut s: Statement, proofs: &[Squares], left: &mut usize) -> Result<Part> {
+        let sides = match (self.question.task, proofs) {
+            (Goal::Determine, [_]) => vec![Side::Equal],
+            (Goal::Determine, [_, _]) => vec![Side::Least, Side::Most],
+            (Goal::Maximum, [_]) => vec![Side::Most],
+            (Goal::Minimum, [_]) => vec![Side::Least],
+            _ => return Err(BAD.into()),
+        };
+        if let ([side], [proof]) = (&sides[..], proofs) {
+            return self.prove(*side, s, proof, left);
+        }
+        // Each proof has its own names.
+        let (all, given) = (self.question.names.join(" "), self.question.given());
+        let mut out = Part::default();
+        for ((side, proof), name) in sides.into_iter().zip(proofs).zip(["Lower", "Upper"]) {
+            let own = self.prove(side, s.clone(), proof, left)?;
+            let says = self.question.says(side)?;
+            out.data += &format!(
+                "namespace {name}
+{}theorem holds {ORDERED} : ∀ {all} : K, ({given}) → {says} := by
+    intro {all} h
+{}end {name}
+",
+                own.data, own.script
+            );
+            s.objective = s.objective.scaled(&-Q::one());
+        }
+        out.script =
+            format!("    exact Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)\n");
+        Ok(out)
+    }
+
     /// The data and the script that show one side.
-    fn prove(
-        &self,
-        side: Side,
-        s: Statement,
-        proof: &Squares,
-        left: &mut usize,
-    ) -> Result<(String, String)> {
-        let count = self.names.len();
+    fn prove(&self, side: Side, s: Statement, proof: &Squares, left: &mut usize) -> Result<Part> {
+        let own = &self.question;
+        let count = own.names.len();
         // The best value of the objective, which is minus the target if that
         // is to be as large as possible.
         let (worth, gain) = match side {
-            Side::Most => (-self.worth.clone(), "(.sub best objective)"),
-            _ => (self.worth.clone(), "(.sub objective best)"),
+            Side::Most => (-own.worth.clone(), "(.sub best objective)"),
+            _ => (own.worth.clone(), "(.sub objective best)"),
         };
         let mut w = Writer {
             sources: (0..s.equal.len()).map(Source::Row).collect(),
             stage: Stage::new(s, Field::default()),
-            given: self.claims.len(),
-            claims: self.claims.clone(),
+            given: own.claims.len(),
+            claims: own.claims.clone(),
             squared: None,
             least: self.least.clone(),
             equal: self.equal.clone(),
-            names: self.names.iter().cloned().map(Some).collect(),
+            names: own.names.iter().cloned().map(Some).collect(),
             places: vec![],
             data: "def at0 : List (Nat × Tree) := []\n".into(),
             script: String::new(),
@@ -1297,7 +1357,8 @@ impl Bounded<'_> {
         if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
             return Err(BAD.into());
         }
-        let (by, degree) = after(&Tree::both('-', self.target, self.best), &w.places, count);
+        let whole = Tree::both('-', &own.target, &own.best);
+        let (by, degree) = after(&whole, &w.places, count);
         let own = format!("(.after {gain} at{})", w.places.len());
         let known = w.known()?;
         let bounded = if let Some(row) = w.squared {
@@ -1344,6 +1405,9 @@ impl Bounded<'_> {
         };
         let goal = if side == Side::Equal { "eq" } else { "le" };
         let script = format!("{}    have g := {goal} {bounded}\n    exact g\n", w.script);
-        Ok((w.data, script))
+        Ok(Part {
+            data: w.data,
+            script,
+        })
     }
 }
