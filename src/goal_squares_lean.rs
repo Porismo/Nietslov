@@ -20,6 +20,10 @@ use num_integer::Integer;
 use num_traits::{One, Pow, Signed, Zero};
 use std::{cmp::Ordering, collections::BTreeMap, iter::repeat_n};
 
+#[path = "goal_squares_lean_moves.rs"]
+mod moves;
+use moves::{turns, Solved, Turned, LIMIT};
+
 const CHECKER: &str = include_str!("../lean/Squares.lean");
 const OPTIONS: &str = "open Nietslov.Squares
 set_option maxHeartbeats 16000000
@@ -201,6 +205,11 @@ struct Known {
 }
 
 impl Known {
+    /// The values of the unknowns.
+    fn point(&self) -> String {
+        format!("(values {})", Self::context(&self.names))
+    }
+
     fn context(names: &[(usize, String)]) -> String {
         match names {
             [] => "(.leaf (0 : K))".into(),
@@ -217,35 +226,26 @@ impl Known {
         }
     }
 
-    /// A proof that a tree is not negative, or that it is zero if `fixed`.
-    /// Without divisors the tree is `by` times the sum of these products.
-    fn show(
+    /// The numbers and lists of an identity: without divisors a tree is `by`
+    /// times the sum of these products. Rows count as they are used.
+    fn data(
         &self,
-        tree: &str,
         (by, degree): (&Q, u64),
         squares: &[Square],
         zeros: &[Zeros],
-        fixed: bool,
-    ) -> Result<String> {
-        type Used<'a> = (BTreeMap<usize, usize>, Vec<&'a Row>);
+        used: &mut [BTreeMap<usize, usize>; 2],
+    ) -> Result<Identity> {
         fn place<'a>(
-            used: &mut Used<'a>,
+            used: &mut BTreeMap<usize, usize>,
             rows: &'a [Option<Row>],
             i: usize,
         ) -> Result<(usize, &'a Row)> {
-            let row = rows
-                .get(i)
-                .ok_or(BAD)?
-                .as_ref()
-                .ok_or_else(|| refused("a row of another form"))?;
-            let next = used.0.len();
-            let at = *used.0.entry(i).or_insert(next);
-            if at == next {
-                used.1.push(row);
-            }
-            Ok((at, row))
+            let row = rows.get(i).ok_or(BAD)?.as_ref();
+            let next = used.len();
+            let at = *used.entry(i).or_insert(next);
+            Ok((at, row.ok_or_else(|| refused("a row of another form"))?))
         }
-        let (mut least, mut zero) = (Used::default(), Used::default());
+        let [least, zero] = used;
         // The checker wants a number above one and above every degree.
         let mut most = degree.max(1);
         let mut first = vec![];
@@ -254,7 +254,7 @@ impl Known {
             let mut c = by * &s.by * &unit * &unit;
             let (mut at, mut d) = (vec![], 2 * u64::from(form.degree()));
             for r in &s.rows {
-                let (i, row) = place(&mut least, &self.least, *r)?;
+                let (i, row) = place(least, &self.least, *r)?;
                 c /= &row.by;
                 d += row.degree;
                 at.push(i);
@@ -266,7 +266,7 @@ impl Known {
         for z in zeros {
             let (mut c, mut at, mut d) = (by.clone(), vec![], u64::from(z.by.degree()));
             for r in &z.rows {
-                let (i, row) = place(&mut zero, &self.zero, *r)?;
+                let (i, row) = place(zero, &self.zero, *r)?;
                 c /= &row.by;
                 d += row.degree;
                 at.push(i);
@@ -306,28 +306,55 @@ impl Known {
                 )
             })
             .collect();
-        let trees = |used: &Used| {
-            used.1
-                .iter()
-                .map(|r| r.tree.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let proofs = |used: &Used| {
-            used.1.iter().rfold("no_rows".to_string(), |all, r| {
-                format!("(row {} {all})", r.proof)
-            })
-        };
-        let context = Self::context(&self.names);
-        let size = format!("{tree} {} {}", most + 1, scale.to_integer() - 1);
-        let (zeros, equal, second) = (zeros.join(", "), trees(&zero), proofs(&zero));
-        Ok(if fixed {
-            format!("(vanish {context} [{equal}] {size} [{zeros}] (by decide +kernel) {second})")
-        } else {
-            let (squares, least, first) = (squares.join(", "), trees(&least), proofs(&least));
-            format!("(bound {context} [{least}] [{equal}] {size} [{squares}] [{zeros}] (by decide +kernel) {first} {second})")
+        Ok(Identity {
+            size: format!("{} {}", most + 1, scale.to_integer() - 1),
+            squares: squares.join(", "),
+            zeros: zeros.join(", "),
         })
     }
+
+    /// The rows that an identity uses, and their proofs.
+    fn rows(rows: &[Option<Row>], used: &BTreeMap<usize, usize>) -> (String, String) {
+        let mut used: Vec<_> = used.iter().map(|(i, at)| (at, i)).collect();
+        used.sort_unstable();
+        let used: Vec<_> = used.iter().filter_map(|x| rows[*x.1].as_ref()).collect();
+        let trees: Vec<_> = used.iter().map(|r| r.tree.as_str()).collect();
+        let proofs = used.iter().rfold("no_rows".to_string(), |all, r| {
+            format!("(row {} {all})", r.proof)
+        });
+        (trees.join(", "), proofs)
+    }
+
+    /// A proof that a tree is not negative, or that it is zero if `fixed`.
+    fn show(
+        &self,
+        tree: &str,
+        size: (&Q, u64),
+        squares: &[Square],
+        zeros: &[Zeros],
+        fixed: bool,
+    ) -> Result<String> {
+        let mut used = Default::default();
+        let own = self.data(size, squares, zeros, &mut used)?;
+        let point = self.point();
+        let (equal, second) = Self::rows(&self.zero, &used[1]);
+        let (size, squares, zeros) = (own.size, own.squares, own.zeros);
+        Ok(if fixed {
+            format!(
+                "(vanish {point} [{equal}] {tree} {size} [{zeros}] (by decide +kernel) {second})"
+            )
+        } else {
+            let (least, first) = Self::rows(&self.least, &used[0]);
+            format!("(bound {point} [{least}] [{equal}] {tree} {size} [{squares}] [{zeros}] (by decide +kernel) {first} {second})")
+        })
+    }
+}
+
+/// An identity as data for the checker.
+struct Identity {
+    size: String,
+    squares: String,
+    zeros: String,
 }
 
 /// A row of the question, as it stands there.
@@ -418,37 +445,61 @@ struct Writer {
     /// The present name of each unknown that is left.
     names: Vec<Option<String>>,
     places: Vec<(usize, Tree)>,
+    turned: Option<Turned>,
+    aim: Aim,
     data: String,
     script: String,
 }
 
+/// What is to be shown: this expression is not negative, or it is zero.
+struct Aim {
+    name: String,
+    tree: Tree,
+    /// How many unknowns had another expression when it was stated.
+    since: usize,
+    fixed: bool,
+    /// The lemma that gives the relation that the question asks for.
+    how: &'static str,
+    /// The best value of the objective of the statement.
+    worth: Q,
+}
+
 impl Writer {
-    fn proof(&self, claim: usize) -> String {
-        let path = if claim < self.given {
+    fn path(&self, claim: usize) -> String {
+        if claim < self.given {
             hypothesis(claim, self.given)
         } else {
             format!("h{claim}")
-        };
+        }
+    }
+
+    fn proof(&self, claim: usize) -> String {
         let how = match self.claims[claim].kind {
             Kind::Least(true) => "wide",
             Kind::Least(false) => "gap",
             _ => "level",
         };
-        format!("({how} {path})")
+        format!("({how} {})", self.path(claim))
+    }
+
+    /// An expression that was stated after `since` replacements, after all
+    /// of the first `at`.
+    fn present(name: &str, since: usize, at: usize) -> String {
+        match since {
+            0 => format!("(.after {name} at{at})"),
+            n => format!("(.after {name} (at{at}.drop {n}))"),
+        }
     }
 
     /// The rows after the steps so far.
     fn known(&self) -> Result<Known> {
-        let at = self.places.len();
+        // The checker itself puts in what follows a change of coordinates.
+        let at = self.turned.as_ref().map_or(self.places.len(), |t| t.at);
         let row = |(claim, k): &(usize, Q), more: &Q, poly: &Poly| {
             let own = &self.claims[*claim];
             let (by, degree) = after(&own.tree, &self.places[own.since..], self.names.len());
-            let places = match own.since {
-                0 => format!("at{at}"),
-                n => format!("(at{at}.drop {n})"),
-            };
             Row {
-                tree: format!("(.after row{claim} {places})"),
+                tree: Self::present(&format!("row{claim}"), own.since, at),
                 proof: self.proof(*claim),
                 by: k * more * by,
                 degree,
@@ -456,11 +507,8 @@ impl Writer {
             }
         };
         let s = &self.stage.s;
-        let names = self
-            .names
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| Some((i, n.clone()?)));
+        let names = self.names.iter().enumerate();
+        let names = names.filter_map(|(i, n)| Some((i, n.clone()?)));
         let mut known = Known {
             names: names.collect(),
             ..Known::default()
@@ -490,6 +538,19 @@ impl Writer {
                     }
                 },
             });
+        }
+        if let Some(t) = &self.turned {
+            let velocities = t.rest.iter().zip(&s.equal[t.rows..]);
+            known.zero.extend(velocities.map(|(v, p)| {
+                let (by, degree) = after(v, &self.places[at..], self.names.len());
+                Some(Row {
+                    tree: String::new(),
+                    proof: String::new(),
+                    by: by.into(),
+                    degree,
+                    poly: p.clone(),
+                })
+            }));
         }
         Ok(known)
     }
@@ -525,18 +586,24 @@ impl Writer {
         Ok(())
     }
 
-    /// A new row of the statement and its proof.
-    fn add(&mut self, p: &Poly, kind: Kind, shown: &str) -> Result<()> {
-        let (k, own, zero) = (self.claims.len(), tree(p, 0), Tree::Number(Int::zero()));
-        let text = own.text(&self.texts())?;
-        let (text, how) = match kind {
-            Kind::Equal => (format!("{text} = (0 : K)"), "eq"),
-            _ => (format!("(0 : K) ≤ {text}"), "le"),
+    /// A new row for later steps. These names stand for the unknowns.
+    fn state(
+        &mut self,
+        (a, b, kind): (&Tree, &Tree, Kind),
+        names: &[String],
+        shown: &str,
+    ) -> Result<()> {
+        let (k, since) = (self.claims.len(), self.places.len());
+        let (own, bound) = (a.text(names)?, b.text(names)?);
+        let text = match kind {
+            Kind::Least(false) => format!("{bound} ≤ {own}"),
+            Kind::Least(true) => format!("{bound} < {own}"),
+            Kind::Apart => format!("{own} ≠ {bound}"),
+            Kind::Equal => format!("{own} = {bound}"),
         };
-        self.script += &format!("    have m{k} := {how} {shown}\n    have h{k} : {text} := m{k}\n");
-        let tree = Tree::both('-', &own, &zero);
+        self.script += &format!("    have h{k} : {text} := {shown}\n");
+        let tree = Tree::both('-', a, b);
         self.data += &format!("def row{k} : Tree := {}\n", tree.data());
-        let since = self.places.len();
         self.claims.push(Claim {
             text,
             tree,
@@ -544,6 +611,15 @@ impl Writer {
             since,
         });
         Ok(())
+    }
+
+    /// A new row of the statement and its proof.
+    fn add(&mut self, p: &Poly, kind: Kind, shown: &str) -> Result<()> {
+        let k = self.claims.len();
+        let how = if kind == Kind::Equal { "eq" } else { "le" };
+        self.script += &format!("    have m{k} := {how} {shown}\n");
+        let (own, zero, names) = (tree(p, 0), Tree::Number(Int::zero()), self.texts());
+        self.state((&own, &zero, kind), &names, &format!("m{k}"))
     }
 
     /// Every one of these squares is minus the others, so it is zero. The new
@@ -636,7 +712,32 @@ impl Writer {
     }
 
     fn step(&mut self, step: &Step, left: &mut usize) -> Result<()> {
+        let turned = self.turned.is_some();
+        if turned && !matches!(step, Step::Solve { .. } | Step::Express { .. }) {
+            return Err(refused("this order of steps"));
+        }
         match step {
+            Step::Turn { weights, moves } => self.turn(weights, moves, left)?,
+            Step::Scale { .. } | Step::Sort { .. } => self.renew(step, left)?,
+            Step::Solve { equation, .. } if turned => {
+                let known = self.known()?;
+                let row = self.stage.s.equal.get(*equation).ok_or(BAD)?.clone();
+                self.stage.apply(step.clone(), left)?;
+                let (i, by) = self.stage.solved.last().ok_or(BAD)?.clone();
+                let c = row.get(Monomial::power(i, 1));
+                let by = tree(&by, 0);
+                self.places.push((i, by.clone()));
+                let solved = Solved {
+                    known,
+                    unknown: i,
+                    by,
+                    equation: Zeros {
+                        by: Poly::constant(c.recip()),
+                        rows: vec![*equation],
+                    },
+                };
+                self.turned.as_mut().ok_or(BAD)?.solved.push(solved);
+            }
             Step::Opposite { first, second } => {
                 let unit = |i: &usize| {
                     let p = self.stage.s.least.get(*i)?;
@@ -714,7 +815,6 @@ impl Writer {
                 self.least.push(Some((self.claims.len(), Q::one())));
                 self.add(&p, Kind::Least(false), &shown)?;
             }
-            Step::Sort { .. } => return Err(refused("a bound with sorted unknowns")),
             Step::Sign { .. } => return Err(refused("a bound from the sign of a factor")),
             _ => return Err(refused("a bound with a change of coordinates")),
         }
@@ -1235,8 +1335,15 @@ pub(in crate::goal) fn lean(
     let shown = example(&question, &field, &x, left)?;
     let bound = Bounded::new(question, &s, left)?;
     let part = bound.part(s, proofs, left)?;
-    let roots = if field.len() == 0 { "" } else { ROOTS };
-    theorem(&bound.question, &shown, &part, &[], roots)
+    let mut premises = String::new();
+    if field.len() > 0 {
+        premises += ROOTS;
+    }
+    let checkers = moves::checkers(proofs);
+    if turns(proofs) && !bound.question.exact {
+        premises += LIMIT;
+    }
+    theorem(&bound.question, &shown, &part, &checkers, &premises)
 }
 
 /// A question for one or two proofs.
@@ -1282,18 +1389,28 @@ impl Bounded {
             (Goal::Minimum, [_]) => vec![Side::Least],
             _ => return Err(BAD.into()),
         };
+        let limit = if self.question.exact {
+            "archimedean_rat"
+        } else {
+            "archimedean"
+        };
         if let ([side], [proof]) = (&sides[..], proofs) {
-            return self.prove(*side, s, proof, left);
+            return self.prove(*side, s, proof, limit, left);
         }
         // Each proof has its own names.
         let (all, given) = (self.question.names.join(" "), self.question.given());
+        let (premise, limit) = if turns(proofs) {
+            (LIMIT, format!("{limit} "))
+        } else {
+            ("", String::new())
+        };
         let mut out = Part::default();
         for ((side, proof), name) in sides.into_iter().zip(proofs).zip(["Lower", "Upper"]) {
-            let own = self.prove(side, s.clone(), proof, left)?;
+            let own = self.prove(side, s.clone(), proof, "archimedean", left)?;
             let says = self.question.says(side)?;
             out.data += &format!(
                 "namespace {name}
-{}theorem holds {ORDERED} : ∀ {all} : K, ({given}) → {says} := by
+{}theorem holds {ORDERED}{premise} : ∀ {all} : K, ({given}) → {says} := by
     intro {all} h
 {}end {name}
 ",
@@ -1301,14 +1418,22 @@ impl Bounded {
             );
             s.objective = s.objective.scaled(&-Q::one());
         }
+        let given = format!("{limit}{all} h");
         out.script =
-            format!("    exact Std.le_antisymm (Upper.holds {all} h) (Lower.holds {all} h)\n");
+            format!("    exact Std.le_antisymm (Upper.holds {given}) (Lower.holds {given})\n");
         Ok(out)
     }
 
     /// The data and the script that show one side.
-    fn prove(&self, side: Side, s: Statement, proof: &Squares, left: &mut usize) -> Result<Part> {
-        let own = &self.question;
+    fn prove(
+        &self,
+        side: Side,
+        s: Statement,
+        proof: &Squares,
+        limit: &str,
+        left: &mut usize,
+    ) -> Result<Part> {
+        let (own, fixed) = (&self.question, side == Side::Equal);
         let count = own.names.len();
         // The best value of the objective, which is minus the target if that
         // is to be as large as possible.
@@ -1326,6 +1451,15 @@ impl Bounded {
             equal: self.equal.clone(),
             names: own.names.iter().cloned().map(Some).collect(),
             places: vec![],
+            turned: None,
+            aim: Aim {
+                name: gain.into(),
+                tree: Tree::both('-', &own.target, &own.best),
+                since: 0,
+                fixed,
+                how: if fixed { "eq" } else { "le" },
+                worth,
+            },
             data: "def at0 : List (Nat × Tree) := []\n".into(),
             script: String::new(),
         };
@@ -1357,32 +1491,45 @@ impl Bounded {
         if zeros.iter().any(|z| z.rows.is_empty()) || side == Side::Equal && !squares.is_empty() {
             return Err(BAD.into());
         }
-        let whole = Tree::both('-', &own.target, &own.best);
-        let (by, degree) = after(&whole, &w.places, count);
-        let own = format!("(.after {gain} at{})", w.places.len());
         let known = w.known()?;
+        let (at, start) = match &w.turned {
+            Some(t) => (t.at, &t.before),
+            None => (w.places.len(), &known),
+        };
+        let aim = &w.aim;
+        let own = Writer::present(&aim.name, aim.since, at);
+        // The last identity, for a tree with the unknowns after so many places.
+        let last = |own: &str, t: &Tree, since: usize| match &w.turned {
+            Some(_) if fixed => Err(refused("this order of steps")),
+            Some(turn) => w.rests(turn, (own, t, since), &squares, &zeros, limit),
+            None => {
+                let (by, degree) = after(t, &w.places[since..], count);
+                known.show(own, (&by.into(), degree), &squares, &zeros, fixed)
+            }
+        };
         let bounded = if let Some(row) = w.squared {
             // The row and its least value, by their powers.
             let (c, d) = w.stage.squared.clone().ok_or(BAD)?;
             let one = Poly::constant(Q::one());
-            let least = &worth * &c + d;
-            let (a, b) = (tree(&w.stage.s.least[row], 0), Tree::number(&least));
+            let least = &aim.worth * &c + d;
+            let row_of = start.least[row].as_ref();
+            let row_of = row_of.ok_or_else(|| refused("a row of another form"))?;
+            let (a, b) = (tree(&row_of.poly, 0), Tree::number(&least));
             let power = |t: &Tree| Tree::Power(t.clone().into(), w.stage.power);
             let single = |by: Q, rows: Vec<usize>| Square {
                 by,
                 rows,
                 form: one.clone(),
             };
-            let show = |t: &Tree, squares: &[Square], zeros: &[Zeros]| {
-                let (by, degree) = measure(t, &[]);
-                known.show(&t.data(), (&by.into(), degree), squares, zeros, false)
-            };
-            let first = show(&a, &[single(Q::one(), vec![row])], &[])?;
-            let second = show(&Tree::both('-', &power(&a), &power(&b)), &squares, &zeros)?;
+            let (by, degree) = measure(&a, &[]);
+            let itself = [single(Q::one(), vec![row])];
+            let first = start.show(&a.data(), (&by.into(), degree), &itself, &[], false)?;
+            let powers = Tree::both('-', &power(&a), &power(&b));
+            let second = last(&powers.data(), &powers, at)?;
             let gap = Tree::both('-', &a, &b);
             let (unit, top) = measure(&gap, &[]);
             let above = Known {
-                names: known.names.clone(),
+                names: start.names.clone(),
                 least: vec![Some(Row {
                     tree: gap.data(),
                     proof: format!("(above {first} {second})"),
@@ -1393,18 +1540,15 @@ impl Bounded {
                 ..Known::default()
             };
             let all = [single(c.recip(), vec![0])];
+            let (by, degree) = after(&aim.tree, &w.places[aim.since..at], count);
             above.show(&own, (&by.into(), degree), &all, &[], false)?
         } else {
-            known.show(
-                &own,
-                (&by.into(), degree),
-                &squares,
-                &zeros,
-                side == Side::Equal,
-            )?
+            last(&own, &aim.tree, aim.since)?
         };
-        let goal = if side == Side::Equal { "eq" } else { "le" };
-        let script = format!("{}    have g := {goal} {bounded}\n    exact g\n", w.script);
+        let script = format!(
+            "{}    have g := {} {bounded}\n    exact g\n",
+            w.script, aim.how
+        );
         Ok(Part {
             data: w.data,
             script,

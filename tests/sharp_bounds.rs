@@ -143,3 +143,53 @@ fn every_kind_of_row_has_a_lean_proof() {
         assert!(lean::verify_goal(&c).unwrap(), "{q}");
     }
 }
+
+#[test]
+#[ignore = "requires pinned Lean"]
+fn every_change_of_the_point_has_a_lean_proof() {
+    for (q, value, part) in [
+        // Two turns about a common axis, and three in space.
+        (
+            "Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; maximum (a*c+b*d)*(a*d-b*c)",
+            "1/2",
+            "turned archimedean",
+        ),
+        (
+            "Model real x,y,z,u,v,w; x^2+y^2+z^2=1; u^2+v^2+w^2=1; maximum (x*u+y*v+z*w)^3",
+            "1",
+            "turned archimedean",
+        ),
+        (
+            "Model positive a,b,c,p,q,r; p*(b+c)=a; q*(c+a)=b; r*(a+b)=c; minimum p+q+r",
+            "3/2",
+            ":= scaled ",
+        ),
+        // The factor comes after an unknown that was solved for.
+        (
+            "Model positive a,b; a>=2*b; real t; t*b=a; minimum t",
+            "2",
+            ":= scaled ",
+        ),
+        (
+            "Model real a,b,c; a>=0; b>=0; c>=0; a<=3/2; b<=3/2; c<=3/2; \
+             maximum (a-b)^2+(b-c)^2+(a-c)^2",
+            "9/2",
+            ":= sorted ",
+        ),
+        (
+            "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; \
+             maximum (a-b)^2+(b-c)^2+(a-c)^2",
+            "2",
+            ":= sorted ",
+        ),
+    ] {
+        let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
+        assert_eq!(
+            serde_json::to_value(&c.answer).unwrap()["value"],
+            value,
+            "{q}"
+        );
+        assert!(c.lean_source().unwrap().contains(part), "{q}");
+        assert!(lean::verify_goal(&c).unwrap(), "{q}");
+    }
+}

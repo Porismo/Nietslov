@@ -3647,18 +3647,24 @@ found, is no answer. The proved bound then stands in
 equations fix the expression. Otherwise the least and the largest value can be
 proved separately, and `projection.identity` holds both proofs.
 
-**Lean.** `lean_source` exports identities with a rational value whose steps
-are `opposite`, `solve`, `express`, `shift`, `slide`, `square`, `power`,
-`floor` or `vanish`.
+**Lean.** `lean_source` exports identities with a rational value.
 The theorem states the original question over any ordered field, with the real
 roots that the example needs as a premise. For whole numbers and fractions the
 field is `Rat`, and `x.den = 1` says that x is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
-that both sides agree. A change of coordinates, sorted unknowns, the sign of a
-factor, a common multiplier, averages and irrational numbers in the value or
-the squares give `no Lean export` with the reason. So does an example whose
-rows do not follow from the bounds of its roots.
+that both sides agree.
+
+The steps [`turn`](../lean/Turn.lean), [`scale`](../lean/Scale.lean) and
+[`sort`](../lean/Sort.lean) go on with another point. Each has one lemma: all
+rows hold at the new point too, and the objective has the same value. Motions
+get there in small steps. So a proof with `turn` has one more premise,
+`Archimedean K`: every number is at most some whole number. That is true of
+the real numbers.
+
+The sign of a factor, a common multiplier, averages and irrational numbers in
+the value or the squares give `no Lean export` with the reason. So does an
+example whose rows do not follow from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without

@@ -94,6 +94,47 @@ fn a_bound_on_averages_says_it_has_no_export() {
     assert_eq!(refusal(&c), expected);
 }
 
+/// The places of all leaves below this one.
+fn leaves(v: &Value, at: String, all: &mut Vec<String>) {
+    match v {
+        Value::Array(l) => (0..l.len()).for_each(|i| leaves(&l[i], format!("{at}/{i}"), all)),
+        Value::Object(m) => m
+            .iter()
+            .for_each(|(k, v)| leaves(v, format!("{at}/{k}"), all)),
+        _ => all.push(at),
+    }
+}
+
+// The steps become data for Lean. None that was altered may get that far.
+#[test]
+fn an_altered_step_is_refused_before_lean() {
+    for q in [
+        "Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; maximum (a*c+b*d)*(a*d-b*c)",
+        "Model positive a,b,c,p,q,r; p*(b+c)=a; q*(c+a)=b; r*(a+b)=c; minimum p+q+r",
+        "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; maximum (a-b)^2+(b-c)^2+(a-c)^2",
+    ] {
+        let c = solved(&json!({"operation":"construct","problem":q}));
+        let steps = "/answer/proof/squares/steps";
+        let mut all = vec![];
+        leaves(c.pointer(steps).unwrap(), steps.into(), &mut all);
+        let mut refused = 0;
+        for at in &all {
+            let mut bad = c.clone();
+            let leaf = bad.pointer_mut(at).unwrap();
+            *leaf = match leaf.as_i64() {
+                Some(n) => json!(n + 1),
+                None => json!(format!("{}1", leaf.as_str().unwrap())),
+            };
+            let native = execute(&json!({"operation":"verify","certificate":bad}));
+            let holds = native.is_ok_and(|r| r["valid"] == true);
+            let source = execute(&json!({"operation":"lean_source","certificate":bad}));
+            assert_eq!(source.is_ok(), holds, "{q} {at}");
+            refused += usize::from(!holds);
+        }
+        assert!(2 * refused > all.len(), "{q}: {refused} of {}", all.len());
+    }
+}
+
 #[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
     let c = solved(&json!({"operation":"construct",
