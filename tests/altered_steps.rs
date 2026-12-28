@@ -200,7 +200,9 @@ fn a_sign_follows_only_from_another_sign() {
             proof["equations"] = json!([[0, "1"]]);
         }
         let point = json!({"x":x.to_string(),"y":y.to_string()});
-        certificate(q, value, point, proof).verify()
+        let c = certificate(q, value, point, proof);
+        assert_eq!(c.lean_source().is_ok(), c.verify(), "{q}");
+        c.verify()
     };
     // y-1 is (x*y-1) + y*(1-x), and so on.
     let all = json!([[2], [1, 3]]);
@@ -226,10 +228,6 @@ fn a_sign_follows_only_from_another_sign() {
     }
     let q = "Model real x,y; x>=0; x<=1; x*y>=0; minimum y";
     assert!(!holds(q, false, "0", 1, 0, json!([[3]])));
-    let q = "Model real x,y; x>0; x*y>=1; minimum x+y+(x-y)^2";
-    let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
-    let refusal = "a bound from the sign of a factor has no Lean export";
-    assert_eq!(c.lean_source().unwrap_err(), refusal);
 }
 
 #[test]

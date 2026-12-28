@@ -196,6 +196,22 @@ fn every_change_of_the_point_has_a_lean_proof() {
             "2",
             ":= sorted ",
         ),
+        // One factor has the sign that the product and the other one have.
+        (
+            "Model real x,y; x>0; x*(y+1)>=1; x<=2; minimum y",
+            "-1/2",
+            ":= factor_more ",
+        ),
+        (
+            "Model real x,y,z; x>0; x*(y-z)>=1; z>=0; x<=1; minimum y",
+            "1",
+            ":= factor_more ",
+        ),
+        (
+            "Model real x,y; x<0; y<-1; minimum x/(y+1)+(y+1)/x",
+            "2",
+            ":= factor_more ",
+        ),
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();
         assert_eq!(
@@ -221,6 +237,17 @@ fn an_irrational_best_value_is_named_before_the_question() {
             "Model real x,y; x+y>=0; x^3+3*x^2*y+3*x*y^2+y^3>=2; minimum x+y",
             "0 + 1*root([-2, 0, 0, 1], 161/128, 323/256)",
             "z0 ≤ (323/256 : K) ∧ (z0 ^ (3 : Nat)) = (2 : K)",
+        ),
+        // The squares have roots as well, here one and there one in another.
+        (
+            "Model real x,y; x^2+y^2=1; maximum x*y+x",
+            "0 + 3/4*sqrt(3)",
+            "(gap low0)",
+        ),
+        (
+            "Model real x,y; x^4+y^4=1; maximum x+y",
+            "0 + 1*sqrt(0 + 2*sqrt(2))",
+            "(gap high1)",
         ),
     ] {
         let c = discover(q, DEFAULT_BUDGET).certificate.unwrap();

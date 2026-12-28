@@ -1,7 +1,8 @@
 //! Quotients in Lean source. A proof first shows that no divisor is zero. Then
 //! each quotient becomes a product with the inverses of the divisor's factors.
 use super::{
-    hypothesis, measure, ratio, tree, value, Kind, Known, Poly, Question, Row, Square, Tree, Zeros,
+    hypothesis, measure, ratio, tree, value, Kind, Known, Monomial, Poly, Question, Row, Square,
+    Tree, Zeros,
 };
 use crate::{goal::input::cheapest, Rational as Q, Result};
 use num_integer::Integer;
@@ -32,16 +33,16 @@ enum From {
     Equation(usize, Q),
 }
 
-fn minus(t: &Tree) -> Tree {
+pub(super) fn minus(t: &Tree) -> Tree {
     Tree::both('-', &tree(&Poly::default(), 0), t)
 }
 
 /// What the rows say about signs.
-struct Signs {
-    known: Known,
+pub(super) struct Signs {
+    pub known: Known,
     /// The proof that a row is more than zero.
-    above: Vec<Option<String>>,
-    plain: Vec<Poly>,
+    pub above: Vec<Option<String>>,
+    pub plain: Vec<Poly>,
 }
 
 impl Signs {
@@ -57,7 +58,13 @@ impl Signs {
     }
 
     /// An unknown, or minus an unknown, that is more than zero.
-    fn unknown(&mut self, i: usize, below: bool, proof: String, left: &mut usize) -> Result<()> {
+    pub fn unknown(
+        &mut self,
+        i: usize,
+        below: bool,
+        proof: String,
+        left: &mut usize,
+    ) -> Result<()> {
         let x = Tree::Unknown(i);
         let x = if below { minus(&x) } else { x };
         let row = self.row(&x, x.data(), format!("(Std.le_of_lt {proof})"), left)?;
@@ -66,10 +73,12 @@ impl Signs {
         Ok(())
     }
 
-    /// The row that is a multiple of this value.
-    fn position(&self, p: &Poly) -> Option<usize> {
-        let mut rows = self.known.least.iter().flatten();
-        rows.position(|r| ratio(p, &r.poly).is_some())
+    /// The row that is a multiple of this value, if possible one that is more
+    /// than zero.
+    pub fn position(&self, p: &Poly) -> Option<usize> {
+        let own = |r: &Option<Row>| r.as_ref().is_some_and(|r| ratio(p, &r.poly).is_some());
+        let rows = self.known.least.iter().enumerate().filter(|r| own(r.1));
+        rows.map(|r| r.0).max_by_key(|i| self.above[*i].is_some())
     }
 
     /// The product of these powers, if rows know the sign of each odd one.
@@ -136,7 +145,8 @@ impl Signs {
         Ok(())
     }
 
-    fn parts(&self, t: &Tree, p: &Poly, left: &mut usize) -> Result<Vec<Part>> {
+    /// What a tree with these terms can be a sum of.
+    fn parts(&self, t: &Tree, terms: &[&Poly], left: &mut usize) -> Result<Vec<Part>> {
         let one = Poly::constant(Q::one());
         let product = |rows| {
             let (by, form) = (Q::one(), one.clone());
@@ -164,7 +174,7 @@ impl Signs {
                 });
             }
         }
-        for m in p.0.keys() {
+        for m in terms.iter().flat_map(|p| p.0.keys()) {
             let powers: Vec<_> = m.powers().map(|(i, k)| (Poly::unknown(i), k)).collect();
             if powers.iter().map(|x| x.1).sum::<u32>() > 1 {
                 out.extend(self.product(&powers, left)?);
@@ -175,46 +185,60 @@ impl Signs {
     }
 
     /// Whether a value is below zero wherever the rows hold, or above it, and
-    /// a proof: a multiple of it is a sum of parts, one of them more than zero.
+    /// a proof.
     fn find(&self, t: &Tree, left: &mut usize) -> Result<Option<(bool, String)>> {
-        let p = value(t, &self.plain, left)?;
-        let parts = self.parts(t, &p, left)?;
-        let all = parts.iter().map(|x| &x.poly).chain([&p]);
-        let keys: BTreeSet<_> = all.flat_map(|p| p.0.keys().copied()).collect();
         for below in [false, true] {
-            let side = p.scaled(&if below { Q::one() } else { -Q::one() });
-            let row = |m| {
-                let all = parts.iter().map(|x| &x.poly).chain([&side]);
-                all.map(|p| p.get(m)).chain([Q::zero()]).collect()
-            };
-            let mut rows: Vec<Vec<Q>> = keys.iter().map(|m| row(*m)).collect();
-            let above = |x: &Part| Q::from_integer(u8::from(x.above.is_some()).into());
-            let last = parts.iter().map(above).chain([Q::zero(), Q::one()]);
-            rows.push(last.collect());
-            let mut cost = vec![Q::one(); parts.len()];
-            cost.extend([Q::zero(), Q::zero()]);
-            let Some([x, _]) = cheapest(rows, cost, left)? else {
-                continue;
-            };
-            let (x, share) = x.split_at(parts.len());
-            let first = parts.iter().zip(x);
-            let first = { first }.position(|(p, x)| p.above.is_some() && x.is_positive());
-            if let (Some(first), true) = (first, share[0].is_positive()) {
-                let x: Vec<_> = x.iter().map(|x| x / &share[0]).collect();
-                let own = if below { minus(t) } else { t.clone() };
-                return Ok(Some((below, self.shown(&own, &parts, &x, first)?)));
+            let own = if below { minus(t) } else { t.clone() };
+            if let Some(proof) = self.prove(&own, &Poly::default(), true, left)? {
+                return Ok(Some((below, proof)));
             }
         }
         Ok(None)
     }
 
-    /// The proof that the sum of these multiples of parts is above zero, as the
-    /// first one is: some multiple of the sum is at least that part.
-    fn shown(&self, own: &Tree, parts: &[Part], x: &[Q], first: usize) -> Result<String> {
-        let times = x[first].recip().ceil();
+    /// The proof that a tree is more than zero, or that it is not below: a
+    /// multiple of it is a sum of parts, one of them more than zero. These
+    /// terms can also occur in them.
+    pub fn prove(
+        &self,
+        t: &Tree,
+        terms: &Poly,
+        strict: bool,
+        left: &mut usize,
+    ) -> Result<Option<String>> {
+        let p = value(t, &self.plain, left)?;
+        let parts = self.parts(t, &[&p, terms], left)?;
+        let side = p.scaled(&-Q::one());
+        let all = || parts.iter().map(|x| &x.poly).chain([&side]);
+        let keys: BTreeSet<_> = all().flat_map(|p| p.0.keys().copied()).collect();
+        let row = |m: &Monomial| all().map(|p| p.get(*m)).chain([Q::zero()]).collect();
+        let mut rows: Vec<Vec<Q>> = keys.iter().map(row).collect();
+        let one = |b: bool| Q::from_integer(u8::from(b).into());
+        let above = parts.iter().map(|x| one(strict && x.above.is_some()));
+        rows.push(above.chain([one(!strict), Q::one()]).collect());
+        let mut cost = vec![Q::one(); parts.len()];
+        cost.extend([Q::zero(), Q::zero()]);
+        let Some([x, _]) = cheapest(rows, cost, left)? else {
+            return Ok(None);
+        };
+        let (x, share) = x.split_at(parts.len());
+        if !share[0].is_positive() {
+            return Ok(None);
+        }
+        let x: Vec<_> = x.iter().map(|x| x / &share[0]).collect();
+        let mut above = parts.iter().zip(&x);
+        let first = above.position(|(p, x)| strict && p.above.is_some() && x.is_positive());
+        self.shown(t, &parts, &x, first).map(Some)
+    }
+
+    /// The proof that the sum of these multiples of parts is not below zero. It
+    /// is above if the first one is: some multiple of the sum is at least that
+    /// part.
+    fn shown(&self, own: &Tree, parts: &[Part], x: &[Q], first: Option<usize>) -> Result<String> {
+        let times = first.map_or(Q::one(), |i| x[i].recip().ceil());
         let (mut squares, mut zeros) = (vec![], vec![]);
         for (k, (part, x)) in parts.iter().zip(x).enumerate() {
-            let by = x * &times - Q::from_integer(u8::from(k == first).into());
+            let by = x * &times - Q::from_integer(u8::from(Some(k) == first).into());
             match &part.from {
                 _ if by.is_zero() => {}
                 From::Product(s) => squares.push(Square {
@@ -229,6 +253,10 @@ impl Signs {
             }
         }
         let (mut by, mut degree) = measure(own, &[]);
+        let Some(first) = first else {
+            let size = (&by.into(), degree);
+            return (self.known).show(&own.data(), size, &squares, &zeros, false);
+        };
         if let From::Product(s) = &parts[first].from {
             let rows = s.rows.iter().filter_map(|i| self.known.least[*i].as_ref());
             let part = rows.fold((crate::Int::one(), 0), |(b, d), r| {

@@ -105,18 +105,20 @@ fn leaves(v: &Value, at: String, all: &mut Vec<String>) {
     }
 }
 
-// The steps become data for Lean. None that was altered may get that far.
+// A proof becomes data for Lean. None that was altered may get that far.
 #[test]
-fn an_altered_step_is_refused_before_lean() {
+fn an_altered_proof_is_refused_before_lean() {
     for q in [
         "Model real a,b,c,d; a^2+b^2=1; c^2+d^2=1; maximum (a*c+b*d)*(a*d-b*c)",
         "Model positive a,b,c,p,q,r; p*(b+c)=a; q*(c+a)=b; r*(a+b)=c; minimum p+q+r",
         "Model real a,b,c; (a-b)^2<=1; (b-c)^2<=1; (a-c)^2<=1; maximum (a-b)^2+(b-c)^2+(a-c)^2",
+        "Model real x,y,z; x>0; x*(y-z)>=1; z>=0; x<=1; minimum y",
+        "Model real x,y; x^2+y^2=1; maximum x*y+x",
     ] {
         let c = solved(&json!({"operation":"construct","problem":q}));
-        let steps = "/answer/proof/squares/steps";
+        let proof = "/answer/proof/squares";
         let mut all = vec![];
-        leaves(c.pointer(steps).unwrap(), steps.into(), &mut all);
+        leaves(c.pointer(proof).unwrap(), proof.into(), &mut all);
         let mut refused = 0;
         for at in &all {
             let mut bad = c.clone();
@@ -138,11 +140,8 @@ fn an_altered_step_is_refused_before_lean() {
 #[test]
 fn a_missing_lean_is_reported_only_where_lean_could_help() {
     let c = solved(&json!({"operation":"construct",
-        "problem":"Model real x,y; x^2+y^2<=1; minimum x+y"}));
-    assert_eq!(
-        refusal(&c),
-        "a proof with irrational numbers has no Lean export"
-    );
+        "problem":"Model integer x,y; x^2+y^2=20001; impossible"}));
+    assert_eq!(refusal(&c), "Lean table limit");
     // The proof of this one is a plain identity.
     let c = solved(&worked::request("products-with-a-given-sum"));
     assert!(refusal(&c).contains(lean::TOOLCHAIN.trim()));

@@ -3652,22 +3652,25 @@ numbers. The theorem states the original question over any ordered field. An
 example with roots needs the premise that a polynomial has a root where its
 values change sign. An irrational best value is named first: there is a z with
 `0 ≤ z` and `z ^ 2 = 2` such that some point reaches 2z and no point is below.
+If the squares have irrational numbers too, the bounds of these roots prove the
+signs of their factors.
 For whole numbers and fractions the field is `Rat`, and `x.den = 1` says that x
 is whole. The export contains the
 [checker](../lean/Squares.lean), which proves once that such an identity gives
 a bound. The rest is the identity itself as data, and Lean's kernel computes
 that both sides agree.
 
-The steps [`turn`](../lean/Turn.lean), [`scale`](../lean/Scale.lean) and
-[`sort`](../lean/Sort.lean) go on with another point. Each has one lemma: all
+A step `sign` finds the sign of the other factor and of the product from the
+rows, as sums of products of them. The steps [`turn`](../lean/Turn.lean),
+[`scale`](../lean/Scale.lean) and [`sort`](../lean/Sort.lean) go on with
+another point. Each has one lemma: all
 rows hold at the new point too, and the objective has the same value. Motions
 get there in small steps. So a proof with `turn` has one more premise,
 `Archimedean K`: every number is at most some whole number. That is true of
 the real numbers.
 
-The sign of a factor, a common multiplier, averages and irrational numbers in
-the squares give `no Lean export` with the reason. So does an example whose
-rows do not follow from the bounds of its roots.
+A common multiplier and averages give `no Lean export` with the reason. So
+does an example whose rows do not follow from the bounds of its roots.
 
 Two more kinds of `proof` serve sums of many independent parts. `split`
 subtracts multiples of the rows until the rest falls apart into pieces without

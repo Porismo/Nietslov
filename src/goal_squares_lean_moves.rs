@@ -151,12 +151,14 @@ impl Writer {
             sizes.join(", "),
             all.join(", ")
         );
-        let rest = self.stage.s.equal[rows..].iter();
+        let rest = self.stage.s.equal[rows..].iter().map(|p| tree(p, 0));
+        let rest: Vec<_> = rest.collect();
+        self.sources.extend((0..rest.len()).map(Source::Velocity));
         self.turned = Some(Turned {
             at: self.places.len(),
             before,
             rows,
-            rest: rest.map(|p| tree(p, 0)).collect(),
+            rest,
             solved: vec![],
         });
         Ok(())
@@ -171,13 +173,22 @@ impl Writer {
         zeros: &[Zeros],
         limit: &str,
     ) -> Result<String> {
-        // Equations that some step uses come first, then the velocities.
+        // Equations that some step uses come first, then the velocities. Those
+        // of the roots hold before the motions as well.
+        let old = |i: &usize| match self.sources.get(*i) {
+            Some(Source::Velocity(_)) => None,
+            Some(Source::Root(r)) => Some(t.rows + r),
+            Some(_) => Some(*i),
+            None => Some(t.rows + i - self.sources.len()),
+        };
         let solved = t.solved.iter().map(|s| &s.equation);
         let rows: BTreeSet<_> = solved.chain(zeros).flat_map(|z| &z.rows).collect();
-        let rows = rows.into_iter().filter(|i| **i < t.rows).copied();
-        let used: BTreeMap<_, _> = rows.enumerate().map(|(at, i)| (i, at)).collect();
-        let mut all = used.clone();
-        all.extend((0..t.rest.len()).map(|v| (t.rows + v, used.len() + v)));
+        let rows: Vec<_> = rows.into_iter().filter(|i| old(i).is_some()).collect();
+        let mut all: BTreeMap<_, _> = rows.iter().enumerate().map(|(at, i)| (**i, at)).collect();
+        all.extend((0..t.rest.len()).map(|v| (t.rows + v, rows.len() + v)));
+        let first = rows.iter().enumerate();
+        let first = first.filter_map(|(at, i)| Some((old(i)?, at)));
+        let first: BTreeMap<_, _> = first.collect();
         let mut used = [BTreeMap::new(), all];
         let mut solved = vec![];
         for s in &t.solved {
@@ -197,7 +208,7 @@ impl Writer {
         let (by, degree) = after(tree, &self.places[since..], self.names.len());
         let end = self.known()?;
         let last = end.data((&by.into(), degree), squares, zeros, &mut used)?;
-        used[1].retain(|i, _| *i < t.rows);
+        used[1] = first;
         let start = after(tree, &self.places[since..t.at], self.names.len()).1;
         let degree = |rows: &[Option<Row>], used: &BTreeMap<usize, usize>| {
             let rows = used.keys().filter_map(|i| rows[*i].as_ref());
@@ -277,7 +288,8 @@ impl Writer {
         for (row, (p, from)) in s.equal.iter().zip(&known.zero).enumerate() {
             // An equation that a step solved says nothing more, and one of a
             // root is not about the point.
-            if from.is_none() || p.is_zero() || self.roots.values().any(|r| *r == row) {
+            let root = matches!(self.sources[row], Source::Root(_));
+            if from.is_none() || p.is_zero() || root {
                 continue;
             }
             let own = p.primitive();
@@ -362,12 +374,13 @@ impl Writer {
                 self.script += &format!("    generalize y{k} {i} = {name} at {all} ⊢\n");
             }
         }
-        for row in self.roots.values() {
-            if let Source::Row(i) = self.sources[*row] {
-                equal[*row] = self.equal[i].clone();
+        let mut sources: Vec<_> = (0..equal.len()).map(Source::Row).collect();
+        for (new, old) in sources.iter_mut().zip(&self.sources) {
+            if let Source::Root(r) = old {
+                *new = Source::Root(*r);
             }
         }
-        self.sources = (0..equal.len()).map(Source::Row).collect();
+        self.sources = sources;
         (self.least, self.equal) = (least, equal);
         self.stage.apply(step.clone(), left)
     }

@@ -320,6 +320,31 @@ theorem more {n : Nat} (g : 0 ≤ (Tree.sub (.mul (.num n) b) a).val c) (h : 0 <
   · exact h2
   · have := OrderedRing.mul_nonneg (number_nonneg c n) (b := - b.val c) (by grind)
     grind
+theorem odd {a : K} : (k : Nat) → (0 - a) ^ (2 * k + 1) = 0 - a ^ (2 * k + 1)
+  | 0 => by grind
+  | k + 1 => by
+      have := odd (a := a) k
+      rw [show 2 * (k + 1) + 1 = 2 * k + 1 + 1 + 1 from rfl, Semiring.pow_succ, Semiring.pow_succ, this,
+        Semiring.pow_succ, Semiring.pow_succ]
+      grind
+/-- A factor has the sign that the other one and the product have, also under an odd power. -/
+theorem factor {k : Nat} (h : 0 < a.val c) (g : 0 ≤ (Tree.mul a (.pow b (2 * k + 1))).val c) : 0 ≤ b.val c := by
+  have g : 0 ≤ a.val c * b.val c ^ (2 * k + 1) := g
+  by_cases h1 : 0 ≤ b.val c
+  · exact h1
+  · have h2 := mul_pos h (pow_pos (show 0 < 0 - b.val c by grind) (2 * k + 1))
+    rw [odd k] at h2
+    grind
+theorem factor_more {k : Nat} (h : 0 ≤ a.val c) (g : 0 < (Tree.mul a (.pow b (2 * k + 1))).val c) : 0 < b.val c := by
+  have g : 0 < a.val c * b.val c ^ (2 * k + 1) := g
+  by_cases h1 : 0 < b.val c
+  · exact h1
+  · by_cases h2 : b.val c = 0
+    · rw [h2, Semiring.pow_succ] at g
+      grind
+    · have h3 := OrderedRing.mul_nonneg h (Std.le_of_lt (pow_pos (show 0 < 0 - b.val c by grind) (2 * k + 1)))
+      rw [odd k] at h3
+      grind
 theorem le (h : 0 ≤ (Tree.sub b a).val c) : a.val c ≤ b.val c := by
   have : 0 ≤ b.val c - a.val c := h
   grind
