@@ -106,9 +106,13 @@ section
 attribute [local instance] Semiring.natCast Ring.intCast
 variable {K : Type} [Lean.Grind.Field K]
 
-noncomputable def Tree.val (c : Context K) : Tree → K
+/-- The values of the unknowns, by their numbers. -/
+noncomputable def values (c : Context K) : Nat → K := Var.denote c
+noncomputable def run (c : Nat → K) (e : Expr) : K := e.denoteF c
+
+noncomputable def Tree.val (c : Nat → K) : Tree → K
   | .num n => denoteInt n
-  | .var i => Var.denote c i
+  | .var i => c i
   | .add a b => a.val c + b.val c
   | .sub a b => a.val c - b.val c
   | .mul a b => a.val c * b.val c
@@ -118,43 +122,46 @@ noncomputable def Tree.val (c : Context K) : Tree → K
 /-- The value of a polynomial with these coefficients. -/
 def value (p : List K) (x : K) : K := p.foldr (fun c s => c + x * s) 0
 
-theorem equal_eq (c : Context K) {B : Nat} {a b : Expr} (h : equal B a b = true) : a.denote c = b.denote c := by
+theorem equal_eq (c : Nat → K) {B : Nat} {a b : Expr} (h : equal B a b = true) : run c a = run c b := by
   simp only [equal, Bool.and_eq_true] at h
-  exact Expr.eq_of_toPPX_eq c B true true a b _ h.1 rfl (same_eq _ _ h.2)
+  have hB := Expr.of_degOk_k h.1
+  rw [run, run, ← Expr.denote_toPPX_k c B hB.1 true a hB.2.1, ← Expr.denote_toPPX_k c B hB.1 true b hB.2.2, same_eq _ _ h.2]
 
-theorem number (c : Context K) (n : Nat) : (Expr.num n).denote c = (n : K) := by
+theorem number (c : Nat → K) (n : Nat) : run c (Expr.num n) = (n : K) := by
   show denoteInt (n : Int) = (n : K)
   rw [denoteInt_eq, Ring.intCast_natCast]
 
-theorem times_eq (c : Context K) (n : Nat) (e : Expr) : (times n e).denote c = (n : K) * e.denote c := by
+theorem run_zero (c : Nat → K) : run c (.num 0) = 0 := (number c 0).trans Semiring.natCast_zero
+
+theorem times_eq (c : Nat → K) (n : Nat) (e : Expr) : run c (times n e) = (n : K) * run c e := by
   unfold times
   cases h : Nat.beq n 1
-  · show (Expr.num n).denote c * e.denote c = _
+  · show run c (Expr.num n) * run c e = _
     rw [number]
   · cases Nat.eq_of_beq_eq_true h
-    show e.denote c = ((1 : Nat) : K) * e.denote c
+    show run c e = ((1 : Nat) : K) * run c e
     rw [Semiring.natCast_one, Semiring.one_mul]
 
-theorem common (c : Context K) {t : Tree} {n : Nat} (h : t.by ∣ n) (e : t.whole.denote c = (t.by : K) * t.val c) :
-    (times (n / t.by) t.whole).denote c = (n : K) * t.val c := by
+theorem common (c : Nat → K) {t : Tree} {n : Nat} (h : t.by ∣ n) (e : run c t.whole = (t.by : K) * t.val c) :
+    run c (times (n / t.by) t.whole) = (n : K) * t.val c := by
   rw [times_eq, e, ← Semiring.mul_assoc, ← Semiring.natCast_mul, Nat.div_mul_cancel h]
 
-theorem Tree.clear [IsCharP K 0] (c : Context K) : (t : Tree) → t.whole.denote c = (t.by : K) * t.val c
+theorem Tree.clear [IsCharP K 0] (c : Nat → K) : (t : Tree) → run c t.whole = (t.by : K) * t.val c
   | .num n => by show _ = ((1 : Nat) : K) * _; rw [Semiring.natCast_one, Semiring.one_mul]; rfl
   | .var i => by show _ = ((1 : Nat) : K) * _; rw [Semiring.natCast_one, Semiring.one_mul]; rfl
   | .add a b => by
-      show (times (a.by.lcm b.by / a.by) a.whole).denote c + (times (a.by.lcm b.by / b.by) b.whole).denote c
+      show run c (times (a.by.lcm b.by / a.by) a.whole) + run c (times (a.by.lcm b.by / b.by) b.whole)
         = ((a.by.lcm b.by : Nat) : K) * (a.val c + b.val c)
       rw [common c (Nat.dvd_lcm_left ..) (a.clear c), common c (Nat.dvd_lcm_right ..) (b.clear c)]; grind
   | .sub a b => by
-      show (times (a.by.lcm b.by / a.by) a.whole).denote c - (times (a.by.lcm b.by / b.by) b.whole).denote c
+      show run c (times (a.by.lcm b.by / a.by) a.whole) - run c (times (a.by.lcm b.by / b.by) b.whole)
         = ((a.by.lcm b.by : Nat) : K) * (a.val c - b.val c)
       rw [common c (Nat.dvd_lcm_left ..) (a.clear c), common c (Nat.dvd_lcm_right ..) (b.clear c)]; grind
   | .mul a b => by
-      show a.whole.denote c * b.whole.denote c = ((a.by * b.by : Nat) : K) * (a.val c * b.val c)
+      show run c a.whole * run c b.whole = ((a.by * b.by : Nat) : K) * (a.val c * b.val c)
       rw [a.clear c, b.clear c, Semiring.natCast_mul]; grind
   | .over a n => by
-      show a.whole.denote c = ((a.by * (n + 1) : Nat) : K) * (a.val c / OfNat.ofNat (n + 1))
+      show run c a.whole = ((a.by * (n + 1) : Nat) : K) * (a.val c / OfNat.ofNat (n + 1))
       have h : (OfNat.ofNat (n + 1) : K) = ((n + 1 : Nat) : K) := Semiring.ofNat_eq_natCast (n + 1)
       have hn : ((n + 1 : Nat) : K) ≠ 0 := by
         intro h
@@ -162,15 +169,15 @@ theorem Tree.clear [IsCharP K 0] (c : Context K) : (t : Tree) → t.whole.denote
         omega
       rw [a.clear c, Semiring.natCast_mul, h]; grind
   | .pow a k => by
-      show a.whole.denote c ^ k = ((a.by ^ k : Nat) : K) * a.val c ^ k
+      show run c a.whole ^ k = ((a.by ^ k : Nat) : K) * a.val c ^ k
       rw [a.clear c, Semiring.natCast_pow, CommSemiring.mul_pow]
 
-theorem zeros_eq (c : Context K) (r : List Expr) (h : All (fun e => e.denote c = 0) r) :
-    (l : List (Nat × List Nat × Terms)) → (zeros r l).denote c = 0
+theorem zeros_eq (c : Nat → K) (r : List Expr) (h : All (fun e => run c e = 0) r) :
+    (l : List (Nat × List Nat × Terms)) → run c (zeros r l) = 0
   | [] => rfl
   | t :: l => by
-      have h1 : (r.getD t.1 (.num 0)).denote c = 0 := All.get (p := fun e => e.denote c = 0) rfl r h t.1
-      show (poly t.2.2).denote c * (product r t.2.1).denote c * (r.getD t.1 (.num 0)).denote c + (zeros r l).denote c = 0
+      have h1 : run c (r.getD t.1 (.num 0)) = 0 := All.get (p := fun e => run c e = 0) rfl r h t.1
+      show run c (poly t.2.2) * run c (product r t.2.1) * run c (r.getD t.1 (.num 0)) + run c (zeros r l) = 0
       rw [h1, zeros_eq c r h l]; grind
 
 theorem Tree.by_pos : (t : Tree) → 0 < t.by
@@ -182,33 +189,33 @@ theorem Tree.by_pos : (t : Tree) → 0 < t.by
 
 variable [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K]
 
-theorem number_nonneg (c : Context K) (n : Nat) : 0 ≤ (Expr.num n).denote c := by
+theorem number_nonneg (c : Nat → K) (n : Nat) : 0 ≤ run c (Expr.num n) := by
   rw [number]; exact OrderedRing.natCast_nonneg
 
-theorem product_nonneg (c : Context K) (r : List Expr) (h : All (fun e => 0 ≤ e.denote c) r) :
-    (l : List Nat) → 0 ≤ (product r l).denote c
+theorem product_nonneg (c : Nat → K) (r : List Expr) (h : All (fun e => 0 ≤ run c e) r) :
+    (l : List Nat) → 0 ≤ run c (product r l)
   | [] => number_nonneg c 1
-  | i :: l => OrderedRing.mul_nonneg (All.get (p := fun e => 0 ≤ e.denote c) (number_nonneg c 0) r h i) (product_nonneg c r h l)
+  | i :: l => OrderedRing.mul_nonneg (All.get (p := fun e => 0 ≤ run c e) (number_nonneg c 0) r h i) (product_nonneg c r h l)
 
-theorem squares_nonneg (c : Context K) (r : List Expr) (h : All (fun e => 0 ≤ e.denote c) r) :
-    (l : List (Nat × List Nat × Terms)) → 0 ≤ (squares r l).denote c
+theorem squares_nonneg (c : Nat → K) (r : List Expr) (h : All (fun e => 0 ≤ run c e) r) :
+    (l : List (Nat × List Nat × Terms)) → 0 ≤ run c (squares r l)
   | [] => number_nonneg c 0
   | t :: l => by
       have h1 := OrderedRing.mul_nonneg (OrderedRing.mul_nonneg (number_nonneg c t.1)
-        (OrderedRing.sq_nonneg (a := (poly t.2.2).denote c))) (product_nonneg c r h t.2.1)
+        (OrderedRing.sq_nonneg (a := run c (poly t.2.2)))) (product_nonneg c r h t.2.1)
       have h2 := squares_nonneg c r h l
-      show 0 ≤ (Expr.num t.1).denote c * (poly t.2.2).denote c ^ 2 * (product r t.2.1).denote c + (squares r l).denote c
+      show 0 ≤ run c (Expr.num t.1) * run c (poly t.2.2) ^ 2 * run c (product r t.2.1) + run c (squares r l)
       grind
 
 /-- The identity (n + 1) d = squares + zeros shows that d is not negative. -/
-theorem bound [IsCharP K 0] (c : Context K) (least zero : List Tree) (d : Tree) (B n : Nat) (s m : List (Nat × List Nat × Terms))
+theorem bound [IsCharP K 0] (c : Nat → K) (least zero : List Tree) (d : Tree) (B n : Nat) (s m : List (Nat × List Nat × Terms))
     (h : check least zero d B n s m = true) (hl : All (fun t => 0 ≤ t.val c) least) (hz : All (fun t => t.val c = 0) zero) :
     0 ≤ d.val c := by
-  have h1 : (Expr.num (n + 1 : Nat)).denote c * d.whole.denote c
-    = (squares (least.map Tree.whole) s).denote c + (zeros (zero.map Tree.whole) m).denote c := equal_eq c h
-  have h2 : All (fun e => e.denote c = 0) (zero.map Tree.whole) :=
+  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole
+    = run c (squares (least.map Tree.whole) s) + run c (zeros (zero.map Tree.whole) m) := equal_eq c h
+  have h2 : All (fun e => run c e = 0) (zero.map Tree.whole) :=
     All.map (p := fun t => t.val c = 0) (fun t ht => by rw [t.clear c, ht, Semiring.mul_zero]) zero hz
-  have h3 : All (fun e => 0 ≤ e.denote c) (least.map Tree.whole) :=
+  have h3 : All (fun e => 0 ≤ run c e) (least.map Tree.whole) :=
     All.map (p := fun t => 0 ≤ t.val c) (fun t ht => by
       rw [t.clear c]; exact OrderedRing.mul_nonneg OrderedRing.natCast_nonneg ht) least hl
   have h4 := squares_nonneg c _ h3 s
@@ -224,11 +231,11 @@ theorem bound [IsCharP K 0] (c : Context K) (least zero : List Tree) (d : Tree) 
 theorem both {a : K} (h : 0 ≤ a) (g : 0 ≤ 0 - a) : a = 0 := by grind
 
 /-- With zeros alone the value is zero. -/
-theorem vanish [IsCharP K 0] (c : Context K) (zero : List Tree) (d : Tree) (B n : Nat) (m : List (Nat × List Nat × Terms))
+theorem vanish [IsCharP K 0] (c : Nat → K) (zero : List Tree) (d : Tree) (B n : Nat) (m : List (Nat × List Nat × Terms))
     (h : check [] zero d B n [] m = true) (hz : All (fun t => t.val c = 0) zero) : d.val c = 0 := by
-  have h1 : (Expr.num (n + 1 : Nat)).denote c * d.whole.denote c
-    = (Expr.num (0 : Nat)).denote c + (zeros (zero.map Tree.whole) m).denote c := equal_eq c h
-  have h2 : All (fun e => e.denote c = 0) (zero.map Tree.whole) :=
+  have h1 : run c (Expr.num (n + 1 : Nat)) * run c d.whole
+    = run c (Expr.num (0 : Nat)) + run c (zeros (zero.map Tree.whole) m) := equal_eq c h
+  have h2 : All (fun e => run c e = 0) (zero.map Tree.whole) :=
     All.map (p := fun t => t.val c = 0) (fun t ht => by rw [t.clear c, ht, Semiring.mul_zero]) zero hz
   rw [zeros_eq c _ h2 m, number, number, d.clear c, Semiring.natCast_zero] at h1
   have h5 := OrderedRing.pos_natCast_of_pos (R := K) (n + 1) (Nat.succ_pos n)
@@ -241,9 +248,9 @@ theorem vanish [IsCharP K 0] (c : Context K) (zero : List Tree) (d : Tree) (B n 
     · exact e
 
 /-- A number whose square is not positive is zero. -/
-theorem flat {c : Context K} {t : Tree} (h : 0 ≤ (Tree.sub (.num 0) (.mul t t)).val c) : t.val c = 0 := by
+theorem flat {c : Nat → K} {t : Tree} (h : 0 ≤ (Tree.sub (.num 0) (.mul t t)).val c) : t.val c = 0 := by
   have h1 : 0 ≤ (Tree.num 0).val c - t.val c * t.val c := h
-  have h2 : (Tree.num 0).val c = (0 : K) := (number c 0).trans Semiring.natCast_zero
+  have h2 : (Tree.num 0).val c = (0 : K) := run_zero c
   have h3 := OrderedRing.sq_nonneg (a := t.val c)
   have h4 : t.val c * t.val c = 0 := by grind
   rcases Field.of_mul_eq_zero h4 with e | e <;> exact e
@@ -263,7 +270,7 @@ theorem rises {a b : K} (ha : 0 ≤ a) (h : a < b) : (k : Nat) → 0 ≤ a ^ k �
       grind
 
 /-- A number that is not negative is at least any number whose power is no larger. -/
-theorem above {c : Context K} {a b : Tree} {k : Nat} (ha : 0 ≤ a.val c)
+theorem above {c : Nat → K} {a b : Tree} {k : Nat} (ha : 0 ≤ a.val c)
     (h : 0 ≤ (Tree.sub (.pow a (k + 1)) (.pow b (k + 1))).val c) : 0 ≤ (Tree.sub a b).val c := by
   have h1 : 0 ≤ a.val c ^ (k + 1) - b.val c ^ (k + 1) := h
   show 0 ≤ a.val c - b.val c
@@ -286,7 +293,6 @@ theorem mul_pos {a b : K} (h : 0 < a) (g : 0 < b) : 0 < a * b := OrderedRing.mul
 theorem pow_pos {a : K} (h : 0 < a) : (n : Nat) → 0 < a ^ n
   | 0 => by rw [Semiring.pow_zero]; exact OrderedRing.zero_lt_one
   | n + 1 => by rw [Semiring.pow_succ]; exact OrderedRing.mul_pos (pow_pos h n) h
-theorem ahead {a b : K} (h : a < b) : 0 < b - a := by grind
 theorem undone_pos {d u : K} (h : u * d = 1) (g : 0 < d) : 0 < u := by
   rcases Std.lt_trichotomy u 0 with p | p | p
   · have := mul_pos (show 0 < -u by grind) g
@@ -298,25 +304,21 @@ theorem undone_neg {d u : K} (h : u * d = 1) (g : 0 < 0 - d) : 0 < 0 - u :=
 theorem denote_pos (n : Nat) : (0 : K) < denoteInt ((n + 1 : Nat) : Int) := by
   rw [denoteInt_eq, Ring.intCast_natCast]
   exact OrderedRing.pos_natCast_of_pos (R := K) _ (Nat.succ_pos n)
-theorem one_pos {c : Context K} : 0 < (Tree.num 1).val c := denote_pos 0
-/-- More than zero if a positive multiple of `s` is taken away. -/
-def beyond (d s : Tree) (n m : Nat) : Tree :=
-  .sub (.mul (.num (n + 1 : Nat)) d) (.mul (.num (m + 1 : Nat)) s)
-theorem more (c : Context K) (d s : Tree) (n m : Nat) (h : 0 ≤ (beyond d s n m).val c) (g : 0 < s.val c) : 0 < d.val c := by
-  have a := denote_pos (K := K) n
-  have b := mul_pos (denote_pos (K := K) m) g
-  have e : 0 ≤ denoteInt ((n + 1 : Nat) : Int) * d.val c - denoteInt ((m + 1 : Nat) : Int) * s.val c := h
-  rcases Std.lt_trichotomy (d.val c) 0 with p | p | p
-  · have := mul_pos a (show 0 < -d.val c by grind)
-    grind
-  · rw [p] at e
-    grind
-  · exact p
+theorem one_pos {c : Nat → K} : 0 < (Tree.num 1).val c := denote_pos 0
 theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind
 theorem wide {a b : K} (h : a < b) : 0 ≤ b - a := by grind
 theorem level {a b : K} (h : a = b) : a - b = 0 := by grind
+theorem rise {a b : K} (h : a < b) : 0 < b - a := by grind
+theorem back {a b : K} (e : a = b) (h : 0 ≤ a) : 0 ≤ b := e ▸ h
 
-variable {c : Context K} {a b : Tree}
+variable {c : Nat → K} {a b : Tree}
+/-- A number is positive if some multiple is at least another positive number. -/
+theorem more {n : Nat} (g : 0 ≤ (Tree.sub (.mul (.num n) b) a).val c) (h : 0 < a.val c) : 0 < b.val c := by
+  have h1 : 0 ≤ run c (.num n) * b.val c - a.val c := g
+  by_cases h2 : 0 < b.val c
+  · exact h2
+  · have := OrderedRing.mul_nonneg (number_nonneg c n) (b := - b.val c) (by grind)
+    grind
 theorem le (h : 0 ≤ (Tree.sub b a).val c) : a.val c ≤ b.val c := by
   have : 0 ≤ b.val c - a.val c := h
   grind
@@ -325,9 +327,9 @@ theorem eq (h : (Tree.sub a b).val c = 0) : a.val c = b.val c := by
   grind
 theorem lt [IsCharP K 0] {n : Nat} (h : 0 ≤ (Tree.sub (.sub b a) (.over (.num 1) n)).val c) : a.val c < b.val c := by
   have h1 : 0 ≤ b.val c - a.val c - (Tree.over (.num 1) n).val c := h
-  have h2 : (Tree.num 1).whole.denote c = ((n + 1 : Nat) : K) * (Tree.over (.num 1) n).val c := by
+  have h2 : run c (Tree.num 1).whole = ((n + 1 : Nat) : K) * (Tree.over (.num 1) n).val c := by
     rw [← Nat.one_mul (n + 1)]; exact (Tree.over (.num 1) n).clear c
-  have h3 : (Tree.num 1).whole.denote c = (1 : K) := (number c 1).trans Semiring.natCast_one
+  have h3 : run c (Tree.num 1).whole = (1 : K) := (number c 1).trans Semiring.natCast_one
   have h4 := OrderedRing.pos_natCast_of_pos (R := K) (n + 1) (Nat.succ_pos n)
   rw [h3] at h2
   by_cases h5 : 0 < (Tree.over (.num 1) n).val c

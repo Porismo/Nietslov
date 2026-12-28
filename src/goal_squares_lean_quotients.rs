@@ -1,8 +1,7 @@
 //! Quotients in Lean source. A proof first shows that no divisor is zero. Then
 //! each quotient becomes a product with the inverses of the divisor's factors.
 use super::{
-    context, hypothesis, measure, ratio, tree, value, Kind, Known, Poly, Question, Row, Square,
-    Tree, Zeros,
+    hypothesis, measure, ratio, tree, value, Kind, Known, Poly, Question, Row, Square, Tree, Zeros,
 };
 use crate::{goal::input::cheapest, Rational as Q, Result};
 use num_integer::Integer;
@@ -210,41 +209,38 @@ impl Signs {
     }
 
     /// The proof that the sum of these multiples of parts is above zero, as the
-    /// first one is.
+    /// first one is: some multiple of the sum is at least that part.
     fn shown(&self, own: &Tree, parts: &[Part], x: &[Q], first: usize) -> Result<String> {
-        let (n, m) = (Q::from_integer(x[first].denom().clone()), x[first].numer());
+        let times = x[first].recip().ceil();
         let (mut squares, mut zeros) = (vec![], vec![]);
-        let (mut by, mut degree) = measure(own, &[]);
         for (k, (part, x)) in parts.iter().zip(x).enumerate() {
+            let by = x * &times - Q::from_integer(u8::from(k == first).into());
             match &part.from {
-                From::Product(s) if k == first => {
-                    let rows = s.rows.iter().filter_map(|i| self.known.least[*i].as_ref());
-                    let one = (crate::Int::one(), 0);
-                    let own = rows.fold(one, |(b, d), r| (b * r.by.numer(), d + r.degree));
-                    (by, degree) = (by.lcm(&own.0), degree.max(own.1));
-                }
-                From::Product(s) if x.is_positive() => squares.push(Square {
-                    by: x * &n,
+                _ if by.is_zero() => {}
+                From::Product(s) => squares.push(Square {
+                    by,
                     rows: s.rows.clone(),
                     form: s.form.clone(),
                 }),
-                From::Equation(i, sign) if x.is_positive() => zeros.push(Zeros {
-                    by: Poly::constant(x * &n * sign),
+                From::Equation(i, sign) => zeros.push(Zeros {
+                    by: Poly::constant(by * sign),
                     rows: vec![*i],
                 }),
-                _ => {}
             }
         }
+        let (mut by, mut degree) = measure(own, &[]);
+        if let From::Product(s) = &parts[first].from {
+            let rows = s.rows.iter().filter_map(|i| self.known.least[*i].as_ref());
+            let part = rows.fold((crate::Int::one(), 0), |(b, d), r| {
+                (b * r.by.numer(), d + r.degree)
+            });
+            (by, degree) = (by.lcm(&part.0), degree.max(part.1));
+        }
         let (above, proof) = parts[first].above.as_ref().ok_or(super::BAD)?;
-        let (n, m) = (x[first].denom() - 1u8, m - 1u8);
-        let all = format!("{} {above} {n} {m}", own.data());
-        let tree = format!("(beyond {all})");
-        let known = &self.known;
-        let shown = known.show(&tree, (&by.into(), degree), &squares, &zeros, false)?;
-        Ok(format!(
-            "(more {} {all} {shown} {proof})",
-            context(&known.names)
-        ))
+        let tree = format!("(.sub (.mul (.num {times}) {}) {above})", own.data());
+        let size = (&by.into(), degree);
+        let shown = self.known.show(&tree, size, &squares, &zeros, false)?;
+        Ok(format!("(more (n := {times}) {shown} {proof})"))
     }
 }
 
@@ -322,7 +318,7 @@ impl Question {
                 continue;
             }
             s.known.least.push(Some(row));
-            s.above.push(strict.then(|| format!("(ahead {path})")));
+            s.above.push(strict.then(|| format!("(rise {path})")));
         }
         for (j, f) in self.factors[..i].iter().enumerate() {
             let k = self.claims.len() + j;

@@ -10,8 +10,8 @@ use crate::{
         squares::{
             example_point,
             lean::{
-                after, common, context, definition, example, refused, theorem, tree, value, Kind,
-                Part, Question, ROOTS,
+                after, common, definition, example, point as at, refused, theorem, tree, value,
+                Kind, Part, Question, ROOTS,
             },
             long,
             number::{rational, Field},
@@ -103,7 +103,7 @@ impl Writer {
         for &(i, k) in &open {
             let how = match open.len() {
                 _ if all => "leaves",
-                1 if over && k % 2 == 1 => "rise",
+                1 if over && k % 2 == 1 => "gains",
                 1 if k == 1 && !self.plus.contains_key(&i) => "floor",
                 _ => return,
             };
@@ -119,7 +119,7 @@ impl Writer {
             let by = side.one.1;
             let (front, power) = match how {
                 "leaves" => (by.clone(), (k - 1).to_string()),
-                "rise" => (by.clone(), (k / 2).to_string()),
+                "gains" => (by.clone(), (k / 2).to_string()),
                 _ => (by - Q::one(), String::new()),
             };
             let most = side.rest.iter().map(|t| degree(t.0)).max().unwrap_or(0);
@@ -184,7 +184,7 @@ impl Turned {
         }
         let count = names.len() / 2;
         let old: Vec<_> = (0..count).map(|i| (i, names[i].clone())).collect();
-        let context = context(&old);
+        let context = at(&old);
         let mut script = String::new();
         for (i, _) in places {
             let own = Tree::Unknown(*i);
@@ -315,7 +315,7 @@ fn bound(
 
     let start = turned.script(&names)?;
     let mut w = Writer {
-        context: context(&used),
+        context: at(&used),
         names,
         rows: vec![],
         above: BTreeMap::new(),
@@ -349,7 +349,7 @@ fn bound(
                     form,
                     degree,
                     proof: format!("({how} {h})"),
-                    strict: strict.then(|| format!("(ahead {h})")),
+                    strict: strict.then(|| format!("(rise {h})")),
                 });
             }
             (Kind::Equal, _) => {

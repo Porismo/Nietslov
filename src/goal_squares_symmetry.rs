@@ -18,7 +18,7 @@ pub(super) fn moved(m: Monomial, g: &[usize]) -> Monomial {
     m.powers().fold(Monomial::ONE, image)
 }
 
-fn permuted(p: &Poly, g: &[usize]) -> Poly {
+pub(super) fn permuted(p: &Poly, g: &[usize]) -> Poly {
     Poly(p.0.iter().map(|(m, c)| (moved(*m, g), c.clone())).collect())
 }
 

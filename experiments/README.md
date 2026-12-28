@@ -3332,7 +3332,7 @@ certificate natively and asks for its Lean source. A refusal must contain
 `no Lean export` or be `Lean table limit`, and `verify` with the `lean`
 verifier must repeat it.
 
-The worked examples give 67 certificates. Lean source exists for 53, and 14
+The worked examples give 67 certificates. Lean source exists for 54, and 13
 have native replay only. On 4c90d09 there were 143 certificates, 103 of them
 with Lean source. The list is shorter now, because special cases are
 [examples](../examples) of their own. All seven examples for
