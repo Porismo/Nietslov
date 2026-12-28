@@ -226,6 +226,14 @@ impl<'a> Pairs<'a> {
         self.question.names.iter().cloned().enumerate().collect()
     }
 
+    /// The unknowns, without any rows.
+    fn plain(&self) -> Known {
+        Known {
+            names: self.names(),
+            ..Known::default()
+        }
+    }
+
     fn polynomial(&self, t: &Tree, left: &mut usize) -> Result<Wide> {
         let all: Vec<_> = (0..self.question.names.len()).map(Wide::unknown).collect();
         value(t, &all, left)
@@ -1173,7 +1181,7 @@ fn averaged(
     let total = format!("(places.total {d} {n} average)");
     let total = found(total, "total", measure(&average, &of));
     let by = (shown.times * Q::from_integer((n * (n - 1) / 2).into())).recip();
-    lines += &question.last(vec![(total, by)], (&question.numbers, &[]))?;
+    lines += &question.last(vec![(total, by)], (&pairs.plain(), &[]))?;
     let script = question.opening("h")? + &question.shown();
     let script = if absurd {
         // Suppose that the objective is no better than the best value.
@@ -1290,7 +1298,7 @@ fn chosen(
     let script = question.opening("h")?
         + &question.shown()
         + &lines
-        + &question.last(facts, (&question.numbers, &[]))?;
+        + &question.last(facts, (&pairs.plain(), &[]))?;
     Ok(Part { data, script })
 }
 

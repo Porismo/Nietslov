@@ -3709,6 +3709,17 @@ the directions that it keeps and at most `cut` for all others. In Lean
 [one theorem](../lean/Rank.lean) takes r directions off the given columns, one
 after the other, and bounds what each of them can take away.
 
+The kind `levels` serves many unknowns that can change places, such as the
+product of eight numbers with a given sum. If the rows and the objective are of
+low degree in the sums of their powers, some best point has few different
+values between the ends of the common range. Replay lists these points. Where
+such values are not fixed by the rows, `cases` holds one proof for each case.
+In Lean [one theorem](../lean/Levels.lean) covers a group with a fixed sum and
+no open cases. Of two unknowns that differ, either both can move to their mean
+or one can move to an end, and the objective gets no worse. Other questions of
+this kind are refused with `a bound for alike unknowns with open cases has no
+Lean export` or a similar reason.
+
 ### Bounds on sums of powers
 
 ```sh

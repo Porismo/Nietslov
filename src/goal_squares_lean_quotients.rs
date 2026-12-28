@@ -316,7 +316,7 @@ impl Question {
     }
 
     /// What the rows say about signs, with the inverses of the first divisors.
-    fn known(&self, i: usize, left: &mut usize) -> Result<Signs> {
+    pub(super) fn known(&self, i: usize, left: &mut usize) -> Result<Signs> {
         let count = self.count + i;
         let mut s = Signs {
             known: Known::default(),

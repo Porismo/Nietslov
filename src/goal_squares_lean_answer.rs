@@ -1,16 +1,26 @@
 //! The theorem that an answer stands for: the question, an example with the
 //! best value, and the proof that no other value is better.
 use super::{
-    example, inner, moves, pieces, points, rank, refused, value, Bounded, Goal, Part, Question,
-    Side, BAD, CHECKER, LIMIT, OPTIONS, ORDERED, ROOTS,
+    example, inner, levels, moves, pieces, points, rank, refused, value, Bounded, Goal, Part,
+    Question, Side, BAD, CHECKER, LIMIT, OPTIONS, ORDERED, ROOTS, WIDTH,
 };
 use crate::{
     goal::{
         input::Parts,
         squares::{
-            crowd::Crowd, draft, example_point, fit, long, number::Field, polynomial::Poly,
-            powers::lean as powers, rank::Fit, sign, steps::Step, wide::Wide, Balance, Squares,
-            Statement, GRAIN,
+            alike,
+            crowd::Crowd,
+            draft, example_point, fit,
+            levels::{CaseBound, Sums},
+            long,
+            number::Field,
+            polynomial::Poly,
+            powers::lean as powers,
+            rank::Fit,
+            sign,
+            steps::Step,
+            wide::Wide,
+            Balance, Squares, Statement, GRAIN,
         },
         Certificate, PointTable, Problem,
     },
@@ -36,6 +46,7 @@ pub(in crate::goal) enum By<'a> {
     Split(&'a [(usize, String)]),
     Inner(&'a [Vec<String>], &'a [Certificate]),
     Rank(&'a str),
+    Levels(&'a [CaseBound]),
 }
 
 /// The same as polynomials, with all numbers in one field.
@@ -57,6 +68,7 @@ pub(super) enum How<'a> {
     Pieces(Statement, Box<Parts>, Poly),
     Inner(inner::Inner<'a>),
     Rank(Box<Fit>, Poly),
+    Levels(Sums),
 }
 
 /// The proof of a bound for the question that it answers.
@@ -98,7 +110,7 @@ impl<'a> Claimed<'a> {
                     c.claimed()?.ok_or(BAD)?.roots(field)?;
                 }
             }
-            By::Powers(_) | By::Split(_) | By::Rank(_) => {}
+            By::Powers(_) | By::Split(_) | By::Rank(_) | By::Levels(_) => {}
         }
         Ok(())
     }
@@ -163,6 +175,22 @@ impl<'a> Claimed<'a> {
                     how: How::Rank(Box::new(own), field.read(cut)?),
                 })
             }
+            By::Levels(cases) => {
+                let (problem, _, own) = alike(self.text, left)?.ok_or(BAD)?;
+                if problem.vars.len() > WIDTH {
+                    return Err(refused("a bound with so many unknowns"));
+                }
+                if !cases.is_empty() {
+                    return Err(refused("a bound for alike unknowns with open cases"));
+                }
+                Ok(Asked {
+                    exact: vec![],
+                    best: field.read(self.value)?,
+                    x: example_point(&problem, self.example, &[], field)?,
+                    problem,
+                    how: How::Levels(own.sums(left)?),
+                })
+            }
         }
     }
 }
@@ -218,6 +246,11 @@ impl Asked<'_> {
                 let weights = fit.weights(field, &self.x, cut, left)?;
                 let part = rank::bound(&question, fit, weights, left)?;
                 new(question, part, vec![rank::CHECKER])
+            }
+            How::Levels(sums) => {
+                let question = self.question(field, left)?;
+                let part = levels::bound(&question, sums, left)?;
+                new(question, part, vec![levels::CHECKER])
             }
         };
         if roots && out.question.exact {

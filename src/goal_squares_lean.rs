@@ -27,6 +27,8 @@ pub(in crate::goal) use answer::{lean, By, Claimed};
 mod determinant;
 #[path = "goal_squares_lean_inner.rs"]
 mod inner;
+#[path = "goal_squares_lean_levels.rs"]
+mod levels;
 #[path = "goal_squares_lean_moves.rs"]
 mod moves;
 use answer::Asked;
@@ -1749,8 +1751,8 @@ impl Question {
     }
 
     /// The last step: the gap to the best value is the sum of these facts with
-    /// their factors, and of multiples of the equations of some roots.
-    fn last(&self, facts: Vec<(Row, Q)>, (numbers, zeros): (&Numbers, &[Zeros])) -> Result<String> {
+    /// their factors, and of multiples of known equations.
+    fn last(&self, facts: Vec<(Row, Q)>, (known, zeros): (&Known, &[Zeros])) -> Result<String> {
         let one = |(i, (_, by)): (usize, &(Row, Q))| Square {
             by: by.clone(),
             rows: vec![i],
@@ -1758,9 +1760,8 @@ impl Question {
         };
         let squares: Vec<_> = facts.iter().enumerate().map(one).collect();
         let known = Known {
-            names: numbers.present(),
             least: facts.into_iter().map(|f| Some(f.0)).collect(),
-            ..numbers.known.clone()
+            ..known.clone()
         };
         let [a, b] = self.sides();
         let (by, degree) = measure(&Tree::both('-', b, a), &[]);

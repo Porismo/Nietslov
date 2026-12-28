@@ -98,7 +98,7 @@ pub(super) fn bound(
     )?;
     line += &format!(" {shares} fun w => {widths}\n");
     let near = found("fit.gap".into(), "near", measure(&own.gap(), &[]));
-    let last = question.last(vec![(near, fit.scale.clone())], (&numbers, &last))?;
+    let last = question.last(vec![(near, fit.scale.clone())], (&numbers.known, &last))?;
     Ok(Part {
         data: numbers.data.clone() + &own.data(),
         script: question.opening("h")? + &question.shown() + &numbers.script + &line + &last,
