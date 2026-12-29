@@ -71,8 +71,13 @@ pub fn study() -> Result<Value> {
             continue;
         }
         let short = Resources::with_work(result.result.work - 1);
+        let mut legacy = cert.clone();
+        legacy.proof.finite = None;
         if decl.discover_with_resources(short)?.certificate().is_some()
-            || cert.verify_against(&decl, Some(short)).is_ok()
+            || cert
+                .verify_against(&decl, Some(Resources::with_work(0)))
+                .is_ok()
+            || legacy.verify_against(&decl, Some(short)).is_ok()
         {
             return Err("work exhaustion did not stop".into());
         }

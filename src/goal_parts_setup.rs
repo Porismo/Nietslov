@@ -909,36 +909,45 @@ impl Question {
                     return Ok(None);
                 };
                 s.least = Some(v);
-                // Nothing costs less, so a choice that cannot cost this much
-                // has no way to go on.
-                let reach = |st: &State<Cost>| -> i64 {
-                    let most = |(i, m): (usize, &Mask)| {
-                        let g = st.gain[i].as_ref()?;
-                        super::bits(*m).filter_map(|p| g[p].cost()).max()
+                // Replay verifies the recorded example directly and only needs
+                // the optimality step above, not the witness-construction calls.
+                let saved = s.usage.record.take();
+                let built = (|| -> Result<Vec<usize>> {
+                    // Nothing costs less, so a choice that cannot cost this much
+                    // has no way to go on.
+                    let reach = |st: &State<Cost>| -> i64 {
+                        let most = |(i, m): (usize, &Mask)| {
+                            let g = st.gain[i].as_ref()?;
+                            super::bits(*m).filter_map(|p| g[p].cost()).max()
+                        };
+                        st.dom.iter().enumerate().filter_map(most).sum()
                     };
-                    st.dom.iter().enumerate().filter_map(most).sum()
-                };
-                let mut at = vec![0; self.sizes.len()];
-                for i in (0..at.len() - self.helpers).rev() {
-                    let (d, all) = (&digits[i], self.sizes[i]);
-                    let of = d.of as usize;
-                    for p in 0..all {
-                        let mut next = state.clone();
-                        next.dom[of] &= d.mask(128, p);
-                        s.whole = whole.clone();
-                        if let Some(w) = &mut s.whole {
-                            w.dom[of] &= d.mask(128, p);
-                        }
-                        if p + 1 == all
-                            || reach(&next) >= v && s.start(next.clone(), Some(v + 1))?.0.is_some()
-                        {
-                            state = next;
-                            whole = s.whole.take();
-                            at[i] = p;
-                            break;
+                    let mut at = vec![0; self.sizes.len()];
+                    for i in (0..at.len() - self.helpers).rev() {
+                        let (d, all) = (&digits[i], self.sizes[i]);
+                        let of = d.of as usize;
+                        for p in 0..all {
+                            let mut next = state.clone();
+                            next.dom[of] &= d.mask(128, p);
+                            s.whole = whole.clone();
+                            if let Some(w) = &mut s.whole {
+                                w.dom[of] &= d.mask(128, p);
+                            }
+                            if p + 1 == all
+                                || reach(&next) >= v
+                                    && s.start(next.clone(), Some(v + 1))?.0.is_some()
+                            {
+                                state = next;
+                                whole = s.whole.take();
+                                at[i] = p;
+                                break;
+                            }
                         }
                     }
-                }
+                    Ok(at)
+                })();
+                s.usage.record = saved;
+                let at = built?;
                 Ok(Some((v + base.0.unwrap(), at)))
             })();
             if found.is_err() {
@@ -995,5 +1004,54 @@ impl Question {
         usage: &mut ResourceUsage,
     ) -> Option<Result<Cost>> {
         self.run(None, left, usage)
+    }
+
+    /// Guided replay of a least-cost question with a known claimed total.
+    pub(crate) fn least_capped(
+        &self,
+        expected: Option<i64>,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Cost>> {
+        self.within(|| {
+            let set = self.state::<Cost>()?;
+            let cap = match expected {
+                Some(v) => {
+                    let base = set.base.0?;
+                    let Some(inner) = v.checked_sub(base) else {
+                        return Some(Err(super::BAD_PLAN.into()));
+                    };
+                    inner.checked_add(1)
+                }
+                None => None,
+            };
+            let mut s = Solver::new(set.count, left, usage);
+            s.whole = set.whole;
+            let w = s.start(set.state, cap).map(|w| w.times(&set.base));
+            if w.is_err() {
+                s.leave(set.base.cost());
+            }
+            Some(w)
+        })
+    }
+
+    /// Guided replay of an optimizer certificate: after the witness point has
+    /// been verified independently, prove that no feasible choice costs less.
+    pub(crate) fn no_better(
+        &self,
+        expected: i64,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<bool>> {
+        self.within(|| {
+            let set = self.state::<Cost>()?;
+            let base = set.base.0?;
+            let Some(inner) = expected.checked_sub(base) else {
+                return Some(Err(super::BAD_PLAN.into()));
+            };
+            let mut s = Solver::new(set.count, left, usage);
+            s.whole = set.whole;
+            Some(s.start(set.state, Some(inner)).map(|w| w.0.is_none()))
+        })
     }
 }

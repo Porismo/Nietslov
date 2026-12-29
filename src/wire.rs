@@ -921,7 +921,8 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 &args["certificate"]
             };
             let composed = raw.get("composition").is_some();
-            if composed || raw.get("projection").is_some() {
+            let finite = raw.get("finite").is_some();
+            if composed || raw.get("projection").is_some() || finite {
                 // Bound the tree before allocating a typed copy. Even a
                 // maximal 9 x 512 multipliers with nine exponents per
                 // term fits in this envelope, including all witnesses.
@@ -950,9 +951,9 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                     }
                     Ok(())
                 }
-                // Compositions contain several bounded identities. Replay also
-                // charges all multiplier terms to one shared work budget.
-                let mut left = if composed { 262144 } else { 65536 };
+                // Compositions and finite replay plans contain structured
+                // step lists bounded before deserialization.
+                let mut left = if composed || finite { 262144 } else { 65536 };
                 admit(raw, &mut left, 0)?;
             }
             let limits = optional(args, "budget", goal_resources)?;

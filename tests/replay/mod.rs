@@ -10,8 +10,9 @@ pub fn declaration(mut body: Value) -> Manifest {
     Manifest::from_value(&body).unwrap()
 }
 
-/// The answer is as expected, replays with exactly the work it took and
-/// with no unit less, needs no memory, and no other answer passes.
+/// The answer is as expected, replays within the work it took (while
+/// unguided legacy replay still takes the exact search work), needs no memory,
+/// and no other answer passes.
 pub fn check(body: Value, answer: &str) {
     let d = declaration(body);
     let limits = Resources::with_work(2_000_000);
@@ -30,7 +31,11 @@ pub fn check(body: Value, answer: &str) {
         let short = Resources::with_work(exact.work - 1);
         let r = d.discover_with_resources(short).unwrap();
         assert!(r.certificate().is_none());
-        assert!(c.verify_against(&d, Some(short)).is_err());
+        assert!(c.verify_against(&d, Some(Resources::with_work(0))).is_err());
+        let mut legacy = c.clone();
+        legacy.proof.finite = None;
+        assert!(legacy.verify_against(&d, Some(exact)).unwrap());
+        assert!(legacy.verify_against(&d, Some(short)).is_err());
     }
     let none = Resources {
         table_bytes: 0,

@@ -6,7 +6,7 @@ Nietslov answers formally declared mathematical questions exactly and returns a 
 
 A question often has a definite answer even when its unknowns do not. If $r + s = 13$, neither $r$ nor $s$ is known, yet $(r + s)^2$ must be 169. Finding such answers takes the right change of representation. Nietslov is for people and programs that need the answer exactly and need to show why it holds.
 
-A computer algebra system applies the method you choose. A solver such as an SMT engine decides formulas you have already encoded. Nietslov takes the declaration alone, searches for a representation that settles it, and hands back evidence that can be checked without repeating the search, natively or in Lean.
+A computer algebra system applies the method you choose. A solver such as an SMT engine decides formulas you have already encoded. Nietslov takes the declaration alone, searches for a representation that settles it, and hands back a certificate — a standalone mathematical witness or a guided replay plan — that can be checked natively or in Lean 4.37.1 where exported (see [verification and trust boundaries](docs/reference.md#verification-and-trust-boundaries)).
 
 **What it leaves out.** Nietslov does not interpret prose. You or your agent write the declaration, and you judge whether it says what you meant. When a search ends without a proof the answer is `unknown`, which leaves the question open.
 
@@ -39,7 +39,7 @@ There are **18**. The figure draws them all.
 
 ## Status
 
-- **Version.** 0.2.6. The latest [tagged release](https://github.com/Porismo/Nietslov/releases) is 0.2.4.
+- **Version.** 0.3.0.
 - **Maturity.** Pre-1.0 research engine, actively developed. The declaration format is version 1.
 - **Platforms.** macOS on Apple silicon and Linux, with Rust 1.100.0. [CI](.github/workflows/check.yml) runs on Ubuntu 24.04. Lean 4.37.1 is needed only for proofs checked in Lean.
 - **Maintainer.** [Mikko Kotila](https://github.com/mikkokotila), as part of [Porismo](https://github.com/Porismo).
@@ -104,7 +104,7 @@ Contributions are welcome. Every change to the engine comes with an experiment t
 
 If you use Nietslov in your research, please cite it. Both forms mirror [CITATION.cff](CITATION.cff), which also feeds **Cite this repository** on GitHub. There is no DOI yet.
 
-Kotila, M. (2026). Nietslov (Version 0.2.6) [Computer software]. https://github.com/Porismo/Nietslov
+Kotila, M. (2026). Nietslov (Version 0.3.0) [Computer software]. https://github.com/Porismo/Nietslov
 
 ```bibtex
 @software{Kotila_Nietslov_2026,
@@ -113,7 +113,7 @@ Kotila, M. (2026). Nietslov (Version 0.2.6) [Computer software]. https://github.
   month = dec,
   title = {{Nietslov}},
   url = {https://github.com/Porismo/Nietslov},
-  version = {0.2.6},
+  version = {0.3.0},
   year = {2026}
 }
 ```

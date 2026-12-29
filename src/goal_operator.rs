@@ -39,6 +39,7 @@ pub(super) fn discover(text: &str, budget: usize) -> Option<Discovery> {
                 depth: 0,
                 projection: None,
                 composition: None,
+                finite: None,
                 assumptions: vec![],
                 answer: Answer::PolynomialIdentity {
                     value: c.answer.value,
@@ -67,6 +68,7 @@ impl Certificate {
             || self.depth != 0
             || self.projection.is_some()
             || self.composition.is_some()
+            || self.finite.is_some()
         {
             return Err("invalid polynomial identity certificate".into());
         }

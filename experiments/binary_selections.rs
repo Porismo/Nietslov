@@ -15,10 +15,14 @@ fn check(cases: &mut Vec<Value>, names: &[String], tests: &[String], expected: u
     );
     let r = discover(&problem, 1_000_000);
     let mut c = r.certificate.ok_or("selection missing")?;
+    let mut legacy = c.clone();
+    legacy.finite = None;
     if c.problem != problem
         || !matches!(&c.answer,Answer::Value{value} if value==&expected.to_string())
         || !c.verify()
-        || c.verify_with_resources(Resources::with_work(r.work - 1))
+        || c.verify_with_resources(Resources::with_work(0)).is_ok()
+        || legacy
+            .verify_with_resources(Resources::with_work(r.work - 1))
             .is_ok()
         || discover(&problem, r.work - 1).certificate.is_some()
     {

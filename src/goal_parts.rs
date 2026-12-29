@@ -3,7 +3,7 @@
 //! 1. Remove impossible values and conditions that always hold.
 //! 2. Split what is left into parts that share no condition.
 //! 3. Remember each part by its shape, whatever its labels are.
-use super::{BoundDirection, ResourceUsage};
+use super::{Answer, BoundDirection, ResourceUsage};
 use crate::{
     goal::rules::{may, Rule},
     Int, Nat, Result,
@@ -12,6 +12,7 @@ use bound::Floor;
 use line::Track;
 use num_integer::Integer;
 use num_traits::{One, Zero};
+use serde::{Deserialize, Serialize};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 #[path = "goal_parts_blocks.rs"]
@@ -165,6 +166,107 @@ const ROUNDS: usize = 24;
 const EXHAUSTED: &str = "budget exhausted";
 /// Not an error: the next rule of choice takes over.
 const TURN: &str = "turn";
+pub(super) const BAD_PLAN: &str = "invalid finite replay plan";
+const MAX_FINITE_STEPS: usize = 4096;
+const MAX_FINITE_PARTS: usize = 4096;
+const MAX_FINITE_ORDER_VARS: usize = 65_536;
+
+/// Recorded strategy decisions that guide native replay of a finite search
+/// without repeating exploratory turns, ordering searches, cap raising, or
+/// optimizer witness reconstruction.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinitePlan {
+    pub steps: Vec<FiniteStep>,
+}
+
+/// One strategy decision in a finite search replay plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "way", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FiniteStep {
+    /// Constraint propagation alone settled the search state.
+    Direct,
+    /// Case splitting with canonical component memoization.
+    Cases,
+    /// Symmetry-based share bounding followed by case splitting.
+    Share,
+    /// Component-wise dynamic programming along recorded orders or blocks.
+    Line {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parts: Vec<LinePart>,
+    },
+    /// Choice between whole-target totals and factored product sums.
+    Added { apart: bool },
+}
+
+/// How one connected component is solved along a line.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LinePart {
+    /// Variable elimination order by internal variable index.
+    Order { vars: Vec<u32> },
+    /// Label-symmetry block decomposition with its cut search cap.
+    Blocks { cap: usize },
+}
+
+/// Cursor over a validated `FinitePlan` during native certificate replay.
+#[derive(Debug)]
+pub(in crate::goal) struct FiniteReplay {
+    steps: Vec<FiniteStep>,
+    next: usize,
+    answer: Answer,
+}
+
+impl FiniteReplay {
+    pub(in crate::goal) fn new(plan: &FinitePlan, answer: &Answer) -> Result<Self> {
+        if plan.steps.is_empty() || plan.steps.len() > MAX_FINITE_STEPS {
+            return Err(BAD_PLAN.into());
+        }
+        let (mut total_parts, mut total_vars) = (0usize, 0usize);
+        for step in &plan.steps {
+            if let FiniteStep::Line { parts } = step {
+                total_parts = total_parts.saturating_add(parts.len());
+                if total_parts > MAX_FINITE_PARTS {
+                    return Err(BAD_PLAN.into());
+                }
+                for part in parts {
+                    if let LinePart::Order { vars } = part {
+                        if vars.is_empty() {
+                            return Err(BAD_PLAN.into());
+                        }
+                        total_vars = total_vars.saturating_add(vars.len());
+                        if total_vars > MAX_FINITE_ORDER_VARS {
+                            return Err(BAD_PLAN.into());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            steps: plan.steps.clone(),
+            next: 0,
+            answer: answer.clone(),
+        })
+    }
+
+    pub(in crate::goal) fn take(&mut self) -> Result<FiniteStep> {
+        let step = self.steps.get(self.next).ok_or(BAD_PLAN)?.clone();
+        self.next += 1;
+        Ok(step)
+    }
+
+    pub(in crate::goal) fn answer(&self) -> &Answer {
+        &self.answer
+    }
+
+    pub(in crate::goal) fn finish(&self) -> Result<()> {
+        if self.next == self.steps.len() {
+            Ok(())
+        } else {
+            Err(BAD_PLAN.into())
+        }
+    }
+}
 
 /// The positions in a mask, taken from one half of it after the other.
 struct Bits(u64, u64);
@@ -1299,6 +1401,7 @@ pub(super) struct Solver<'a, W> {
     /// found.
     pause: usize,
     found: Option<W>,
+    won_line: bool,
     memo: Map<Rc<[u8]>, Known<W>>,
     drawn: name::Drawn,
     net: name::Net,
@@ -1330,6 +1433,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             line: None,
             pause: usize::MAX,
             found: None,
+            won_line: false,
             memo: Map::default(),
             drawn: name::Drawn::default(),
             net: name::Net::default(),
@@ -1547,16 +1651,110 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// Tidy a whole question once before the search.
     fn start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
+        if self.usage.replay.is_some() {
+            return self.replay_start(st, cap);
+        }
         if !self.tidy(&mut st, cap, None) {
+            self.record(FiniteStep::Direct);
             return Ok(W::none());
         }
         if may(Rule::Spare) && self.spare(&mut st) && !self.tidy(&mut st, cap, None) {
+            self.record(FiniteStep::Direct);
             return Ok(W::none());
         }
         if W::LEAST && cap.is_none() && may(Rule::Raise) {
             self.cheapest(st)
         } else {
             self.turns(st, cap)
+        }
+    }
+
+    fn record(&mut self, step: FiniteStep) {
+        if let Some(steps) = &mut self.usage.record {
+            steps.push(step);
+        }
+    }
+
+    fn line_step(&mut self) -> FiniteStep {
+        let parts = match self.line.as_mut().map(|line| &mut line.2) {
+            Some(Track::Open(q)) => std::mem::take(&mut q.done),
+            _ => vec![],
+        };
+        FiniteStep::Line { parts }
+    }
+
+    /// Replay a single recorded strategy directly, without exploratory turns
+    /// or cap-raising iterations.
+    fn replay_start(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
+        let step = self.usage.replay.as_mut().ok_or(BAD_PLAN)?.take()?;
+        if matches!(step, FiniteStep::Added { .. }) {
+            return Err(BAD_PLAN.into());
+        }
+        if let FiniteStep::Line { parts } = &step {
+            self.validate_line_parts(parts)?;
+        }
+        self.stop = usize::MAX;
+        self.pause = usize::MAX;
+        self.held = 0;
+        self.found = None;
+        self.won_line = false;
+        if !self.tidy(&mut st, None, None) {
+            return Ok(W::none());
+        }
+        if may(Rule::Spare) && self.spare(&mut st) && !self.tidy(&mut st, None, None) {
+            return Ok(W::none());
+        }
+        if matches!(step, FiniteStep::Direct) {
+            if let Some(c) = cap {
+                if !self.tidy(&mut st, Some(c), None) {
+                    let toil = std::mem::take(&mut self.toil);
+                    self.spend(toil)?;
+                    return Ok(W::none());
+                }
+            }
+            return Err(BAD_PLAN.into());
+        }
+        let cap = if W::LEAST {
+            let effective = match cap {
+                Some(c) => Some(c),
+                None => {
+                    let worst = |(i, m): (usize, &Mask)| {
+                        let g = st.gain[i].as_ref()?;
+                        bits(*m).filter_map(|p| g[p].cost()).max()
+                    };
+                    st.dom
+                        .iter()
+                        .enumerate()
+                        .filter_map(worst)
+                        .try_fold(0i64, |acc, v| acc.checked_add(v))
+                        .and_then(|top| top.checked_add(1))
+                }
+            };
+            let low = self.low(&st, 8 * ROUNDS);
+            if effective.is_some_and(|c| low >= c) {
+                let toil = std::mem::take(&mut self.toil);
+                self.spend(toil)?;
+                return Ok(W::none());
+            }
+            effective
+        } else {
+            cap
+        };
+        match step {
+            FiniteStep::Direct | FiniteStep::Added { .. } => unreachable!(),
+            FiniteStep::Cases => {
+                self.way = name::CASES;
+                self.solve(st, cap, None)
+            }
+            FiniteStep::Share => {
+                if !W::LEAST || !may(Rule::Share) {
+                    return Err(BAD_PLAN.into());
+                }
+                self.way = name::SHARE;
+                let st = self.shared(&st)?.ok_or(BAD_PLAN)?;
+                self.solve(st, cap, None)
+            }
+            FiniteStep::Line { parts } => self.replay_along(&st, cap, &parts),
         }
     }
 
@@ -1596,7 +1794,11 @@ impl<'a, W: Weight> Solver<'a, W> {
                 if way == name::LINE {
                     match self.line(slice / 3 * 2)? {
                         None => continue,
-                        Some(w) => return Ok(w),
+                        Some(w) => {
+                            let step = self.line_step();
+                            self.record(step);
+                            return Ok(w);
+                        }
                     }
                 }
                 let Some(st) = self.version(&st, &mut shared, way, slice)? else {
@@ -1614,6 +1816,14 @@ impl<'a, W: Weight> Solver<'a, W> {
                     }
                 };
                 if let Some(w) = self.ended(result)? {
+                    let step = if self.won_line {
+                        self.line_step()
+                    } else if way == name::SHARE {
+                        FiniteStep::Share
+                    } else {
+                        FiniteStep::Cases
+                    };
+                    self.record(step);
                     return Ok(w);
                 }
             }
@@ -1632,7 +1842,11 @@ impl<'a, W: Weight> Solver<'a, W> {
                 if way == name::LINE {
                     match self.line(slice / 3 * 2)? {
                         None => continue,
-                        Some(w) => return Ok(w),
+                        Some(w) => {
+                            let step = self.line_step();
+                            self.record(step);
+                            return Ok(w);
+                        }
                     }
                 }
                 let Some(st) = self.version(&st, &mut shared, way, slice)? else {
@@ -1640,6 +1854,14 @@ impl<'a, W: Weight> Solver<'a, W> {
                 };
                 let result = self.solve(st.clone(), cap, None);
                 if let Some(w) = self.ended(result)? {
+                    let step = if self.won_line {
+                        self.line_step()
+                    } else if way == name::SHARE {
+                        FiniteStep::Share
+                    } else {
+                        FiniteStep::Cases
+                    };
+                    self.record(step);
                     return Ok(w);
                 }
             }
@@ -1652,7 +1874,7 @@ impl<'a, W: Weight> Solver<'a, W> {
     fn set_out(&mut self, st: &State<W>, cap: Option<i64>) {
         let ready = || Box::new((st.clone(), cap, Track::New));
         self.line = may(Rule::Line).then(ready);
-        (self.held, self.pause) = (0, self.steps + LOOK);
+        (self.held, self.pause, self.won_line) = (0, self.steps + LOOK, false);
     }
 
     /// Go along the line for a turn of this length.
@@ -1667,8 +1889,13 @@ impl<'a, W: Weight> Solver<'a, W> {
 
     /// What a turn has found, if it is the last one.
     fn ended(&mut self, result: Result<W>) -> Result<Option<W>> {
+        self.won_line = false;
         let result = match result {
-            Err(e) if e == TURN => Ok(self.found.take()),
+            Err(e) if e == TURN => {
+                let found = self.found.take();
+                self.won_line = found.is_some();
+                Ok(found)
+            }
             result => result.map(Some),
         };
         if !matches!(result, Ok(None)) {

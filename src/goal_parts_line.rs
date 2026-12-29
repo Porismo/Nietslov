@@ -4,8 +4,9 @@
 //! Good where few conditions are open at a time, or where it matters which
 //! values are taken but not by whom.
 use super::{
-    bits, blocks::Blocks, find, first, map::Map, order::choices, Con, Field, Fun, Group, Links,
-    List, Mask, Op, Out, Pair, Rc, Result, Row, Solver, State, Step, Table, Weight, GONE, TURN,
+    bits, blocks::Blocks, find, first, map::Map, order::choices, Con, Field, Fun, Group, LinePart,
+    Links, List, Mask, Op, Out, Pair, Rc, Result, Row, Solver, State, Step, Table, Weight,
+    BAD_PLAN, GONE, TURN,
 };
 use std::mem::take;
 
@@ -1323,11 +1324,17 @@ pub(super) struct Lines<W> {
     parts: Vec<State<W>>,
     /// The last part along the order that suits it best.
     walk: Option<Walk<W>>,
+    /// Variable IDs in elimination order for `walk`.
+    order: Vec<u32>,
     /// The same by blocks, if it has any. May a longer search find some?
     blocks: Option<Blocks>,
+    /// The cut search cap used to construct `blocks`.
+    blocks_cap: usize,
     look: bool,
     /// Has the last part been looked at?
     ready: bool,
+    /// Finished parts in pop order, for replay recording.
+    pub(super) done: Vec<LinePart>,
 }
 
 pub(super) enum Track<W> {
@@ -1396,9 +1403,12 @@ impl<W: Weight> Solver<'_, W> {
                 total,
                 parts,
                 walk: None,
+                order: vec![],
                 blocks: None,
+                blocks_cap: 0,
                 look: true,
                 ready: false,
+                done: vec![],
             }));
         }
         let Track::Open(q) = track else {
@@ -1414,19 +1424,27 @@ impl<W: Weight> Solver<'_, W> {
                 let mut toil = 0;
                 let cap = slice.saturating_mul(TOIL);
                 (q.blocks, q.look) = Blocks::new(p, &self.place, cap, &mut toil);
+                q.blocks_cap = cap;
                 self.pay(&mut toil)?;
             }
             if !std::mem::replace(&mut q.ready, true) {
                 let mut steps = 0;
                 let (order, guess) = self.line_order(p, &mut steps);
                 self.pay(&mut steps)?;
+                let vars: Vec<u32> = order.iter().map(|&i| p.vars[i as usize]).collect();
                 match self.walk(p, &order, guess) {
                     None => {
                         *track = Track::Shut;
                         return Ok(None);
                     }
-                    Some(None) => return Ok(Some(W::none())),
-                    Some(walk) => q.walk = walk,
+                    Some(None) => {
+                        q.done.push(LinePart::Order { vars });
+                        return Ok(Some(W::none()));
+                    }
+                    Some(walk) => {
+                        q.order = vars;
+                        q.walk = walk;
+                    }
                 }
             }
             // The turn is for the walk, not for getting ready. What is the most
@@ -1437,6 +1455,7 @@ impl<W: Weight> Solver<'_, W> {
             let room = cap.zip(q.total.cost()).filter(|_| last);
             let room = room.map(|(c, t)| c - t);
             let mut found = None;
+            let mut used_blocks = false;
             // An order that promises far too much waits for a longer turn.
             let near = |w: &&mut Walk<W>| w.need().is_none_or(|n| n / 64 <= slice);
             if let Some(w) = q.walk.as_mut().filter(near) {
@@ -1464,15 +1483,28 @@ impl<W: Weight> Solver<'_, W> {
                 };
                 match self.join(b) {
                     Ok(None) => self.held -= q.blocks.take().map_or(0, |b| b.held),
-                    Ok(w) => found = w,
+                    Ok(w) => {
+                        used_blocks = w.is_some();
+                        found = w;
+                    }
                     Err(e) if e == TURN => {}
                     Err(e) => return Err(e),
                 }
             }
             self.stop = usize::MAX;
             match found {
-                Some(w) if w.is_none() => return Ok(Some(w)),
                 Some(w) => {
+                    let part = if used_blocks {
+                        LinePart::Blocks { cap: q.blocks_cap }
+                    } else {
+                        LinePart::Order {
+                            vars: take(&mut q.order),
+                        }
+                    };
+                    q.done.push(part);
+                    if w.is_none() {
+                        return Ok(Some(w));
+                    }
                     q.total = q.total.times(&w);
                     q.parts.pop();
                     (q.walk, q.blocks, q.look, q.ready) = (None, None, true, false);
@@ -1487,6 +1519,170 @@ impl<W: Weight> Solver<'_, W> {
         }
         let past = cap.zip(q.total.cost()).is_some_and(|(c, t)| t >= c);
         Ok(Some(if past { W::none() } else { q.total.clone() }))
+    }
+
+    /// Validate that recorded line parts name valid, disjoint variable IDs.
+    pub(super) fn validate_line_parts(&self, recorded: &[LinePart]) -> Result<()> {
+        let mut seen = vec![false; self.place.len()];
+        for part in recorded {
+            if let LinePart::Order { vars } = part {
+                if vars.is_empty() {
+                    return Err(BAD_PLAN.into());
+                }
+                for &v in vars {
+                    let i = v as usize;
+                    if i >= seen.len() || std::mem::replace(&mut seen[i], true) {
+                        return Err(BAD_PLAN.into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replay a line strategy along recorded variable orders or block cuts,
+    /// skipping order search and losing turns.
+    pub(super) fn replay_along(
+        &mut self,
+        st: &State<W>,
+        cap: Option<i64>,
+        recorded: &[LinePart],
+    ) -> Result<W> {
+        self.stop = usize::MAX;
+        self.held = 0;
+        let mut st = self.whole.as_ref().unwrap_or(st).clone();
+        let sound = self.tidy(&mut st, cap, None);
+        let toil = take(&mut self.toil);
+        self.spend(toil)?;
+        if !sound {
+            return Ok(W::none());
+        }
+        let mut total = W::unit();
+        let mut q_parts = self.split(st, &mut total);
+        if cap.is_none() {
+            let mut idx = 0;
+            while let Some(p) = q_parts.pop() {
+                let part = recorded.get(idx).ok_or(BAD_PLAN)?;
+                idx += 1;
+                for (i, &v) in p.vars.iter().enumerate() {
+                    self.place[v as usize] = i as u32;
+                }
+                let w = match part {
+                    LinePart::Order { vars } => {
+                        if vars.len() != p.vars.len() {
+                            return Err(BAD_PLAN.into());
+                        }
+                        let mut order = Vec::with_capacity(vars.len());
+                        let mut seen = vec![false; p.vars.len()];
+                        for &v in vars {
+                            let pos = *self.place.get(v as usize).ok_or(BAD_PLAN)?;
+                            let pos_usize = pos as usize;
+                            if pos_usize >= p.vars.len()
+                                || p.vars[pos_usize] != v
+                                || std::mem::replace(&mut seen[pos_usize], true)
+                            {
+                                return Err(BAD_PLAN.into());
+                            }
+                            order.push(pos);
+                        }
+                        match self.walk(&p, &order, vec![]) {
+                            None => return Err(BAD_PLAN.into()),
+                            Some(None) => {
+                                return if idx == recorded.len() {
+                                    Ok(W::none())
+                                } else {
+                                    Err(BAD_PLAN.into())
+                                };
+                            }
+                            Some(Some(mut w)) => {
+                                let w = self.go(&mut w, None)?.ok_or("table budget exhausted")?;
+                                self.held = 0;
+                                w
+                            }
+                        }
+                    }
+                    LinePart::Blocks { cap: cut_cap } => {
+                        let mut toil = 0;
+                        let (Some(mut b), _) = Blocks::new(&p, &self.place, *cut_cap, &mut toil)
+                        else {
+                            return Err(BAD_PLAN.into());
+                        };
+                        self.pay(&mut toil)?;
+                        let w = self.join(&mut b)?.ok_or("table budget exhausted")?;
+                        self.held = 0;
+                        w
+                    }
+                };
+                if w.is_none() {
+                    return if idx == recorded.len() {
+                        Ok(w)
+                    } else {
+                        Err(BAD_PLAN.into())
+                    };
+                }
+                total = total.times(&w);
+            }
+            if idx != recorded.len() {
+                return Err(BAD_PLAN.into());
+            }
+            return Ok(total);
+        }
+        // Tightened cost cap: floor pruning may fix variables or split
+        // components, so project the recorded global variable order onto each
+        // surviving component.
+        let mut rank: Vec<Option<(usize, usize)>> = vec![None; self.place.len()];
+        let mut blocks_cap: Option<usize> = None;
+        for (pi, part) in recorded.iter().enumerate() {
+            match part {
+                LinePart::Order { vars } => {
+                    for (pos, &v) in vars.iter().enumerate() {
+                        rank[v as usize] = Some((pi, pos));
+                    }
+                }
+                LinePart::Blocks { cap: c } => {
+                    blocks_cap = Some(blocks_cap.map_or(*c, |old| old.max(*c)));
+                }
+            }
+        }
+        while let Some(p) = q_parts.pop() {
+            for (i, &v) in p.vars.iter().enumerate() {
+                self.place[v as usize] = i as u32;
+            }
+            let last = q_parts.is_empty();
+            let room = cap.zip(total.cost()).filter(|_| last).map(|(c, t)| c - t);
+            let all_ordered = p.vars.iter().all(|&v| rank[v as usize].is_some());
+            let w = if all_ordered {
+                let mut order: Vec<u32> = (0..p.vars.len() as u32).collect();
+                order.sort_by_key(|&i| rank[p.vars[i as usize] as usize].unwrap());
+                match self.walk(&p, &order, vec![]) {
+                    None => return Err(BAD_PLAN.into()),
+                    Some(None) => return Ok(W::none()),
+                    Some(Some(mut w)) => {
+                        let w = self.go(&mut w, room)?.ok_or("table budget exhausted")?;
+                        self.held = 0;
+                        w
+                    }
+                }
+            } else if p.vars.iter().all(|&v| rank[v as usize].is_none()) {
+                let cut_cap = blocks_cap.ok_or(BAD_PLAN)?;
+                let mut toil = 0;
+                let (Some(mut b), _) = Blocks::new(&p, &self.place, cut_cap, &mut toil) else {
+                    return Err(BAD_PLAN.into());
+                };
+                self.pay(&mut toil)?;
+                let w = self.join(&mut b)?.ok_or("table budget exhausted")?;
+                self.held = 0;
+                w
+            } else {
+                return Err(BAD_PLAN.into());
+            };
+            if w.is_none() {
+                return Ok(w);
+            }
+            total = total.times(&w);
+        }
+        let past = cap.zip(total.cost()).is_some_and(|(c, t)| t >= c);
+        Ok(if past { W::none() } else { total })
     }
 
     /// Get ready for one part. None if a condition is of a kind not known

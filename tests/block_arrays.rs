@@ -40,7 +40,10 @@ fn blocks_and_their_transpose_have_equal_multiplicity() {
             .unwrap()
             .certificate()
             .is_none());
-        assert!(c.verify_against(&m, Some(short)).is_err());
+        assert!(c.verify_against(&m, Some(Resources::with_work(0))).is_err());
+        let mut legacy = c.clone();
+        legacy.proof.finite = None;
+        assert!(legacy.verify_against(&m, Some(short)).is_err());
     }
 }
 #[test]

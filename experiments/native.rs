@@ -24,7 +24,11 @@ fn check_count(
         work: r.work - 1,
         ..limits
     };
-    if c.verify_with_resources(short).is_ok()
+    let mut legacy = c.clone();
+    legacy.finite = None;
+    if legacy.verify_with_resources(short).is_ok()
+        || c.verify_with_resources(crate::goal::Resources { work: 0, ..limits })
+            .is_ok()
         || discover_with_resources(&problem, short)
             .certificate
             .is_some()
@@ -623,3 +627,7 @@ pub use image_coefficients::study as image_coefficients;
 #[path = "evidence_status.rs"]
 mod evidence_status;
 pub use evidence_status::study as evidence_status;
+
+#[path = "finite_replay.rs"]
+mod finite_replay;
+pub use finite_replay::study as finite_replay;

@@ -4,7 +4,13 @@ What changed, newest first. Dates are those of the merge.
 
 [README](README.md) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
-## Unreleased
+## 0.3.0
+
+### 2026-12-29
+
+- **Guided finite replay.** Finite-space certificates (`nietslov/goal/v1`) record their winning strategy decisions in the optional `finite` field (`direct`, `cases`, `share`, `line` component variable orders or block cuts, and `added` whole-vs-product choices). Native `verify` checks any optimizer witness on the original expressions and follows `finite` directly at the tight cost cap without repeating exploratory turns, variable-order searches, cap raising, or witness reconstruction. Legacy certificates without `finite` remain accepted. Verified by the `finite-replay` study and documented with explicit [verification and trust boundaries](docs/reference.md#verification-and-trust-boundaries).
+- **Breaking.** Removed the 15 legacy research archive directories, `_nietslov_archive`, legacy Python archive runners, and the optional `[project.optional-dependencies] research` Python dependencies (`milfoil`, `z3-solver`, `scipy`) so the repository and Python/Rust distributions ship as a clean standalone package. Historical archive materials remain in git history at revision `7a417b2`. `nietslov.run_experiment` now calls the in-process native module directly.
+- Hardened the Lean subprocess runner with concurrent stdin/stdout/stderr pipes and a 600-second timeout, enforced duplicate JSON key rejection across all requests, fixed CLI `verify` / `lean_source` handling of `{manifest, certificate}` payloads, fixed `usize::MAX` work accounting in rule tables and fraction-sum counts, forwarded replay limits into manifest Lean compilation, guarded `mod(a, b)` for `b <= 0` in manifest compilation, guarded `goal_squares::glance` against non-finite values and `i128` overflow, released the Python GIL around long-running PyO3 calls, and removed unreferenced dead files (`src/goal_dyadic.rs`, `lean/Separation.lean`, `lean/Trace.lean`).
 
 ### 2026-12-28
 

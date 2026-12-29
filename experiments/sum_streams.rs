@@ -46,10 +46,13 @@ pub fn study() -> Result<Value> {
                 .ok_or("missing storage report")?
                 .peak_table_bytes;
             let short = Resources::with_work(d.work - 1);
+            let mut legacy = c.clone();
+            legacy.finite = None;
             if discover_with_resources(&problem, short)
                 .certificate
                 .is_some()
-                || c.verify_with_resources(short).is_ok()
+                || c.verify_with_resources(Resources::with_work(0)).is_ok()
+                || legacy.verify_with_resources(short).is_ok()
             {
                 return Err("incomplete join certified".into());
             }

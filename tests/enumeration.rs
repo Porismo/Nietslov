@@ -30,7 +30,10 @@ fn test(d: &Manifest, answer: &str) {
         .verify_against(d, Some(Resources::with_work(r.result.work)))
         .unwrap());
     let short = Resources::with_work(r.result.work - 1);
-    assert!(c.verify_against(d, Some(short)).is_err());
+    assert!(c.verify_against(d, Some(Resources::with_work(0))).is_err());
+    let mut legacy = c.clone();
+    legacy.proof.finite = None;
+    assert!(legacy.verify_against(d, Some(short)).is_err());
     assert!(d
         .discover_with_resources(short)
         .unwrap()

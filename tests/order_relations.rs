@@ -54,7 +54,10 @@ fn working_tables_and_interruption_are_checked_on_replay() {
     let c = d.certificate.unwrap();
     let short = Resources::with_work(d.work - 1);
     assert!(discover_with_resources(&p, short).certificate.is_none());
-    assert!(c.verify_with_resources(short).is_err());
+    assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
+    let mut legacy = c.clone();
+    legacy.finite = None;
+    assert!(legacy.verify_with_resources(short).is_err());
     // A table only saves work. A small one leaves the same answer or none.
     let small = Resources {
         table_bytes: 32,

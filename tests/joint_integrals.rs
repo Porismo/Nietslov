@@ -30,7 +30,10 @@ fn exact(body: Value, answer: &str) {
         .unwrap()
         .certificate()
         .is_none());
-    assert!(c.verify_against(&m, Some(short)).is_err());
+    assert!(c.verify_against(&m, Some(Resources::with_work(0))).is_err());
+    let mut legacy = c.clone();
+    legacy.proof.finite = None;
+    assert!(legacy.verify_against(&m, Some(short)).is_err());
     c.proof.answer = Answer::Value {
         value: "-999".into(),
     };
