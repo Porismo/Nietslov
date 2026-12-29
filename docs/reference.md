@@ -3433,14 +3433,8 @@ as `describe.revision`. Pin that revision to reproduce the checker. A
 metadata report `unknown`. Save the exact build in either case. Certificates
 keep their existing schema. An older checker may reject newer evidence.
 
-For the archived research, install the
-[research package](guide.md#reproduce-an-experiment). The native CLI
-looks for the Python interpreter next to it, then `python3` on PATH.
-Set `NIETSLOV_PYTHON` to the research environment's interpreter to select
-it explicitly. Before starting an archived study the runner checks
-the installed Rust binding against the CLI version and revision. A
-mismatch, a legacy runner or an unknown revision stops the run before
-it creates an evidence directory. Use matching builds from one revision.
+The earlier Python/Milfoil/Z3/C++17 historical study archives remain preserved
+in git history at revision `7a417b2` and are no longer bundled into the package.
 
 ### Further extremum certificates
 

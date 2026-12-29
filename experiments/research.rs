@@ -2,11 +2,7 @@
 use crate::{experiments, Result};
 use serde::Serialize;
 use serde_json::Value;
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::Path};
 
 #[derive(Serialize)]
 pub struct Experiment {
@@ -1047,96 +1043,6 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::joints),
     },
     Experiment {
-        name: "numerical-representations",
-        title: "A number you can use in reverse",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "discovery",
-        title: "Let the relation determine what to remember",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "rule-discovery",
-        title: "When the machine chooses its next experiment",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "substrate",
-        title: "How little does a numerical machine need to be told?",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "recognition",
-        title: "When the machine can replace part of itself",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "emergence",
-        title: "When the loop supplies its own requirement",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "compression",
-        title: "One order can build a machine and prove its behavior",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "interpretation",
-        title: "How a machine can discover a space of interpretations",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "interaction",
-        title: "How an observation can prepare its own experiment",
-        requires: &["research", "c++17"],
-        native: None,
-    },
-    Experiment {
-        name: "readiness",
-        title: "The record is in the change",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "law",
-        title: "Where a response comes from",
-        requires: &["research", "c++17"],
-        native: None,
-    },
-    Experiment {
-        name: "arrow",
-        title: "An interaction that implies a larger copy of itself",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "time",
-        title: "The empty house",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "contradiction",
-        title: "What a contradiction forces",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
-        name: "continuation",
-        title: "What continues when a decoder fails?",
-        requires: &["research"],
-        native: None,
-    },
-    Experiment {
         name: "depth",
         title: "How deep a decision graph can we address exactly?",
         requires: &[],
@@ -1149,58 +1055,6 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::reuse),
     },
 ];
-
-fn interpreter() -> PathBuf {
-    if let Some(path) = env::var_os("NIETSLOV_PYTHON") {
-        return PathBuf::from(path);
-    }
-    env::current_exe()
-        .ok()
-        .map(|exe| {
-            exe.with_file_name(if cfg!(windows) {
-                "python.exe"
-            } else {
-                "python"
-            })
-        })
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("python3"))
-}
-
-// Only the historical protocols need the optional research environment.
-fn archived(name: &str, output: Option<&Path>) -> Result<Value> {
-    let mut command = Command::new(interpreter());
-    // Older runners accept only name and output. Requiring both build
-    // arguments also prevents a legacy installation from running unchecked.
-    command.args([
-        "-I",
-        "-m",
-        "_nietslov_archive.experiments.runner",
-        env!("CARGO_PKG_VERSION"),
-        env!("NIETSLOV_REVISION"),
-        name,
-    ]);
-    if let Some(dir) = output {
-        command.arg(dir);
-    }
-    let reply = command
-        .output()
-        .map_err(|e| format!("install nietslov[research] to reproduce {name} ({e})"))?;
-    if !reply.status.success() {
-        let detail = String::from_utf8_lossy(&reply.stderr);
-        if detail.contains("No module named '_nietslov_archive") {
-            return Err(format!("install nietslov[research] to reproduce {name}"));
-        }
-        if detail.contains("TypeError: run_experiment()") {
-            return Err(
-                "incompatible research runner, install the matching nietslov[research] revision"
-                    .into(),
-            );
-        }
-        return Err(detail.trim().into());
-    }
-    serde_json::from_slice(&reply.stdout).map_err(|e| format!("invalid {name} report ({e})"))
-}
 
 /// A study has to say which of its answers have no Lean export. An export
 /// that fails unannounced is an error.
@@ -1250,24 +1104,20 @@ pub fn run(name: &str, output: Option<&Path>) -> Result<Value> {
     if output.is_some_and(Path::exists) {
         return Err("output directory already exists".into());
     }
-    let result = if let Some(run) = study.native {
-        let result = run()?;
-        if let Some(dir) = output {
-            if let Some(parent) = dir.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::create_dir(dir).map_err(|e| e.to_string())?;
-            if study.requires == LEAN {
-                proofs(dir, &result)?;
-            }
-            let text = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
-            fs::write(dir.join("result.json"), text + "\n").map_err(|e| e.to_string())?;
-        }
-        result
-    } else {
-        archived(name, output)?
-    };
+    let run = study
+        .native
+        .ok_or_else(|| format!("unknown experiment {name}"))?;
+    let result = run()?;
     if let Some(dir) = output {
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::create_dir(dir).map_err(|e| e.to_string())?;
+        if study.requires == LEAN {
+            proofs(dir, &result)?;
+        }
+        let text = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
+        fs::write(dir.join("result.json"), text + "\n").map_err(|e| e.to_string())?;
         fs::write(
             dir.join("revision.txt"),
             concat!(env!("NIETSLOV_REVISION"), "\n"),

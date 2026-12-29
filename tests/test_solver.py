@@ -3,7 +3,6 @@ from fractions import Fraction
 from itertools import product
 from random import Random
 from unittest import TestCase
-from unittest.mock import patch
 
 import nietslov as ns
 from installed_cli import command
@@ -402,32 +401,3 @@ class InterfaceTests(TestCase):
                 self.assertEqual(
                     json.loads(response.stdout), dict(ok=True, result=expected)
                 )
-
-
-class ReproductionTests(TestCase):
-    def test_reference_output_cannot_fill_in_for_a_missing_computation(self):
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from _nietslov_archive.experiments import runner as research
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            study = root / "probe"
-            study.mkdir()
-            (study / "input.json").write_text("[1,2]")
-            (study / "answer.json").write_text("3")
-            (study / "replay.json").write_text("{}")
-            (study / "measure.py").write_text(
-                "from pathlib import Path\n"
-                "assert Path('input.json').is_file()\n"
-                "assert not Path('answer.json').exists()\n"
-                "Path('replay.json').write_text('{}')\n"
-            )
-            with (
-                patch.object(research, "_ROOT", root),
-                patch.object(research, "find_spec", return_value=True),
-                patch.dict(research.STEPS, probe="measure"),
-                patch.dict(research.INPUTS, probe="input.json"),
-                self.assertRaisesRegex(RuntimeError, "did not regenerate answer.json"),
-            ):
-                research.run_experiment("probe")

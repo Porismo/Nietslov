@@ -23,14 +23,14 @@ Merging needs an approval from someone other than the last person to push.
 cargo test --locked --release
 ```
 
-The tests expect Lean 4.37.1 to be the first `lean` on your `PATH`. Add `-- --include-ignored` to run the external proof checks too. To check the installed Python interfaces, install the research package in a Python 3.13 virtual environment first.
+The tests expect Lean 4.37.1 to be the first `lean` on your `PATH`. Add `-- --include-ignored` to run the external proof checks too. To check the installed Python interfaces, install the package in a Python 3.13 virtual environment first.
 
 ```sh
-python -m pip install '.[research]'
+python -m pip install .
 python -m unittest discover -s tests
 ```
 
-To repeat the published studies, install the CLI and run [the study script](.github/studies.sh). It runs every study that needs neither Python packages nor a C++ compiler, each as `nietslov run NAME --output DIR` in a new folder outside the checkout, and fails if any of them fails. The studies marked `[Lean 4.37.1]` need that Lean first on your `PATH`. Name `base`, `lean` or single studies to run fewer. The script needs `jq`.
+To repeat the published studies, install the CLI and run [the study script](.github/studies.sh). It runs every study, each as `nietslov run NAME --output DIR` in a new folder outside the checkout, and fails if any of them fails. The studies marked `[Lean 4.37.1]` need that Lean first on your `PATH`. Name `base`, `lean` or single studies to run fewer. The script needs `jq`.
 
 ```sh
 cargo install --locked --path .

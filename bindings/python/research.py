@@ -2,28 +2,23 @@
 
 import json
 from pathlib import Path
-import subprocess
-import sysconfig
+
+from . import _native
 
 
-def _request(**request):
-    binary = Path(sysconfig.get_path("scripts")) / "nietslov"
-    reply = subprocess.run(
-        [binary, "agent"], input=json.dumps(request), capture_output=True, text=True
-    )
-    body = json.loads(reply.stdout)
-    if not body["ok"]:
-        raise RuntimeError(body["error"])
-    return body["result"]
+def _invoke(operation, **kwargs):
+    given = {k: v for k, v in kwargs.items() if v is not None}
+    try:
+        return json.loads(_native.invoke(operation, json.dumps(given)))
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def list_experiments():
-    return _request(operation="list")
+    return _invoke("list")
 
 
 def run_experiment(name, output=None):
     if output is not None and Path(output).exists():
         raise FileExistsError(output)
-    return _request(
-        operation="run", name=name, output=None if output is None else str(output)
-    )
+    return _invoke("run", name=name, output=None if output is None else str(output))

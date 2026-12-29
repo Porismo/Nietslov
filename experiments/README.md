@@ -1111,7 +1111,7 @@ and exclude setup. The timing depends on graph size and machine load.
 
 ## Can successive readings replace richer arithmetic?
 
-In [continuation](../continuation/README.md), one snapshot with rational drive
+In [continuation](https://github.com/Porismo/Nietslov/blob/7a417b2/continuation/README.md), one snapshot with rational drive
 recovered the linear decoder for only 5 of 112 six-site networks. That
 study used algebraic numbers to carry several independent values in one
 snapshot.
@@ -1129,7 +1129,7 @@ from one step to the next, testing whether a new caller can resume it.
 
 At step four, keeping only that snapshot recovers 5 decoders. Learning from
 all four recovers 84. At each step the recovered networks match exactly
-those in the [earlier control](../continuation/controls.json) at the corresponding
+those in the [earlier control](controls.json) at the corresponding
 algebraic degree. This agreement holds for these 112 networks.
 
 We check that the learned and reference spaces have equal dimension and
