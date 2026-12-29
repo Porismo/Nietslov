@@ -59,9 +59,31 @@ fn arguments(op: &str, args: &[String]) -> Result<Value> {
         ("run", [name, flag, dir]) if flag == "--output" => Ok(json!({"name":name,"output":dir})),
         ("run", _) => Err("expected run NAME [--output DIR]".into()),
         ("verify", [flag, verifier, raw]) if flag == "--verifier" => {
-            Ok(json!({"certificate":parse(raw)?,"verifier":verifier}))
+            let mut input = parse(raw)?;
+            if input
+                .as_object()
+                .is_some_and(|o| o.contains_key("certificate"))
+            {
+                if input.get("verifier").is_some() {
+                    return Err("duplicate verifier".into());
+                }
+                input["verifier"] = json!(verifier);
+                Ok(input)
+            } else {
+                Ok(json!({"certificate":input,"verifier":verifier}))
+            }
         }
-        ("lean_source", [flag, raw]) if flag == "--raw" => Ok(json!({"certificate":parse(raw)?})),
+        ("lean_source", [flag, raw]) if flag == "--raw" => {
+            let input = parse(raw)?;
+            if input
+                .as_object()
+                .is_some_and(|o| o.contains_key("certificate"))
+            {
+                Ok(input)
+            } else {
+                Ok(json!({"certificate":input}))
+            }
+        }
         ("manifest" | "compile_manifest", [raw, flags @ ..]) => {
             let text = if raw == "-" {
                 io::read_to_string(io::stdin()).map_err(|e| e.to_string())?

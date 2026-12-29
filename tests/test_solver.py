@@ -237,7 +237,7 @@ class InterfaceTests(TestCase):
         result = ns.construct("Space draw x,y from [1,1,1,2,2]; probability x=y")
         self.assertEqual(result["answer"]["value"], "2/5")
         self.assertEqual(result["goal"], "measure")
-        self.assertTrue(ns.verify(result["certificate"]))
+        self.assertTrue(ns.verify(result["certificate"])["valid"])
 
     def test_theory(self):
         question = "Theory R:Rectangle; R.area=21; R.height=3; find R.width"
@@ -245,7 +245,7 @@ class InterfaceTests(TestCase):
         result = ns.construct(question, include=[ns.library("shapes")])
         self.assertEqual(result["answer"]["value"], "7")
         self.assertEqual(ns.construct(result["interpretation"])["answer"], result["answer"])
-        self.assertTrue(ns.verify(result["certificate"]))
+        self.assertTrue(ns.verify(result["certificate"])["valid"])
 
     def test_manifest_binding(self):
         manifest = {"version": 1, "goal": {"evaluate": "7*13"}}

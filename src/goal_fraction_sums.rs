@@ -85,7 +85,8 @@ impl Sum {
         usage.workers_used = lanes;
         let room = usage.limits.table_bytes / lanes;
         let peak = AtomicUsize::new(0);
-        let mut steps = left.saturating_mul(GRAIN);
+        let start = left.saturating_mul(GRAIN);
+        let mut steps = start;
         let count = Pool::run(lanes, &mut steps, |lane, credit| {
             let mut c = Count {
                 kinds: &self.kinds,
@@ -102,7 +103,7 @@ impl Sum {
             peak.fetch_add(c.used, Relaxed);
             r
         });
-        *left = steps / GRAIN;
+        *left -= (start - steps).div_ceil(GRAIN).min(*left);
         usage.table(peak.into_inner())?;
         Ok(Answer::Count {
             count: count?.to_string(),

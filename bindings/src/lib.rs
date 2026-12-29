@@ -11,17 +11,21 @@ fn parse(raw: &str) -> PyResult<Value> {
 }
 
 #[pyfunction]
-fn invoke(op: &str, request: &str) -> PyResult<String> {
-    nietslov::Session::default()
-        .call(op, &parse(request)?)
-        .map(|v| v.to_string())
-        .map_err(error)
+fn invoke(py: Python<'_>, op: &str, request: &str) -> PyResult<String> {
+    let parsed = parse(request)?;
+    py.detach(|| {
+        nietslov::Session::default()
+            .call(op, &parsed)
+            .map(|v| v.to_string())
+            .map_err(error)
+    })
 }
 
 #[pyfunction]
 fn binary_span(py: Python<'_>, rows: Vec<Nat>) -> PyResult<Bound<'_, PyDict>> {
+    let basis = py.detach(|| linear::binary_span(rows));
     let out = PyDict::new(py);
-    for (i, v) in linear::binary_span(rows) {
+    for (i, v) in basis {
         out.set_item(i, v)?;
     }
     Ok(out)
@@ -34,7 +38,9 @@ fn modular(
     queries: Vec<Vec<Int>>,
     modulus: Int,
 ) -> PyResult<Bound<'_, PyDict>> {
-    let model = linear::factor_mod(&rows, &queries, &modulus).map_err(error)?;
+    let model = py
+        .detach(|| linear::factor_mod(&rows, &queries, &modulus))
+        .map_err(error)?;
     let result = PyDict::new(py);
     result.set_item("ports", model.ports)?;
     result.set_item("weights", model.weights)?;
@@ -44,16 +50,19 @@ fn modular(
 
 #[pyfunction]
 fn reachable(
+    py: Python<'_>,
     graph: Vec<Vec<usize>>,
     starts: Vec<usize>,
     allowed: Option<Vec<usize>>,
 ) -> PyResult<(Vec<usize>, Vec<usize>)> {
-    let result = finite::reachable(&graph, &starts, allowed.as_deref()).map_err(error)?;
+    let result = py
+        .detach(|| finite::reachable(&graph, &starts, allowed.as_deref()))
+        .map_err(error)?;
     Ok((result.states, result.distances))
 }
 #[pyfunction]
-fn cycles(successor: Vec<usize>) -> PyResult<Vec<Vec<usize>>> {
-    finite::cycles(&successor).map_err(error)
+fn cycles(py: Python<'_>, successor: Vec<usize>) -> PyResult<Vec<Vec<usize>>> {
+    py.detach(|| finite::cycles(&successor)).map_err(error)
 }
 
 #[pyclass(frozen, module = "nietslov._native")]

@@ -1,10 +1,14 @@
 //! Optional external checker. Only exact numbers enter the bundled Lean proof.
 use crate::{exclusion::Certificate, Rational, Result};
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const CHECKER: &str = include_str!("../lean/Limit.lean");
 pub const TOOLCHAIN: &str = include_str!("../lean/lean-toolchain");
+/// Upper bound on a single Lean invocation so a pathological file cannot hang
+/// `verify` or an `agent --jsonl` session indefinitely.
+const TIMEOUT: Duration = Duration::from_secs(600);
 
 fn rationals(xs: &[Rational]) -> String {
     xs.iter()
@@ -45,18 +49,78 @@ fn lean() -> Command {
     cmd
 }
 
-fn check(source: &str) -> Result<Output> {
-    let mut child = lean()
-        .args(["-DwarningAsError=true", "--stdin"])
+fn run_with_stdin(mut cmd: Command, source: &str, timeout: Duration) -> Result<Output> {
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start Lean ({e})"))?;
-    let sent = child.stdin.take().unwrap().write_all(source.as_bytes());
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    sent.map_err(|e| e.to_string())?;
-    Ok(output)
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let bytes = source.as_bytes();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let result = stdin.write_all(bytes);
+            drop(stdin);
+            result
+        });
+        let out_reader = scope.spawn(move || {
+            let mut buf = Vec::new();
+            let result = stdout.read_to_end(&mut buf);
+            result.map(|_| buf)
+        });
+        let err_reader = scope.spawn(move || {
+            let mut buf = Vec::new();
+            let result = stderr.read_to_end(&mut buf);
+            result.map(|_| buf)
+        });
+        let started = Instant::now();
+        let mut delay = Duration::from_millis(1);
+        let status = loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => break status,
+                None if started.elapsed() >= timeout => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = writer.join();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    return Err(format!("Lean timed out after {}s", timeout.as_secs()));
+                }
+                None => {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(50));
+                }
+            }
+        };
+        let sent = writer.join().map_err(|_| "Lean stdin writer panicked")?;
+        let stdout = out_reader
+            .join()
+            .map_err(|_| "Lean stdout reader panicked")?
+            .map_err(|e| e.to_string())?;
+        let stderr = err_reader
+            .join()
+            .map_err(|_| "Lean stderr reader panicked")?
+            .map_err(|e| e.to_string())?;
+        if let Err(e) = sent {
+            if status.success() || e.kind() != ErrorKind::BrokenPipe {
+                return Err(e.to_string());
+            }
+        }
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    })
+}
+
+fn check(source: &str) -> Result<Output> {
+    let mut cmd = lean();
+    cmd.args(["-DwarningAsError=true", "--stdin"]);
+    run_with_stdin(cmd, source, TIMEOUT)
 }
 
 fn proved(output: &Output, name: &str) -> bool {
@@ -142,4 +206,25 @@ pub fn verify(c: &Certificate) -> Result<bool> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn large_stdin_does_not_deadlock_and_preserves_stderr_on_early_exit() {
+        let big = "x".repeat(256 * 1024);
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo early-diagnostic >&2; exit 2"]);
+        let out = run_with_stdin(cmd, &big, Duration::from_secs(5)).unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("early-diagnostic"));
+
+        let mut slow = Command::new("sh");
+        slow.args(["-c", "sleep 5"]);
+        let err = run_with_stdin(slow, "", Duration::from_millis(50)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+    }
 }

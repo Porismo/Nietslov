@@ -52,11 +52,28 @@ impl<'de> Visitor<'de> for Unique {
     }
 }
 
-/// Parse a wire request, preserving arbitrary precision number handling.
+/// Parse a wire request, preserving arbitrary precision number handling and
+/// rejecting duplicate object keys anywhere in the payload.
 pub fn parse_request(text: &str) -> Result<Value> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    if value.get("manifest").is_some() || value["certificate"].get("manifest").is_some() {
-        serde_json::from_str::<Unique>(text).map_err(|e| e.to_string())?;
-    }
+    serde_json::from_str::<Unique>(text).map_err(|e| e.to_string())?;
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_request;
+
+    #[test]
+    fn rejects_duplicate_keys_in_all_requests() {
+        for raw in [
+            r#"{"problem":"Evaluate 1+1","problem":"Evaluate 2+2"}"#,
+            r#"{"certificate":{"answer":{"value":"999","value":"4"}}}"#,
+            r#"{"certificate":{"manifest":{"version":1}},"certificate":{"schema":"nietslov/goal/v1"}}"#,
+        ] {
+            let err = parse_request(raw).unwrap_err();
+            assert!(err.contains("duplicate key"), "{raw}: {err}");
+        }
+        assert!(parse_request(r#"{"problem":"Evaluate 2+2"}"#).is_ok());
+    }
 }
