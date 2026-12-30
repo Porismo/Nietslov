@@ -75,7 +75,10 @@ fn replay_charges_transitions_and_memory_only_saves_them() {
         ..budget
     };
     assert!(discover_with_resources(RING, short).certificate.is_none());
-    assert!(c.verify_with_resources(short).is_err());
+    assert!(c.verify_with_resources(Resources::with_work(0)).is_err());
+    let mut legacy = c.clone();
+    legacy.finite = None;
+    assert!(legacy.verify_with_resources(short).is_err());
     let bare = Resources {
         table_bytes: 0,
         ..Resources::default()

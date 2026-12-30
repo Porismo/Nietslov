@@ -51,6 +51,7 @@ pub use rules::{Rule, Rules, RULES};
 mod sum;
 pub use finite::IndexTrial;
 pub use input::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
+pub use parts::{FinitePlan, FiniteStep, LinePart};
 pub use roots::{LinearFactor, RootSearch};
 
 // The original problem travels with a projection. Admission and the
@@ -377,6 +378,9 @@ pub struct Certificate {
     pub projection: Option<Projection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composition: Option<Composition>,
+    /// Strategy choices recorded during finite discovery for guided native replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finite: Option<FinitePlan>,
     /// What the problem assumes. Replay demands the same list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<Assumption>,
@@ -1295,6 +1299,7 @@ fn search(
                 answer,
                 projection: None,
                 composition: Some(proof),
+                finite: None,
             });
         }
         Err(reason) if left < budget - spent => result.reason = Some(reason),
@@ -1326,6 +1331,14 @@ pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Disco
         result.resources = Some(usage);
         result
     })
+}
+
+fn supports_finite_plan(space: Option<&input::Space>) -> bool {
+    match space {
+        Some(input::Space::Axes(_)) => true,
+        Some(input::Space::Factored(g)) => g.finite_axes() && !g.is_long(),
+        _ => false,
+    }
 }
 
 fn direct_search(
@@ -1370,6 +1383,7 @@ fn direct_search(
                         steps: vec![],
                     }),
                     projection: None,
+                    finite: None,
                     problem: problem.into(),
                     depth: 0,
                     answer,
@@ -1417,15 +1431,24 @@ fn direct_search(
         DEPTH + 1
     };
     for depth in 0..rounds {
+        let record_finite = depth == 0 && supports_finite_plan(p.space.as_ref());
+        if record_finite {
+            usage.record = Some(vec![]);
+        }
         let attempt = p.at(depth, &mut left, &mut result.trials, usage);
+        let recorded = usage.record.take();
         result.work = initial - left;
         match attempt {
             Ok(Some(answer)) => {
+                let finite = recorded
+                    .filter(|steps| !steps.is_empty())
+                    .map(|steps| FinitePlan { steps });
                 result.certificate = Some(Certificate {
                     schema: SCHEMA.to_string(),
                     composition: None,
                     assumptions: vec![],
                     projection: None,
+                    finite,
                     problem: problem.to_string(),
                     depth,
                     answer,
@@ -1475,6 +1498,7 @@ fn direct_search(
                     plan: CompositionPlan::Relations,
                     steps: vec![],
                 }),
+                finite: None,
             });
             return result;
         }
@@ -1510,6 +1534,7 @@ fn direct_search(
                     composition: None,
                     assumptions: vec![],
                     projection: proof,
+                    finite: None,
                 })
             }
             Err(e) => result.reason = Some(e),
@@ -1540,6 +1565,7 @@ fn direct_search(
                     plan,
                     steps: vec![],
                 }),
+                finite: None,
             })
         }
         Ok(None) => {
@@ -1711,6 +1737,7 @@ impl Certificate {
             answer,
             projection: None,
             composition: None,
+            finite: None,
             assumptions: vec![],
         }
     }
@@ -1733,7 +1760,7 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth != 0 {
             return Err("invalid composition header".into());
         }
-        if self.projection.is_some() {
+        if self.projection.is_some() || self.finite.is_some() {
             return Err("invalid composition header".into());
         }
         if matches!(
@@ -1836,7 +1863,7 @@ impl Certificate {
         let bound = matches!(self.answer, Answer::Bound { .. });
         if bound || squares.is_some() {
             let alone = !bound || self.projection.is_none();
-            if self.depth != 0 || !alone || self.composition.is_some() {
+            if self.depth != 0 || !alone || self.composition.is_some() || self.finite.is_some() {
                 return Err("invalid bound depth".into());
             }
             let mut left = limits.map_or(squares::REPLAY, |l| l.work);
@@ -1928,6 +1955,24 @@ impl Certificate {
             }
             return Ok(p);
         }
+        if self.finite.is_some() {
+            let finite_space = supports_finite_plan(p.space.as_ref());
+            let sublevel = matches!(
+                self.answer,
+                Answer::Extremum {
+                    identity: Some(BoundIdentity::Sublevel),
+                    ..
+                }
+            );
+            if self.depth != 0
+                || !finite_space
+                || sublevel
+                || self.projection.is_some()
+                || self.composition.is_some()
+            {
+                return Err("unexpected finite replay plan".into());
+            }
+        }
         if let Some(space @ input::Space::Factored(g)) = &p.space {
             if export {
                 // Give the reason for a refusal before a long replay.
@@ -1940,14 +1985,24 @@ impl Certificate {
             s.proof(&self.problem, &p, &self.answer, 0)?;
         }
         let mut usage = ResourceUsage::new(limits);
+        if let Some(plan) = &self.finite {
+            usage.replay = Some(parts::FiniteReplay::new(plan, &self.answer)?);
+        }
         let mut answer = p.at(self.depth, &mut limit, &mut vec![], &mut usage);
         // Projection certificates were handled above. A direct witness
         // takes precedence over the integer fallback here as in discovery.
-        if self.depth == 0 && !matches!(answer, Ok(Some(_))) && p.natural_domain() {
+        if self.depth == 0
+            && self.finite.is_none()
+            && !matches!(answer, Ok(Some(_)))
+            && p.natural_domain()
+        {
             p.finite = Some(finite::Domain::Inferred);
             answer = p.at(0, &mut limit, &mut vec![], &mut usage);
         }
         let answer = answer?;
+        if let Some(replay) = &usage.replay {
+            replay.finish()?;
+        }
         if answer.as_ref() != Some(&self.answer) {
             return Err("answer does not follow".into());
         }

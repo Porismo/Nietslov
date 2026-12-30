@@ -70,6 +70,12 @@ pub struct ResourceUsage {
     /// What an interrupted search for a best value has ruled out.
     #[serde(skip)]
     pub(super) proved: Option<(BoundDirection, Rational)>,
+    /// Strategy steps recorded during finite discovery.
+    #[serde(skip)]
+    pub(super) record: Option<Vec<super::FiniteStep>>,
+    /// Guided strategy steps consumed during finite certificate replay.
+    #[serde(skip)]
+    pub(super) replay: Option<super::parts::FiniteReplay>,
 }
 
 impl ResourceUsage {
@@ -82,6 +88,8 @@ impl ResourceUsage {
             required_table_bytes: None,
             excluded_through: None,
             proved: None,
+            record: None,
+            replay: None,
         }
     }
 

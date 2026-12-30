@@ -34,10 +34,14 @@ fn histogram(n: usize) -> Vec<Vec<usize>> {
 fn check(cases: &mut Vec<Value>, problem: String, expected: usize) -> Result<()> {
     let r = discover(&problem, 2_000_000);
     let mut c = r.certificate.ok_or("tree count missing")?;
+    let mut legacy = c.clone();
+    legacy.finite = None;
     if !matches!(&c.answer, Answer::Count{count} if count==&expected.to_string())
         || c.problem != problem
         || !c.verify()
-        || c.verify_with_resources(Resources::with_work(r.work - 1))
+        || c.verify_with_resources(Resources::with_work(0)).is_ok()
+        || legacy
+            .verify_with_resources(Resources::with_work(r.work - 1))
             .is_ok()
         || discover(&problem, r.work - 1).certificate.is_some()
     {

@@ -877,6 +877,25 @@ impl<'a> Reader<'a> {
             terms = terms.filter(|_| apart.is_some_and(|a| a.1));
             whole = terms.as_ref().is_none_or(|t| t.len() > 1);
         }
+        if let Some(replay) = usage.replay.as_mut() {
+            let apart = match replay.take() {
+                Ok(crate::goal::FiniteStep::Added { apart }) => apart,
+                Ok(_) => return Some(Err("invalid finite replay plan".into())),
+                Err(e) => return Some(Err(e)),
+            };
+            return if apart {
+                let Some(terms) = terms.as_deref() else {
+                    return Some(Err("invalid finite replay plan".into()));
+                };
+                self.apart(q, terms, left, usage)
+            } else {
+                if !whole {
+                    return Some(Err("invalid finite replay plan".into()));
+                }
+                q.total(left, usage)
+                    .map(|t| t.map(|t| (Q::from_integer(t.0.into()), Q::new(t.1, by.into()))))
+            };
+        }
         let mut turn = TURN;
         loop {
             for way in [true, false] {
@@ -887,6 +906,7 @@ impl<'a> Reader<'a> {
                 let both = whole && terms.is_some();
                 let mut own = if both { turn.min(*left) } else { *left };
                 *left -= own;
+                let mark = usage.record.as_ref().map(Vec::len);
                 let found = match &terms {
                     Some(terms) if !way => self.apart(q, terms, &mut own, usage),
                     _ => (q.total(&mut own, usage))
@@ -894,13 +914,31 @@ impl<'a> Reader<'a> {
                 };
                 *left += own;
                 match found {
-                    Some(Err(e)) if both && e == EXHAUSTED && *left > 0 => {}
+                    Some(Ok(v)) => {
+                        if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                            steps.insert(mark, crate::goal::FiniteStep::Added { apart: !way });
+                        }
+                        return Some(Ok(v));
+                    }
+                    Some(Err(e)) if both && e == EXHAUSTED && *left > 0 => {
+                        if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                            steps.truncate(mark);
+                        }
+                    }
                     None | Some(Err(_)) if both => {
+                        if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                            steps.truncate(mark);
+                        }
                         // The other way goes on alone.
                         whole &= !way;
                         terms = terms.filter(|_| way);
                     }
-                    found => return found,
+                    found => {
+                        if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                            steps.truncate(mark);
+                        }
+                        return found;
+                    }
                 }
             }
             turn *= 4;
@@ -999,6 +1037,19 @@ fn sum_step(s: Sum, at: &HashMap<Id, u32>, out: &mut Vec<Step>) -> Option<Step> 
     small(s.base).then_some(Step::Sum(s.base, terms))
 }
 
+fn scaled_cost(answer: &Answer, sign: i64, by: i64) -> Option<i64> {
+    let text = match answer {
+        Answer::Value { value } | Answer::Extremum { value, .. } => value,
+        _ => return None,
+    };
+    let q: Q = text.parse().ok()?;
+    let scaled = q * Int::from(by);
+    if !scaled.is_integer() {
+        return None;
+    }
+    i64::try_from(scaled.to_integer()).ok()?.checked_mul(sign)
+}
+
 impl Graph {
     /// Answer a question about finite lists.
     pub(super) fn choices(
@@ -1008,8 +1059,19 @@ impl Graph {
         usage: &mut ResourceUsage,
     ) -> Result<Answer> {
         *left = left.checked_sub(1).ok_or("budget exhausted")?;
-        self.chosen(p, left, usage)
-            .unwrap_or_else(|| self.listed(p, left))
+        let mark = usage.record.as_ref().map(Vec::len);
+        match self.chosen(p, left, usage) {
+            Some(result) => result,
+            None => {
+                if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                    steps.truncate(mark);
+                }
+                if usage.replay.is_some() {
+                    return Err("invalid finite replay plan".into());
+                }
+                self.listed(p, left)
+            }
+        }
     }
 
     /// None: some number is too large.
@@ -1103,7 +1165,18 @@ impl Graph {
             let mut ends = vec![];
             for sign in [1, -1] {
                 q.target = r.steps(&[(sign, target)])?;
-                match q.least(left, usage)?.map(|c| c.0) {
+                let found = if let Some(replay) = &usage.replay {
+                    if !matches!(replay.answer(), Answer::Value { .. }) {
+                        return Some(Err("invalid finite replay plan".into()));
+                    }
+                    let Some(expected) = scaled_cost(replay.answer(), sign, by) else {
+                        return Some(Err("invalid finite replay plan".into()));
+                    };
+                    q.least_capped(Some(expected), left, usage)?
+                } else {
+                    q.least(left, usage)?
+                };
+                match found.map(|c| c.0) {
                     Ok(Some(v)) => ends.push(sign * v),
                     Ok(None) => return Some(none(self)),
                     Err(e) => {
@@ -1141,6 +1214,26 @@ impl Graph {
             Err(e)
         };
         if self.witness {
+            if let Some(replay) = &usage.replay {
+                return Some(match replay.answer().clone() {
+                    Answer::Empty => match q.least_capped(None, left, usage)? {
+                        Err(e) => stopped(e, usage),
+                        Ok(c) if c.0.is_none() => none(self),
+                        Ok(_) => Err("answer does not follow".into()),
+                    },
+                    ans @ Answer::Extremum { identity: None, .. } => {
+                        let Some(expected) = scaled_cost(&ans, sign, by) else {
+                            return Some(Err("invalid finite replay plan".into()));
+                        };
+                        match q.no_better(expected, left, usage)? {
+                            Err(e) => stopped(e, usage),
+                            Ok(true) => Ok(ans),
+                            Ok(false) => Err("answer does not follow".into()),
+                        }
+                    }
+                    _ => Err("invalid finite replay plan".into()),
+                });
+            }
             return Some(match q.best(left, usage)? {
                 Err(e) => stopped(e, usage),
                 Ok(None) => none(self),
@@ -1157,7 +1250,18 @@ impl Graph {
                 }
             });
         }
-        Some(match q.least(left, usage)? {
+        let found = if let Some(replay) = &usage.replay {
+            if !matches!(replay.answer(), Answer::Value { .. }) {
+                return Some(Err("invalid finite replay plan".into()));
+            }
+            let Some(expected) = scaled_cost(replay.answer(), sign, by) else {
+                return Some(Err("invalid finite replay plan".into()));
+            };
+            q.least_capped(Some(expected), left, usage)?
+        } else {
+            q.least(left, usage)?
+        };
+        Some(match found {
             Err(e) => stopped(e, usage),
             Ok(c) => match c.0 {
                 None => none(self),

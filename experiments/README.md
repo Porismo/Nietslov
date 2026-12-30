@@ -173,6 +173,34 @@ On e32467b all 16 commands with evidence exited with status 0, including
 seven with rejected evidence and two without a verdict. Now only the seven
 intact replays do. The printed verdicts and the agent replies are identical.
 
+## Guided finite replay
+
+Run `nietslov run finite-replay --output replay` outside the checkout with
+the standard installation. The [study](finite_replay.rs) compares guided
+native replay (using the recorded `finite` plan on `nietslov/goal/v1`
+certificates) against unguided legacy replay (stripping `finite`) across
+eleven finite questions covering every recorded strategy variant (`direct`,
+`cases`, `share`, `line` variable orders, `line` block cuts, and `added`
+whole-vs-product choices) as well as `minimizer`, `maximizer`,
+`probability`, `alike` orbit counts and `find`. Each answer is checked
+against an independent control, and tampered answers, truncated/trailing
+plans, duplicate or out-of-range variable indices and plans attached to
+non-finite certificates are verified to be rejected.
+
+| Case | Strategy | Unguided work | Guided work | Saved |
+| --- | --- | ---: | ---: | ---: |
+| `alternating-line` | `line` (`order`) | 297 | 34 | 263 |
+| `latin-blocks` | `line` (`blocks`) | 658 | 224 | 434 |
+| `no-rect-share-max` | `share` | 7,846 | 693 | 7,153 |
+| `no-rect-share-maximizer` | `cases` (optimality only) | 2,411 | 844 | 1,567 |
+| `assignment-minimizer` | `cases` (dual bound) | 14 | 1 | 13 |
+| Remaining 6 first-turn cases | `added`, `cases`, `direct` | 842 | 842 | 0 |
+| **Total (11 cases)** | **all 8 tags** | **12,068** | **2,638** | **9,430** |
+
+Guided replay uses at most as much work as unguided replay on every case
+and cuts total replay work across the suite from 12,068 to 2,638 units
+(78.1% less).
+
 On 916c99a five of the seven commands with null started a new search and
 exited with status 0. Only the two `verify` commands failed. Now all seven
 are errors, for the CLI and the agent alike.

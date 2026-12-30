@@ -38,7 +38,12 @@ fn tight_rectangle_is_checked_instead_of_assumed() {
                 .verify_against(&input, Some(Resources::with_work(r.result.work)))
                 .unwrap());
             let short = Resources::with_work(r.result.work - 1);
-            assert!(c.verify_against(&input, Some(short)).is_err());
+            assert!(c
+                .verify_against(&input, Some(Resources::with_work(0)))
+                .is_err());
+            let mut legacy = c.clone();
+            legacy.proof.finite = None;
+            assert!(legacy.verify_against(&input, Some(short)).is_err());
             assert!(input
                 .discover_with_resources(short)
                 .unwrap()

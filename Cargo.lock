@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "nietslov"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "num-bigint",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "nietslov-python"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "nietslov",
  "pyo3",

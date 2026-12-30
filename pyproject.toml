@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nietslov"
-version = "0.2.6"
+version = "0.3.0"
 description = "Exact representations of observations and finite relations"
 requires-python = ">=3.10"
 license = "MIT"

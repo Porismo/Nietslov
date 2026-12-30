@@ -1110,6 +1110,43 @@ claim. The Rust compiler and the caller's translation remain outside that
 kernel proof. Keep timeouts, unavailable exports and inconclusive searches
 separate from fully verified answers.
 
+### Verification and trust boundaries
+
+Different certificate kinds carry different forms of evidence, and native
+verification and Lean 4.37.1 verification have distinct trusted computing
+bases.
+
+- **Standalone witnesses (native).** Algebraic bounds (`squares`, `powers`,
+  `split`, `rank`, `levels`, `inner`), elimination `projection`s,
+  `composition` plans, complete root and factor sets, polynomial operators,
+  affine limits (`nietslov/affine-limit/v1`) and polynomial `questions`
+  certificates verify explicit mathematical witnesses directly without
+  repeating discovery.
+- **Guided finite replay (native).** Finite-space certificates record their
+  winning strategy choices in `finite.steps` (`direct`, `cases`, `share`,
+  `line` with component variable orders or block cuts, and `added`
+  whole-vs-product choices). Native `verify` checks any attaining optimizer
+  example on the original expressions first, then replays the recorded plan
+  directly at the tight cost cap without repeating exploratory turns,
+  variable-order searches, cap raising or witness reconstruction. Legacy
+  certificates without `finite` remain accepted and replay without guidance.
+- **Re-executed bounded searches (native).** Partial bounds
+  (`nietslov/bound/v2`), growing integer `sublevel` searches, long-range
+  period decompositions and unguided finite certificates re-run their bounded
+  search within the replay budget.
+- **Lean 4.37.1 kernel proofs (`verifier: "lean"`).** Exported Lean files
+  compile standalone against pinned Lean 4.37.1 and end with
+  `#print axioms certified`, admitting only Lean's standard axioms
+  (`propext`, `Classical.choice`, `Quot.sound`) with no custom axioms and no
+  `sorry`. Real-number theorems that need roots or Archimedean ordering carry
+  explicit typeclass or field hypotheses, and random-moment exports
+  (`lean/Means.lean`) take the stated moment laws as explicit hypotheses.
+  For manifests, Rust's `Manifest::lower` binds manifest syntax to the
+  compiled problem (with `lean_with` proving `entries ∧ question` for rule
+  tables and random laws); the Rust parser/compiler and the caller's
+  translation from prose to formal declaration remain outside the Lean kernel
+  proof.
+
 ### Additional mathematical objects
 
 In `nietslov describe manifest`, each example is a complete executable
@@ -1492,14 +1529,22 @@ counts parts, listed choices and other steps in like units. `table_bytes`
 limits what steps 4 and 5 remember, which only saves time. With no memory at all
 the same answer comes later or not at all.
 
-Native replay repeats the search. An attaining choice is checked first, on the
-original expressions. Lean can check [a table](#checking-a-table-in-lean) or a
-short list of all choices. A search for a best value that stops early can still
-give [a bound](#bounds-from-a-stopped-search).
+A finite-space certificate records its winning strategy choices in the
+optional `finite` field (`steps`, each tagged by `way`: `direct`, `cases`,
+`share`, `line` with component `parts` of `order` or `blocks`, or `added` for
+whole-target vs factored-product sums). Native replay checks any attaining
+choice on the original expressions first, then follows `finite` directly at
+the tight cost cap without repeating exploratory turns, variable-order
+searches, cap raising or optimizer witness reconstruction. Certificates
+without `finite` still replay without guidance. Lean can check
+[a table](#checking-a-table-in-lean) or a short list of all choices. A search
+for a best value that stops early can still give
+[a bound](#bounds-from-a-stopped-search).
 
 ```sh
 nietslov examples trees-on-five-points | jq .request | nietslov agent
 nietslov run finite-questions --output finite
+nietslov run finite-replay --output replay
 ```
 
 The examples whose names speak of selections, covers, orders, words, draws,

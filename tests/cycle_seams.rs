@@ -104,7 +104,12 @@ fn exact_budget_and_binding_survive_parallel_join() {
         r.work = work;
         assert!(proof.verify_against(&m, Some(r)).unwrap());
         r.work -= 1;
-        assert!(proof.verify_against(&m, Some(r)).is_err());
+        let mut legacy = proof.clone();
+        legacy.proof.finite = None;
+        assert!(legacy.verify_against(&m, Some(r)).is_err());
+        assert!(proof
+            .verify_against(&m, Some(Resources::with_work(0)))
+            .is_err());
         assert!(m
             .discover_with_resources(r)
             .unwrap()

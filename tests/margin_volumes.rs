@@ -42,7 +42,12 @@ fn answer(m: &Manifest) -> String {
         .unwrap()
         .certificate()
         .is_none());
-    assert!(cert.verify_against(m, Some(short)).is_err());
+    assert!(cert
+        .verify_against(m, Some(Resources::with_work(0)))
+        .is_err());
+    let mut legacy = cert.clone();
+    legacy.proof.finite = None;
+    assert!(legacy.verify_against(m, Some(short)).is_err());
     // Memory only saves work. Without it the answer is the same or missing.
     short = Resources::with_work(20_000_000);
     short.table_bytes = 1;
