@@ -1303,6 +1303,9 @@ impl Graph {
     }
 
     pub(in crate::goal) fn table_proof(&self, p: &Problem, answer: &Answer) -> Result<String> {
+        if self.has_weights() {
+            return Err("weighted finite choices have no Lean export".into());
+        }
         if !self.alike.is_empty() && !self.is_long() {
             return kinds::proof(self, p, answer);
         }

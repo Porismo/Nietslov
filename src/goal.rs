@@ -1336,7 +1336,7 @@ pub fn discover_direct_with_resources(problem: &str, limits: Resources) -> Disco
 fn supports_finite_plan(space: Option<&input::Space>) -> bool {
     match space {
         Some(input::Space::Axes(_)) => true,
-        Some(input::Space::Factored(g)) => g.finite_axes() && !g.is_long(),
+        Some(input::Space::Factored(g)) => g.finite_axes() && !g.is_long() && !g.has_weights(),
         _ => false,
     }
 }

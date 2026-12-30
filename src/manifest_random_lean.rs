@@ -84,6 +84,14 @@ impl Compiler {
                         let list = list.iter().map(Q::to_string).collect::<Vec<_>>();
                         format!(".given [{}]", list.join(", "))
                     }
+                    Law::Discrete(pairs) => {
+                        let mut parts = Vec::with_capacity(pairs.len());
+                        for [x, w] in &pairs {
+                            let (xv, wv) = (self.exact(x)?, self.exact(w)?);
+                            parts.push(format!("(({xv}), ({wv}))"));
+                        }
+                        format!(".discrete [{}]", parts.join(", "))
+                    }
                 };
                 Ok(format!("  {law}"))
             })

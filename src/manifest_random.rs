@@ -8,7 +8,7 @@ mod lean;
 pub(super) use lean::Average;
 
 impl Compiler {
-    fn exact(&mut self, x: &Entry) -> Result<Q> {
+    pub(super) fn exact(&mut self, x: &Entry) -> Result<Q> {
         let text = match x {
             Entry::Integer(n) => n.to_string(),
             Entry::Symbol(s) => s.clone(),
@@ -57,6 +57,30 @@ impl Compiler {
                     } else if !v.is_one() {
                         return Err(format!("{table}(0) must be 1"));
                     }
+                }
+            }
+            Law::Discrete(pairs) => {
+                if pairs.is_empty() {
+                    return Err("discrete law requires at least one value and weight".into());
+                }
+                let mut items = Vec::with_capacity(pairs.len());
+                let mut total = Q::zero();
+                for [x, w] in pairs {
+                    let (xv, wv) = (self.exact(x)?, self.exact(w)?);
+                    if !wv.is_positive() {
+                        return Err("discrete weights must be positive".into());
+                    }
+                    total += &wv;
+                    items.push((xv, wv));
+                }
+                let mut powers: Vec<Q> = items.iter().map(|(_, w)| w.clone()).collect();
+                for _ in 1..=top {
+                    let mut sum = Q::zero();
+                    for (p, (x, _)) in powers.iter_mut().zip(&items) {
+                        *p *= x;
+                        sum += &*p;
+                    }
+                    out.push(sum / &total);
                 }
             }
         }

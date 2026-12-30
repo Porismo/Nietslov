@@ -1,0 +1,41 @@
+{
+  "title": "Conditional probability and expectation on a weighted finite space",
+  "source": "Exact rational weighting of finite outcomes by direct enumeration.",
+  "manifest": {
+    "version": 1,
+    "unknowns": {
+      "die": {"values": [1, 2, 3], "weights": [1, 2, 3]},
+      "coin": {"values": [0, 1], "weights": ["1/4", "3/4"]}
+    },
+    "constraints": ["die + coin >= 3"],
+    "goal": {"probability": "die = 3"}
+  },
+  "expected": "2/3",
+  "changed": [
+    {
+      "change": "weighted expectation of a non-linear maximum",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "x": {"values": [1, 2, 4], "weights": [1, 2, 1]},
+          "y": {"values": [1, 3], "weights": [1, 3]}
+        },
+        "goal": {"expectation": "max(x, y)"}
+      },
+      "expected": "3"
+    },
+    {
+      "change": "fractional weighted conditional expectation",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "a": {"values": [1, 2, 5], "weights": ["1/5", "2/5", "2/5"]},
+          "b": {"values": [0, 1], "weights": [1, 3]}
+        },
+        "constraints": ["a + b >= 3"],
+        "goal": {"expectation": "a + 2*b"}
+      },
+      "expected": "38/7"
+    }
+  ]
+}

@@ -214,6 +214,21 @@ replays natively, every polynomial refutation and non-scaled refuted-divisor
 bound exports a Lean 4.37.1 proof, five unsafe domain-violation inputs are
 rejected, and three tampered witness or refutation certificates fail replay.
 
+## Weighted spaces, discrete laws, and Markov chains
+
+Run `nietslov run markov-chains --output markov` outside the checkout with
+the standard installation. The [study](markov_chains.rs) verifies 16 exact
+probability, expectation, and stationary-distribution problems across
+absorbing and ergodic Markov chains (`Object::Markov`), weighted discrete
+random laws (`Law::Discrete`), and conditioned weighted finite spaces
+(`Domain::Weighted` and `[v:w,...]` syntax, including `>2^52` huge-weight
+exact BigRational fallback) against independent matrix-power and exact
+enumeration controls. All 13 Markov and discrete-law cases export standalone
+Lean 4.37.1 proofs, all 3 weighted finite spaces report consistent
+`no Lean export` refusals, and 5 invalid specifications (non-stochastic row,
+infinite hitting time, non-positive weight, weighted `sum`, weighted `count`)
+are rejected.
+
 On 916c99a five of the seven commands with null started a new search and
 exited with status 0. Only the two `verify` commands failed. Now all seven
 are errors, for the CLI and the agent alike.

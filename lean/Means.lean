@@ -5,23 +5,37 @@ the unknowns is the product of their moments. -/
 namespace Nietslov.Means
 open Lean.Grind
 
-/-- How one unknown is spread: normal, evenly between two ends, or only by the
-means of its first powers. -/
+/-- How one unknown is spread: normal, evenly between two ends, discrete with
+exact weights, or only by the means of its first powers. -/
 inductive Law where
   | normal (mean variance : Rat)
   | uniform (low high : Rat)
   | given (moments : List Rat)
+  | discrete (pairs : List (Rat × Rat))
 
 /-- The means of the k-th and of the next power of a normal unknown. -/
 def pair (m v : Rat) : Nat → Rat × Rat
   | 0 => (1, m)
   | k + 1 => ((pair m v k).2, m * (pair m v k).2 + (k + 1 : Nat) * v * (pair m v k).1)
 
+def discreteWeight : List (Rat × Rat) → Rat
+  | [] => 0
+  | (_, w) :: ps => w + discreteWeight ps
+
+def discretePower (k : Nat) : List (Rat × Rat) → Rat
+  | [] => 0
+  | (x, w) :: ps => w * x ^ k + discretePower k ps
+
 /-- The mean of the k-th power, if the law tells it. -/
 def Law.moment : Law → Nat → Option Rat
   | normal m v, k => some (pair m v k).1
   | uniform a b, k => some ((b ^ (k + 1) - a ^ (k + 1)) / ((k + 1 : Nat) * (b - a)))
   | given l, k => l[k]?
+  | discrete ps, k =>
+    let total := discreteWeight ps
+    match total.num with
+    | 0 => none
+    | _ => some (discretePower k ps / total)
 
 /-- The mean of a product of powers. -/
 def moments : List Law → List Nat → Option Rat

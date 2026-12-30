@@ -258,6 +258,7 @@ impl Compiler {
         match domain {
             Domain::Values(xs) => Ok(xs.clone()),
             Domain::Named(s) => self.axis(s),
+            Domain::Weighted { .. } => Err("weighted domains do not support alike".into()),
             Domain::Random(_) => Err("a change needs finite domains".into()),
         }
     }

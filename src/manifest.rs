@@ -147,6 +147,11 @@ pub enum Given {
 pub enum Domain {
     Named(String),
     Values(Vec<i64>),
+    /// Finite values paired with positive exact rational weights.
+    Weighted {
+        values: Vec<i64>,
+        weights: Vec<Entry>,
+    },
     Random(Law),
 }
 
@@ -164,6 +169,8 @@ pub enum Law {
     Uniform([Entry; 2]),
     /// A table with one index k. Its entries are the averages of x^k.
     Moments(String),
+    /// Exact rational values paired with positive rational weights.
+    Discrete(Vec<[Entry; 2]>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -228,6 +235,19 @@ pub enum Object {
         to: Domain,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sampling: Option<Sampling>,
+    },
+    /// A finite-state discrete-time Markov chain with exact rational row-stochastic
+    /// transition probabilities.
+    Markov {
+        states: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transitions: Option<Vec<Vec<Entry>>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matrix: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rewards: Option<Vec<Entry>>,
     },
 }
 

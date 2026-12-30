@@ -1,0 +1,27 @@
+{
+  "title": "Moments and variance of independent weighted discrete random variables",
+  "source": "Exact rational moment arithmetic over independent weighted discrete laws.",
+  "manifest": {
+    "version": 1,
+    "unknowns": {
+      "x": {"discrete": [[0, "1/2"], [1, "1/3"], [3, "1/6"]]},
+      "y": {"discrete": [[-1, 1], [2, 3]]}
+    },
+    "goal": {"expectation": "(x + y)^2"}
+  },
+  "expected": "43/6",
+  "changed": [
+    {
+      "change": "exact variance of the sum",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "x": {"discrete": [[0, "1/2"], [1, "1/3"], [3, "1/6"]]},
+          "y": {"discrete": [[-1, 1], [2, 3]]}
+        },
+        "goal": {"evaluate": "expectation((x + y)^2) - expectation(x + y)^2"}
+      },
+      "expected": "407/144"
+    }
+  ]
+}
