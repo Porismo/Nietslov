@@ -35,7 +35,9 @@ mod scalar;
 #[path = "goal_space.rs"]
 mod space;
 pub(super) use list::{Order, SORT};
+pub(super) use model::critical;
 pub(super) use model::equation;
+pub(super) use model::real;
 pub(super) use model::real_roots;
 pub(super) use model::Objective;
 pub(super) use scalar::{scalar_value, Check};
@@ -1296,13 +1298,13 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
     } else {
         None
     };
-    if !guards.is_empty() && (vars.len() != 1 || original.is_empty()) {
+    if !guards.is_empty() && ((vars.len() != 1 && !real_equation) || original.is_empty()) {
         return Err("a comparison needs one unknown and an equation".into());
     }
     for g in guards.iter_mut().filter(|_| !cases) {
         g.compile(vars.len())?;
     }
-    let real_coordinates = real_coordinates || single;
+    let real_coordinates = real_coordinates || real_equation;
     Ok(Problem {
         guards,
         interpretation: None,

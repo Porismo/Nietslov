@@ -1,0 +1,18 @@
+{
+  "title": "Polynomial systems with no real solutions",
+  "source": "By Hilbert's Nullstellensatz, x^4 + y^2 = 1, x^2 + y^4 = 1, and x*y = 2 generate 1 in Q[x, y], while x^2 + y^2 + 1 = 0 and x = y have only non-real complex solutions.",
+  "problem": "Solve x^4+y^2=1; x^2+y^4=1; x*y=2 over the reals",
+  "expected": [],
+  "changed": [
+    {
+      "change": "empty real variety with complex solutions",
+      "problem": "Solve x^2+y^2+1=0; x-y=0 over the reals",
+      "expected": []
+    },
+    {
+      "change": "three-variable cyclic inconsistency",
+      "problem": "Solve x^2-y=1; y^2-z=1; z^2-x=1; x*y*z=0 over the reals",
+      "expected": []
+    }
+  ]
+}

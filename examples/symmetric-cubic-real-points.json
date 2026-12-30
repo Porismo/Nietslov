@@ -1,0 +1,22 @@
+{
+  "title": "All real triples with given elementary symmetric sums",
+  "source": "The elementary symmetric polynomials (6, 11, 6) are those of (t - 1)(t - 2)(t - 3) = 0, so the real solutions are all six permutations of (1, 2, 3).",
+  "problem": "Solve x+y+z=6; x*y+y*z+z*x=11; x*y*z=6 over the reals",
+  "expected": [
+    {"x": "1", "y": "2", "z": "3"},
+    {"x": "1", "y": "3", "z": "2"},
+    {"x": "2", "y": "1", "z": "3"},
+    {"x": "2", "y": "3", "z": "1"},
+    {"x": "3", "y": "1", "z": "2"},
+    {"x": "3", "y": "2", "z": "1"}
+  ],
+  "changed": [
+    {
+      "change": "order the coordinates strictly",
+      "problem": "Solve x+y+z=6; x*y+y*z+z*x=11; x*y*z=6; x<y; y<z over the reals",
+      "expected": [
+        {"x": "1", "y": "2", "z": "3"}
+      ]
+    }
+  ]
+}

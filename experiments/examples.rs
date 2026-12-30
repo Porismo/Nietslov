@@ -256,6 +256,61 @@ fn plain(number: &Value) -> Option<String> {
     Some(root.map_or_else(|| text.into(), |rest| format!("sqrt({rest}")))
 }
 
+/// Whether an answer lists exactly these multivariate real points (independent
+/// of variable order after renaming disguises back).
+fn real_points(answer: &Value, expected: &[Value]) -> bool {
+    if answer.get("kind").and_then(Value::as_str) != Some("real_points") {
+        return false;
+    }
+    let Some(vars) = answer.get("variables").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(pts) = answer.get("points").and_then(Value::as_array) else {
+        return false;
+    };
+    if pts.len() != expected.len() {
+        return false;
+    }
+    let coord_matches = |got: &Value, exp: &Value| match exp {
+        Value::Object(_) => exp.get("polynomial") == got.get("polynomial"),
+        _ => {
+            got == exp
+                || got.get("closed") == Some(exp)
+                || plain(got).is_some() && plain(got) == plain(exp)
+        }
+    };
+    let mut used = vec![false; pts.len()];
+    for exp_pt in expected {
+        let Some(exp_map) = exp_pt.as_object() else {
+            return false;
+        };
+        if exp_map.len() != vars.len() {
+            return false;
+        }
+        let found = pts.iter().enumerate().position(|(idx, pt)| {
+            if used[idx] {
+                return false;
+            }
+            let Some(coords) = pt.as_array() else {
+                return false;
+            };
+            if coords.len() != vars.len() {
+                return false;
+            }
+            vars.iter().zip(coords).all(|(v, c)| {
+                v.as_str()
+                    .and_then(|name| exp_map.get(name))
+                    .is_some_and(|exp_c| coord_matches(c, exp_c))
+            })
+        });
+        let Some(idx) = found else {
+            return false;
+        };
+        used[idx] = true;
+    }
+    true
+}
+
 pub(super) fn same(answer: &Value, expected: &Value) -> bool {
     match expected {
         Value::String(_) => {
@@ -265,7 +320,11 @@ pub(super) fn same(answer: &Value, expected: &Value) -> bool {
                     || plain(v).is_some() && plain(v) == plain(expected)
             })
         }
-        Value::Array(xs) => answer.get("values") == Some(expected) || solutions(answer, xs),
+        Value::Array(xs) => {
+            answer.get("values") == Some(expected)
+                || solutions(answer, xs)
+                || real_points(answer, xs)
+        }
         Value::Object(map) => map.iter().all(|(k, v)| answer.get(k) == Some(v)),
         _ => false,
     }

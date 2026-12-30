@@ -1986,8 +1986,11 @@ fn lower(
         if facts.iter().any(comparison) {
             let image = matches!(d.goal, Goal::Image(_)) && all("rational");
             let solved = matches!(d.goal, Goal::Solve(_)) && line;
-            if !(image || solved) || d.unknowns.len() != 1 {
-                return Err("comparisons need a single rational coordinate or a single real unknown to solve for".into());
+            if !(image || solved) || (image && d.unknowns.len() != 1) {
+                return Err(
+                    "comparisons need a single rational coordinate or real unknowns to solve for"
+                        .into(),
+                );
             }
             if facts.iter().all(comparison) {
                 return Err("a comparison needs an equation beside it".into());
@@ -2107,10 +2110,17 @@ fn lower(
         Goal::Solve(x) if assumed.is_empty() && named(x) && all("real") => {
             format!("Solve {} over the reals", equations(c)?)
         }
-        Goal::Solve(x) if assumed.is_empty() && named(x) && line && d.unknowns.len() == 1 => {
+        Goal::Solve(x) if assumed.is_empty() && named(x) && line => {
             let sign = if all("positive") { ">" } else { ">=" };
-            let x = c.expr(&d.unknowns.keys().next().cloned().unwrap_or_default(), 0)?;
-            format!("Solve {}; {x}{sign}0 over the reals", equations(c)?)
+            let mut extra = Vec::new();
+            for key in d.unknowns.keys() {
+                extra.push(format!("{}{sign}0", c.expr(key, 0)?));
+            }
+            format!(
+                "Solve {}; {} over the reals",
+                equations(c)?,
+                extra.join("; ")
+            )
         }
         goal if !rows.is_empty() => {
             let target = match goal {

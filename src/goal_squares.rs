@@ -488,6 +488,16 @@ fn direct(
             let values = s.example_map(&p, &field, &x);
             return Ok(Some(Certificate::direct(text, Answer::Witness { values })));
         }
+        if let Some(mut proof) = lend(left, 2, |left| s.nullstellensatz(left))? {
+            proof.divisors = divisors;
+            return Ok(Some(Certificate {
+                projection: Some(Projection {
+                    identity: vec![proof],
+                    ..Projection::default()
+                }),
+                ..Certificate::direct(text, Answer::Empty)
+            }));
+        }
         if !may(Rule::Refutation) {
             return Ok(None);
         }
@@ -1603,7 +1613,7 @@ fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
 }
 
 /// Decide exactly whether a symmetric matrix is positive semidefinite.
-pub(super) fn semidefinite(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+pub(in crate::goal) fn semidefinite(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
     spend(left, a.len().saturating_pow(3))?;
     glance(a).map_or_else(|| eliminated(a, left), Ok)
 }

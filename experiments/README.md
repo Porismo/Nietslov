@@ -229,6 +229,20 @@ Lean 4.37.1 proofs, all 3 weighted finite spaces report consistent
 infinite hitting time, non-positive weight, weighted `sum`, weighted `count`)
 are rejected.
 
+## Multivariate Gröbner bases, RUR real points, and KKT systems
+
+Run `nietslov run grobner-elimination --output grobner` outside the checkout
+with the standard installation. The [study](grobner_elimination.rs) checks 15
+multivariate polynomial problems under `Rule::Grobner`: rational, guarded,
+irrational, and empty real solution sets via certified Rouillier RUR
+(`Answer::RealPoints`, both `construct` and `manifest`), Hilbert
+Nullstellensatz refutations (`Solve` and pure-equation `Model`), multivariate
+`Determine` and `Image` eliminations, and compact smooth equality-constrained
+KKT extrema (`KktProof`). All 12 rational/empty cases export Lean 4.37.1
+proofs, all 3 irrational/KKT cases emit consistent `no Lean export` refusals,
+and 3 tampered certificates (dropped RUR point, altered Nullstellensatz
+system, flipped KKT extremum) are rejected.
+
 On 916c99a five of the seven commands with null started a new search and
 exited with status 0. Only the two `verify` commands failed. Now all seven
 are errors, for the CLI and the agent alike.

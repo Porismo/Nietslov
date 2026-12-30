@@ -20,6 +20,9 @@ mod factor;
 pub use factor::IrreducibleFactor;
 #[path = "goal_finite.rs"]
 mod finite;
+#[path = "goal_grobner.rs"]
+mod grobner;
+pub use grobner::{KktProof, RurProof};
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) use input::{fits, lean_formula, parts, polynomial_terms, series, EXPANSION, LIMIT};
@@ -313,6 +316,12 @@ pub enum Answer {
     RealRoots {
         variable: String,
         roots: Vec<RealRoot>,
+    },
+    /// Every real solution of a zero-dimensional multivariate polynomial system,
+    /// sorted lexicographically.
+    RealPoints {
+        variables: Vec<String>,
+        points: Vec<Vec<AlgebraicNumber>>,
     },
     /// The number times the powers of the factors is the polynomial.
     Factors {
@@ -1117,6 +1126,27 @@ fn polynomial(problem: &str, inner: bool, usage: &mut ResourceUsage) -> Discover
             }
             result.work = budget - left;
         }
+        // Smooth compact equality-constrained multivariate extrema that SOS did
+        // not close may still be solved exactly by KKT + Gröbner RUR.
+        if result.certificate.is_none() && budget > result.work {
+            let mut deferred = input::Deferred::default();
+            if let Ok(p) = input::prepare(problem, &mut deferred) {
+                let mut left = budget - result.work;
+                if let Ok(Some((answer, proof))) = grobner::kkt_extremum(&p, &mut left) {
+                    result.settle(Certificate {
+                        schema: SCHEMA.into(),
+                        problem: problem.into(),
+                        depth: 0,
+                        answer,
+                        projection: Some(proof),
+                        composition: None,
+                        finite: None,
+                        assumptions: vec![],
+                    });
+                }
+                result.work = budget - left;
+            }
+        }
         if result.certificate.is_none() {
             result.partial = result.partial.or(partial);
             // A method that lacks work uses up all that it has.
@@ -1502,24 +1532,52 @@ fn direct_search(
             });
             return result;
         }
-        // Preserve the work budget of every existing projection. Only a
-        // remaining, fully natural model may use the inferred integer box.
-        let projected = match projection::discover(p, &mut left) {
+        // Preserve the work budget of every existing projection. Give lex
+        // elimination a fixed share first so grevlex Gröbner can close
+        // nonlinear systems where lex blows up; if grevlex also leaves it
+        // open, retry lex with the remainder.
+        let lex_share =
+            if p.vars.len() >= 2 && p.guards.is_empty() && p.quotient.is_none() && !p.affine() {
+                left.min(left.max(DEFAULT_BUDGET) / 2)
+            } else {
+                left
+            };
+        let mut lex_left = lex_share;
+        let lex = projection::discover(p, &mut lex_left);
+        left -= lex_share - lex_left;
+        let projected = match lex {
             Ok((answer, proof)) => Ok((answer, Some(proof))),
-            Err(reason) if reason != "budget exhausted" && p.natural_domain() => finite::solve(
-                p,
-                finite::Domain::Inferred,
-                &mut left,
-                &mut result.trials,
-                usage,
-            )
-            .map(|answer| (answer, None)),
-            Err(reason)
-                if p.task == Goal::Image
-                    && reason == projection::UNKNOWN
-                    && may(Rule::Cofinite) =>
-            {
-                projection::cofinite::image(p, &mut left).map(|answer| (answer, None))
+            Err(reason) if reason != "budget exhausted" || left > 0 => {
+                let grobner_res = if reason != "budget exhausted" || lex_share < initial {
+                    grobner::project(p, &mut left)
+                } else {
+                    Ok(None)
+                };
+                match grobner_res {
+                    Ok(Some((answer, proof))) => Ok((answer, Some(proof))),
+                    Err(e) => Err(e),
+                    Ok(None) if reason == "budget exhausted" && left > 0 => {
+                        projection::discover(p, &mut left).map(|(a, pr)| (a, Some(pr)))
+                    }
+                    Ok(None) if reason != "budget exhausted" && p.natural_domain() => {
+                        finite::solve(
+                            p,
+                            finite::Domain::Inferred,
+                            &mut left,
+                            &mut result.trials,
+                            usage,
+                        )
+                        .map(|answer| (answer, None))
+                    }
+                    Ok(None)
+                        if p.task == Goal::Image
+                            && reason == projection::UNKNOWN
+                            && may(Rule::Cofinite) =>
+                    {
+                        projection::cofinite::image(p, &mut left).map(|answer| (answer, None))
+                    }
+                    Ok(None) => Err(reason),
+                }
             }
             Err(reason) => Err(reason),
         };
@@ -1548,6 +1606,25 @@ fn direct_search(
         Goal::Solutions if p.vars.len() == 1 && p.real_coordinates => {
             input::equation::solve(p, &mut left).map(|answer| Some((answer, None)))
         }
+        Goal::Solutions if p.vars.len() >= 2 => match grobner::solve_real(p, &mut left) {
+            Ok(Some((answer, proof))) => {
+                result.work = initial - left;
+                result.reason = None;
+                result.certificate = Some(Certificate {
+                    schema: SCHEMA.into(),
+                    assumptions: vec![],
+                    problem: problem.into(),
+                    depth: 0,
+                    answer,
+                    projection: Some(proof),
+                    composition: None,
+                    finite: None,
+                });
+                return result;
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
+        },
         _ => Ok(None),
     };
     result.work = initial - left;
@@ -1722,6 +1799,8 @@ impl Answer {
             Answer::Count { count } => count == "0",
             Answer::Image { values, .. } | Answer::IntegerRoots { values, .. } => values.is_empty(),
             Answer::Points { points, .. } => points.is_empty(),
+            Answer::RealRoots { roots, .. } => roots.is_empty(),
+            Answer::RealPoints { points, .. } => points.is_empty(),
             _ => false,
         }
     }
@@ -2165,6 +2244,7 @@ impl Certificate {
                 return Err("unexpected polynomial identity".into())
             }
             Answer::RealRoots { .. } => return input::equation::lean(&p, &mut { work }),
+            Answer::RealPoints { .. } => return Err("missing RUR projection".into()),
             Answer::Extremum { .. } | Answer::Bound { .. } | Answer::AlgebraicExtremum { .. } => {
                 return Err("unexpected extremum".into())
             }
