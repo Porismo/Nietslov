@@ -1,6 +1,8 @@
-//! Exact hypergeometric telescoping (Gosper's algorithm) and C-finite linear
-//! recurrence closed forms (`Rule::Telescoping`), with independent algebraic
-//! replay and standalone Lean 4.37.1 inductive proof export.
+//! Exact hypergeometric telescoping (Gosper's algorithm with Abramov /
+//! Man–Wright factorization dispersion and triangular back-substitution) and
+//! C-finite linear recurrence closed forms (`Rule::Telescoping`), with
+//! independent algebraic replay and standalone Lean 4.37.1 inductive proof
+//! export (including factorial sums and quadratic-extension recurrences).
 //!
 //! 1. **Hypergeometric Sums (`Sum EXPR for i=A..B`)**:
 //!    Supports rational (`1/(i*(i+1))`, `1/((2*i-1)*(2*i+1))`), exponential-polynomial
@@ -10,10 +12,12 @@
 //!    so `sum_{i=A}^B t(i) = G(B + 1) - G(A)`.
 //! 2. **C-Finite Linear Recurrences (`Recurrence a(0)=..., a(1)=...; a(n)=...`)**:
 //!    Factors the characteristic polynomial via `goal_factor::factor_univariate`,
-//!    solves the exact confluent Vandermonde system over `Q` (or `Q(sqrt(d))` for
-//!    quadratic irreducible factors such as Fibonacci), verifies initial conditions
-//!    and the recurrence identity algebraically, and exports Lean 4.37.1 proofs
-//!    for rational-root recurrences.
+//!    solves the exact confluent Vandermonde system over `Q` (supporting arbitrary
+//!    mixtures of rational roots with multiplicities and quadratic irreducible
+//!    factors over `Q(sqrt(d))` for both positive and negative squarefree `d`),
+//!    verifies initial conditions and the recurrence identity algebraically, and
+//!    exports standalone Lean 4.37.1 proofs for both rational and quadratic-extension
+//!    recurrences.
 use super::{
     factor::factor_univariate,
     rules::{may, Rule},
@@ -157,16 +161,38 @@ fn q_eval(a: &[Q], x: &Q) -> Q {
     a.iter().rev().fold(Q::zero(), |acc, c| acc * x + c)
 }
 
-/// Compute `p(x + shift)`.
+/// Compute `p(x + shift)` in `O(d^2)` via in-place Ruffini–Horner synthetic Taylor shift.
 fn q_shift(p: &[Q], shift: &Q) -> Vec<Q> {
-    let mut out = vec![];
-    let step = vec![shift.clone(), Q::one()];
-    let mut pow = vec![Q::one()];
-    for c in p {
-        if !c.is_zero() {
-            out = q_add(&out, &q_scale(&pow, c));
+    if p.is_empty() || shift.is_zero() {
+        return p.to_vec();
+    }
+    let mut out = p.to_vec();
+    let n = out.len();
+    for i in 0..n {
+        for j in (i..n.saturating_sub(1)).rev() {
+            let add = &out[j + 1] * shift;
+            out[j] += add;
         }
-        pow = q_mul(&pow, &step);
+    }
+    q_trim(&mut out);
+    out
+}
+
+/// Compute `p(x + shift)` over `Z[x]` in `O(d^2)` via in-place Ruffini–Horner Taylor shift.
+fn int_poly_shift(p: &[Int], shift: &Int) -> Vec<Int> {
+    if p.is_empty() || shift.is_zero() {
+        return p.to_vec();
+    }
+    let mut out = p.to_vec();
+    let n = out.len();
+    for i in 0..n {
+        for j in (i..n.saturating_sub(1)).rev() {
+            let add = &out[j + 1] * shift;
+            out[j] += add;
+        }
+    }
+    while out.last().is_some_and(Zero::is_zero) {
+        out.pop();
     }
     out
 }
@@ -254,121 +280,58 @@ fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
     Ok((n, d))
 }
 
-/// Find all nonnegative integer roots `h >= 0` such that `gcd(a(i), b(i + h))` is nonconstant!
-/// Uses exact integer factorization of `Res_i(a(i), b(i + h))` in `h` (or bounded exact search + resultant).
+/// Find all nonnegative integer shifts `h >= 0` such that `gcd(a(i), b(i + h))` is nonconstant.
+///
+/// Uses Abramov (1975) / Man–Wright (1994) factorization-based dispersion:
+/// factor primitive `a_z` and `b_z` over `Z[i]`. For each irreducible pair `(f, g)` of equal
+/// degree `d >= 1` and equal leading coefficient `f_d == g_d > 0`, `f(i) == g(i + h)` has the
+/// unique rational candidate `h = (f_{d-1} - g_{d-1}) / (d * g_d)`, verified in `O(d^2)`.
 fn gosper_shifts(a: &[Q], b: &[Q], left: &mut usize) -> Result<Vec<usize>> {
     if a.len() <= 1 || b.len() <= 1 {
         return Ok(vec![]);
     }
-    // Clear denominators to integer polynomials `a_z(i)` and `b_z(i)`.
     let to_z = |p: &[Q]| -> Vec<Int> {
         let den = p.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
         p.iter().map(|q| (q * &den).to_integer()).collect()
     };
     let a_z = to_z(a);
     let b_z = to_z(b);
-    let m = a_z.len() - 1;
-    let n = b_z.len() - 1;
-    let sz = m + n;
-    if sz > 20 {
-        return Err(LIMIT.into());
-    }
-    // Build `b_z(i + h)` as a polynomial in `i` with `Q[h]` coefficients:
-    // `b_z(i + h) = sum_k coeff_k(h) * i^k`.
-    let mut b_shift = vec![vec![Q::zero(); n + 1]; n + 1];
-    for (d, c) in b_z.iter().enumerate() {
-        if c.is_zero() {
-            continue;
+    let (_, a_facs) = factor_univariate(&a_z, left)?;
+    let (_, b_facs) = factor_univariate(&b_z, left)?;
+    let norm = |p: &[Int]| -> Vec<Int> {
+        if p.last().is_some_and(Signed::is_negative) {
+            p.iter().map(|c| -c).collect()
+        } else {
+            p.to_vec()
         }
-        let cq = Q::from_integer(c.clone());
-        for k in 0..=d {
-            let bin = Q::from_integer(Int::from(num_integer::binomial(d as u64, k as u64)));
-            b_shift[k][d - k] += &cq * bin;
-        }
-    }
-    for row in &mut b_shift {
-        q_trim(row);
-    }
-    // Interpolate `R(h) = Res_i(a_z(i), b_z(i + h))` at `deg_R + 1` points `h = 0..=m*n`,
-    // which is blazing fast and 100% exact since `deg_h(R) <= m * n`!
-    let deg_r = m * n;
-    let det_at = |h_val: i64, left: &mut usize| -> Result<Q> {
-        *left = left
-            .checked_sub(1 + sz * sz / 4)
-            .ok_or("budget exhausted")?;
-        let hq = Q::from_integer(Int::from(h_val));
-        let b_at: Vec<Q> = b_shift.iter().map(|ch| q_eval(ch, &hq)).collect();
-        let mut mat = vec![vec![Q::zero(); sz]; sz];
-        for i in 0..n {
-            for (j, c) in a_z.iter().enumerate() {
-                mat[i][i + m - j] = Q::from_integer(c.clone());
-            }
-        }
-        for i in 0..m {
-            for (j, c) in b_at.iter().enumerate() {
-                mat[n + i][i + n - j] = c.clone();
-            }
-        }
-        let mut det = Q::one();
-        for col in 0..sz {
-            let Some(piv) = (col..sz).find(|&r| !mat[r][col].is_zero()) else {
-                return Ok(Q::zero());
-            };
-            if piv != col {
-                mat.swap(col, piv);
-                det = -det;
-            }
-            let diag = mat[col][col].clone();
-            det *= &diag;
-            for r in (col + 1)..sz {
-                if !mat[r][col].is_zero() {
-                    let fac = &mat[r][col] / &diag;
-                    for c in col..sz {
-                        let sub = &fac * &mat[col][c];
-                        mat[r][c] -= sub;
-                    }
-                }
-            }
-        }
-        Ok(det)
     };
-    let mut pts = Vec::with_capacity(deg_r + 1);
-    for h in 0..=(deg_r as i64) {
-        pts.push((Q::from_integer(Int::from(h)), det_at(h, left)?));
-    }
-    // Lagrange interpolation of `R(h)` from `deg_r + 1` points!
-    let mut r_poly = vec![];
-    for (i, (xi, yi)) in pts.iter().enumerate() {
-        if yi.is_zero() {
+    let a_irreds: Vec<Vec<Int>> = a_facs.iter().map(|(f, _)| norm(f)).collect();
+    let b_irreds: Vec<Vec<Int>> = b_facs.iter().map(|(g, _)| norm(g)).collect();
+    let mut shifts = Vec::new();
+    for f in &a_irreds {
+        let d = f.len() - 1;
+        if d == 0 {
             continue;
         }
-        let mut basis = vec![Q::one()];
-        let mut denom = Q::one();
-        for (j, (xj, _)) in pts.iter().enumerate() {
-            if i == j {
+        for g in &b_irreds {
+            if g.len() != f.len() || f[d] != g[d] {
                 continue;
             }
-            basis = q_mul(&basis, &[-xj.clone(), Q::one()]);
-            denom *= xi - xj;
-        }
-        r_poly = q_add(&r_poly, &q_scale(&basis, &(yi / denom)));
-    }
-    q_trim(&mut r_poly);
-    if r_poly.len() <= 1 {
-        return Ok(vec![]);
-    }
-    let r_z = to_z(&r_poly);
-    let (_, facs) = factor_univariate(&r_z, left)?;
-    let mut shifts = Vec::new();
-    for (fac, _) in facs {
-        if fac.len() == 2 && !fac[1].is_zero() && (&fac[0] % &fac[1]).is_zero() {
-            let root = -&fac[0] / &fac[1];
-            if !root.is_negative() {
-                if let Some(h) = root.to_usize() {
-                    if h <= 64 {
-                        shifts.push(h);
-                    }
-                }
+            let num = &f[d - 1] - &g[d - 1];
+            let den = Int::from(d) * &g[d];
+            if num.is_negative() || !(&num % &den).is_zero() {
+                continue;
+            }
+            let h_int = &num / &den;
+            let Some(h) = h_int.to_usize() else {
+                continue;
+            };
+            if h > 128 {
+                continue;
+            }
+            *left = left.checked_sub(1 + d * d).ok_or("budget exhausted")?;
+            if int_poly_shift(g, &h_int) == *f {
+                shifts.push(h);
             }
         }
     }
@@ -985,6 +948,9 @@ impl HyperSum {
         }
         let d = d_bound as usize;
         // 4. Solve linear system for `f(i) = sum_{k=0}^d f_k i^k`.
+        //    Fast path: when the operator `L(i^k) = a(i)(i+1)^k - b(i-1)i^k` has strictly
+        //    increasing leading degrees across `k = 0..=d`, the system is upper-triangular and
+        //    solves in `O(d^2)` back-substitution without invoking dense linear algebra.
         let mut basis_polys = Vec::with_capacity(d + 1);
         let mut max_len = c.len();
         for k in 0..=d {
@@ -994,22 +960,49 @@ impl HyperSum {
             max_len = max_len.max(lhs.len());
             basis_polys.push(lhs);
         }
-        *left = left
-            .checked_sub(1 + (d + 1) * max_len)
-            .ok_or("budget exhausted")?;
-        // Each row of `linear::factor` is a basis vector; query is `c`.
-        let rows: Vec<Vec<Q>> = basis_polys
-            .into_iter()
-            .map(|mut v| {
-                v.resize(max_len, Q::zero());
-                v
-            })
-            .collect();
-        let mut target = c.clone();
-        target.resize(max_len, Q::zero());
-        let mut fit = linear::factor(&rows, &[target])?;
-        let Some(mut f) = fit.queries.pop().flatten() else {
-            return Err("no hypergeometric closed form".into());
+        let strictly_triangular = basis_polys.iter().all(|v| !v.is_empty())
+            && basis_polys.windows(2).all(|w| w[0].len() < w[1].len());
+        let mut f = if strictly_triangular {
+            *left = left
+                .checked_sub(1 + (d + 1) * (d + 2) / 2)
+                .ok_or("budget exhausted")?;
+            let mut rem = c.clone();
+            let mut sol = vec![Q::zero(); d + 1];
+            for k in (0..=d).rev() {
+                let top = basis_polys[k].len() - 1;
+                if rem.len() > top + 1 {
+                    return Err("no hypergeometric closed form".into());
+                }
+                if rem.len() == top + 1 {
+                    let fk = &rem[top] / &basis_polys[k][top];
+                    if !fk.is_zero() {
+                        rem = q_sub(&rem, &q_scale(&basis_polys[k], &fk));
+                        sol[k] = fk;
+                    }
+                }
+            }
+            if !rem.is_empty() {
+                return Err("no hypergeometric closed form".into());
+            }
+            sol
+        } else {
+            *left = left
+                .checked_sub(1 + (d + 1) * max_len)
+                .ok_or("budget exhausted")?;
+            let rows: Vec<Vec<Q>> = basis_polys
+                .into_iter()
+                .map(|mut v| {
+                    v.resize(max_len, Q::zero());
+                    v
+                })
+                .collect();
+            let mut target = c.clone();
+            target.resize(max_len, Q::zero());
+            let mut fit = linear::factor(&rows, &[target])?;
+            let Some(sol) = fit.queries.pop().flatten() else {
+                return Err("no hypergeometric closed form".into());
+            };
+            sol
         };
         q_trim(&mut f);
         // 5. Reconstruct `G(i) = (b(i-1) * f(i) * num(i)) / (c(i) * den(i)) * base^i * fact_part(i)`.
@@ -1187,8 +1180,28 @@ impl HyperSum {
             }
             let t_num = render_rat_poly(&self.num, "x");
             let t_den = render_rat_poly(&self.den, "x");
+            let m_den_poly = q_shift(&g_den, &Q::one());
             let m_num = render_rat_poly(&q_shift(&g_num, &Q::one()), "x");
-            let m_den = render_rat_poly(&q_shift(&g_den, &Q::one()), "x");
+            let m_den = render_rat_poly(&m_den_poly, "x");
+            let max_den_deg = self.den.len().max(m_den_poly.len()).saturating_sub(1);
+            let mut pow_hints = String::new();
+            let pow_helper = if max_den_deg >= 2 {
+                for k in 2..=max_den_deg {
+                    writeln!(pow_hints, "    have hp{k} := pow_nonneg (t : Rat) ht {k}").unwrap();
+                }
+                let x_cur = format!("(({start} : Rat) + (t : Rat))");
+                let x_prev = format!("(({start} : Rat) + (t : Rat) - 1)");
+                let x_next = format!("(({start} : Rat) + ((t + 1 : Nat) : Rat) - 1)");
+                let d1 = render_rat_poly(&self.den, &x_cur);
+                let d2 = render_rat_poly(&m_den_poly, &x_prev);
+                let d3 = render_rat_poly(&m_den_poly, &x_next);
+                writeln!(pow_hints, "    have hd1 : {d1} ≠ 0 := by grind").unwrap();
+                writeln!(pow_hints, "    have hd2 : {d2} ≠ 0 := by grind").unwrap();
+                writeln!(pow_hints, "    have hd3 : {d3} ≠ 0 := by grind").unwrap();
+                "theorem pow_nonneg (x : Rat) (h : (0 : Rat) ≤ x) : ∀ k : Nat, (0 : Rat) ≤ x ^ k\n| 0 => by grind\n| k + 1 => by\n  rw [Lean.Grind.Semiring.pow_succ]\n  exact Rat.mul_nonneg (pow_nonneg x h k) h\n"
+            } else {
+                ""
+            };
             let claim = if let Some(v) = value {
                 p.theorem(
                     "",
@@ -1215,14 +1228,14 @@ theorem natCast_nonneg (t : Nat) : (0 : Rat) ≤ (t : Rat) := by
   induction t with
   | zero => decide
   | succ t ih => grind
-theorem identity (t : Nat) : total t = model ((start : Rat) + (t : Rat) - 1) := by
+{pow_helper}theorem identity (t : Nat) : total t = model ((start : Rat) + (t : Rat) - 1) := by
   induction t with
   | zero => decide +kernel
   | succ t ih =>
     rw [total, ih]
     unfold model term start
     have ht := natCast_nonneg t
-    grind
+{pow_hints}    grind
 theorem uniform (n : Nat) : total (n + 1 - start) = if n < start then 0 else model (n : Rat) := by
   split
   · rw [show n + 1 - start = 0 by omega, total]
@@ -1289,6 +1302,115 @@ theorem uniform (n : Nat) : total (n + 1 - start) = if n < start then 0 else mod
 #print axioms certified\n"
             ));
         }
+        // Case 3: Single-factorial hypergeometric sum (numerator or denominator factorial,
+        // optional exponential base, constant denominators, nonnegative shift)!
+        if self.den.len() == 1 && g_den.len() == 1 && cf.fact_num.len() + cf.fact_den.len() == 1 {
+            let is_num_fact = cf.fact_num.len() == 1;
+            let shift = if is_num_fact {
+                cf.fact_num[0]
+            } else {
+                cf.fact_den[0]
+            };
+            if shift >= 0 {
+                let s = shift as u64;
+                let t_poly =
+                    render_rat_poly(&q_scale(&self.num, &(Q::one() / &self.den[0])), "(k : Rat)");
+                let m_poly =
+                    render_rat_poly(&q_scale(&g_num, &(Q::one() / &g_den[0])), "(k : Rat)");
+                let base_mul = if base.is_one() {
+                    String::new()
+                } else {
+                    format!(" * ({base} : Rat) ^ k")
+                };
+                let fact_arg = if s == 0 {
+                    "k".to_string()
+                } else {
+                    format!("(k + {s})")
+                };
+                let fact_op = if is_num_fact { "*" } else { "/" };
+                let pow_step = if base.is_one() {
+                    String::new()
+                } else {
+                    format!(
+                        "    have hp : ({base} : Rat) ^ ((start + t) + 1) = ({base} : Rat) ^ (start + t) * ({base} : Rat) :=\n      Lean.Grind.Semiring.pow_succ ({base} : Rat) (start + t)\n    rw [hp]\n"
+                    )
+                };
+                let arg_k = if s == 0 {
+                    "(start + t)".to_string()
+                } else {
+                    format!("((start + t) + {s})")
+                };
+                let arg_k1 = if s == 0 {
+                    "((start + t) + 1)".to_string()
+                } else {
+                    format!("(((start + t) + 1) + {s})")
+                };
+                let shift_step = if s == 0 {
+                    format!(
+                        "    have hf : fact {arg_k1} = (({arg_k1} : Nat) : Rat) * fact {arg_k} := rfl\n    rw [hf]\n"
+                    )
+                } else {
+                    format!(
+                        "    have hfs : {arg_k1} = {arg_k} + 1 := by omega\n    rw [hfs]\n    have hf : fact ({arg_k} + 1) = (({arg_k} + 1 : Nat) : Rat) * fact {arg_k} := rfl\n    rw [hf]\n"
+                    )
+                };
+                let pos_helpers = if is_num_fact {
+                    ""
+                } else {
+                    "theorem natCast_nonneg (t : Nat) : (0 : Rat) ≤ (t : Rat) := by\n  induction t with\n  | zero => decide\n  | succ t ih => grind\ntheorem fact_pos (n : Nat) : (0 : Rat) < fact n := by\n  induction n with\n  | zero => decide\n  | succ n ih =>\n    rw [fact]\n    have h := natCast_nonneg n\n    have hp : (0 : Rat) < ((n + 1 : Nat) : Rat) := by grind\n    exact Rat.mul_pos hp ih\n"
+                };
+                let den_guards = if is_num_fact {
+                    String::new()
+                } else {
+                    format!(
+                        "    have hpos : (0 : Rat) < fact {arg_k} := fact_pos {arg_k}\n    have hnn := natCast_nonneg {arg_k}\n    have hne1 : (({arg_k} + 1 : Nat) : Rat) ≠ 0 := by grind\n    have hne2 : fact {arg_k} ≠ 0 := by grind\n"
+                    )
+                };
+                let claim = if let Some(v) = value {
+                    p.theorem(
+                        "",
+                        &format!("total ({end} + 1 - start) = ({v} : Rat)"),
+                        "by\n  rw [uniform]\n  decide +kernel",
+                    )
+                } else {
+                    p.theorem(
+                        " (n : Nat)",
+                        "total (n + 1 - start) = if n < start then 0 else model (n + 1)",
+                        "uniform n",
+                    )
+                };
+                return Ok(format!(
+                    "import Std
+set_option maxHeartbeats 8000000
+def fact : Nat → Rat
+| 0 => 1
+| n + 1 => ((n + 1 : Nat) : Rat) * fact n
+{pos_helpers}def term (k : Nat) : Rat := (({t_poly}){base_mul}) {fact_op} fact {fact_arg}
+def start : Nat := {start}
+def total : Nat → Rat
+| 0 => 0
+| t + 1 => total t + term (start + t)
+def model (k : Nat) : Rat := (({m_poly}){base_mul}) {fact_op} fact {fact_arg} - ({offset} : Rat)
+theorem identity (t : Nat) : total t = model (start + t) := by
+  induction t with
+  | zero => decide +kernel
+  | succ t ih =>
+    rw [total, ih]
+    unfold model term
+    have h1 : start + (t + 1) = (start + t) + 1 := by omega
+    rw [h1]
+{pow_step}{shift_step}{den_guards}    grind
+theorem uniform (n : Nat) : total (n + 1 - start) = if n < start then 0 else model (n + 1) := by
+  split
+  · rw [show n + 1 - start = 0 by omega, total]
+  · rw [identity]
+    have h : start + (n + 1 - start) = n + 1 := by omega
+    rw [h]
+{claim}
+#print axioms certified\n"
+                ));
+            }
+        }
         Err("this hypergeometric closed form has no Lean export".into())
     }
 }
@@ -1345,7 +1467,7 @@ pub(in crate::goal) fn parse_recurrence(input: &str) -> Option<Recurrence> {
     }
     let seq_name = seq_name?;
     let order = init_map.len();
-    if !(1..=6).contains(&order) {
+    if !(1..=8).contains(&order) {
         return None;
     }
     let mut init = Vec::with_capacity(order);
@@ -1461,12 +1583,14 @@ impl QuadQ {
     }
 }
 
-fn squarefree_pos(n: &Int) -> Option<(Int, Int)> {
-    // Returns `(s, sf)` with `n = s^2 * sf` and `sf` squarefree.
-    let v = n.to_u64()?;
-    if v == 0 {
+/// Factor a nonzero integer `n` into `(sq, sf)` with `n = sq^2 * sf`, `sq >= 1`,
+/// and `sf` squarefree (preserving the sign of `n` so negative discriminants work in `Q(sqrt(d))`).
+fn squarefree_signed(n: &Int) -> Option<(Int, Int)> {
+    if n.is_zero() {
         return None;
     }
+    let neg = n.is_negative();
+    let v = n.abs().to_u64()?;
     let mut x = v;
     let mut sq = 1u64;
     let mut sf = 1u64;
@@ -1486,7 +1610,8 @@ fn squarefree_pos(n: &Int) -> Option<(Int, Int)> {
     if x > 1 {
         sf *= x;
     }
-    Some((Int::from(sq), Int::from(sf)))
+    let sf_int = if neg { -Int::from(sf) } else { Int::from(sf) };
+    Some((Int::from(sq), sf_int))
 }
 
 fn format_recurrence_formula(terms: &[RecurrenceTerm], var: &str) -> String {
@@ -1563,157 +1688,196 @@ impl Recurrence {
         let k = self.coeffs.len();
         let char_z = self.char_poly_int();
         let (_, facs) = factor_univariate(&char_z, left)?;
-        // Case A: All characteristic roots are rational!
-        if facs.iter().all(|(f, _)| f.len() == 2) {
-            let mut roots_mult: Vec<(Q, usize)> = Vec::new();
-            for (f, mult) in &facs {
+        // Unified exact solver over `Q` or `Q(sqrt(d))` (single squarefree radicand `d != 0, 1`,
+        // positive or negative) for arbitrary mixtures of rational roots and irreducible
+        // quadratic factors with arbitrary multiplicities!
+        if !facs.iter().all(|(f, _)| f.len() == 2 || f.len() == 3) {
+            return Err("characteristic polynomial has unsupported irrational roots".into());
+        }
+        let mut rat_roots: Vec<(Q, usize)> = Vec::new();
+        let mut quad_roots: Vec<(Q, Q, usize)> = Vec::new();
+        let mut common_d: Option<Int> = None;
+        for (f, mult) in &facs {
+            if f.len() == 2 {
                 let r = Q::new(-&f[0], f[1].clone());
-                roots_mult.push((r, *mult));
-            }
-            roots_mult.sort();
-            // Build `k` basis vectors `[n^j * r^n]` evaluated at `n = 0..k`.
-            let mut rows = Vec::with_capacity(k);
-            for (r, mult) in &roots_mult {
-                for j in 0..*mult {
-                    let mut row = Vec::with_capacity(k);
-                    for n in 0..k {
-                        let nj = Q::from_integer(Int::from(n).pow(j as u32));
-                        let rn = if n == 0 { Q::one() } else { r.pow(n as i32) };
-                        row.push(nj * rn);
+                rat_roots.push((r, *mult));
+            } else {
+                let (c0, c1, c2) = (&f[0], &f[1], &f[2]);
+                let disc = c1 * c1 - Int::from(4) * c2 * c0;
+                let Some((sq, sf)) = squarefree_signed(&disc) else {
+                    return Err("characteristic polynomial has unsupported irrational roots".into());
+                };
+                if sf.is_one() {
+                    return Err("characteristic polynomial has unsupported irrational roots".into());
+                }
+                if let Some(prev) = &common_d {
+                    if *prev != sf {
+                        return Err(
+                            "characteristic polynomial has multiple distinct quadratic fields"
+                                .into(),
+                        );
                     }
-                    rows.push(row);
+                } else {
+                    common_d = Some(sf);
                 }
+                let two_c2 = Int::from(2) * c2;
+                let r_rat = Q::new(-c1, two_c2.clone());
+                let r_surd = Q::new(sq, two_c2);
+                quad_roots.push((r_rat, r_surd, *mult));
             }
-            let mut fit = linear::factor(&rows, std::slice::from_ref(&self.init))?;
-            let sol = fit
-                .queries
-                .pop()
-                .flatten()
-                .ok_or("singular recurrence Vandermonde system")?;
-            let mut terms = Vec::new();
-            let mut pos = 0;
-            for (r, mult) in &roots_mult {
-                let mut cs = Vec::with_capacity(*mult);
-                for _ in 0..*mult {
-                    cs.push((sol[pos].to_string(), None));
-                    pos += 1;
+        }
+        rat_roots.sort();
+        quad_roots.sort();
+
+        // Build `k` rational basis vectors evaluated at `n = 0..k`:
+        // - rational root `r`, power `j`: `n^j * r^n`
+        // - conjugate quadratic pair `r_± = u ± v*sqrt(d)` with conjugate coefficients
+        //   `c_± = alpha ± beta*sqrt(d)`:
+        //   `c_+ * n^j * r_+^n + c_- * n^j * r_-^n = 2*alpha*n^j*A_n + 2*beta*d*n^j*B_n`
+        //   where `r_+^n = A_n + B_n*sqrt(d)`.
+        let d_val = common_d.clone().unwrap_or_else(Int::one);
+        let two = Q::from_integer(Int::from(2));
+        let two_d = Q::from_integer(Int::from(2) * &d_val);
+        let mut rows = Vec::with_capacity(k);
+        for (r, mult) in &rat_roots {
+            for j in 0..*mult {
+                let mut row = Vec::with_capacity(k);
+                for n in 0..k {
+                    let nj = Q::from_integer(Int::from(n).pow(j as u32));
+                    let rn = if n == 0 { Q::one() } else { r.pow(n as i32) };
+                    row.push(nj * rn);
                 }
-                if cs.iter().any(|(s, _)| s != "0") {
-                    terms.push(RecurrenceTerm {
-                        root_rat: r.to_string(),
-                        root_surd: None,
-                        radicand: None,
-                        coeffs: cs,
-                    });
-                }
+                rows.push(row);
             }
-            let formula = format_recurrence_formula(&terms, &self.var_name);
-            let value = self.at.map(|n_at| {
-                let mut total = Q::zero();
-                for t in &terms {
-                    let r: Q = t.root_rat.parse().unwrap();
-                    let rn = if n_at == 0 {
-                        Q::one()
-                    } else {
-                        r.pow(n_at as i32)
-                    };
-                    let mut pv = Q::zero();
-                    for (j, (cs, _)) in t.coeffs.iter().enumerate() {
-                        let cq: Q = cs.parse().unwrap();
-                        pv += cq * Q::from_integer(Int::from(n_at).pow(j as u32));
-                    }
-                    total += pv * rn;
-                }
-                total.to_string()
-            });
-            let ans = Answer::ClosedSequence {
-                name: self.seq_name.clone(),
-                variable: self.var_name.clone(),
-                terms,
-                formula,
-                value,
+        }
+        for (r_rat, r_surd, mult) in &quad_roots {
+            let r_plus = QuadQ {
+                a: r_rat.clone(),
+                b: r_surd.clone(),
+                d: d_val.clone(),
             };
-            if !self.verify(&ans)? {
-                return Err("invalid recurrence closed form".into());
+            let mut pows = Vec::with_capacity(k);
+            let mut cur = QuadQ::from_q(Q::one(), d_val.clone());
+            for _ in 0..k {
+                pows.push(cur.clone());
+                cur = cur.mul(&r_plus);
             }
-            return Ok(ans);
-        }
-        // Case B: Single irreducible quadratic factor (e.g. Fibonacci `r^2 - r - 1 = 0`)!
-        if k == 2 && facs.len() == 1 && facs[0].0.len() == 3 && facs[0].1 == 1 {
-            let f = &facs[0].0;
-            let (c0, c1, c2) = (&f[0], &f[1], &f[2]);
-            let disc = c1 * c1 - Int::from(4) * c2 * c0;
-            if disc.is_positive() {
-                if let Some((sq, sf)) = squarefree_pos(&disc) {
-                    // Roots: `r_± = (-c1 ± sq * sqrt(sf)) / (2*c2)`
-                    let two_c2 = Int::from(2) * c2;
-                    let r_rat = Q::new(-c1, two_c2.clone());
-                    let r_surd = Q::new(sq, two_c2);
-                    // `a(0) = A + B`, `a(1) = A*(r_rat + r_surd*sqrt(sf)) + B*(r_rat - r_surd*sqrt(sf))`
-                    // Write `A = u + v*sqrt(sf)`, `B = u - v*sqrt(sf)` ->
-                    // `2*u = a(0)` => `u = a(0)/2`,
-                    // `2*(u*r_rat + v*r_surd*sf) = a(1)` => `v = (a(1)/2 - u*r_rat) / (r_surd * sf)`!
-                    let two = Q::from_integer(Int::from(2));
-                    let u = &self.init[0] / &two;
-                    let v = (&self.init[1] / &two - &u * &r_rat)
-                        / (&r_surd * Q::from_integer(sf.clone()));
-                    let terms = vec![
-                        RecurrenceTerm {
-                            root_rat: r_rat.to_string(),
-                            root_surd: Some(r_surd.to_string()),
-                            radicand: Some(sf.to_string()),
-                            coeffs: vec![(u.to_string(), Some(v.to_string()))],
-                        },
-                        RecurrenceTerm {
-                            root_rat: r_rat.to_string(),
-                            root_surd: Some((-r_surd.clone()).to_string()),
-                            radicand: Some(sf.to_string()),
-                            coeffs: vec![(u.to_string(), Some((-v.clone()).to_string()))],
-                        },
-                    ];
-                    let formula = format_recurrence_formula(&terms, &self.var_name);
-                    let value = if let Some(n_at) = self.at {
-                        let r_plus = QuadQ {
-                            a: r_rat.clone(),
-                            b: r_surd.clone(),
-                            d: sf.clone(),
-                        };
-                        let r_minus = QuadQ {
-                            a: r_rat,
-                            b: -r_surd,
-                            d: sf.clone(),
-                        };
-                        let c_plus = QuadQ {
-                            a: u.clone(),
-                            b: v.clone(),
-                            d: sf.clone(),
-                        };
-                        let c_minus = QuadQ { a: u, b: -v, d: sf };
-                        let val = c_plus
-                            .mul(&r_plus.pow(n_at))
-                            .add(&c_minus.mul(&r_minus.pow(n_at)));
-                        if !val.b.is_zero() {
-                            return Err("surd part failed to cancel".into());
-                        }
-                        Some(val.a.to_string())
-                    } else {
-                        None
-                    };
-                    let ans = Answer::ClosedSequence {
-                        name: self.seq_name.clone(),
-                        variable: self.var_name.clone(),
-                        terms,
-                        formula,
-                        value,
-                    };
-                    if !self.verify(&ans)? {
-                        return Err("invalid quadratic recurrence closed form".into());
-                    }
-                    return Ok(ans);
+            for j in 0..*mult {
+                let mut row_alpha = Vec::with_capacity(k);
+                let mut row_beta = Vec::with_capacity(k);
+                for (n, pn) in pows.iter().enumerate() {
+                    let nj = Q::from_integer(Int::from(n).pow(j as u32));
+                    row_alpha.push(&two * &nj * &pn.a);
+                    row_beta.push(&two_d * &nj * &pn.b);
                 }
+                rows.push(row_alpha);
+                rows.push(row_beta);
             }
         }
-        Err("characteristic polynomial has unsupported irrational roots".into())
+        let mut fit = linear::factor(&rows, std::slice::from_ref(&self.init))?;
+        let sol = fit
+            .queries
+            .pop()
+            .flatten()
+            .ok_or("singular recurrence Vandermonde system")?;
+        let mut terms = Vec::new();
+        let mut pos = 0;
+        for (r, mult) in &rat_roots {
+            let mut cs = Vec::with_capacity(*mult);
+            for _ in 0..*mult {
+                cs.push((sol[pos].to_string(), None));
+                pos += 1;
+            }
+            if cs.iter().any(|(s, _)| s != "0") {
+                terms.push(RecurrenceTerm {
+                    root_rat: r.to_string(),
+                    root_surd: None,
+                    radicand: None,
+                    coeffs: cs,
+                });
+            }
+        }
+        for (r_rat, r_surd, mult) in &quad_roots {
+            let mut cs_plus = Vec::with_capacity(*mult);
+            let mut cs_minus = Vec::with_capacity(*mult);
+            let mut any_nz = false;
+            for _ in 0..*mult {
+                let alpha = &sol[pos];
+                let beta = &sol[pos + 1];
+                pos += 2;
+                if !alpha.is_zero() || !beta.is_zero() {
+                    any_nz = true;
+                }
+                cs_plus.push((alpha.to_string(), Some(beta.to_string())));
+                cs_minus.push((alpha.to_string(), Some((-beta).to_string())));
+            }
+            if any_nz {
+                let rad = d_val.to_string();
+                terms.push(RecurrenceTerm {
+                    root_rat: r_rat.to_string(),
+                    root_surd: Some(r_surd.to_string()),
+                    radicand: Some(rad.clone()),
+                    coeffs: cs_plus,
+                });
+                terms.push(RecurrenceTerm {
+                    root_rat: r_rat.to_string(),
+                    root_surd: Some((-r_surd).to_string()),
+                    radicand: Some(rad),
+                    coeffs: cs_minus,
+                });
+            }
+        }
+        let formula = format_recurrence_formula(&terms, &self.var_name);
+        let value = if let Some(n_at) = self.at {
+            let mut total = QuadQ::from_q(Q::zero(), d_val.clone());
+            for t in &terms {
+                let rr: Q = t.root_rat.parse().unwrap();
+                let rs: Q = t
+                    .root_surd
+                    .as_deref()
+                    .map(|s| s.parse().unwrap())
+                    .unwrap_or_else(Q::zero);
+                let root = QuadQ {
+                    a: rr,
+                    b: rs,
+                    d: d_val.clone(),
+                };
+                let rn = root.pow(n_at);
+                let mut pv = QuadQ::from_q(Q::zero(), d_val.clone());
+                for (j, (cr, cs)) in t.coeffs.iter().enumerate() {
+                    let ca: Q = cr.parse().unwrap();
+                    let cb: Q = cs
+                        .as_deref()
+                        .map(|s| s.parse().unwrap())
+                        .unwrap_or_else(Q::zero);
+                    let nj = Q::from_integer(Int::from(n_at).pow(j as u32));
+                    let c_q = QuadQ {
+                        a: ca * &nj,
+                        b: cb * &nj,
+                        d: d_val.clone(),
+                    };
+                    pv = pv.add(&c_q);
+                }
+                total = total.add(&pv.mul(&rn));
+            }
+            if !total.b.is_zero() {
+                return Err("surd part failed to cancel".into());
+            }
+            Some(total.a.to_string())
+        } else {
+            None
+        };
+        let ans = Answer::ClosedSequence {
+            name: self.seq_name.clone(),
+            variable: self.var_name.clone(),
+            terms,
+            formula,
+            value,
+        };
+        if !self.verify(&ans)? {
+            return Err("invalid recurrence closed form".into());
+        }
+        Ok(ans)
     }
 
     /// Independent zero-search algebraic verification: checks every root satisfies the
@@ -1743,7 +1907,7 @@ impl Recurrence {
             let d = match &t.radicand {
                 Some(rs) => {
                     let z: Int = rs.parse().map_err(|_| "invalid radicand")?;
-                    if z <= Int::one() {
+                    if z.is_zero() || z.is_one() {
                         return Ok(false);
                     }
                     if let Some(prev) = &common_d {
@@ -1846,19 +2010,18 @@ impl Recurrence {
         Ok(true)
     }
 
-    /// Export standalone Lean 4.37.1 strong-induction proof for rational-root recurrences!
+    /// Export standalone Lean 4.37.1 strong-induction proof for rational-root and
+    /// single-radicand quadratic-extension recurrences (e.g. Fibonacci, mixed rational+quadratic,
+    /// and negative-discriminant oscillatory recurrences)!
     pub(in crate::goal) fn lean(&self, p: &Problem, answer: &Answer) -> Result<String> {
         let Answer::ClosedSequence { terms, value, .. } = answer else {
             return Err("recurrence closed form has no Lean export".into());
         };
-        if terms.iter().any(|t| t.radicand.is_some()) {
-            return Err("an irrational-root recurrence closed form has no Lean export".into());
-        }
         let k = self.coeffs.len();
         if k > 4 {
             return Err("Lean table limit".into());
         }
-        // Build `def seq : Nat → Rat` and `def closed (n : Nat) : Rat`.
+        // Build `def seq : Nat → Rat`.
         let mut seq_cases = String::new();
         for (i, v) in self.init.iter().enumerate() {
             writeln!(seq_cases, "| {i} => ({v} : Rat)").unwrap();
@@ -1877,6 +2040,137 @@ impl Recurrence {
             }
         }
         writeln!(seq_cases, "| {step_pat} => {}", rhs_terms.join(" + ")).unwrap();
+
+        let radicand = terms.iter().find_map(|t| t.radicand.clone());
+        if let Some(rad_str) = radicand {
+            let d: Int = rad_str.parse().map_err(|_| "invalid radicand")?;
+            let mut quad_terms = Vec::new();
+            for t in terms {
+                if let Some(r_s) = &t.radicand {
+                    if r_s != &rad_str {
+                        return Err(
+                            "an irrational-root recurrence closed form has no Lean export".into(),
+                        );
+                    }
+                }
+                let rr: Q = t.root_rat.parse().map_err(|_| "invalid root")?;
+                let rs: Q = t
+                    .root_surd
+                    .as_deref()
+                    .map(|s| s.parse().map_err(|_| "invalid root surd".to_string()))
+                    .transpose()?
+                    .unwrap_or_else(Q::zero);
+                let mut a_parts = Vec::new();
+                let mut b_parts = Vec::new();
+                for (j, (cr_s, cs_opt)) in t.coeffs.iter().enumerate() {
+                    let ca: Q = cr_s.parse().map_err(|_| "invalid coeff")?;
+                    let cb: Q = cs_opt
+                        .as_deref()
+                        .map(|s| s.parse().map_err(|_| "invalid surd coeff".to_string()))
+                        .transpose()?
+                        .unwrap_or_else(Q::zero);
+                    let mono = |c: &Q| -> String {
+                        match j {
+                            0 => format!("({c} : Rat)"),
+                            1 => format!("({c} : Rat) * (n : Rat)"),
+                            _ => format!("({c} : Rat) * (n : Rat)^{j}"),
+                        }
+                    };
+                    if !ca.is_zero() {
+                        a_parts.push(mono(&ca));
+                    }
+                    if !cb.is_zero() {
+                        b_parts.push(mono(&cb));
+                    }
+                }
+                if a_parts.is_empty() && b_parts.is_empty() {
+                    continue;
+                }
+                let a_str = if a_parts.is_empty() {
+                    "(0 : Rat)".into()
+                } else {
+                    a_parts.join(" + ")
+                };
+                let b_str = if b_parts.is_empty() {
+                    "(0 : Rat)".into()
+                } else {
+                    b_parts.join(" + ")
+                };
+                quad_terms.push(format!(
+                    "qMul ⟨{a_str}, {b_str}⟩ (qPow ⟨({rr} : Rat), ({rs} : Rat)⟩ n)"
+                ));
+            }
+            let closed_body = quad_terms
+                .into_iter()
+                .reduce(|acc, item| format!("qAdd ({acc}) ({item})"))
+                .unwrap_or_else(|| "⟨0, 0⟩".into());
+            let mut base_branches = String::new();
+            for i in 0..k {
+                writeln!(base_branches, "    | {i} => decide +kernel").unwrap();
+            }
+            let mut ih_lines = String::new();
+            let mut proj_names = Vec::new();
+            for j in 0..k {
+                let offset = k - 1 - j;
+                let arg = if offset == 0 {
+                    "m".to_string()
+                } else {
+                    format!("m + {offset}")
+                };
+                writeln!(
+                    ih_lines,
+                    "      have ih{j} : (⟨seq ({arg}), 0⟩ : Quad) = closed ({arg}) := ih ({arg}) (by omega)"
+                )
+                .unwrap();
+                writeln!(ih_lines, "      have h{j}a := congrArg Quad.a ih{j}").unwrap();
+                writeln!(ih_lines, "      have h{j}b := congrArg Quad.b ih{j}").unwrap();
+                proj_names.push(format!("h{j}a"));
+                proj_names.push(format!("h{j}b"));
+            }
+            let proj_list = proj_names.join(" ");
+            let claim = if let (Some(n_at), Some(v)) = (self.at, value) {
+                p.theorem(
+                    "",
+                    &format!("seq {n_at} = ({v} : Rat)"),
+                    &format!(
+                        "by\n  have h : seq {n_at} = (closed {n_at}).a := congrArg Quad.a (identity {n_at})\n  rw [h]\n  decide +kernel"
+                    ),
+                )
+            } else {
+                p.theorem(
+                    " (n : Nat)",
+                    "seq n = (closed n).a",
+                    "congrArg Quad.a (identity n)",
+                )
+            };
+            return Ok(format!(
+                "import Std
+set_option maxHeartbeats 8000000
+@[ext]
+structure Quad where
+  a : Rat
+  b : Rat
+deriving DecidableEq
+def qAdd (x y : Quad) : Quad := ⟨x.a + y.a, x.b + y.b⟩
+def qMul (x y : Quad) : Quad := ⟨x.a * y.a + ({d} : Rat) * x.b * y.b, x.a * y.b + x.b * y.a⟩
+def qPow (r : Quad) : Nat → Quad
+| 0 => ⟨1, 0⟩
+| n + 1 => qMul (qPow r n) r
+def seq : Nat → Rat
+{seq_cases}
+def closed (n : Nat) : Quad := {closed_body}
+theorem identity (n : Nat) : (⟨seq n, 0⟩ : Quad) = closed n := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    match n with
+{base_branches}    | m + {k} =>
+      unfold seq
+{ih_lines}      simp only [closed, qAdd, qMul, qPow] at {proj_list} ⊢
+      ext <;> simp only [] <;> grind
+{claim}
+#print axioms certified\n"
+            ));
+        }
 
         let mut closed_parts = Vec::new();
         for t in terms {

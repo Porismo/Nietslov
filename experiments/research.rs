@@ -1114,6 +1114,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::perf_wave2_algebra_milp_diophantine),
     },
+    Experiment {
+        name: "perf-wave3-cad-series",
+        title: "Do Subresultant PRS McCallum-Lazard CAD, factorization dispersion Gosper, and unified Quad recurrences elevate Wave 3-A?",
+        requires: &[],
+        native: Some(experiments::perf_wave3_cad_series),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

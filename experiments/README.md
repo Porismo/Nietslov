@@ -123,6 +123,22 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Wave 3-A CAD and symbolic series structural performance
+
+Run `nietslov run perf-wave3-cad-series --output results` outside the checkout.
+The [study](perf_wave3_cad_series.rs) verifies exact answers, replay, Lean
+exports, and release-mode timings for the PR-P4 upgrades: Collins (1967) /
+Brown–Traub (1971) Subresultant PRS resultant and GCD over `Z[a][x]`, finest
+primitive squarefree pairwise-coprime basis (fixing repeated-factor `disc_x == 0`
+soundness on `(x-2)^2*(x^2+2*x+a)>=0`), McCallum (1988) / Lazard (1994) 2D
+reduced projection (dropping spurious non-leading coefficient cuts), cached
+algebraic-fiber `m_irred` and `Res_a`, Abramov (1975) / Man–Wright (1994)
+factorization-based Gosper dispersion, `O(d^2)` in-place Ruffini–Horner Taylor
+shift and triangular back-substitution, unified C-finite recurrence solving over
+`Q` and `Q(sqrt(d))` (mixed rational + quadratic, repeated quadratic, and
+negative-discriminant oscillatory recurrences), and standalone Lean 4.37.1 proof
+export for factorial sums and quadratic-extension recurrences.
+
 ## Wave 2 Gröbner, MILP, and Diophantine structural performance
 
 Run `nietslov run perf-wave2-algebra-milp-diophantine --output results` outside
