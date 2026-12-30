@@ -1,15 +1,18 @@
-//! Factors of a polynomial in one unknown with whole coefficients. Modulo a
-//! prime the factors split by their degrees, and those of one degree by
-//! chance. Lifted to a power of the prime above every coefficient that a
-//! factor can have, products of a few of them are the candidates, and exact
-//! division decides. Smaller products come first, so every factor found is
-//! irreducible.
+//! Factors and exact greatest common divisors of polynomials in one unknown
+//! with whole coefficients.
+//!
+//! Uses Char-Geddes-Gonnet HEUGCD + multi-prime CRT for polynomial GCD,
+//! Collins / Brown-Traub Subresultant PRS for exact resultants, Frobenius-
+//! cached Cantor-Zassenhaus splitting over F_p, balanced binary-tree quadratic
+//! Hensel lifting (Zassenhaus), and tight Landau-Mignotte degree-halved
+//! recombination.
 use crate::{
     questions::{divide, primitive, Poly},
     Int, Result,
 };
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::sync::OnceLock;
 
 pub(super) const SPENT: &str = "budget exhausted";
 /// Primes to compare before the one with the fewest factors is lifted, and
@@ -63,7 +66,8 @@ fn difference(a: &[Int], b: &[Int]) -> Poly {
 }
 
 /// A primitive polynomial with a positive leading coefficient as a product of
-/// powers of polynomials without square factors, coprime to each other.
+/// powers of polynomials without square factors, coprime to each other (Yun's
+/// characteristic-zero squarefree decomposition).
 pub(super) fn powers(f: &[Int], left: &mut usize) -> Result<Vec<(Poly, usize)>> {
     let inexact = || "inexact division".to_string();
     let d = derivative(f);
@@ -88,7 +92,8 @@ pub(super) fn powers(f: &[Int], left: &mut usize) -> Result<Vec<(Poly, usize)>> 
 }
 
 /// Coefficients modulo a prime from the constant upwards, without zeros at
-/// the top. The prime is below 2^32, so that products fit.
+/// the top. The prime is below 2^31, so that products fit in u64 and sums of
+/// products fit in u128 without overflow.
 type Fp = Vec<u64>;
 /// A prime, the factors of each degree modulo it and how many there are.
 type Split = (u64, Vec<(usize, Fp)>, usize);
@@ -149,12 +154,18 @@ fn times(a: &[u64], b: &[u64], p: u64, left: &mut usize) -> Result<Fp> {
         return Ok(vec![]);
     }
     spend(left, a.len() * b.len())?;
-    let mut out = vec![0; a.len() + b.len() - 1];
-    for (i, x) in a.iter().enumerate() {
-        for (j, y) in b.iter().enumerate() {
-            out[i + j] = (out[i + j] + x * y) % p;
+    let mut acc = vec![0u128; a.len() + b.len() - 1];
+    for (i, &x) in a.iter().enumerate() {
+        if x == 0 {
+            continue;
+        }
+        let x = x as u128;
+        for (j, &y) in b.iter().enumerate() {
+            acc[i + j] += x * (y as u128);
         }
     }
+    let pm = p as u128;
+    let out: Fp = acc.into_iter().map(|v| (v % pm) as u64).collect();
     Ok(tidy(out))
 }
 
@@ -171,8 +182,9 @@ fn divided(a: &[u64], m: &[u64], p: u64, left: &mut usize) -> Result<(Fp, Fp)> {
         let c = r[i + n - 1] * lead % p;
         q[i] = c;
         if c != 0 {
-            for (j, y) in m.iter().enumerate() {
-                r[i + j] = (r[i + j] + (p - c) * y) % p;
+            let neg = p - c;
+            for (j, &y) in m.iter().enumerate() {
+                r[i + j] = (r[i + j] + neg * y) % p;
             }
         }
     }
@@ -206,17 +218,36 @@ fn power_mod(a: &[u64], mut e: u64, m: &[u64], p: u64, left: &mut usize) -> Resu
     Ok(out)
 }
 
-/// The inverse of a modulo m, for coprime a and m.
-fn invert(a: &[u64], m: &[u64], p: u64, left: &mut usize) -> Result<Fp> {
-    let (mut r0, mut r1) = (m.to_vec(), rest(a, m, p, left)?);
-    let (mut s0, mut s1) = (vec![], vec![1]);
+/// Bezout cofactors `(s, t)` with `s * a + t * b = 1 (mod p)`, `deg s < deg b`,
+/// `deg t < deg a`, for coprime `a, b`.
+fn bezout_fp(a: &[u64], b: &[u64], p: u64, left: &mut usize) -> Result<(Fp, Fp)> {
+    let (mut r0, mut r1) = (a.to_vec(), b.to_vec());
+    let (mut s0, mut s1) = (vec![1], vec![]);
+    let (mut t0, mut t1) = (vec![], vec![1]);
     while !r1.is_empty() {
         let (q, r) = divided(&r0, &r1, p, left)?;
         let s = minus(&s0, &times(&q, &s1, p, left)?, p);
-        (r0, r1, s0, s1) = (r1, r, s1, s);
+        let t = minus(&t0, &times(&q, &t1, p, left)?, p);
+        (r0, r1, s0, s1, t0, t1) = (r1, r, s1, s, t1, t);
     }
     match r0[..] {
-        [c] => Ok(scale(&s0, inverse(c, p), p)),
+        [c] => {
+            let inv = inverse(c, p);
+            let mut s = scale(&s0, inv, p);
+            let mut t = scale(&t0, inv, p);
+            if s.len() >= b.len() {
+                let (q, sr) = divided(&s, b, p, left)?;
+                s = sr;
+                let qa = times(&q, a, p, left)?;
+                let mut tn = t;
+                tn.resize(tn.len().max(qa.len()), 0);
+                for (x, y) in tn.iter_mut().zip(qa) {
+                    *x = (*x + y) % p;
+                }
+                t = tidy(tn);
+            }
+            Ok((s, t))
+        }
         _ => Err("factors that are not coprime".into()),
     }
 }
@@ -234,14 +265,16 @@ fn frobenius(f: &[u64], p: u64, left: &mut usize) -> Result<Vec<Fp>> {
 
 /// h^p modulo f, from the rows of `frobenius`.
 fn raised(rows: &[Fp], h: &[u64], p: u64, left: &mut usize) -> Result<Fp> {
-    let mut out = vec![0; rows.len()];
-    for (c, row) in h.iter().zip(rows).filter(|(c, _)| **c != 0) {
+    let mut acc = vec![0u128; rows.len()];
+    for (&c, row) in h.iter().zip(rows).filter(|(c, _)| **c != 0) {
         spend(left, row.len())?;
-        for (x, y) in out.iter_mut().zip(row) {
-            *x = (*x + c * y) % p;
+        let c = c as u128;
+        for (x, &y) in acc.iter_mut().zip(row) {
+            *x += c * (y as u128);
         }
     }
-    Ok(tidy(out))
+    let pm = p as u128;
+    Ok(tidy(acc.into_iter().map(|v| (v % pm) as u64).collect()))
 }
 
 /// The product of the factors of each degree, for a monic f of degree two
@@ -274,11 +307,17 @@ fn roll(dice: &mut u64) -> u64 {
 
 /// The monic factors of degree d of their product g, for an odd prime. A
 /// random a splits g by whether a^((p^d-1)/2) is 1 at the roots of a factor.
+/// Reuses the Frobenius matrix for `d >= 2` instead of repeated `power_mod`.
 fn equal(g: Fp, d: usize, p: u64, dice: &mut u64, left: &mut usize) -> Result<Vec<Fp>> {
     let n = g.len() - 1;
     if n == d {
         return Ok(vec![g]);
     }
+    let frob = if d >= 2 {
+        Some(frobenius(&g, p, left)?)
+    } else {
+        None
+    };
     loop {
         spend(left, n)?;
         let a = tidy((0..n).map(|_| roll(dice) % p).collect());
@@ -287,9 +326,11 @@ fn equal(g: Fp, d: usize, p: u64, dice: &mut u64, left: &mut usize) -> Result<Ve
         }
         // a^((p^d-1)/2) is the norm a * a^p * ... * a^(p^(d-1)) to the power (p-1)/2.
         let (mut t, mut norm) = (a.clone(), a);
-        for _ in 1..d {
-            t = power_mod(&t, p, &g, p, left)?;
-            norm = rest(&times(&norm, &t, p, left)?, &g, p, left)?;
+        if let Some(rows) = &frob {
+            for _ in 1..d {
+                t = raised(rows, &t, p, left)?;
+                norm = rest(&times(&norm, &t, p, left)?, &g, p, left)?;
+            }
         }
         let b = power_mod(&norm, (p - 1) / 2, &g, p, left)?;
         let h = gcd(g.clone(), minus(&b, &[1], p), p, left)?;
@@ -321,16 +362,75 @@ fn prime(n: u64) -> bool {
     })
 }
 
-/// Primes below 2^31 from the top. Large ones lift in few steps.
+static CACHED_PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
+
+/// Primes below 2^31 from the top, cached so repeated calls avoid Miller-Rabin.
 fn primes() -> impl Iterator<Item = u64> {
-    (3..1 << 31).rev().step_by(2).filter(|n| prime(*n))
+    let cached = CACHED_PRIMES.get_or_init(|| {
+        (3..1u64 << 31)
+            .rev()
+            .step_by(2)
+            .filter(|n| prime(*n))
+            .take(256)
+            .collect()
+    });
+    let last = *cached.last().unwrap();
+    cached
+        .iter()
+        .copied()
+        .chain((3..last).rev().step_by(2).filter(|n| prime(*n)))
+}
+
+/// Char-Geddes-Gonnet (1984) heuristic integer evaluation GCD for small-to-medium
+/// integer polynomials, verified by exact polynomial division.
+fn heugcd(a: &[Int], b: &[Int], left: &mut usize) -> Result<Option<Poly>> {
+    let max_len = a.len().max(b.len());
+    if max_len > 16 || longest(a).max(longest(b)) > 2 {
+        return Ok(None);
+    }
+    let max_a = a.iter().map(Signed::abs).max().unwrap_or_default();
+    let max_b = b.iter().map(Signed::abs).max().unwrap_or_default();
+    let xi = Int::from(2) * max_a.min(max_b) + Int::from(2);
+    let est_words = (max_len * words(&xi)).max(1);
+    if est_words > 24 {
+        return Ok(None);
+    }
+    spend(left, max_len * est_words)?;
+    let eval = |p: &[Int]| -> Int { p.iter().rev().fold(Int::zero(), |acc, c| acc * &xi + c) };
+    let va = eval(a);
+    let vb = eval(b);
+    if va.is_zero() || vb.is_zero() {
+        return Ok(None);
+    }
+    let mut g = va.gcd(&vb);
+    let half = &xi / Int::from(2);
+    let mut coeffs = Vec::with_capacity(a.len().min(b.len()));
+    while !g.is_zero() {
+        let mut rem = g.mod_floor(&xi);
+        if rem > half {
+            rem -= &xi;
+        }
+        g = (g - &rem) / &xi;
+        coeffs.push(rem);
+        if coeffs.len() > a.len().min(b.len()) {
+            return Ok(None);
+        }
+    }
+    let h = primitive(trim(coeffs));
+    if h.is_empty() {
+        return Ok(None);
+    }
+    if over(a, &h, left)?.is_some() && over(b, &h, left)?.is_some() {
+        Ok(Some(h))
+    } else {
+        Ok(None)
+    }
 }
 
 /// The primitive greatest common divisor, with a positive leading
-/// coefficient. Modulo a prime that divides neither leading coefficient its
-/// image divides the gcd there. Images of the least degree are put together
-/// until the result divides both, which proves it.
-fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
+/// coefficient. Uses fast single-prime coprimality, Char-Geddes-Gonnet HEUGCD,
+/// and stabilization-checked multi-prime CRT reconstruction.
+pub(crate) fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
     let (a, b) = (primitive(trim(a.to_vec())), primitive(trim(b.to_vec())));
     if a.is_empty() || b.is_empty() {
         return Ok(if a.is_empty() { b } else { a });
@@ -338,8 +438,19 @@ fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
     if a.len() == 1 || b.len() == 1 {
         return Ok(vec![Int::one()]);
     }
+    if a == b {
+        spend(left, a.len())?;
+        return Ok(a);
+    }
     let lead = a[a.len() - 1].gcd(&b[b.len() - 1]);
+    let norm_a = a.iter().map(|c| c * c).sum::<Int>().sqrt() + Int::one();
+    let norm_b = b.iter().map(|c| c * c).sum::<Int>().sqrt() + Int::one();
+    let deg_min = (a.len() - 1).min(b.len() - 1);
+    let mignotte = Int::from(2) * &lead * (Int::one() << deg_min) * norm_a.min(norm_b);
+
     let (mut image, mut modulus, mut least): (Poly, Int, usize) = (vec![], Int::one(), usize::MAX);
+    let mut prev_h: Option<Poly> = None;
+    let mut tried_heu = false;
     for p in primes() {
         spend(
             left,
@@ -353,11 +464,18 @@ fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
         if g.len() == 1 {
             return Ok(vec![Int::one()]);
         }
+        if !tried_heu {
+            tried_heu = true;
+            if let Some(h) = heugcd(&a, &b, left)? {
+                return Ok(h);
+            }
+        }
         if g.len() - 1 > least {
             continue;
         }
         if g.len() - 1 < least {
             (image, modulus, least) = (vec![Int::zero(); g.len()], Int::one(), g.len() - 1);
+            prev_h = None;
         }
         // The image of lead times the monic gcd, joined to the others.
         let g = scale(&g, reduce(std::slice::from_ref(&lead), p)[0], p);
@@ -373,11 +491,119 @@ fn common(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
             .iter()
             .map(|x| if x > &half { x - &modulus } else { x.clone() });
         let h = primitive(centred.collect());
-        if over(&a, &h, left)?.is_some() && over(&b, &h, left)?.is_some() {
+        let check_now = prev_h.as_ref() == Some(&h) || modulus > mignotte || prev_h.is_none();
+        if check_now && over(&a, &h, left)?.is_some() && over(&b, &h, left)?.is_some() {
             return Ok(h);
         }
+        prev_h = Some(h);
     }
     Err("no prime keeps the factors apart".into())
+}
+
+/// Exact univariate resultant `Res(a, b) ∈ Z` via Collins (1967) / Brown-Traub (1971)
+/// Subresultant PRS (fraction-free, `O(mn)` steps with minimal coefficient swell).
+pub(crate) fn subresultant_resultant_z(a: &[Int], b: &[Int], left: &mut usize) -> Result<Int> {
+    let mut a = trim(a.to_vec());
+    let mut b = trim(b.to_vec());
+    if a.is_empty() || b.is_empty() {
+        return Ok(Int::zero());
+    }
+    if a.len() == 1 && b.len() == 1 {
+        return Ok(Int::one());
+    }
+    if a.len() == 1 {
+        return Ok(a[0].pow((b.len() - 1) as u32));
+    }
+    if b.len() == 1 {
+        return Ok(b[0].pow((a.len() - 1) as u32));
+    }
+    let content_pos = |p: &[Int]| -> Int { p.iter().fold(Int::zero(), |acc, c| acc.gcd(c)).abs() };
+    let ca = content_pos(&a);
+    let cb = content_pos(&b);
+    for x in &mut a {
+        *x /= &ca;
+    }
+    for x in &mut b {
+        *x /= &cb;
+    }
+    let t = ca.pow((b.len() - 1) as u32) * cb.pow((a.len() - 1) as u32);
+    let mut sign = 1i8;
+    if a.len() < b.len() {
+        if ((a.len() - 1) * (b.len() - 1)) % 2 == 1 {
+            sign = -sign;
+        }
+        std::mem::swap(&mut a, &mut b);
+    }
+    let mut g = Int::one();
+    let mut h = Int::one();
+    while b.len() > 1 {
+        let da = a.len() - 1;
+        let db = b.len() - 1;
+        let delta = da - db;
+        if (da * db) % 2 == 1 {
+            sign = -sign;
+        }
+        // Standard pseudo-remainder lc(b)^(delta + 1) * a mod b.
+        let lc_b = b[db].clone();
+        let mut r = a;
+        let target_steps = delta + 1;
+        let mut steps_done = 0usize;
+        while r.len() >= b.len() {
+            let shift = r.len() - b.len();
+            let lead = r.last().unwrap().clone();
+            spend(left, r.len() * longest(&r) * words(&lc_b))?;
+            for x in &mut r {
+                *x *= &lc_b;
+            }
+            for (x, y) in r[shift..].iter_mut().zip(&b) {
+                *x -= &lead * y;
+            }
+            r = trim(r);
+            steps_done += 1;
+        }
+        if r.is_empty() {
+            return Ok(Int::zero());
+        }
+        if steps_done < target_steps {
+            let mult = lc_b.pow((target_steps - steps_done) as u32);
+            spend(left, r.len() * longest(&r) * words(&mult))?;
+            for x in &mut r {
+                *x *= &mult;
+            }
+        }
+        let div = &g * h.pow(delta as u32);
+        spend(left, r.len() * longest(&r) * words(&div))?;
+        for x in &mut r {
+            let (q, rem) = x.div_rem(&div);
+            if !rem.is_zero() {
+                return Err("inexact subresultant division".into());
+            }
+            *x = q;
+        }
+        a = b;
+        b = r;
+        g = a.last().unwrap().clone();
+        if delta == 1 {
+            h = g.clone();
+        } else if delta > 1 {
+            let num = g.pow(delta as u32);
+            let den = h.pow((delta - 1) as u32);
+            let (q, rem) = num.div_rem(&den);
+            if !rem.is_zero() {
+                return Err("inexact subresultant h update".into());
+            }
+            h = q;
+        }
+    }
+    let da = a.len() - 1;
+    let num = b[0].pow(da as u32);
+    let den = h.pow((da - 1) as u32);
+    let (res, rem) = num.div_rem(&den);
+    if !rem.is_zero() {
+        return Err("inexact subresultant final division".into());
+    }
+    let out = t * res;
+    Ok(if sign < 0 { -out } else { out })
 }
 
 /// The degrees that products of some of the factors can have.
@@ -393,60 +619,192 @@ fn sums(degrees: impl Iterator<Item = usize>, n: usize) -> Vec<bool> {
 }
 
 fn times_mod(a: &[Int], b: &[Int], m: &Int, left: &mut usize) -> Result<Poly> {
+    if a.is_empty() || b.is_empty() {
+        return Ok(vec![]);
+    }
     spend(left, a.len() * b.len() * words(m) * words(m))?;
     let mut out = vec![Int::zero(); a.len() + b.len() - 1];
     for (i, x) in a.iter().enumerate() {
+        if x.is_zero() {
+            continue;
+        }
         for (j, y) in b.iter().enumerate() {
             out[i + j] += x * y;
         }
     }
-    Ok(out.into_iter().map(|x| x.mod_floor(m)).collect())
+    Ok(trim(out.into_iter().map(|x| x.mod_floor(m)).collect()))
 }
 
-/// f = lead * u_1 * ... * u_r modulo p, lifted to a power m of p that
-/// exceeds `bound`. The factors stay monic, with coefficients from 0 to m-1.
-fn lift(f: &[Int], u: &[Fp], p: u64, bound: &Int, left: &mut usize) -> Result<(Vec<Poly>, Int)> {
-    let lead = f.last().unwrap();
-    let below = inverse(reduce(std::slice::from_ref(lead), p)[0], p);
-    // Each s_i times the other factors is 1/lead modulo u_i. Their sum is
-    // 1/lead, because its degree is less than that of the product.
-    let mut s = vec![];
-    for (i, own) in u.iter().enumerate() {
-        let mut others = vec![1];
-        for v in u.iter().enumerate().filter(|(j, _)| *j != i).map(|x| x.1) {
-            others = rest(&times(&others, v, p, left)?, own, p, left)?;
-        }
-        s.push(scale(&invert(&others, own, p, left)?, below, p));
+fn add_mod(a: &[Int], b: &[Int], m: &Int) -> Poly {
+    let mut out = a.to_vec();
+    out.resize(a.len().max(b.len()), Int::zero());
+    for (x, y) in out.iter_mut().zip(b) {
+        *x = (&*x + y).mod_floor(m);
     }
-    let to_int = |v: &Fp| v.iter().map(|&c| Int::from(c)).collect::<Poly>();
-    let mut lifted: Vec<Poly> = u.iter().map(to_int).collect();
-    let prime = Int::from(p);
-    let mut m = prime.clone();
-    while &m <= bound {
-        let next = &m * &prime;
-        let mut product = vec![lead.mod_floor(&next)];
-        for g in &lifted {
-            product = times_mod(&product, g, &next, left)?;
+    trim(out)
+}
+
+/// Exact division of `a` by monic `d` modulo `m` (zero modular inversions).
+fn divmod_monic_mod(a: &[Int], d: &[Int], m: &Int, left: &mut usize) -> Result<(Poly, Poly)> {
+    let dn = d.len();
+    let mut r: Poly = a.iter().map(|c| c.mod_floor(m)).collect();
+    r = trim(r);
+    if r.len() < dn {
+        return Ok((vec![], r));
+    }
+    spend(left, (r.len() - dn + 1) * dn * words(m) * words(m))?;
+    let mut q = vec![Int::zero(); r.len() - dn + 1];
+    for i in (0..q.len()).rev() {
+        let c = r[i + dn - 1].mod_floor(m);
+        q[i] = c.clone();
+        if !c.is_zero() {
+            for (j, y) in d.iter().enumerate() {
+                r[i + j] = (&r[i + j] - &c * y).mod_floor(m);
+            }
         }
-        // The error is a multiple of m. Its next digit corrects every factor.
-        let mut error = vec![0; f.len()];
-        for (i, x) in f.iter().enumerate() {
-            let y = product.get(i).cloned().unwrap_or_default();
-            let (digit, below) = (x - y).mod_floor(&next).div_rem(&m);
-            if !below.is_zero() {
+    }
+    r.truncate(dn - 1);
+    Ok((trim(q), trim(r)))
+}
+
+/// Quadratic Hensel lifting of a coprime monic pair `(a0, b0)` with Bezout
+/// cofactors `s0 * a0 + t0 * b0 = 1 (mod p)` to modulus `target_m = p^(2^k)`.
+fn lift_pair(
+    h_full: &[Int],
+    pair: (&Fp, &Fp),
+    bezout: (&Fp, &Fp),
+    p: u64,
+    target_m: &Int,
+    left: &mut usize,
+) -> Result<(Poly, Poly)> {
+    let (a0, b0) = pair;
+    let (s0, t0) = bezout;
+    let to_int = |v: &Fp| v.iter().map(|&c| Int::from(c)).collect::<Poly>();
+    let mut a = to_int(a0);
+    let mut b = to_int(b0);
+    let mut s = to_int(s0);
+    let mut t = to_int(t0);
+    let mut m = Int::from(p);
+    while &m < target_m {
+        let next = &m * &m;
+        let prod = times_mod(&a, &b, &next, left)?;
+        let mut e_prime = vec![Int::zero(); h_full.len()];
+        for (i, x) in h_full.iter().enumerate() {
+            let y = prod.get(i).cloned().unwrap_or_default();
+            let (q, rem) = (x - y).mod_floor(&next).div_rem(&m);
+            if !rem.is_zero() {
                 return Err("inexact lifting".into());
             }
-            error[i] = digit.to_u64().unwrap_or_default();
+            e_prime[i] = q;
         }
-        let error = tidy(error);
-        for ((g, own), si) in lifted.iter_mut().zip(u).zip(&s) {
-            let step = rest(&times(&error, si, p, left)?, own, p, left)?;
-            for (c, d) in g.iter_mut().zip(step) {
-                *c += &m * Int::from(d);
+        let e_prime = trim(e_prime);
+        let te = times_mod(&t, &e_prime, &m, left)?;
+        let (q, da) = divmod_monic_mod(&te, &a, &m, left)?;
+        let se = times_mod(&s, &e_prime, &m, left)?;
+        let qb = times_mod(&q, &b, &m, left)?;
+        let db = add_mod(&se, &qb, &m);
+        for (i, d) in da.into_iter().enumerate() {
+            if i < a.len() {
+                a[i] = (&a[i] + &m * d).mod_floor(&next);
             }
+        }
+        for (i, d) in db.into_iter().enumerate() {
+            if i < b.len() {
+                b[i] = (&b[i] + &m * d).mod_floor(&next);
+            }
+        }
+        if &next < target_m {
+            // Lift Bezout cofactors (s, t) from m to m^2.
+            let sa = times_mod(&s, &a, &next, left)?;
+            let tb = times_mod(&t, &b, &next, left)?;
+            let len = sa.len().max(tb.len()).max(1);
+            let mut e2_prime = vec![Int::zero(); len];
+            for (i, slot) in e2_prime.iter_mut().enumerate() {
+                let mut v =
+                    sa.get(i).cloned().unwrap_or_default() + tb.get(i).cloned().unwrap_or_default();
+                if i == 0 {
+                    v -= Int::one();
+                }
+                let (q2, rem2) = v.mod_floor(&next).div_rem(&m);
+                if !rem2.is_zero() {
+                    return Err("inexact bezout lifting".into());
+                }
+                *slot = q2;
+            }
+            let e2_prime = trim(e2_prime);
+            let te2 = times_mod(&t, &e2_prime, &m, left)?;
+            let (q2, dt) = divmod_monic_mod(&te2, &a, &m, left)?;
+            let se2 = times_mod(&s, &e2_prime, &m, left)?;
+            let q2b = times_mod(&q2, &b, &m, left)?;
+            let ds = add_mod(&se2, &q2b, &m);
+            s.resize(b.len().saturating_sub(1), Int::zero());
+            for (i, d) in ds.into_iter().enumerate() {
+                if i < s.len() {
+                    s[i] = (&s[i] - &m * d).mod_floor(&next);
+                }
+            }
+            s = trim(s);
+            t.resize(a.len().saturating_sub(1), Int::zero());
+            for (i, d) in dt.into_iter().enumerate() {
+                if i < t.len() {
+                    t[i] = (&t[i] - &m * d).mod_floor(&next);
+                }
+            }
+            t = trim(t);
         }
         m = next;
     }
+    Ok((a, b))
+}
+
+fn product_fp(factors: &[Fp], p: u64, left: &mut usize) -> Result<Fp> {
+    let mut out = vec![1];
+    for g in factors {
+        out = times(&out, g, p, left)?;
+    }
+    Ok(out)
+}
+
+fn lift_tree(
+    h_cur: Poly,
+    u: &[Fp],
+    p: u64,
+    target_m: &Int,
+    left: &mut usize,
+    out: &mut Vec<Poly>,
+) -> Result<()> {
+    if u.len() == 1 {
+        out.push(h_cur);
+        return Ok(());
+    }
+    let mid = u.len() / 2;
+    let a0 = product_fp(&u[..mid], p, left)?;
+    let b0 = product_fp(&u[mid..], p, left)?;
+    let (s0, t0) = bezout_fp(&a0, &b0, p, left)?;
+    let (a_lifted, b_lifted) = lift_pair(&h_cur, (&a0, &b0), (&s0, &t0), p, target_m, left)?;
+    lift_tree(a_lifted, &u[..mid], p, target_m, left, out)?;
+    lift_tree(b_lifted, &u[mid..], p, target_m, left, out)
+}
+
+/// f = lead * u_1 * ... * u_r modulo p, lifted via balanced binary-tree
+/// quadratic Hensel lifting to `m = p^(2^k) > bound`.
+fn lift(f: &[Int], u: &[Fp], p: u64, bound: &Int, left: &mut usize) -> Result<(Vec<Poly>, Int)> {
+    let prime = Int::from(p);
+    let mut m = prime;
+    while &m <= bound {
+        m = &m * &m;
+    }
+    if u.len() == 1 {
+        let lead = f.last().unwrap();
+        let inv = lead.modinv(&m).ok_or("inexact lifting")?;
+        let monic_f = f.iter().map(|c| (c * &inv).mod_floor(&m)).collect();
+        return Ok((vec![monic_f], m));
+    }
+    let lead = f.last().unwrap();
+    let inv_lead = lead.modinv(&m).ok_or("inexact lifting")?;
+    let h_root: Poly = f.iter().map(|c| (c * &inv_lead).mod_floor(&m)).collect();
+    let mut lifted = Vec::with_capacity(u.len());
+    lift_tree(h_root, u, p, &m, left, &mut lifted)?;
     Ok((lifted, m))
 }
 
@@ -471,20 +829,28 @@ fn candidate(
     lifted: &[Poly],
     pick: &[usize],
     m: &Int,
+    coeff_bound: &Int,
     left: &mut usize,
 ) -> Result<Option<Poly>> {
     let half = m / 2;
     let centred = |x: Int| if x > half { x - m } else { x };
     let lead = f.last().unwrap();
-    // A factor times lead over its own leading coefficient has a constant
-    // term that divides lead times the constant term of f.
+    // Filter 1: constant term of lead * g must divide lead * f[0].
     let mut c = lead.mod_floor(m);
+    // Filter 2: trace coefficient (x^(d-1)) of lead * g is lead * sum(u_i[d_i - 1]) mod m.
+    let mut trace = Int::zero();
     for &i in pick {
         spend(left, words(m) * words(m))?;
         c = (c * &lifted[i][0]).mod_floor(m);
+        let di = lifted[i].len() - 1;
+        trace += &lifted[i][di - 1];
     }
     let c = centred(c);
     if c.is_zero() || !(lead * &f[0]).is_multiple_of(&c) {
+        return Ok(None);
+    }
+    let trace_c = centred((lead * trace).mod_floor(m));
+    if trace_c.abs() > *coeff_bound {
         return Ok(None);
     }
     let mut g = vec![lead.mod_floor(m)];
@@ -495,23 +861,30 @@ fn candidate(
     Ok(over(f, &g, left)?.map(|_| g))
 }
 
-/// The factors over the integers, from the products of a few lifted factors.
+/// The factors over the integers, from products of lifted factors with degree <= deg(f)/2.
+/// Because every proper factorization has a factor of degree <= deg(f)/2, testing only
+/// degree <= deg(f)/2 makes Mignotte's tighter `2^(n/2)` bound exact.
 fn recombine(
     f: &[Int],
     mut lifted: Vec<Poly>,
     m: &Int,
+    coeff_bound: &Int,
     can: &[bool],
     left: &mut usize,
 ) -> Result<Vec<Poly>> {
     let (mut f, mut out, mut size) = (f.to_vec(), vec![], 1);
-    while 2 * size <= lifted.len() {
+    while size < lifted.len() {
+        let cur_deg = f.len() - 1;
+        let max_deg = cur_deg / 2;
+        if size > lifted.len() - 1 {
+            break;
+        }
         let mut pick: Vec<usize> = (0..size).collect();
         let found = loop {
-            // A half and the other half give the same two factors.
-            let half = 2 * size == lifted.len() && pick[0] != 0;
             let degree = pick.iter().map(|&i| lifted[i].len() - 1).sum::<usize>();
-            if !half && can[degree] {
-                if let Some(g) = candidate(&f, &lifted, &pick, m, left)? {
+            let half = 2 * degree == cur_deg && pick[0] != 0;
+            if degree <= max_deg && !half && can[degree] {
+                if let Some(g) = candidate(&f, &lifted, &pick, m, coeff_bound, left)? {
                     break Some((g, pick));
                 }
             }
@@ -521,6 +894,16 @@ fn recombine(
         };
         let Some((g, pick)) = found else {
             size += 1;
+            // Once remaining subset cardinality exceeds the max factors that can fit
+            // in degree <= cur_deg / 2, no smaller-degree factor can exist.
+            let min_deg_sum: usize = {
+                let mut ds: Vec<usize> = lifted.iter().map(|u| u.len() - 1).collect();
+                ds.sort_unstable();
+                ds.into_iter().take(size).sum()
+            };
+            if min_deg_sum > max_deg {
+                break;
+            }
             continue;
         };
         f = divide(&f, &g).ok_or("inexact division")?;
@@ -586,10 +969,11 @@ pub(super) fn irreducible(f: &[Int], left: &mut usize) -> Result<Vec<Poly>> {
     for (d, g) in parts {
         u.extend(equal(g, d, p, &mut dice, left)?);
     }
-    // A factor times lead over its own leading coefficient has coefficients
-    // of at most 2^n times the length of f.
+    // Tight Landau-Mignotte (1974) bound for factors of degree <= n / 2:
+    // every coefficient of lc(f) * g has magnitude <= |lc(f)| * 2^(n/2) * ||f||_2.
     let length = f.iter().map(|c| c * c).sum::<Int>().sqrt() + Int::one();
-    let bound = Int::from(2) * f[n].abs() * (Int::one() << n) * length;
+    let coeff_bound = f[n].abs() * (Int::one() << (n / 2)) * length;
+    let bound = Int::from(2) * &coeff_bound;
     let (lifted, m) = lift(f, &u, p, &bound, left)?;
-    recombine(f, lifted, &m, &can, left)
+    recombine(f, lifted, &m, &coeff_bound, &can, left)
 }

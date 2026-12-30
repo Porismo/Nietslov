@@ -655,3 +655,7 @@ pub use real_qe_and_series::study as real_qe_and_series;
 #[path = "finite_scaling.rs"]
 mod finite_scaling;
 pub use finite_scaling::study as finite_scaling;
+
+#[path = "perf_core_algebra.rs"]
+mod perf_core_algebra;
+pub use perf_core_algebra::study as perf_core_algebra;

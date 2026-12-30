@@ -1090,59 +1090,7 @@ fn uni_eval_int(a: &[Int], t: &Int) -> Int {
 }
 
 fn uni_resultant(f: &[Int], g: &[Int], left: &mut usize) -> Result<Int> {
-    let mut f = f.to_vec();
-    let mut g = g.to_vec();
-    while f.last().is_some_and(Zero::is_zero) {
-        f.pop();
-    }
-    while g.last().is_some_and(Zero::is_zero) {
-        g.pop();
-    }
-    if f.is_empty() || g.is_empty() {
-        return Ok(Int::zero());
-    }
-    let (m, n) = (f.len() - 1, g.len() - 1);
-    if m == 0 {
-        return Ok(f[0].pow(n as u32));
-    }
-    if n == 0 {
-        return Ok(g[0].pow(m as u32));
-    }
-    let sz = m + n;
-    spend(left, 1 + sz * sz * sz / 8)?;
-    let mut mat = vec![vec![Q::zero(); sz]; sz];
-    for i in 0..n {
-        for (j, c) in f.iter().enumerate() {
-            mat[i][i + m - j] = Q::from_integer(c.clone());
-        }
-    }
-    for i in 0..m {
-        for (j, c) in g.iter().enumerate() {
-            mat[n + i][i + n - j] = Q::from_integer(c.clone());
-        }
-    }
-    let mut det = Q::one();
-    for i in 0..sz {
-        let Some(piv) = (i..sz).find(|&r| !mat[r][i].is_zero()) else {
-            return Ok(Int::zero());
-        };
-        if piv != i {
-            mat.swap(i, piv);
-            det = -det;
-        }
-        let diag = mat[i][i].clone();
-        det *= &diag;
-        for r in (i + 1)..sz {
-            if !mat[r][i].is_zero() {
-                let fac = &mat[r][i] / &diag;
-                for c in i..sz {
-                    let sub = &fac * &mat[i][c];
-                    mat[r][c] -= sub;
-                }
-            }
-        }
-    }
-    Ok(det.to_integer())
+    super::factor::resultant_univariate(f, g, left)
 }
 
 /// Reduce `num_poly(t)` modulo `f(t)` over `Q[t]`.

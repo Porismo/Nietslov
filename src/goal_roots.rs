@@ -1,13 +1,11 @@
 //! Discover on an integer lattice. Certify only by exact polynomial division.
 use super::{input::equation, Answer, Goal, Problem};
 use crate::{
-    grid,
     questions::{divide, primitive, Poly},
-    Int, Nat, Rational as Q, Result,
+    Int, Rational as Q, Result,
 };
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::{Signed, Zero};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,6 +150,8 @@ pub(super) fn discover(
 
 // A projected equation can also supply just one existence witness.
 // Only a caller that checks the full factorization may claim exhaustiveness.
+// Extracts rational roots directly from primitive univariate factorization
+// (no JSON AST / 1D grid branch-and-bound round-trip).
 pub(super) fn candidates(
     poly: &Poly,
     left: &mut usize,
@@ -168,37 +168,21 @@ pub(super) fn candidates(
     if radius.bits() > 64 {
         return Err("root lattice limit".into());
     }
-    let x = json!([
-        "*",
-        ["-", "x0", radius.to_string()],
-        Q::new(Int::one(), a.clone()).to_string()
-    ]);
-    let mut h = json!(a.to_string());
-    for c in base.iter().rev() {
-        h = json!(["+", ["*", h, x], c.to_string()]);
-    }
-    let score = json!(["-", 0, ["*", h, h]]);
-    let index = grid::index(&[radius.magnitude() << 1], &score, None, Some(*left), false)?;
-    let states = index.stats["states"];
-    *left = left.checked_sub(states).ok_or(EXHAUSTED)?;
-    let graph = index.graph.ok_or(EXHAUSTED)?;
-    let n = graph
-        .count()
-        .to_usize()
-        .filter(|&n| n < poly.len())
-        .ok_or("invalid root count")?;
-    *left = left.checked_sub(n).ok_or(EXHAUSTED)?;
-    let mut candidates = Vec::with_capacity(n);
-    for i in 0..n {
-        let u = graph.point(&Nat::from(i))?.remove(0);
-        candidates.push(Q::new(Int::from(u) - &radius, a.clone()));
-    }
+    let start_left = *left;
+    *left = left.checked_sub(1).ok_or(EXHAUSTED)?;
+    let (_, factors) = super::factor::factor_univariate(poly, left)?;
+    let mut candidates: Vec<Q> = factors
+        .into_iter()
+        .filter_map(|(f, _)| (f.len() == 2).then(|| Q::new(-&f[0], f[1].clone())))
+        .collect();
     candidates.sort_unstable();
+    candidates.dedup();
+    let states = start_left - *left;
     *trace = Some(RootSearch {
         scale: a.to_string(),
         radius: radius.to_string(),
         states,
-        candidates: n,
+        candidates: candidates.len(),
         remaining_degree: poly.len() - 1,
     });
     Ok(candidates)

@@ -69,32 +69,55 @@ pub(super) fn discover(p: &Problem, left: &mut usize) -> Result<Answer> {
 /// Univariate integer factorization `(content, Vec<(primitive_factor_ascending, multiplicity)>)`.
 pub(super) type UnivariateFactors = (Int, Vec<(Vec<Int>, usize)>);
 
-/// Factor a univariate integer polynomial (ascending coefficients) over `Z[t]`.
+/// Factor a univariate integer polynomial (ascending coefficients) over `Z[t]`
+/// directly via Yun squarefree decomposition + Berlekamp-Zassenhaus (no Kronecker overhead).
 pub(super) fn factor_univariate(coeffs: &[Int], left: &mut usize) -> Result<UnivariateFactors> {
-    let mut terms: Terms = coeffs
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| !c.is_zero())
-        .map(|(d, c)| (vec![d], c.clone()))
-        .collect();
-    if terms.is_empty() {
+    use num_integer::Integer;
+    use num_traits::Signed;
+    let mut trimmed = coeffs.to_vec();
+    while trimmed.last().is_some_and(Zero::is_zero) {
+        trimmed.pop();
+    }
+    if trimmed.is_empty() {
         return Ok((Int::zero(), vec![]));
     }
-    if terms.len() == 1 && terms[0].0[0] == 0 {
-        return Ok((terms[0].1.clone(), vec![]));
+    if trimmed.len() == 1 {
+        return Ok((trimmed[0].clone(), vec![]));
     }
-    terms.sort();
-    let (content, raw) = metered(left, |ops| split::split(&terms, 1, ops))?;
-    let mut out = Vec::with_capacity(raw.len());
-    for (t, mult) in raw {
-        let deg = t.iter().map(|(m, _)| m[0]).max().unwrap_or(0);
-        let mut dense = vec![Int::zero(); deg + 1];
-        for (m, c) in t {
-            dense[m[0]] = c;
-        }
-        out.push((dense, mult));
+    let lead_sign = trimmed.last().unwrap().signum();
+    let content = trimmed.iter().fold(Int::zero(), |g, c| g.gcd(c)) * lead_sign;
+    let low = trimmed.iter().take_while(|c| c.is_zero()).count();
+    let mut out = Vec::new();
+    if low > 0 {
+        out.push((vec![Int::zero(), Int::one()], low));
+    }
+    let rest: Vec<Int> = trimmed[low..].iter().map(|c| c / &content).collect();
+    if rest.len() > 1 {
+        metered(left, |ops| {
+            for (part, mult) in prime::powers(&rest, ops)? {
+                for g in prime::irreducible(&part, ops)? {
+                    out.push((g, mult));
+                }
+            }
+            Ok::<(), String>(())
+        })?;
     }
     Ok((content, out))
+}
+
+/// Unified primitive univariate polynomial GCD over `Z[x]` (goal work units).
+pub(crate) fn gcd_univariate(a: &[Int], b: &[Int], left: &mut usize) -> Result<Vec<Int>> {
+    metered(left, |ops| prime::common(a, b, ops))
+}
+
+/// Unified primitive univariate polynomial GCD over `Z[x]` (raw op budget).
+pub(crate) fn gcd_univariate_ops(a: &[Int], b: &[Int], ops: &mut usize) -> Result<Vec<Int>> {
+    prime::common(a, b, ops)
+}
+
+/// Unified exact univariate resultant over `Z` via Collins/Brown-Traub Subresultant PRS.
+pub(crate) fn resultant_univariate(a: &[Int], b: &[Int], left: &mut usize) -> Result<Int> {
+    metered(left, |ops| prime::subresultant_resultant_z(a, b, ops))
 }
 
 fn read(terms: &[(Vec<usize>, String)], n: usize) -> Option<Terms> {

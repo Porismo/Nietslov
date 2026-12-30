@@ -123,6 +123,20 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Core algebra structural performance
+
+Run `nietslov run perf-core-algebra --output results` outside the checkout. The
+[study](perf_core_algebra.rs) measures release-mode work counts, exact work
+boundaries (`work` reproduces, `work - 1` exhausts), exact replay, and timings
+for the `docs/performance-rubric.md` core algebra upgrades: Mersenne-61 + Wang
+(1981) + Dixon (1982) exact rational linear factorization (including a
+10×10 Hilbert inverse requiring multi-step $p$-adic lifting and a dense 28×24
+system), balanced binary-tree quadratic Hensel + tight Landau–Mignotte
+factoring, irreducible `Real` + Vincent–Collins–Akritas (1976) Descartes
+real-root isolation (20.1× less work on degree-10 real roots and 6.6× less work
+on multi-quadratic real roots vs the Sturm-chain baseline), and $O(n^3 \log k)$
+binary matrix exponentiation (`trace(A^16)` in 1 work unit).
+
 ## Finite solver scaling
 
 Run `nietslov run finite-scaling --output results` outside the checkout. The

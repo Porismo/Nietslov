@@ -22,7 +22,7 @@ pub use composition::{Composition, Plan as CompositionPlan, Split as Composition
 mod diophantine;
 pub use diophantine::DiophantineProof;
 #[path = "goal_factor.rs"]
-mod factor;
+pub(crate) mod factor;
 pub use factor::IrreducibleFactor;
 #[path = "goal_finite.rs"]
 mod finite;
