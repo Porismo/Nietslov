@@ -944,6 +944,138 @@ impl<'a> Reader<'a> {
             turn *= 4;
         }
     }
+    /// Scaled positive integer weights per variable (clearing denominators and
+    /// dividing out the common numerator factor). None if any weight exceeds i64.
+    fn scaled_weights(&self) -> Option<Vec<Option<Vec<i64>>>> {
+        let mut out = Vec::with_capacity(self.graph.weights.len());
+        for w in &self.graph.weights {
+            let Some(ws) = w else {
+                out.push(None);
+                continue;
+            };
+            let lcm = ws.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+            let ints: Vec<Int> = ws
+                .iter()
+                .map(|q| (q * Q::from_integer(lcm.clone())).to_integer())
+                .collect();
+            let g = ints.iter().fold(Int::zero(), |acc, x| acc.gcd(x));
+            let small: Option<Vec<i64>> = ints
+                .into_iter()
+                .map(|x| num_traits::ToPrimitive::to_i64(&(x / &g)))
+                .collect();
+            out.push(Some(small?));
+        }
+        Some(out)
+    }
+
+    /// Factor list representing the product of surviving weights across all
+    /// weighted variables. None if any weighted variable is split into two digits.
+    fn weight_factors(&self, scaled: &[Option<Vec<i64>>]) -> Option<Vec<Factor>> {
+        let mut factors = vec![];
+        for (v, ws) in scaled.iter().enumerate() {
+            let Some(ws) = ws else {
+                continue;
+            };
+            if self.lists[v].len() > WIDE {
+                return None;
+            }
+            let own: Vec<i64> = self.seats[v].iter().map(|&s| ws[s as usize]).collect();
+            factors.push((self.first[v], own.into(), 1));
+        }
+        Some(factors)
+    }
+
+    /// Merge variable weight factors into a term's product factors.
+    fn merge_weights(w_factors: &[Factor], term: &[Factor]) -> Option<Vec<Factor>> {
+        let mut by_var: BTreeMap<u32, (List, u32)> = BTreeMap::new();
+        for (v, xs, p) in w_factors {
+            by_var.insert(*v, (xs.clone(), *p));
+        }
+        for (v, xs, p) in term {
+            if let Some((w_xs, _)) = by_var.get(v) {
+                let combined: Option<Vec<i64>> = w_xs
+                    .iter()
+                    .zip(xs.iter())
+                    .map(|(&w, &x)| x.checked_pow(*p)?.checked_mul(w))
+                    .collect();
+                by_var.insert(*v, (combined?.into(), 1));
+            } else {
+                by_var.insert(*v, (xs.clone(), *p));
+            }
+        }
+        Some(by_var.into_iter().map(|(v, (xs, p))| (v, xs, p)).collect())
+    }
+
+    /// Weighted expectation for factored or general targets.
+    fn weighted_expectation(
+        &self,
+        q: &mut Question,
+        apart: Option<&(BTreeMap<Factors, Q>, bool)>,
+        w_factors: &[Factor],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Option<Q>>> {
+        // Fast path: factored product sum using q.products.
+        if let Some(terms) = apart.and_then(|a| self.factors(&a.0)) {
+            let merged: Option<Vec<Vec<Factor>>> = terms
+                .iter()
+                .map(|(_, fs)| Self::merge_weights(w_factors, fs))
+                .collect();
+            if let Some(merged) = merged {
+                let mut lists = Vec::with_capacity(1 + merged.len());
+                lists.push(w_factors.to_vec());
+                lists.extend(merged);
+                return Some(q.products(&lists, left, usage)?.map(|sums| {
+                    let mut it = sums.into_iter().map(Q::from_integer);
+                    let denom = it.next().unwrap();
+                    if denom.is_zero() {
+                        return None;
+                    }
+                    let numer: Q = it.zip(&terms).map(|(s, t)| s * &t.0).sum();
+                    Some(numer / denom)
+                }));
+            }
+        }
+        // General path: multiply target Step tree by weight reads if safe, else None (falls back to listed).
+        let (target, by) = self.place[self.graph.target];
+        if target == LARGE.0 {
+            return None;
+        }
+        let (lo, hi) = ends(&self.values[target]);
+        let mut mag = lo.unsigned_abs().max(hi.unsigned_abs()) as i128;
+        for (_, w_xs, _) in w_factors {
+            let max_w = *w_xs.iter().max().unwrap_or(&1);
+            if !small(max_w) {
+                return None;
+            }
+            mag = mag.checked_mul(max_w as i128)?;
+            if !i64::try_from(mag).is_ok_and(small) {
+                return None;
+            }
+        }
+        let mut steps = self.steps(&[(1, target)])?;
+        for (v, w_xs, _) in w_factors {
+            let last = (steps.len() - 1) as u32;
+            let w_id = steps.len() as u32;
+            steps.push(Step::Read(*v, w_xs.clone()));
+            steps.push(Step::Times(last, w_id));
+        }
+        let mut q_num = q.clone();
+        q_num.target = steps;
+        let denom = match q.products(&[w_factors.to_vec()], left, usage)? {
+            Ok(mut v) => v.pop().unwrap(),
+            Err(e) => return Some(Err(e)),
+        };
+        if denom.is_zero() {
+            return Some(Ok(None));
+        }
+        let numer = match q_num.total(left, usage)? {
+            Ok(v) => v.1,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(Ok(Some(Q::new(numer, denom * Int::from(by)))))
+    }
+
     fn apart(
         &self,
         q: &Question,
@@ -1145,6 +1277,32 @@ impl Graph {
             Ok(Answer::Value { value })
         };
         if let Some(Measure::Probability(_)) = self.measure {
+            if self.has_weights() {
+                let scaled = r.scaled_weights()?;
+                let w_given = r.weight_factors(&scaled)?;
+                let all = match q.products(&[w_given], left, usage)? {
+                    Ok(mut v) => v.pop().unwrap(),
+                    Err(e) => return Some(Err(e)),
+                };
+                if all.is_zero() {
+                    return Some(none(self));
+                }
+                let some = match r.shorten(&self.rows, left)? {
+                    Ok(true) => {
+                        let w_event = r.weight_factors(&scaled)?;
+                        let qe = r.question(&self.rows, true)?;
+                        match qe.products(&[w_event], left, usage)? {
+                            Ok(mut v) => Ok(v.pop().unwrap()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    Ok(false) => Ok(Int::zero()),
+                    Err(e) => Err(e),
+                };
+                return Some(some.map(|s| Answer::Value {
+                    value: Q::new(s, all).to_string(),
+                }));
+            }
             let all = match q.count(left, usage)? {
                 Ok(n) if n == Default::default() => return Some(none(self)),
                 Ok(n) => n,
@@ -1196,6 +1354,17 @@ impl Graph {
                     value: v.to_string(),
                 })
             };
+            if self.has_weights() {
+                let scaled = r.scaled_weights()?;
+                let w_factors = r.weight_factors(&scaled)?;
+                return Some(
+                    match r.weighted_expectation(&mut q, apart.as_ref(), &w_factors, left, usage)? {
+                        Err(e) => Err(e),
+                        Ok(None) => none(self),
+                        Ok(Some(v)) => known(v),
+                    },
+                );
+            }
             return Some(match r.added(&mut q, apart.as_ref(), left, usage)? {
                 Err(e) => Err(e),
                 Ok((_, sum)) if matches!(self.measure, Some(Measure::Sum)) => known(sum),

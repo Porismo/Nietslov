@@ -7,6 +7,7 @@ use num_traits::{One, Zero};
 /// What was found so far.
 struct Tally {
     count: Nat,
+    weight: Q,
     sum: Q,
     best: Option<(Q, Vec<i128>)>,
 }
@@ -51,12 +52,24 @@ impl Graph {
             }
         }
         let mut times = Nat::one();
-        for (list, _) in lists.iter_mut().zip(&read).filter(|(_, read)| !**read) {
-            times *= list.len();
-            *list = &list[..1];
+        let mut idle_weight = Q::one();
+        let weighted = self.has_weights();
+        for ((idx, list), &is_read) in lists.iter_mut().enumerate().zip(&read) {
+            if !is_read {
+                times *= list.len();
+                if weighted {
+                    if let Some(ws) = &self.weights[idx] {
+                        idle_weight *= ws.iter().cloned().sum::<Q>();
+                    } else {
+                        idle_weight *= Q::from_integer(list.len().into());
+                    }
+                }
+                *list = &list[..1];
+            }
         }
         let mut t = Tally {
             count: Nat::zero(),
+            weight: Q::zero(),
             sum: Q::zero(),
             best: None,
         };
@@ -69,7 +82,7 @@ impl Graph {
         let mut fresh = true;
         loop {
             if i == 0 {
-                self.weigh(p, &lists, &at, &times, &mut t)?;
+                self.weigh(p, &lists, &at, &read, &times, &idle_weight, &mut t)?;
                 fresh = false;
             }
             if fresh {
@@ -103,12 +116,15 @@ impl Graph {
     }
 
     /// Check the conditions at one choice and add what is asked.
+    #[allow(clippy::too_many_arguments)]
     fn weigh(
         &self,
         p: &Problem,
         lists: &[&[i64]],
         at: &[usize],
+        read: &[bool],
         times: &Nat,
+        idle_weight: &Q,
         t: &mut Tally,
     ) -> Result<()> {
         let x: Vec<i128> = (lists.iter().zip(at))
@@ -127,6 +143,20 @@ impl Graph {
             return Ok(());
         }
         t.count += times;
+        let w = if self.has_weights() {
+            let mut w = idle_weight.clone();
+            for (idx, (&pos, &is_read)) in at.iter().zip(read).enumerate() {
+                if is_read {
+                    if let Some(ws) = &self.weights[idx] {
+                        w *= &ws[pos];
+                    }
+                }
+            }
+            w
+        } else {
+            Q::from_integer(Int::from(times.clone()))
+        };
+        t.weight += &w;
         let worth = match self.measure {
             Some(Measure::Probability(_)) => Q::from_integer(u8::from(met(event, true)).into()),
             _ => out[self.target].clone(),
@@ -147,7 +177,7 @@ impl Graph {
                     t.best = Some((worth, x));
                 }
             }
-            _ => t.sum += worth * Int::from(times.clone()),
+            _ => t.sum += worth * w,
         }
         Ok(())
     }
@@ -163,7 +193,7 @@ impl Graph {
                 count: t.count.to_string(),
             }),
             (_, Some(Measure::Sum), _) => value(t.sum),
-            (_, Some(_), _) if !t.count.is_zero() => value(t.sum / Int::from(t.count)),
+            (_, Some(_), _) if !t.weight.is_zero() => value(t.sum / t.weight),
             (_, _, Some((v, x))) if self.witness => Ok(assignment(p, v.to_string(), &x, None)),
             (_, _, Some((v, _))) => value(v),
             _ if self.witness => Ok(Answer::Empty),

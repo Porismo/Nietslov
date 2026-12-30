@@ -1,0 +1,103 @@
+{
+  "title": "Ergodic weather Markov chain stationary distribution",
+  "source": "Exact stationary balance equations pi = pi P with sum(pi) = 1, plus transient probability and hitting time.",
+  "manifest": {
+    "version": 1,
+    "given": {
+      "P": {
+        "entries": [
+          ["3/4", "1/4"],
+          ["1/2", "1/2"]
+        ]
+      }
+    },
+    "unknowns": {
+      "weather": {
+        "type": "markov",
+        "states": ["Sunny", "Rainy"],
+        "start": "Rainy",
+        "matrix": "P",
+        "rewards": [10, 1]
+      }
+    },
+    "goal": {"find": "Sunny"}
+  },
+  "expected": "2/3",
+  "changed": [
+    {
+      "change": "long-run stationary expected reward",
+      "manifest": {
+        "version": 1,
+        "given": {
+          "P": {
+            "entries": [
+              ["3/4", "1/4"],
+              ["1/2", "1/2"]
+            ]
+          }
+        },
+        "unknowns": {
+          "weather": {
+            "type": "markov",
+            "states": ["Sunny", "Rainy"],
+            "start": "Rainy",
+            "matrix": "P",
+            "rewards": [10, 1]
+          }
+        },
+        "goal": {"find": "reward"}
+      },
+      "expected": "7"
+    },
+    {
+      "change": "three-step transient probability of being sunny",
+      "manifest": {
+        "version": 1,
+        "given": {
+          "P": {
+            "entries": [
+              ["3/4", "1/4"],
+              ["1/2", "1/2"]
+            ]
+          }
+        },
+        "unknowns": {
+          "weather": {
+            "type": "markov",
+            "states": ["Sunny", "Rainy"],
+            "start": "Rainy",
+            "matrix": "P",
+            "rewards": [10, 1]
+          }
+        },
+        "goal": {"probability": "at(3, Sunny)"}
+      },
+      "expected": "21/32"
+    },
+    {
+      "change": "expected days from Rainy until Sunny",
+      "manifest": {
+        "version": 1,
+        "given": {
+          "P": {
+            "entries": [
+              ["3/4", "1/4"],
+              ["1/2", "1/2"]
+            ]
+          }
+        },
+        "unknowns": {
+          "weather": {
+            "type": "markov",
+            "states": ["Sunny", "Rainy"],
+            "start": "Rainy",
+            "matrix": "P",
+            "rewards": [10, 1]
+          }
+        },
+        "goal": {"expectation": "steps(Sunny)"}
+      },
+      "expected": "2"
+    }
+  ]
+}

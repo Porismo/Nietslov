@@ -8,6 +8,8 @@ mod bindings;
 mod functionals;
 #[path = "manifest_identity.rs"]
 mod identity;
+#[path = "manifest_markov.rs"]
+mod markov;
 #[path = "manifest_matrix.rs"]
 mod matrix;
 #[path = "manifest_points.rs"]
@@ -520,6 +522,9 @@ impl Compiler {
                 Unknown::Object(Object::Series { .. }) => {
                     return Err("cannot mix formal series and other domains".into())
                 }
+                Unknown::Object(Object::Markov { .. }) => {
+                    return Err("cannot mix a Markov chain and other domains".into())
+                }
                 Unknown::Object(Object::Sequence(_)) => return Err("expected one sequence".into()),
                 Unknown::Object(Object::Polynomial {
                     degree,
@@ -684,6 +689,28 @@ impl Compiler {
             let domain = match dom {
                 Domain::Random(_) => unreachable!(),
                 Domain::Values(xs) => values(xs)?,
+                Domain::Weighted {
+                    values: xs,
+                    weights,
+                } => {
+                    if sampling.is_some() {
+                        return Err("sampling is unsupported on weighted domains".into());
+                    }
+                    if xs.is_empty() || xs.len() > VALUES || xs.len() != weights.len() {
+                        return Err(
+                            "weighted domain requires matching nonempty values and weights".into(),
+                        );
+                    }
+                    let mut parts = Vec::with_capacity(xs.len());
+                    for (&v, w) in xs.iter().zip(weights) {
+                        let q = self.exact(w)?;
+                        if !num_traits::Signed::is_positive(&q) {
+                            return Err("weights must be positive".into());
+                        }
+                        parts.push(format!("{v}:{q}"));
+                    }
+                    format!("[{}]", parts.join(","))
+                }
                 Domain::Named(s) if TYPES.contains(&s.as_str()) => s.clone(),
                 Domain::Named(s) => self.domain(s)?,
             };
@@ -707,7 +734,7 @@ impl Compiler {
             self.charge(domain.len() + vars.len())?;
             if bounded {
                 let list = match dom {
-                    Domain::Values(xs) => Ok(xs.clone()),
+                    Domain::Values(xs) | Domain::Weighted { values: xs, .. } => Ok(xs.clone()),
                     _ => self.axis(&domain),
                 };
                 if let Ok(mut list) = list {
@@ -1793,6 +1820,9 @@ fn lower(
     }
     if let Some((_, Unknown::Object(Object::Series { variable }))) = d.unknowns.first() {
         return power_series::compile(d, variable);
+    }
+    if let Some((_, Unknown::Object(Object::Markov { .. }))) = d.unknowns.first() {
+        return markov::compile(c, d);
     }
     if let Some((
         id,

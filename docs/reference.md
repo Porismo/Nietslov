@@ -861,17 +861,63 @@ unknowns:
 goal: {expectation: "(det(M)+u)^2"}
 ```
 
-The answer is 7/3. A random unknown has one of three laws.
+The answer is 7/3. A random unknown has one of four laws.
 
 | Domain | Law |
 | --- | --- |
 | `{normal: {mean: m, variance: v}}` | Normal. The variance is not negative. |
 | `{uniform: [a, b]}` | Evenly spread between a and b |
+| `{discrete: [[x1, w1], ...]}` | Weighted discrete distribution on exact rational values `xi` with positive rational weights `wi` (automatically normalized). |
 | `{moments: name}` | Given by a table with one index k, the average of x^k. `name(0)` must be 1. The caller answers for the existence of such a law. |
 
 Numbers in a law can be fractions such as `"1/2"`, `given` numbers and table
 entries. The coordinates of a matrix or function are independent, and so are
 different unknowns. A symmetric matrix uses each coordinate twice.
+
+### Weighted finite spaces and Markov chains
+
+Finite choices in both `Space` (`x in [1:1/4,2:3/4]`) and manifests
+(`{values: [1, 2, 3], weights: [1, 2, 3]}`) accept exact positive rational
+weights. Weighted spaces compute exact `probability`, `expectation`, `find`,
+and extrema (`minimum`, `maximum`, `minimizer`, `maximizer`) under arbitrary
+boolean/arithmetic conditioning constraints, falling back to arbitrary-precision
+rational arithmetic when scaled weights exceed 64 bits. `count`, `sum`, `draw`,
+`pick`, and `alike` are rejected on weighted domains, and weighted finite spaces
+currently verify natively (`weighted finite choices have no Lean export`).
+
+A finite-state discrete-time Markov chain can be declared in a manifest with
+`type: markov`, `states` (up to 128 named states), `transitions` (or a `given`
+`matrix` name) whose rows are nonnegative rationals summing to 1, optional
+`start` state, and optional per-state `rewards`:
+
+```yaml
+version: 1
+unknowns:
+  chain:
+    type: markov
+    states: [S0, S1, S2, S3]
+    start: S1
+    transitions:
+      - [1, 0, 0, 0]
+      - ["2/3", 0, "1/3", 0]
+      - [0, "2/3", 0, "1/3"]
+      - [0, 0, 0, 1]
+    rewards: [0, 2, 5, 0]
+goal: {probability: S3}
+```
+
+Supported goals lower directly to exact linear `Model` equations (so every
+answer replays natively and exports a standalone Lean 4.37.1 proof):
+
+- `probability`: hitting/absorption probability (`"S3"`, `"reach(S1, S2)"`,
+  `"Win before Lose"`), or exact k-step transient probability `"at(k, State)"`.
+- `expectation`: expected steps or cumulative reward until absorption or until
+  hitting target states (`"steps"`, `"steps(S)"`, `"reward"`, `"reward(S)"`),
+  or exact k-step expected reward `"at(k, reward)"`. Chains with a reachable
+  state that cannot reach any target are rejected as infinite.
+- `find`: stationary distribution equations `pi = pi P`, `sum(pi) = 1`, `pi >= 0`
+  evaluating a state (`"Sunny"`, `"stationary(Sunny)"`), `"reward"`, or any
+  linear expression in state names.
 
 The goal `expectation` takes a polynomial in the random unknowns. For other
 statistics use `expectation(...)` in `evaluate`, for example

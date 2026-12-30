@@ -83,6 +83,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::real_refutation),
     },
     Experiment {
+        name: "markov-chains",
+        title: "Do weighted finite spaces, weighted discrete laws, and exact Markov chain balance equations agree with independent enumeration and linear checks?",
+        requires: &[],
+        native: Some(experiments::markov_chains),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],

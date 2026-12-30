@@ -104,6 +104,8 @@ struct Drawn {
 pub(in crate::goal) struct Graph {
     nodes: IndexSet<Node>,
     domains: Vec<Domain>,
+    /// Optional positive rational weights per finite variable (same length as its domain list).
+    weights: Vec<Option<Vec<Q>>>,
     rows: Vec<(Id, &'static str, Id)>,
     distinct: Vec<Id>,
     drawn: Vec<Drawn>,
@@ -117,16 +119,49 @@ pub(in crate::goal) struct Graph {
 }
 
 impl Domain {
-    /// `[1, 5, 2]` or `1..9`.
-    fn read(s: &str) -> Result<Self> {
+    /// `[1, 5, 2]`, `[0:1/3, 1:2/3]`, or `1..9`.
+    fn read_weighted(s: &str) -> Result<(Self, Option<Vec<Q>>)> {
+        let trimmed = s.trim();
+        if let Some(inner) = trimmed.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            if inner.contains(':') {
+                let mut vals = vec![];
+                let mut ws = vec![];
+                for part in inner.split(',') {
+                    let (v, w) = part
+                        .split_once(':')
+                        .ok_or("expected value:weight in weighted list")?;
+                    let v: i64 = v
+                        .trim()
+                        .parse()
+                        .map_err(|_| "invalid value in weighted list")?;
+                    let w: Q = w
+                        .trim()
+                        .parse()
+                        .map_err(|_| "invalid rational weight in weighted list")?;
+                    if !num_traits::Signed::is_positive(&w) {
+                        return Err("weights must be positive".into());
+                    }
+                    vals.push(v);
+                    ws.push(w);
+                    if vals.len() > ranges::LIST {
+                        return Err(LIMIT.into());
+                    }
+                }
+                if vals.is_empty() {
+                    return Err(SYNTAX.into());
+                }
+                return Ok((Self::Finite(vals), Some(ws)));
+            }
+        }
         let whole = |s: &str| s.trim().parse::<i64>().ok();
         let ends = s.split_once("..").and_then(|(a, b)| whole(a).zip(whole(b)));
-        Ok(match ends {
+        let dom = match ends {
             Some((a, b)) if i128::from(b) - i128::from(a) >= ranges::LIST as i128 => {
                 Self::Long(a, b)
             }
             _ => Self::Finite(space::values_with_limit(s, ranges::LIST)?),
-        })
+        };
+        Ok((dom, None))
     }
 }
 
@@ -255,6 +290,10 @@ impl Graph {
             self.domains.first(),
             Some(Domain::Finite(_) | Domain::Long(..))
         )
+    }
+
+    pub(in crate::goal) fn has_weights(&self) -> bool {
+        self.weights.iter().any(Option::is_some)
     }
 
     fn put(&mut self, node: Node) -> Id {
@@ -507,6 +546,7 @@ impl Graph {
             g.nodes.insert(Node::Var(i));
             g.domains
                 .push(Domain::Finite(xs.iter().map(|&x| x.into()).collect()));
+            g.weights.push(None);
         }
         g.drawn.extend(
             (drawn.into_iter().filter(|(axes, _)| axes.len() > 1))
@@ -730,10 +770,17 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
             .flatten();
         let first = names.len();
         let declaration = if let Some((_, (ids, range))) = drawn {
-            Some((ids, Domain::read(range.trim())?))
+            let (dom, w) = Domain::read_weighted(range.trim())?;
+            if w.is_some() {
+                return Err("draw and pick do not support weighted lists".into());
+            }
+            Some((ids, dom, None))
         } else if finite {
             match part.split_once(" in ") {
-                Some((ids, range)) => Some((ids, Domain::read(range.trim())?)),
+                Some((ids, range)) => {
+                    let (dom, w) = Domain::read_weighted(range.trim())?;
+                    Some((ids, dom, w))
+                }
                 None => None,
             }
         } else {
@@ -748,15 +795,17 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
                         "natural" => Domain::Natural,
                         _ => return None,
                     },
+                    None,
                 ))
             })
         };
-        if let Some((ids, domain)) = declaration {
+        if let Some((ids, domain, weight)) = declaration {
             for id in ids.split(',') {
                 let var = g.nodes.insert_full(Node::Var(names.len())).0;
                 register(&mut symbols, id, var)?;
                 names.push(id.trim().to_owned());
                 g.domains.push(domain.clone());
+                g.weights.push(weight.clone());
             }
             if let Some((ordered, _)) = drawn.filter(|_| names.len() > first + 1) {
                 let axes: Vec<_> = (first..names.len()).collect();
@@ -850,6 +899,15 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
             }
         }
     };
+    if g.has_weights() && (task == Goal::Count || matches!(g.measure, Some(Measure::Sum))) {
+        return Err(
+            "weighted spaces support probability, expectation, find, and extrema, not count or sum"
+                .into(),
+        );
+    }
+    if g.has_weights() && changed.is_some() {
+        return Err("weighted spaces do not support alike".into());
+    }
     if let Some((changes, declared)) = changed {
         if task != Goal::Count {
             return Err("alike needs the goal count".into());

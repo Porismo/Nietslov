@@ -635,3 +635,7 @@ pub use finite_replay::study as finite_replay;
 #[path = "real_refutation.rs"]
 mod real_refutation;
 pub use real_refutation::study as real_refutation;
+
+#[path = "markov_chains.rs"]
+mod markov_chains;
+pub use markov_chains::study as markov_chains;
