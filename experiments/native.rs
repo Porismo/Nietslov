@@ -651,3 +651,7 @@ pub use integer_programs::study as integer_programs;
 #[path = "real_qe_and_series.rs"]
 mod real_qe_and_series;
 pub use real_qe_and_series::study as real_qe_and_series;
+
+#[path = "finite_scaling.rs"]
+mod finite_scaling;
+pub use finite_scaling::study as finite_scaling;

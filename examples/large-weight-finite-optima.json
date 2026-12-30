@@ -1,0 +1,28 @@
+{
+  "title": "Large-weight finite optimization beyond the 2^52 arithmetic bound",
+  "source": "Arbitrary-precision BigCost weights in the finite constraint-and-line solver certify exact minimum, maximum, minimizer, and constant-value find goals over millions of choices even when objective weights exceed 2^52, with guided FinitePlan replay and Lean 4.37.1 export.",
+  "problem": "Space x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19 in 0..1; where x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19=10; minimum 1000000000000000000*x0+2*x1+3*x2+4*x3+5*x4+6*x5+7*x6+8*x7+9*x8+10*x9+11*x10+12*x11+13*x12+14*x13+15*x14+16*x15+17*x16+18*x17+19*x18+20*x19",
+  "expected": "65",
+  "changed": [
+    {
+      "change": "maximum with 10^18 leading weight",
+      "problem": "Space x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19 in 0..1; where x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19=10; maximum 1000000000000000000*x0+2*x1+3*x2+4*x3+5*x4+6*x5+7*x6+8*x7+9*x8+10*x9+11*x10+12*x11+13*x12+14*x13+15*x14+16*x15+17*x16+18*x17+19*x18+20*x19",
+      "expected": "1000000000000000144"
+    },
+    {
+      "change": "minimizer with attaining 20-variable assignment",
+      "problem": "Space x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19 in 0..1; where x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19=10; minimizer 1000000000000000000*x0+2*x1+3*x2+4*x3+5*x4+6*x5+7*x6+8*x7+9*x8+10*x9+11*x10+12*x11+13*x12+14*x13+15*x14+16*x15+17*x16+18*x17+19*x18+20*x19",
+      "expected": "65"
+    },
+    {
+      "change": "quadratic product objective with 10^18 weight",
+      "problem": "Space x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19 in 0..1; where x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19=10; maximum 1000000000000000000*x0*x1+x2",
+      "expected": "1000000000000000001"
+    },
+    {
+      "change": "constant find over a 10^18 weighted sum",
+      "problem": "Space x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,x16,x17,x18,x19 in 0..1; where x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19=10; find 1000000000000000000*(x0+x1+x2+x3+x4+x5+x6+x7+x8+x9+x10+x11+x12+x13+x14+x15+x16+x17+x18+x19)",
+      "expected": "10000000000000000000"
+    }
+  ]
+}

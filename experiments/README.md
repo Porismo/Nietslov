@@ -123,6 +123,18 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Finite solver scaling
+
+Run `nietslov run finite-scaling --output results` outside the checkout. The
+[study](finite_scaling.rs) verifies 12 cases covering arbitrary-precision
+`BigCost` finite optimization (`minimum`, `maximum`, `minimizer`, `maximizer`,
+quadratic products, fractional weights, and constant `find`) on 24-variable
+`Space` problems with `10^18` weights beyond `2^52` (with standalone Lean
+4.37.1 proof export), resumable iterative `Cases`/`Share` turns crossing
+`SLICE = 4096` (11-queens count 2,680), pre-indexed `Web` frontier DP on grid
+percolation (`4x4`, `5x5`, `6x6`), directed `joined` bridge forcing, and
+rejection of tampered certificates.
+
 ## Rational witness width
 
 Run `nietslov run witness-width --output witnesses` outside the checkout

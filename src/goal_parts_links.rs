@@ -304,6 +304,36 @@ impl Links {
                     }
                 }
             }
+            if stable && self.joined && n <= 64 && arcs.len() <= 128 {
+                // Directed bridge forcing: if removing all edges controlled by one
+                // open variable `(v, yes)` breaks strong connectivity among needed
+                // vertices, then `v` must choose a value in `yes`.
+                let mut candidates: Vec<(u32, Mask)> = Vec::new();
+                for x in &arcs {
+                    if let Some(by) = x.by {
+                        if !candidates.contains(&by) {
+                            candidates.push(by);
+                        }
+                    }
+                }
+                if candidates.len() <= 64 {
+                    for (v, yes) in candidates {
+                        if f.get(v) & !yes == 0 {
+                            continue;
+                        }
+                        let without = strong(n, &arcs, |x| x.by != Some((v, yes)));
+                        let mut homes = (0..n).filter(|&p| needed[p]).map(|p| without[p]);
+                        if let Some(first_home) = homes.next() {
+                            if homes.any(|h| h != first_home) {
+                                stable = false;
+                                if !f.keep(v, yes) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if stable {
                 break;
             }
