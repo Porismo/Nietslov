@@ -132,6 +132,7 @@ impl View {
             objective: change(&s.objective)?,
             open: vec![],
             exact: vec![],
+            ..Statement::default()
         };
         Some(Self {
             size: base[..count].iter().map(typical).collect(),

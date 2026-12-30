@@ -24,7 +24,11 @@ pub enum Step {
         terms: Vec<(String, Vec<(usize, u32)>)>,
     },
     /// A new unknown is the inverse of a row that is never zero.
-    Inverse { row: usize },
+    Inverse {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        strict: bool,
+        row: usize,
+    },
     /// A new unknown is this irrational number.
     Root { number: String },
     /// Linear motions that keep every row, the objective and a weighted sum
@@ -235,12 +239,23 @@ impl Stage {
                     self.s.objective = self.s.objective.minus(&p);
                 }
             }
-            Step::Inverse { row } => {
-                let p = self.s.apart.get(*row).ok_or(BAD)?.clone();
+            Step::Inverse { strict, row } => {
+                let p = if *strict {
+                    if !self.s.strict.get(*row).copied().unwrap_or(false) {
+                        return Err(BAD.into());
+                    }
+                    self.s.least.get(*row).ok_or(BAD)?.clone()
+                } else {
+                    self.s.apart.get(*row).ok_or(BAD)?.clone()
+                };
                 let i = self.fresh()?;
                 let mut q = p.product(&Poly::unknown(i), left)?;
                 q.add(Monomial::ONE, -Q::one());
                 self.s.equal.push(q);
+                if *strict {
+                    self.s.least.push(Poly::unknown(i));
+                    self.s.strict.push(true);
+                }
             }
             Step::Root { number } => {
                 let x = self.field.read(number)?;

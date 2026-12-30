@@ -42,6 +42,7 @@ pub(in crate::goal) struct Claimed<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::goal) enum By<'a> {
     Squares(&'a [Squares]),
+    Refutation(&'a Squares),
     Powers(&'a Balance),
     Split(&'a [(usize, String)]),
     Inner(&'a [Vec<String>], &'a [Certificate]),
@@ -62,6 +63,7 @@ pub(super) struct Asked<'a> {
 
 pub(super) enum How<'a> {
     Squares(Statement, &'a [Squares]),
+    Refutation(Statement, &'a Squares),
     Averages(Box<Crowd>, &'a Squares),
     Powers(Statement<Wide>, &'a Balance),
     /// The last part is the square root that the numbers share.
@@ -110,6 +112,15 @@ impl<'a> Claimed<'a> {
                     c.claimed()?.ok_or(BAD)?.roots(field)?;
                 }
             }
+            By::Refutation(proof) => {
+                for step in &proof.steps {
+                    if let Step::Root { number } = step {
+                        let x = field.read(number)?;
+                        let own = field.index(&x);
+                        own.ok_or_else(|| refused("a bound with such roots"))?;
+                    }
+                }
+            }
             By::Powers(_) | By::Split(_) | By::Rank(_) | By::Levels(_) => {}
         }
         Ok(())
@@ -132,6 +143,9 @@ impl<'a> Claimed<'a> {
                 if proofs.iter().any(|p| p.power > 0) {
                     return Err(refused("a bound with a common multiplier"));
                 }
+                if !s.lifted.is_empty() {
+                    return Err(refused("algebraic lifting"));
+                }
                 let best = field.read(self.value)?;
                 let hidden = proofs.first().map_or(&[][..], |p| &p.hidden);
                 Ok(Asked {
@@ -140,6 +154,22 @@ impl<'a> Claimed<'a> {
                     x: example_point(&problem, self.example, hidden, field)?,
                     problem,
                     how: How::Squares(s, proofs),
+                })
+            }
+            By::Refutation(proof) => {
+                let (problem, s) = self.drafted(left)?;
+                if proof.power > 0 {
+                    return Err(refused("a bound with a common multiplier"));
+                }
+                if !s.lifted.is_empty() {
+                    return Err(refused("algebraic lifting"));
+                }
+                Ok(Asked {
+                    exact: s.exact.clone(),
+                    best: field.read("1")?,
+                    x: vec![],
+                    problem,
+                    how: How::Refutation(s, proof),
                 })
             }
             By::Powers(proof) => {
@@ -200,6 +230,7 @@ impl Asked<'_> {
         let kept = match &self.how {
             // The first proof holds the divisors.
             How::Squares(s, proofs) => s.kept(proofs.first().map_or(&[], |p| &p.divisors))?,
+            How::Refutation(s, proof) => s.kept(&proof.divisors)?,
             _ => vec![],
         };
         let worth = (field, self.best.clone());
@@ -219,6 +250,16 @@ impl Asked<'_> {
             How::Squares(s, proofs) => {
                 let own = Bounded::stated(self, s, field, left)?;
                 let part = own.part(s.clone(), proofs, left)?;
+                let limit = moves::turns(proofs) && !own.question.exact;
+                Proof {
+                    limit,
+                    ..new(own.question, part, moves::checkers(proofs))
+                }
+            }
+            How::Refutation(s, proof) => {
+                let own = Bounded::stated(self, s, field, left)?;
+                let part = own.refute(s.clone(), proof, left)?;
+                let proofs = std::slice::from_ref(*proof);
                 let limit = moves::turns(proofs) && !own.question.exact;
                 Proof {
                     limit,
@@ -281,6 +322,9 @@ pub(in crate::goal) fn lean(claimed: Claimed, work: usize) -> Result<String> {
         }
     }
     let proof = asked.proof(&field, left)?;
+    if matches!(asked.how, How::Refutation(..)) {
+        return proof.refutation_theorem();
+    }
     let mut x = std::mem::take(&mut asked.x);
     for f in proof.question.divisors(x.len()) {
         let by = field.inverted(&value(&f, &x, left)?, left)?;
@@ -314,11 +358,15 @@ impl Proof {
         if let Some(whole) = question.integral() {
             given = format!("({whole}) → {given}");
         }
-        let bounded = question.says(match question.task {
-            Goal::Maximum => Side::Most,
-            Goal::Minimum => Side::Least,
-            _ => Side::Equal,
-        })?;
+        let bounded = if question.task == Goal::Impossible {
+            "False".to_string()
+        } else {
+            question.says(match question.task {
+                Goal::Maximum => Side::Most,
+                Goal::Minimum => Side::Least,
+                _ => Side::Equal,
+            })?
+        };
         let mut says = question.listed(false);
         says.push(&bounded);
         Ok(Stated {
@@ -361,6 +409,41 @@ impl Proof {
         Ok((text, shown))
     }
 
+    fn refutation_theorem(&self) -> Result<String> {
+        let (question, bound, own) = (&self.question, &self.bound, self.stated()?);
+        let names = if question.integral().is_some() {
+            "whole h"
+        } else {
+            "h"
+        };
+        let (kind, any) = if question.exact {
+            ("abbrev K := Rat\n", "")
+        } else {
+            ("", ORDERED)
+        };
+        let all = question.all();
+        let mut checkers = vec![];
+        for c in &self.checkers {
+            if !checkers.contains(c) {
+                checkers.push(c);
+            }
+        }
+        Ok(format!(
+            "{CHECKER}{}{OPTIONS}{kind}{}{}{}{}theorem certified{any}{} :
+    ∀ {all} : K, {} → False := by
+    intro {all} {names}
+{}#print axioms certified\n",
+            checkers.concat(),
+            question.divs,
+            question.numbers.data,
+            own.data,
+            bound.data,
+            self.premises(),
+            own.given,
+            bound.script
+        ))
+    }
+
     fn theorem(&self, example: &Part, left: &mut usize) -> Result<String> {
         let (question, bound, own) = (&self.question, &self.bound, self.stated()?);
         let mut every: Vec<_> = question.claims.iter().map(|c| c.text.clone()).collect();
@@ -400,11 +483,12 @@ impl Proof {
             }
         }
         Ok(format!(
-            "{CHECKER}{}{OPTIONS}{kind}{}{}{}{}theorem certified{any}{} :{value}
+            "{CHECKER}{}{OPTIONS}{kind}{}{}{}{}{}theorem certified{any}{} :{value}
     (∃ {all} : K, {every}) ∧
     (∀ {all} : K, {} → {}) := by
 {first}  · skip\n{}  · intro {all} {names}\n{}#print axioms certified\n",
             checkers.concat(),
+            question.divs,
             numbers.data,
             own.data,
             example.data,

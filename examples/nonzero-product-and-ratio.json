@@ -1,0 +1,18 @@
+{
+  "title": "Nonzero product and ratio",
+  "source": "Left open in issue #173: a*b != 0 keeps a^2 + b^2 from zero over the reals, even though a^2 + b^2 has infimum zero and vanishes over the complex numbers.",
+  "problem": "Model real a,b; a*b!=0; maximum a*b/(a^2+b^2)",
+  "expected": "1/2",
+  "changed": [
+    {
+      "change": "least ratio instead of largest",
+      "problem": "Model real a,b; a*b!=0; minimum a*b/(a^2+b^2)",
+      "expected": "-1/2"
+    },
+    {
+      "change": "weighted squares in the divisor",
+      "problem": "Model real a,b; a*b!=0; maximum (a*b)/(a^2+4*b^2)",
+      "expected": "1/4"
+    }
+  ]
+}

@@ -60,6 +60,11 @@ fn least(terms: &[Term]) -> Option<Q> {
     Some(Q::zero())
 }
 
+/// Whether a polynomial is nowhere negative, and nowhere zero if `strict`.
+pub(in crate::goal) fn nonnegative(p: &impl Terms, strict: bool) -> bool {
+    holds(&listed(p), strict)
+}
+
 fn listed(p: &impl Terms) -> Vec<Term> {
     p.terms().map(|(m, c)| (m.collect(), c.clone())).collect()
 }

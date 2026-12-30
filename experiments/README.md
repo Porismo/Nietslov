@@ -201,6 +201,19 @@ Guided replay uses at most as much work as unguided replay on every case
 and cuts total replay work across the suite from 12,068 to 2,638 units
 (78.1% less).
 
+## Real refutations and algebraic lifting
+
+Run `nietslov run real-refutation --output refute` outside the checkout with
+the standard installation. The [study](real_refutation.rs) tests 17 real and
+integer-relaxation questions covering Positivstellensatz infeasibility
+certificates (`Model` and `manifest`), Rabinowitsch inverses for `!=` and
+strict `>` rows, real feasible witnesses, real-nonzero divisors (including
+`a*b/(a^2+b^2)` under `a*b!=0` from issue #173), and exact algebraic lifting
+of `sqrt`, `abs`, `min`, `max`, `sin`, `cos`, `tan`, and `exp`. Every answer
+replays natively, every polynomial refutation and non-scaled refuted-divisor
+bound exports a Lean 4.37.1 proof, five unsafe domain-violation inputs are
+rejected, and three tampered witness or refutation certificates fail replay.
+
 On 916c99a five of the seven commands with null started a new search and
 exited with status 0. Only the two `verify` commands failed. Now all seven
 are errors, for the CLI and the agent alike.

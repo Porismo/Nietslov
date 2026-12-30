@@ -1,12 +1,12 @@
 //! Quotients in Lean source. A proof first shows that no divisor is zero. Then
 //! each quotient becomes a product with the inverses of the divisor's factors.
 use super::{
-    hypothesis, measure, parts, ratio, rational, tree, value, Kind, Known, Monomial, Poly,
-    Question, Row, Square, Tree, Zeros,
+    hypothesis, measure, parts, ratio, rational, tree, value, Bounded, Claim, Kind, Known,
+    Monomial, Poly, Question, Row, Square, Tree, Zeros, ORDERED,
 };
 use crate::{
     goal::{input::cheapest, squares::Kept},
-    Rational as Q, Result,
+    Int, Rational as Q, Result,
 };
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
@@ -15,12 +15,19 @@ use std::{collections::BTreeSet, iter::repeat_n};
 /// A product of more rows than this has no use here.
 const MOST: u32 = 16;
 
+/// How a divisor factor is proved nonzero.
+enum Nonzero {
+    /// Its sign is known (`0 < ±d`), proved as `a{i}`.
+    Sign(bool, String),
+    /// `d = 0` leads to `False` via a Positivstellensatz refutation, proved as `n{i}`.
+    Refuted(String),
+}
+
 /// A factor of a divisor. Its claim says that it is not zero.
 pub(super) struct Factor {
     pub tree: Tree,
-    /// The lines that show its sign, and whether it is below zero. Without
-    /// them the claim is one more premise.
-    sign: Option<(bool, String)>,
+    /// Without a proof here the claim is one more premise.
+    sign: Option<Nonzero>,
 }
 
 /// Something that is never below zero.
@@ -208,7 +215,11 @@ impl Signs {
         left: &mut usize,
     ) -> Result<Option<(bool, String)>> {
         let p = value(t, &self.plain, left)?;
-        let own = |k: &'a Kept| Some((k, ratio(&p, &k.s.objective)?));
+        let own = |k: &'a Kept| {
+            (!k.refuted)
+                .then(|| ratio(&p, &k.s.objective).map(|r| (k, r)))
+                .flatten()
+        };
         let Some((own, k)) = kept.iter().find_map(own) else {
             return Ok(None);
         };
@@ -374,11 +385,12 @@ impl Question {
         kept: &[Kept],
         left: &mut usize,
     ) -> Result<()> {
-        let sign = || Some((false, String::new()));
+        let sign = || Some(Nonzero::Sign(false, String::new()));
         let new = |tree| Factor { tree, sign: sign() };
         self.factors = factors.into_iter().map(new).collect();
         loop {
             let mut again = false;
+            self.divs.clear();
             for i in 0..self.factors.len() {
                 if self.factors[i].sign.is_some() {
                     let sign = self.sign(i, kept, left)?;
@@ -432,7 +444,7 @@ impl Question {
             let (name, proof) = (format!("row{k}"), format!("(level h{k})"));
             let row = s.row(&self.inverses[j].tree, name, proof, left)?;
             s.known.zero.push(Some(row));
-            if let Some((below, _)) = f.sign {
+            if let Some(Nonzero::Sign(below, _)) = f.sign {
                 let how = if below { "undone_neg" } else { "undone_pos" };
                 let proof = format!("({how} h{k} a{j})");
                 s.unknown(self.count + j, below, proof, left)?;
@@ -453,17 +465,17 @@ impl Question {
         all.map(|f| f.tree.clone()).collect()
     }
 
-    fn sign(&self, i: usize, kept: &[Kept], left: &mut usize) -> Result<Option<(bool, String)>> {
+    fn sign(&mut self, i: usize, kept: &[Kept], left: &mut usize) -> Result<Option<Nonzero>> {
         let count = self.count + i;
         let mut s = self.known(i, left)?;
-        let t = &self.factors[i].tree;
+        let t = self.factors[i].tree.clone();
         let zero = |t: &Tree, below| {
             let t = if below { minus(t) } else { t.clone() };
             t.flat(&self.names)
         };
         // The signs of the unknowns give those of their products.
         let mut lines = String::new();
-        let p = value(t, &s.plain, left)?;
+        let p = value(&t, &s.plain, left)?;
         for v in (0..count).filter(|v| p.uses(*v)) {
             if s.position(&Poly::unknown(v)).is_some() {
                 continue;
@@ -476,16 +488,86 @@ impl Question {
                 s.unknown(v, below, format!("b{v}"), left)?;
             }
         }
-        let found = match s.find(t, left)? {
-            None => s.proved(t, kept, left)?,
+        let found = match s.find(&t, left)? {
+            None => s.proved(&t, kept, left)?,
             own => own,
         };
-        let Some((below, proof)) = found else {
+        if let Some((below, proof)) = found {
+            let text = zero(&t, below)?;
+            lines +=
+                &format!("    have a{i} : (0 : K) < {text} := by have g := {proof}; exact g\n");
+            return Ok(Some(Nonzero::Sign(below, lines)));
+        }
+        // Check whether a Positivstellensatz refutation proves `t ≠ 0`.
+        let matched = kept
+            .iter()
+            .find(|k| k.refuted && k.s.equal.last().is_some_and(|d| ratio(&p, d).is_some()));
+        let Some(own) = matched else {
             return Ok(None);
         };
-        let text = zero(t, below)?;
-        lines += &format!("    have a{i} : (0 : K) < {text} := by have g := {proof}; exact g\n");
-        Ok(Some((below, lines)))
+        if own.proof.power > 0 || own.s.names.len() > self.count {
+            return Ok(None);
+        }
+        let rows = self.claims.len() - self.factors.len();
+        let mut sub_claims = vec![];
+        let mut arg_paths = vec![];
+        for k in 0..rows {
+            let c = &self.claims[k];
+            if uses(&c.tree, self.count) {
+                continue;
+            }
+            sub_claims.push(Claim {
+                since: 0,
+                ..c.clone()
+            });
+            arg_paths.push(self.path(k));
+        }
+        let t_flat = t.flat(&self.names)?;
+        let hd_idx = sub_claims.len();
+        sub_claims.push(Claim {
+            text: format!("{t_flat} = (0 : K)"),
+            flat: format!("{t_flat} = (0 : K)"),
+            tree: Tree::both('-', &t, &Tree::Number(Int::zero())),
+            kind: Kind::Equal,
+            since: 0,
+        });
+        let sub_names = self.names[..self.count].to_vec();
+        let Ok(part) = Bounded::refute_divisor(
+            sub_claims.clone(),
+            sub_names.clone(),
+            self.exact,
+            own.s.clone(),
+            own.proof,
+            left,
+        ) else {
+            return Ok(None);
+        };
+        let mut row_defs = String::new();
+        for (k, c) in sub_claims.iter().enumerate() {
+            row_defs += &format!("def row{k} : Tree := {}\n", c.tree.data());
+        }
+        let any = if self.exact { "" } else { ORDERED };
+        let params: String = sub_claims[..hd_idx]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| format!(" (h{k} : {})", c.flat))
+            .collect();
+        let vars_decl = sub_names.join(" ");
+        self.divs += &format!(
+            "namespace Div{i}
+{row_defs}{}theorem holds{any} ({vars_decl} : K){params} : {t_flat} ≠ (0 : K) := by
+    intro h{hd_idx}
+{}end Div{i}
+",
+            part.data, part.script
+        );
+        let call_args = sub_names
+            .into_iter()
+            .chain(arg_paths)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("    have n{i} : {t_flat} ≠ (0 : K) := Div{i}.holds {call_args}\n");
+        Ok(Some(Nonzero::Refuted(line)))
     }
 
     /// The proof of a row, or of the equation of an inverse.
@@ -496,7 +578,10 @@ impl Question {
         };
         match self.factors.get(i).map(|f| &f.sign) {
             None => format!("h{claim}"),
-            Some(Some((below, _))) => format!("({} a{i})", if *below { "low" } else { "high" }),
+            Some(Some(Nonzero::Sign(below, _))) => {
+                format!("({} a{i})", if *below { "low" } else { "high" })
+            }
+            Some(Some(Nonzero::Refuted(_))) => format!("n{i}"),
             Some(None) => {
                 let at = self.premises().take_while(|k| *k < i).count();
                 hypothesis(rows + at, rows + self.premises().count())
@@ -555,8 +640,9 @@ impl Question {
         for (k, d) in self.quotients.iter().enumerate() {
             for i in done..d.factors {
                 let (h, path) = (given + i, self.path(given - self.factors.len() + i));
-                if let Some((_, lines)) = &self.factors[i].sign {
-                    out += lines;
+                match &self.factors[i].sign {
+                    Some(Nonzero::Sign(_, lines) | Nonzero::Refuted(lines)) => out += lines,
+                    None => {}
                 }
                 out += &format!("    obtain ⟨u{i}, h{h}⟩ := undone {path}\n");
             }

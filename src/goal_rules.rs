@@ -61,6 +61,8 @@ rules! {
     Repeat "repeat" "Cut a long range into pieces that repeat themselves.";
     Cases "cases" "Take an unknown divisor of a long range value by value.";
     Factors "factors" "Split a polynomial modulo a prime, lift the pieces and put them together again.";
+    Refutation "refutation" "Show that no real point meets all rows by a sum of squares equal to minus one.";
+    Lift "lift" "Replace square roots, absolute values, extrema, and pure trigonometric or exponential terms with polynomial relations.";
 }
 
 /// A set of rules, written as a list of names.

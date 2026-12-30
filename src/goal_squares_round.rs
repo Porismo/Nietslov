@@ -443,8 +443,11 @@ impl Relaxation {
         let Some(mut f) = self.frame(scalars, value, bases, size, left)? else {
             return Ok(None);
         };
+        if f.solved() {
+            return Ok(Some(Vec::new()));
+        }
         if f.bases.iter().all(Vec::is_empty) {
-            return Ok(f.solved().then(Vec::new));
+            return Ok(None);
         }
         if let Some((x, quick)) = &guess {
             let c = self.settle(&mut f, x, left)?;
@@ -500,6 +503,21 @@ impl Relaxation {
             }
         }
         Ok(None)
+    }
+
+    /// Look for an exact certificate at a fixed target value without a prior
+    /// numerical optimization.
+    pub fn feasible<S: Scalars>(
+        &self,
+        scalars: &S,
+        value: &S::N,
+        size: &[f64],
+        left: &mut usize,
+    ) -> Result<Option<Certificate>> {
+        if let Some(c) = self.round(scalars, value, self.whole(scalars), None, size, 0, left)? {
+            return Ok(Some(c));
+        }
+        self.narrow(scalars, value, &self.faces(), size, left)
     }
 
     /// The last way, for certificates that lack room in several steps: cut

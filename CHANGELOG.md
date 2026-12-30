@@ -6,6 +6,11 @@ What changed, newest first. Dates are those of the merge.
 
 ## 0.3.0
 
+### 2026-12-30
+
+- **Real Positivstellensatz refutations & real-nonzero divisors (`refutation`).** `Model` and `manifest` `impossible` goals now work over `real`, `nonnegative`, and `positive` domains (and as a real relaxation for `integer`/`natural` impossibility), returning either a verified `witness` or an exact `empty` Positivstellensatz certificate (`−1 = squares + equations`, with Rabinowitsch inverses for `!=` and strict `>` rows). The same rule proves real-nonzero divisors whose infimum is zero (resolving issue #173's `Model real a,b; a*b!=0; maximum a*b/(a^2+b^2) = 1/2`), with Lean 4.37.1 export for polynomial refutations, `Step::Inverse`, and refuted divisors.
+- **Universal algebraic lifting (`lift`).** Real `Model` and `manifest` problems now lift `sqrt` (on provably nonnegative radicands), `abs`, `min`, `max` anywhere in constraints or objectives, and pure `sin`/`cos`/`tan`/`exp` variables into exact polynomial relations with verified hidden coordinates (`atan2(s, c)` and `ln(u)` witnesses). Verified by the `real-refutation` study and six new worked examples.
+
 ### 2026-12-29
 
 - **Guided finite replay.** Finite-space certificates (`nietslov/goal/v1`) record their winning strategy decisions in the optional `finite` field (`direct`, `cases`, `share`, `line` component variable orders or block cuts, and `added` whole-vs-product choices). Native `verify` checks any optimizer witness on the original expressions and follows `finite` directly at the tight cost cap without repeating exploratory turns, variable-order searches, cap raising, or witness reconstruction. Legacy certificates without `finite` remain accepted. Verified by the `finite-replay` study and documented with explicit [verification and trust boundaries](docs/reference.md#verification-and-trust-boundaries).

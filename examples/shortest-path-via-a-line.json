@@ -1,0 +1,18 @@
+{
+  "title": "Shortest path via a line",
+  "source": "Heron's reflection problem: the shortest path from (0, 1) to (3, 2) touching the x-axis has length sqrt((3 - 0)^2 + (2 + 1)^2) = 3*sqrt(2) at x = 1.",
+  "problem": "Model real x; minimum sqrt(x^2+1)+sqrt((x-3)^2+4)",
+  "expected": "3*sqrt(2)",
+  "changed": [
+    {
+      "change": "linear plus semicircle height on the unit interval",
+      "problem": "Model real x; x^2<=1; maximum x+sqrt(1-x^2)",
+      "expected": "sqrt(2)"
+    },
+    {
+      "change": "sum of square roots on a simplex",
+      "problem": "Model nonnegative x,y; x+y=2; maximum sqrt(x)+sqrt(y)",
+      "expected": "2"
+    }
+  ]
+}

@@ -186,6 +186,14 @@ impl Graph {
                     .collect::<Result<Vec<_>>>()?;
                 return self.trace_power(&ids, k.to_integer().to_u32().ok_or(LIMIT)?);
             }
+            Expr::Scalar(op, xs)
+                if self.algebra
+                    && matches!(op.as_str(), "sqrt" | "sin" | "cos" | "tan" | "exp")
+                    && xs.len() == 1 =>
+            {
+                let arg = self.intern(&xs[0], axes)?;
+                Node::Call(op.clone(), vec![arg])
+            }
             Expr::Scalar(op, xs) if axes => {
                 let ids = xs.iter().map(|x| self.intern(x, axes));
                 Node::Call(op.clone(), ids.collect::<Result<_>>()?)
@@ -786,6 +794,9 @@ fn read_as(s: &str, algebra: bool) -> Result<Problem> {
     }
     let task = if finite && query.trim() == "count" {
         Goal::Count
+    } else if !finite && algebra && query.trim() == "impossible" {
+        g.target = g.nodes.insert_full(Node::Num(0)).0;
+        Goal::Impossible
     } else {
         let (op, target) = query.trim().split_once(' ').ok_or(SYNTAX)?;
         if finite && op == "probability" {
@@ -966,6 +977,162 @@ impl Graph {
         Ok(s.filter(|s| s.open.is_empty()))
     }
 
+    /// Whether `id` is an integer linear combination of declared variables
+    /// with total absolute weight at most 6 and zero constant term.
+    fn linear_int_comb(&self, id: Id) -> Option<std::collections::BTreeMap<usize, i32>> {
+        use std::collections::BTreeMap;
+        fn walk(nodes: &IndexSet<Node>, id: Id) -> Option<(BTreeMap<usize, i32>, i32)> {
+            match &nodes[id] {
+                Node::Num(0) => Some((BTreeMap::new(), 0)),
+                Node::Num(n) => i32::try_from(*n).ok().map(|v| (BTreeMap::new(), v)),
+                Node::Var(i) => Some((BTreeMap::from([(*i, 1)]), 0)),
+                Node::Binary(op @ ('+' | '-'), a, b) => {
+                    let (mut ma, ca) = walk(nodes, *a)?;
+                    let (mb, cb) = walk(nodes, *b)?;
+                    let sign = if *op == '+' { 1 } else { -1 };
+                    let c = ca.checked_add(cb.checked_mul(sign)?)?;
+                    for (k, v) in mb {
+                        let next = ma
+                            .get(&k)
+                            .copied()
+                            .unwrap_or(0)
+                            .checked_add(v.checked_mul(sign)?)?;
+                        if next == 0 {
+                            ma.remove(&k);
+                        } else {
+                            ma.insert(k, next);
+                        }
+                    }
+                    Some((ma, c))
+                }
+                Node::Binary('*', a, b) => {
+                    let (ma, ca) = walk(nodes, *a)?;
+                    let (mb, cb) = walk(nodes, *b)?;
+                    let (mut m, scale) = if ma.is_empty() {
+                        (mb, ca)
+                    } else if mb.is_empty() {
+                        (ma, cb)
+                    } else {
+                        return None;
+                    };
+                    let c = ca.checked_mul(cb)?;
+                    if scale == 0 {
+                        m.clear();
+                    } else {
+                        for v in m.values_mut() {
+                            *v = v.checked_mul(scale)?;
+                        }
+                    }
+                    Some((m, c))
+                }
+                _ => None,
+            }
+        }
+        let (m, c) = walk(&self.nodes, id)?;
+        let weight: i32 = m
+            .values()
+            .try_fold(0i32, |acc, v| acc.checked_add(v.checked_abs()?))?;
+        (c == 0 && weight <= 6).then_some(m)
+    }
+
+    /// Whether a subgraph contains any non-polynomial node (`Call`, `/`, `>`, `<`).
+    fn has_special(&self, id: Id) -> bool {
+        let mut stack = vec![id];
+        let mut seen = BTreeSet::new();
+        while let Some(i) = stack.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            match &self.nodes[i] {
+                Node::Call(..) | Node::Binary('/' | '>' | '<', ..) => return true,
+                node => node.args(|c| stack.push(c)),
+            }
+        }
+        false
+    }
+
+    /// Evaluate a pure polynomial subgraph into `P` (without lifting).
+    fn pure_poly<P: Ring>(&self, id: Id, left: &mut usize) -> Result<Option<P>> {
+        let mut memo = std::collections::HashMap::<Id, P>::new();
+        fn eval<P: Ring>(
+            nodes: &IndexSet<Node>,
+            id: Id,
+            memo: &mut std::collections::HashMap<Id, P>,
+            left: &mut usize,
+        ) -> Result<Option<P>> {
+            if let Some(p) = memo.get(&id) {
+                return Ok(Some(p.clone()));
+            }
+            let out = match &nodes[id] {
+                Node::Var(i) => Some(P::unknown(*i)),
+                Node::Num(n) => Some(P::constant(Q::from_integer((*n).into()))),
+                Node::Binary(op @ ('+' | '-'), a, b) => {
+                    match (eval(nodes, *a, memo, left)?, eval(nodes, *b, memo, left)?) {
+                        (Some(mut a), Some(b)) => {
+                            let one = Q::one();
+                            a.combine(&b, &if *op == '+' { one } else { -one });
+                            Some(a)
+                        }
+                        _ => None,
+                    }
+                }
+                Node::Binary('*', a, b) => {
+                    match (eval(nodes, *a, memo, left)?, eval(nodes, *b, memo, left)?) {
+                        (Some(a), Some(b)) => fit(a.product(&b, left))?,
+                        _ => None,
+                    }
+                }
+                Node::Power(a, k) => match eval(nodes, *a, memo, left)? {
+                    Some(a) => {
+                        let one = P::constant(Q::one());
+                        fit((0..*k).try_fold(one, |p, _| p.product(&a, left)))?
+                    }
+                    None => None,
+                },
+                _ => None,
+            };
+            if let Some(ref p) = out {
+                memo.insert(id, p.clone());
+            }
+            Ok(out)
+        }
+        eval(&self.nodes, id, &mut memo, left)
+    }
+
+    /// Whether a pure polynomial row holds identically for all real numbers.
+    fn is_tautology_row<P: Ring + Terms>(
+        &self,
+        a: Id,
+        op: &str,
+        b: Id,
+        left: &mut usize,
+    ) -> Result<bool> {
+        if self.has_special(a) || self.has_special(b) {
+            return Ok(false);
+        }
+        let (Some(mut pa), Some(pb)) =
+            (self.pure_poly::<P>(a, left)?, self.pure_poly::<P>(b, left)?)
+        else {
+            return Ok(false);
+        };
+        pa.combine(&pb, &-Q::one());
+        Ok(match op {
+            "=" => pa == P::default(),
+            ">=" | ">" => squares::rows::nonnegative(&pa, op.len() == 1),
+            "<=" | "<" => {
+                let mut neg = P::default();
+                neg.combine(&pa, &-Q::one());
+                squares::rows::nonnegative(&neg, op.len() == 1)
+            }
+            "!=" => {
+                let mut neg = P::default();
+                neg.combine(&pa, &-Q::one());
+                squares::rows::nonnegative(&pa, true) || squares::rows::nonnegative(&neg, true)
+            }
+            _ => false,
+        })
+    }
+
     /// The question where such divisors are listed. An unknown stands for the
     /// inverse of a divisor, and one for a largest value that has to be small.
     pub(in crate::goal) fn draft<P: Ring + Terms>(
@@ -975,9 +1142,78 @@ impl Graph {
     ) -> Result<Option<Statement<P>>> {
         use crate::Rational as Q;
         use num_traits::One;
-        let known = matches!(p.task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        use std::collections::BTreeMap;
+        let known = matches!(
+            p.task,
+            Goal::Minimum | Goal::Maximum | Goal::Determine | Goal::Impossible
+        );
         if !known || !self.distinct.is_empty() || self.domains.len() > P::WIDTH {
             return Ok(None);
+        }
+        // Check for pure trigonometric (`sin`, `cos`, `tan`) or exponential (`exp`) calls.
+        let has_transcendental = self.nodes.iter().any(|n| {
+            matches!(n, Node::Call(name, _) if matches!(name.as_str(), "sin" | "cos" | "tan" | "exp"))
+        });
+        let mut trig_vars: BTreeSet<usize> = BTreeSet::new();
+        let mut exp_vars: BTreeSet<usize> = BTreeSet::new();
+        if has_transcendental {
+            if !may(Rule::Lift) {
+                return Ok(None);
+            }
+            let mut bare_vars: BTreeSet<usize> = BTreeSet::new();
+            let mut roots_to_walk: Vec<Id> = vec![];
+            if p.task != Goal::Impossible {
+                roots_to_walk.push(self.target);
+            }
+            for &(a, op, b) in &self.rows {
+                if !self.is_tautology_row::<P>(a, op, b, left)? {
+                    roots_to_walk.extend([a, b]);
+                }
+            }
+            let mut stack: Vec<Id> = roots_to_walk;
+            let mut visited: BTreeSet<Id> = BTreeSet::new();
+            while let Some(id) = stack.pop() {
+                if !visited.insert(id) {
+                    continue;
+                }
+                match &self.nodes[id] {
+                    Node::Var(i) => {
+                        bare_vars.insert(*i);
+                    }
+                    Node::Call(name, args)
+                        if matches!(name.as_str(), "sin" | "cos" | "tan") && args.len() == 1 =>
+                    {
+                        let Some(comb) = self.linear_int_comb(args[0]) else {
+                            return Ok(None);
+                        };
+                        trig_vars.extend(comb.keys().copied());
+                    }
+                    Node::Call(name, args) if name == "exp" && args.len() == 1 => {
+                        let Some(comb) = self.linear_int_comb(args[0]) else {
+                            return Ok(None);
+                        };
+                        exp_vars.extend(comb.keys().copied());
+                    }
+                    node => node.args(|c| stack.push(c)),
+                }
+            }
+            // Soundness: trig variables must be pure Real and never bare or exp;
+            // exp variables must be pure Real/Nonnegative/Positive and never bare or trig.
+            if trig_vars.iter().any(|v| {
+                bare_vars.contains(v) || exp_vars.contains(v) || self.domains[*v] != Domain::Real
+            }) {
+                return Ok(None);
+            }
+            if exp_vars.iter().any(|v| {
+                bare_vars.contains(v)
+                    || trig_vars.contains(v)
+                    || !matches!(
+                        self.domains[*v],
+                        Domain::Real | Domain::Nonnegative | Domain::Positive
+                    )
+            }) {
+                return Ok(None);
+            }
         }
         let constant = |n: i128| P::constant(Q::from_integer(n.into()));
         let mut s = Statement::<P> {
@@ -985,6 +1221,9 @@ impl Graph {
             ..Statement::default()
         };
         for (i, d) in self.domains.iter().enumerate() {
+            if exp_vars.contains(&i) {
+                continue;
+            }
             let x = P::unknown(i);
             match d {
                 Domain::Real => {}
@@ -1002,22 +1241,81 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        // A largest or smallest value is only read at the top of the objective.
-        let end = if p.task == Goal::Maximum { '<' } else { '>' };
-        let mut ends = vec![self.target];
-        while let Some(at) = ends
-            .iter()
-            .position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end))
-        {
-            let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
-                unreachable!()
+        let mut trig_map: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for &v in &trig_vars {
+            let Some(sv) = fit(s.fresh())? else {
+                return Ok(None);
             };
-            ends.extend([a, b]);
+            let si = s.names.len() - 1;
+            let Some(cv) = fit(s.fresh())? else {
+                return Ok(None);
+            };
+            let ci = s.names.len() - 1;
+            let Some(s2) = fit(sv.product(&sv, left))? else {
+                return Ok(None);
+            };
+            let Some(c2) = fit(cv.product(&cv, left))? else {
+                return Ok(None);
+            };
+            let mut circle = s2;
+            circle.combine(&c2, &Q::one());
+            circle.combine(&P::constant(Q::one()), &-Q::one());
+            s.equal.push(circle);
+            s.lifted.push(squares::Lifted::Trig {
+                var: v,
+                sin: si,
+                cos: ci,
+            });
+            trig_map.insert(v, (si, ci));
         }
-        ends.sort_unstable();
-        ends.dedup();
+        let mut exp_map: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut exp_inv_map: BTreeMap<usize, P> = BTreeMap::new();
+        for &v in &exp_vars {
+            let Some(ev) = fit(s.fresh())? else {
+                return Ok(None);
+            };
+            let ei = s.names.len() - 1;
+            match self.domains[v] {
+                Domain::Real => {
+                    s.least.push(ev);
+                    s.strict.push(true);
+                }
+                Domain::Nonnegative | Domain::Positive => {
+                    let mut row = ev;
+                    row.combine(&P::constant(Q::one()), &-Q::one());
+                    s.least.push(row);
+                    s.strict.push(self.domains[v] == Domain::Positive);
+                }
+                _ => return Ok(None),
+            }
+            s.lifted.push(squares::Lifted::Exp { var: v, exp: ei });
+            exp_map.insert(v, ei);
+        }
+        // A largest or smallest value is only read at the top of the objective
+        // when it avoids introducing a quadratic absolute-value relation.
+        let end = if p.task == Goal::Maximum { '<' } else { '>' };
+        let mut ends = if p.task == Goal::Impossible {
+            vec![]
+        } else {
+            vec![self.target]
+        };
+        if matches!(p.task, Goal::Minimum | Goal::Maximum) {
+            while let Some(at) = ends
+                .iter()
+                .position(|i| matches!(self.nodes[*i], Node::Binary(op, ..) if op == end))
+            {
+                let Node::Binary(_, a, b) = self.nodes[ends.swap_remove(at)] else {
+                    unreachable!()
+                };
+                ends.extend([a, b]);
+            }
+            ends.sort_unstable();
+            ends.dedup();
+        }
         let mut done: Vec<Option<P>> = vec![];
         let mut divisors = vec![];
+        let mut extra_divisors: Vec<P> = vec![];
+        let mut radicands: Vec<(Id, P)> = vec![];
         let mut value = |s: &mut Statement<P>, id: Id, left: &mut usize| -> Result<Option<P>> {
             while done.len() <= id {
                 let get = |i: Id| done[i].as_ref();
@@ -1053,6 +1351,55 @@ impl Graph {
                             }
                             out
                         }
+                        (Some(a), '>' | '<', Some(b)) if may(Rule::Lift) => {
+                            let mut sum = a.clone();
+                            sum.combine(b, &Q::one());
+                            (|| -> Result<Option<P>> {
+                                let Some(u) = fit(s.fresh())? else {
+                                    return Ok(None);
+                                };
+                                let (diff, exact_abs) = if sum == P::default() {
+                                    (a.clone(), true)
+                                } else {
+                                    let mut d = a.clone();
+                                    d.combine(b, &-Q::one());
+                                    (d, false)
+                                };
+                                let Some(mut u2) = fit(u.product(&u, left))? else {
+                                    return Ok(None);
+                                };
+                                let Some(d2) = fit(diff.product(&diff, left))? else {
+                                    return Ok(None);
+                                };
+                                u2.combine(&d2, &-Q::one());
+                                s.equal.push(u2);
+                                s.least.push(u.clone());
+                                s.strict.push(false);
+                                let mut g1 = u.clone();
+                                g1.combine(&diff, &-Q::one());
+                                s.least.push(g1);
+                                s.strict.push(false);
+                                let mut g2 = u.clone();
+                                g2.combine(&diff, &Q::one());
+                                s.least.push(g2);
+                                s.strict.push(false);
+                                if exact_abs {
+                                    Ok(Some(if *op == '>' {
+                                        u
+                                    } else {
+                                        let mut neg = P::default();
+                                        neg.combine(&u, &-Q::one());
+                                        neg
+                                    }))
+                                } else {
+                                    let half = Q::new(Int::one(), Int::from(2));
+                                    let mut out = P::default();
+                                    out.combine(&sum, &half);
+                                    out.combine(&u, &if *op == '>' { half } else { -half });
+                                    Ok(Some(out))
+                                }
+                            })()?
+                        }
                         _ => None,
                     },
                     Node::Power(a, k) => {
@@ -1072,34 +1419,168 @@ impl Graph {
                         last?;
                         all
                     }
+                    Node::Call(name, args)
+                        if name == "sqrt" && args.len() == 1 && may(Rule::Lift) =>
+                    {
+                        match get(args[0]).cloned() {
+                            Some(rad) => {
+                                radicands.push((args[0], rad.clone()));
+                                match fit(s.fresh())? {
+                                    Some(u) => match fit(u.product(&u, left))? {
+                                        Some(mut u2) => {
+                                            u2.combine(&rad, &-Q::one());
+                                            s.equal.push(u2);
+                                            s.least.push(u.clone());
+                                            s.strict.push(false);
+                                            Some(u)
+                                        }
+                                        None => None,
+                                    },
+                                    None => None,
+                                }
+                            }
+                            None => None,
+                        }
+                    }
+                    Node::Call(name, args)
+                        if matches!(name.as_str(), "sin" | "cos" | "tan")
+                            && args.len() == 1
+                            && has_transcendental =>
+                    {
+                        let comb = self.linear_int_comb(args[0]);
+                        match comb {
+                            Some(comb) => {
+                                let trig_pair = (|| -> Result<Option<(P, P)>> {
+                                    let mut sa = P::default();
+                                    let mut ca = P::constant(Q::one());
+                                    for (v, k) in comb {
+                                        let Some(&(si, ci)) = trig_map.get(&v) else {
+                                            return Ok(None);
+                                        };
+                                        let mut sv = P::unknown(si);
+                                        if k < 0 {
+                                            let mut neg = P::default();
+                                            neg.combine(&sv, &-Q::one());
+                                            sv = neg;
+                                        }
+                                        let cv = P::unknown(ci);
+                                        for _ in 0..k.unsigned_abs() {
+                                            let Some(t1) = fit(sa.product(&cv, left))? else {
+                                                return Ok(None);
+                                            };
+                                            let Some(t2) = fit(ca.product(&sv, left))? else {
+                                                return Ok(None);
+                                            };
+                                            let Some(t3) = fit(ca.product(&cv, left))? else {
+                                                return Ok(None);
+                                            };
+                                            let Some(t4) = fit(sa.product(&sv, left))? else {
+                                                return Ok(None);
+                                            };
+                                            let mut ns = t1;
+                                            ns.combine(&t2, &Q::one());
+                                            let mut nc = t3;
+                                            nc.combine(&t4, &-Q::one());
+                                            (sa, ca) = (ns, nc);
+                                        }
+                                    }
+                                    Ok(Some((sa, ca)))
+                                })()?;
+                                match trig_pair {
+                                    Some((sa, _)) if name == "sin" => Some(sa),
+                                    Some((_, ca)) if name == "cos" => Some(ca),
+                                    Some((sa, ca)) => {
+                                        if ca == P::default() {
+                                            None
+                                        } else {
+                                            extra_divisors.push(ca.clone());
+                                            match fit(s.inverse(&ca, left))? {
+                                                Some(inv) => fit(sa.product(&inv, left))?,
+                                                None => None,
+                                            }
+                                        }
+                                    }
+                                    None => None,
+                                }
+                            }
+                            None => None,
+                        }
+                    }
+                    Node::Call(name, args)
+                        if name == "exp" && args.len() == 1 && has_transcendental =>
+                    {
+                        match self.linear_int_comb(args[0]) {
+                            Some(comb) => (|| -> Result<Option<P>> {
+                                let mut acc = P::constant(Q::one());
+                                for (v, k) in comb {
+                                    let Some(&ei) = exp_map.get(&v) else {
+                                        return Ok(None);
+                                    };
+                                    let base = if k >= 0 {
+                                        P::unknown(ei)
+                                    } else {
+                                        if let Some(inv) = exp_inv_map.get(&v) {
+                                            inv.clone()
+                                        } else {
+                                            let ev = P::unknown(ei);
+                                            let Some(inv) = fit(s.inverse(&ev, left))? else {
+                                                return Ok(None);
+                                            };
+                                            // `exp(v) > 0` guarantees `1/exp(v) > 0`.
+                                            s.least.push(inv.clone());
+                                            s.strict.push(true);
+                                            exp_inv_map.insert(v, inv.clone());
+                                            inv
+                                        }
+                                    };
+                                    for _ in 0..k.unsigned_abs() {
+                                        let Some(next) = fit(acc.product(&base, left))? else {
+                                            return Ok(None);
+                                        };
+                                        acc = next;
+                                    }
+                                }
+                                Ok(Some(acc))
+                            })()?,
+                            None => None,
+                        }
+                    }
                     Node::Call(..) => None,
                 };
                 done.push(next);
             }
             Ok(done[id].clone())
         };
-        let sign = squares::sign(p.task);
-        let mut all = vec![];
-        for id in ends {
-            let Some(v) = value(&mut s, id, left)? else {
-                return Ok(None);
-            };
-            let mut p = P::default();
-            p.combine(&v, &sign);
-            all.push(p);
-        }
-        if all.len() == 1 {
-            s.objective = all.remove(0);
-        } else {
-            s.objective = s.fresh()?;
-            for v in all {
-                let mut row = s.objective.clone();
-                row.combine(&v, &-Q::one());
-                s.least.push(row);
-                s.strict.push(false);
+        if p.task != Goal::Impossible {
+            let sign = squares::sign(p.task);
+            let mut all = vec![];
+            for id in ends {
+                let Some(v) = value(&mut s, id, left)? else {
+                    return Ok(None);
+                };
+                let mut p = P::default();
+                p.combine(&v, &sign);
+                all.push(p);
+            }
+            if all.len() == 1 {
+                s.objective = all.remove(0);
+            } else {
+                let Some(obj) = fit(s.fresh())? else {
+                    return Ok(None);
+                };
+                s.objective = obj;
+                for v in all {
+                    let mut row = s.objective.clone();
+                    row.combine(&v, &-Q::one());
+                    s.least.push(row);
+                    s.strict.push(false);
+                }
             }
         }
         for &(a, op, b) in &self.rows {
+            if has_transcendental && self.is_tautology_row::<P>(a, op, b, left)? {
+                continue;
+            }
             let (Some(a), Some(b)) = (value(&mut s, a, left)?, value(&mut s, b, left)?) else {
                 return Ok(None);
             };
@@ -1124,8 +1605,28 @@ impl Graph {
                 _ => return Ok(None),
             }
         }
-        let open = self.uncertain(&divisors, &done, &s, left)?;
-        Ok(open.map(|open| Statement { open, ..s }.trimmed()))
+        for (rad_id, rad_p) in &radicands {
+            if !self.nonnegative(*rad_id, rad_p, &done, &s, left)? {
+                return Ok(None);
+            }
+        }
+        let Some(mut open) = self.uncertain(&divisors, &done, &s, left)? else {
+            return Ok(None);
+        };
+        for d in extra_divisors {
+            if d.rational().is_some() {
+                continue;
+            }
+            let mut neg = P::default();
+            neg.combine(&d, &-Q::one());
+            if !squares::rows::nonnegative(&d, true)
+                && !squares::rows::nonnegative(&neg, true)
+                && !open.contains(&d)
+            {
+                open.push(d);
+            }
+        }
+        Ok(Some(Statement { open, ..s }.trimmed()))
     }
 }
 

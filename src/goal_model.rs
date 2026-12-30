@@ -60,6 +60,10 @@ pub(super) fn name(s: &str) -> Result<&str> {
                 | "i"
                 | "sqrt"
                 | "abs"
+                | "sin"
+                | "cos"
+                | "tan"
+                | "exp"
                 | "sumsq"
                 | "product"
                 | "real"
@@ -218,14 +222,17 @@ impl Problem {
             original: _,
             guards,
             task,
-            target: Some((_, terms, den)),
+            target,
             vars,
             rows,
         } = self
         else {
             return None;
         };
-        let known = matches!(task, Goal::Minimum | Goal::Maximum | Goal::Determine);
+        let known = matches!(
+            task,
+            Goal::Minimum | Goal::Maximum | Goal::Determine | Goal::Impossible
+        );
         if !known || vars.len() > squares::WIDTH {
             return None;
         }
@@ -247,7 +254,15 @@ impl Problem {
             names: vars.clone(),
             ..Statement::default()
         };
-        s.objective = poly(terms, den)?.scaled(&squares::sign(*task));
+        s.objective = if *task == Goal::Impossible {
+            if target.is_some() {
+                return None;
+            }
+            Poly::default()
+        } else {
+            let (_, terms, den) = target.as_ref()?;
+            poly(terms, den)?.scaled(&squares::sign(*task))
+        };
         for (terms, den) in rows {
             s.equal.push(poly(terms, den)?);
         }

@@ -315,6 +315,7 @@ impl Finder {
             objective: Sum::of(&s.objective),
             open: vec![],
             exact: vec![],
+            ..Statement::default()
         };
         let one = |p: &Sum| System {
             width: n,
