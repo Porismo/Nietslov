@@ -511,7 +511,18 @@ unknowns (in both `Model` and `manifest`). When a real feasible point is found,
 it is returned as `witness` and checked directly. Otherwise the rule
 `refutation` searches for a Positivstellensatz certificate proving
 `−1 = squares + equations` (introducing Rabinowitsch inverses for `!=` and
-strict `>` rows when needed), stored in `projection.identity`. The same rule
+strict `>` rows when needed), stored in `projection.identity`. The rule
+`grobner` complements it with an exact graded reverse lexicographic Gröbner
+basis (Gebauer-Möller criteria and lazy exact cofactor reconstruction) and
+Rouillier Rational Univariate Representation (RUR): it certifies Hilbert
+Nullstellensatz refutations (`1 = sum h_i g_i`, exported as pure-equation
+`Squares` proofs to Lean 4.37.1), multivariate `Determine` and `Image`
+eliminations beyond lex limits, complete real solution sets of zero-dimensional
+multivariate polynomial systems (`Solve ... over the reals` and real/positive
+`manifest` `goal: {solve: all}`, returning lexicographically sorted exact
+`real_points` with `projection.rur` and Lean 4.37.1 proofs for rational and
+empty solution sets), and compact smooth equality-constrained multivariate KKT
+critical-point extrema (`projection.kkt`). The same rule `refutation`
 also proves real-nonzero divisors (such as `a^2 + b^2 != 0` under `a*b != 0`)
 and exports polynomial refutations and refuted divisors to Lean 4.37.1. Real
 models also support exact algebraic lifting (rule `lift`) of `sqrt` (on

@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 
 const INEXACT: &str = "inexact polynomial division";
 
-pub(super) fn trim(mut p: Poly) -> Poly {
+pub(in crate::goal) fn trim(mut p: Poly) -> Poly {
     while p.last().is_some_and(Zero::is_zero) {
         p.pop();
     }
@@ -178,7 +178,7 @@ fn contains(p: &Poly, lo: &Q, hi: &Q, left: &mut usize) -> Result<bool> {
 /// `lower` itself if both ends agree. Otherwise an irrational number, the
 /// only root of the squarefree polynomial strictly between the ends.
 #[derive(Clone, Debug)]
-pub(super) struct Real {
+pub(in crate::goal) struct Real {
     pub poly: Poly,
     pub lower: Q,
     pub upper: Q,
@@ -431,7 +431,7 @@ impl Real {
 }
 
 /// Every real root in increasing order.
-pub(super) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
+pub(in crate::goal) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
     let p = primitive(trim(p.to_vec()));
     if p.len() < 2 {
         return Ok(vec![]);

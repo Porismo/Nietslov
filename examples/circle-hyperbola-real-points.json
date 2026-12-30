@@ -1,0 +1,30 @@
+{
+  "title": "Real intersections of a circle and a hyperbola",
+  "source": "With x^2 + y^2 = 5 and x*y = 2, (x + y)^2 = 9 and (x - y)^2 = 1 give the four rational points (-2,-1), (-1,-2), (1,2), and (2,1).",
+  "problem": "Solve x^2+y^2=5; x*y=2 over the reals",
+  "expected": [
+    {"x": "-2", "y": "-1"},
+    {"x": "-1", "y": "-2"},
+    {"x": "1", "y": "2"},
+    {"x": "2", "y": "1"}
+  ],
+  "changed": [
+    {
+      "change": "restrict to the upper-left part of the first quadrant",
+      "problem": "Solve x^2+y^2=5; x*y=2; x>0; y>x over the reals",
+      "expected": [
+        {"x": "1", "y": "2"}
+      ]
+    },
+    {
+      "change": "radius squared 3 and product 1 give golden-ratio intersections",
+      "problem": "Solve x^2+y^2=3; x*y=1 over the reals",
+      "expected": [
+        {"x": "(-1-sqrt(5))/2", "y": "(1-sqrt(5))/2"},
+        {"x": "(1-sqrt(5))/2", "y": "(-1-sqrt(5))/2"},
+        {"x": "(-1+sqrt(5))/2", "y": "(1+sqrt(5))/2"},
+        {"x": "(1+sqrt(5))/2", "y": "(-1+sqrt(5))/2"}
+      ]
+    }
+  ]
+}

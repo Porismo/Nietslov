@@ -83,7 +83,7 @@ fn pieces(f: &[Q], left: &mut usize) -> Result<Vec<Piece>> {
 }
 
 /// A factor and the proof that it has no zero.
-fn apart(f: &[Q], left: &mut usize) -> Result<(String, String)> {
+pub(in crate::goal) fn apart(f: &[Q], left: &mut usize) -> Result<(String, String)> {
     let terms = f.iter().enumerate().filter(|(_, c)| !c.is_zero());
     let terms = terms.map(|(i, c)| format!("({c} : K) * t ^ {i}"));
     let factor = terms.collect::<Vec<_>>().join(" + ");

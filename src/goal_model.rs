@@ -15,7 +15,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::BTreeMap;
 
 #[path = "goal_critical.rs"]
-mod critical;
+pub(in crate::goal) mod critical;
 #[path = "goal_equation.rs"]
 pub(in crate::goal) mod equation;
 #[path = "goal_feasible.rs"]
@@ -27,7 +27,7 @@ mod observables;
 #[path = "goal_parameter.rs"]
 mod parameter;
 #[path = "goal_real.rs"]
-mod real;
+pub(in crate::goal) mod real;
 #[path = "goal_sparse.rs"]
 mod sparse;
 pub(in crate::goal) use parameter::Objective;

@@ -28,7 +28,7 @@ const EMPTY: &str = "inconsistent conditions";
 
 /// The numbers that the parameter may take.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Kind {
+pub(in crate::goal) enum Kind {
     #[default]
     Real,
     Rational,
@@ -46,7 +46,7 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Rule {
+pub(in crate::goal) enum Rule {
     Positive,
     Nonnegative,
     Nonzero,
@@ -67,7 +67,7 @@ impl Rule {
 /// A quotient with integer coefficients and the conditions on its parameter.
 /// No divisor may vanish under the conditions, whether or not it cancels.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Quotient {
+pub(in crate::goal) struct Quotient {
     pub num: Poly,
     pub den: Poly,
     pub divisors: Vec<Poly>,
@@ -75,7 +75,7 @@ pub(super) struct Quotient {
     pub kind: Kind,
 }
 
-pub(super) struct Optimum {
+pub(in crate::goal) struct Optimum {
     pub value: Real,
     pub at: Real,
 }

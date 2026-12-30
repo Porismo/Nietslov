@@ -1,0 +1,21 @@
+{
+  "title": "Real intersections of a cubic curve and a parabola",
+  "source": "Substituting y = x^3 into y^2 = x yields x*(x - 1)*(x^4 + x^3 + x^2 + x + 1) = 0, leaving only (0, 0) and (1, 1) over the reals.",
+  "problem": "Solve x^3-y=0; y^2-x=0 over the reals",
+  "expected": [
+    {"x": "0", "y": "0"},
+    {"x": "1", "y": "1"}
+  ],
+  "changed": [
+    {
+      "change": "circle and cubic curve with both rational and degree-4 algebraic intersections",
+      "problem": "Solve x^2+y^2=10; x^3+y^3=28 over the reals",
+      "expected": [
+        {"x": {"polynomial": ["-36", "-48", "-2", "4", "1"]}, "y": {"polynomial": ["-36", "-48", "-2", "4", "1"]}},
+        {"x": "1", "y": "3"},
+        {"x": "3", "y": "1"},
+        {"x": {"polynomial": ["-36", "-48", "-2", "4", "1"]}, "y": {"polynomial": ["-36", "-48", "-2", "4", "1"]}}
+      ]
+    }
+  ]
+}

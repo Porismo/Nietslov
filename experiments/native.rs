@@ -639,3 +639,7 @@ pub use real_refutation::study as real_refutation;
 #[path = "markov_chains.rs"]
 mod markov_chains;
 pub use markov_chains::study as markov_chains;
+
+#[path = "grobner_elimination.rs"]
+mod grobner_elimination;
+pub use grobner_elimination::study as grobner_elimination;

@@ -154,6 +154,79 @@ impl Statement {
     /// Prove that no real point meets all rows by exhibiting a Positivstellensatz
     /// certificate for `-1 = squares + equations` (with Rabinowitsch inverses
     /// for `!=` and strict `>` rows when needed).
+    /// Attempt exact Hilbert Nullstellensatz refutation (`-1 = sum w_i * equal_i`)
+    /// via graded reverse lexicographic Gröbner basis (`Rule::Grobner`).
+    pub fn nullstellensatz(&self, left: &mut usize) -> Result<Option<Squares>> {
+        if !self.open.is_empty()
+            || !self.least.is_empty()
+            || (self.equal.is_empty() && self.apart.is_empty())
+            || self.names.len() > WIDTH
+            || !may(Rule::Grobner)
+        {
+            return Ok(None);
+        }
+        let mut base = self.clone();
+        base.objective = Poly::default();
+        let try_stage = |stage: &Stage, left: &mut usize| -> Result<Option<Squares>> {
+            if stage.s.equal.is_empty() {
+                return Ok(None);
+            }
+            let basis = match crate::goal::grobner::Basis::compute(
+                stage.s.names.len(),
+                stage.s.equal.clone(),
+                left,
+            ) {
+                Ok(b) => b,
+                Err(e) if e == SPENT => return Err(e),
+                Err(_) => return Ok(None),
+            };
+            if !basis.has_one() {
+                return Ok(None);
+            }
+            let Some(mults) = basis.multipliers(&Poly::constant(Q::one()), left)? else {
+                return Ok(None);
+            };
+            let equations: Vec<(usize, String)> = mults
+                .into_iter()
+                .map(|(i, w)| (i, w.scaled(&-Q::one()).write(&stage.s.names)))
+                .collect();
+            let proof = Squares {
+                hidden: vec![],
+                steps: stage.steps.clone(),
+                power: 0,
+                squares: vec![],
+                equations,
+                divisors: vec![],
+                averages: None,
+            };
+            let ok = self.proves(Field::default(), &Poly::constant(Q::one()), &proof, left)?;
+            Ok(ok.then_some(proof))
+        };
+        let stage = Stage::new(base.clone(), Field::default());
+        if let Some(proof) = try_stage(&stage, left)? {
+            return Ok(Some(proof));
+        }
+        if !base.apart.is_empty() && base.names.len() + base.apart.len() <= WIDTH {
+            let mut stage = Stage::new(base.clone(), Field::default());
+            let mut ok = true;
+            for row in 0..base.apart.len() {
+                if stage
+                    .apply(Step::Inverse { strict: false, row }, left)
+                    .is_err()
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                if let Some(proof) = try_stage(&stage, left)? {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn refute(&self, left: &mut usize) -> Result<Option<Squares>> {
         if !may(Rule::Refutation) || !self.open.is_empty() {
             return Ok(None);

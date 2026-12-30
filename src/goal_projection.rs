@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, VecDeque};
 #[path = "goal_cofinite.rs"]
 pub(super) mod cofinite;
 #[path = "goal_image_lean.rs"]
-mod image_lean;
+pub(super) mod image_lean;
 #[path = "goal_powers.rs"]
 mod powers;
 #[path = "goal_quadratic.rs"]
@@ -57,6 +57,14 @@ pub struct Projection {
     /// two proofs that the value is the least one and the largest one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identity: Vec<super::Squares>,
+    /// Certified Rouillier Rational Univariate Representation for a zero-dimensional
+    /// multivariate real polynomial system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rur: Option<Box<super::grobner::RurProof>>,
+    /// Certified KKT / Lagrange-multiplier critical-point proof for a compact
+    /// equality-constrained multivariate polynomial extremum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kkt: Option<Box<super::grobner::KktProof>>,
 }
 
 impl Problem {
@@ -780,7 +788,9 @@ impl Projection {
             && self.excluded.is_empty()
             && self.positive_factor.is_empty()
             && self.quadratic.is_none()
-            && self.preimages.is_none();
+            && self.preimages.is_none()
+            && self.rur.is_none()
+            && self.kkt.is_none();
         rest.then_some(&self.identity[..])
     }
     fn factors<'a>(
@@ -810,6 +820,32 @@ impl Projection {
     pub(super) fn check(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<()> {
         if !self.identity.is_empty() {
             return Err(UNKNOWN.into());
+        }
+        if let Some(rur) = &self.rur {
+            if !self.multipliers.is_empty()
+                || !self.powers.is_empty()
+                || !self.excluded.is_empty()
+                || !self.positive_factor.is_empty()
+                || self.quadratic.is_some()
+                || self.preimages.is_some()
+                || self.kkt.is_some()
+            {
+                return Err(UNKNOWN.into());
+            }
+            return rur.verify(p, a, left);
+        }
+        if let Some(kkt) = &self.kkt {
+            if !self.multipliers.is_empty()
+                || !self.powers.is_empty()
+                || !self.excluded.is_empty()
+                || !self.positive_factor.is_empty()
+                || self.quadratic.is_some()
+                || self.preimages.is_some()
+                || self.rur.is_some()
+            {
+                return Err(UNKNOWN.into());
+            }
+            return kkt.verify(p, a, left);
         }
         if p.guarded_image() {
             let roots = self.preimages.as_ref().ok_or(MISSING)?;
@@ -971,7 +1007,7 @@ pub(super) const ORDERED: &str = " {K : Type} [Lean.Grind.Field K] [Lean.Grind.I
 pub(super) const HEADER: &str =
     "import Std\nset_option maxHeartbeats 16000000\nset_option maxRecDepth 8192\n";
 
-const ZEROS: &str = include_str!("../lean/Zeros.lean");
+pub(super) const ZEROS: &str = include_str!("../lean/Zeros.lean");
 
 fn render(poly: &Sparse, n: usize, scale: &Int) -> Result<String> {
     let mut s = String::from("0");
@@ -1047,6 +1083,12 @@ impl Projection {
     }
 
     pub(super) fn lean(&self, p: &Problem, a: &Answer, left: &mut usize) -> Result<String> {
+        if let Some(rur) = &self.rur {
+            return rur.lean(p, a, left);
+        }
+        if let Some(kkt) = &self.kkt {
+            return kkt.lean(p, a, left);
+        }
         if let Some(roots) = &self.preimages {
             return self.filtered_lean(p, a, roots, left);
         }

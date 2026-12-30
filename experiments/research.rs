@@ -89,6 +89,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::markov_chains),
     },
     Experiment {
+        name: "grobner-elimination",
+        title: "Do grevlex Gröbner bases, certified RUR real points, Nullstellensatz refutations, and KKT critical systems replay cleanly and export rational proofs to Lean?",
+        requires: &[],
+        native: Some(experiments::grobner_elimination),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],
