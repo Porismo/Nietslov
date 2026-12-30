@@ -659,3 +659,7 @@ pub use finite_scaling::study as finite_scaling;
 #[path = "perf_core_algebra.rs"]
 mod perf_core_algebra;
 pub use perf_core_algebra::study as perf_core_algebra;
+
+#[path = "perf_wave1_markov_sos.rs"]
+mod perf_wave1_markov_sos;
+pub use perf_wave1_markov_sos::study as perf_wave1_markov_sos;

@@ -94,10 +94,27 @@ impl Ideal {
             let mut tail = rest.scaled(&-&scale);
             tail.0.pop_last();
             let new = s.rules.len();
-            for (i, r) in s.rules.iter().enumerate() {
-                let l = r.lead.join(lead);
-                // Coprime leading monomials give nothing new.
-                if l.degree() <= degree && l.degree() < r.lead.degree() + lead.degree() {
+            // Gebauer-Moller (1988) product + chain criteria over active rules only.
+            let mut candidates: Vec<(usize, Monomial)> = Vec::new();
+            for &i in &s.active {
+                let ri = s.rules[i].lead;
+                let l = ri.join(lead);
+                if l.degree() <= degree {
+                    candidates.push((i, l));
+                }
+            }
+            for (pos, &(i, l)) in candidates.iter().enumerate() {
+                let ri = s.rules[i].lead;
+                // Product criterion: coprime leading monomials reduce to zero.
+                if l.degree() >= ri.degree() + lead.degree() {
+                    continue;
+                }
+                // Chain criterion: discard (i, new) if another active rule k has
+                // lcm(lead_k, lead) dividing l with strictly smaller lcm (or earlier index).
+                let redundant = candidates.iter().enumerate().any(|(other_pos, &(_, lk))| {
+                    other_pos != pos && lk.divides(l) && (lk != l || other_pos < pos)
+                });
+                if !redundant {
                     pairs.push(Reverse((l.degree(), i, new)));
                 }
             }

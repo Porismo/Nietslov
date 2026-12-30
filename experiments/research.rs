@@ -1102,6 +1102,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::perf_core_algebra),
     },
+    Experiment {
+        name: "perf-wave1-markov-sos",
+        title: "Do SCC/GTH/Dixon Markov solvers, BigFactor weights, and decomposed Positivstellensatz lift Wave 1 walls?",
+        requires: &[],
+        native: Some(experiments::perf_wave1_markov_sos),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

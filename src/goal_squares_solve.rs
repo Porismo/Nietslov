@@ -20,7 +20,10 @@ use crate::{
     Int, Rational as Q, Result,
 };
 use num_traits::{FromPrimitive, One, Signed, Zero};
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
 
 /// A proved value. Without a point it is only a bound.
 pub(in crate::goal) struct Found {
@@ -158,7 +161,6 @@ impl Statement {
     /// via graded reverse lexicographic Gröbner basis (`Rule::Grobner`).
     pub fn nullstellensatz(&self, left: &mut usize) -> Result<Option<Squares>> {
         if !self.open.is_empty()
-            || !self.least.is_empty()
             || (self.equal.is_empty() && self.apart.is_empty())
             || self.names.len() > WIDTH
             || !may(Rule::Grobner)
@@ -260,12 +262,45 @@ impl Statement {
             }
         }
         // Stage 3: invert strict (`>`) rows (and any `apart` rows).
+        // When multiple strict rows exist, probe single strict rows first to avoid
+        // simultaneous Rabinowitsch variable explosion before inverting all together.
         let strict_rows: Vec<usize> = base
             .strict
             .iter()
             .enumerate()
             .filter_map(|(i, &s)| s.then_some(i))
             .collect();
+        if strict_rows.len() > 1 && base.names.len() + base.apart.len() < WIDTH {
+            for &row in &strict_rows {
+                let mut stage = Stage::new(base.clone(), Field::default());
+                let mut ok = true;
+                for apart_row in 0..base.apart.len() {
+                    if stage
+                        .apply(
+                            Step::Inverse {
+                                strict: false,
+                                row: apart_row,
+                            },
+                            left,
+                        )
+                        .is_err()
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok
+                    && stage
+                        .apply(Step::Inverse { strict: true, row }, left)
+                        .is_ok()
+                {
+                    let _ = stage.settle(false, left);
+                    if let Some(proof) = lend(left, 4, |left| base.refute_stage(&stage, left))? {
+                        return Ok(Some(proof));
+                    }
+                }
+            }
+        }
         if !strict_rows.is_empty()
             && base.names.len() + base.apart.len() + strict_rows.len() <= WIDTH
         {
@@ -338,7 +373,13 @@ impl Statement {
             return Ok(None);
         }
         let size = vec![1.0; stage.s.names.len()];
-        let view = View::shifted(stage.clone(), vec![live], vec![], size.clone(), left)?;
+        let groups = cliques(&stage.s);
+        let largest = groups.iter().map(Vec::len).max().unwrap_or(0);
+        let mut group_sets = Vec::new();
+        if groups.len() > 1 && largest <= 6 && largest < live.len() {
+            group_sets.push(groups);
+        }
+        group_sets.push(vec![live]);
         let rows = stage.s.equal.iter().chain(&stage.s.least);
         let top = rows
             .map(Poly::degree)
@@ -349,37 +390,40 @@ impl Statement {
         let count = stage.s.least.iter().filter(|p| p.degree() > 0).count();
         let max_level = count.min(3);
         let has_eq = stage.s.equal.iter().any(|p| !p.is_zero());
-        for degree in (2..=(top + 4).min(DEGREE)).step_by(2) {
-            let mut ideal = view.ideal(degree, left)?;
-            if has_eq && ideal.reduce(&one, left)?.is_zero() {
-                if let Some(proof) = view.write(&one, vec![], 0, &ideal, left)? {
-                    if self.proves(Field::default(), &one, &proof, left)? {
-                        return Ok(Some(proof));
+        for clique_groups in group_sets {
+            let view = View::shifted(stage.clone(), clique_groups, vec![], size.clone(), left)?;
+            for degree in (2..=(top + 4).min(DEGREE)).step_by(2) {
+                let mut ideal = view.ideal(degree, left)?;
+                if has_eq && ideal.reduce(&one, left)?.is_zero() {
+                    if let Some(proof) = view.write(&one, vec![], 0, &ideal, left)? {
+                        if self.proves(Field::default(), &one, &proof, left)? {
+                            return Ok(Some(proof));
+                        }
                     }
                 }
-            }
-            let min_level = usize::from(!has_eq && count > 0);
-            for level in min_level..=max_level {
-                let reach = Reach {
-                    degree,
-                    level,
-                    power: 0,
-                };
-                let Some(r) = view.relax(reach, &mut ideal, left)? else {
-                    continue;
-                };
-                let found = lend(left, 2, |left| {
-                    r.feasible(&Rationals, &Q::one(), &size, left)
-                });
-                let cert = match found {
-                    Ok(Some(c)) => c,
-                    Ok(None) => continue,
-                    Err(e) if e == SPENT => return Err(e),
-                    Err(_) => continue,
-                };
-                if let Some(proof) = view.write(&one, cert, 0, &ideal, left)? {
-                    if self.proves(Field::default(), &one, &proof, left)? {
-                        return Ok(Some(proof));
+                let min_level = usize::from(!has_eq && count > 0);
+                for level in min_level..=max_level {
+                    let reach = Reach {
+                        degree,
+                        level,
+                        power: 0,
+                    };
+                    let Some(r) = view.relax(reach, &mut ideal, left)? else {
+                        continue;
+                    };
+                    let found = lend(left, 2, |left| {
+                        r.feasible(&Rationals, &Q::one(), &size, left)
+                    });
+                    let cert = match found {
+                        Ok(Some(c)) => c,
+                        Ok(None) => continue,
+                        Err(e) if e == SPENT => return Err(e),
+                        Err(_) => continue,
+                    };
+                    if let Some(proof) = view.write(&one, cert, 0, &ideal, left)? {
+                        if self.proves(Field::default(), &one, &proof, left)? {
+                            return Ok(Some(proof));
+                        }
                     }
                 }
             }
@@ -398,7 +442,7 @@ impl Statement {
         }
         let groups = cliques(&stage.s);
         let largest = groups.iter().map(Vec::len).max().unwrap_or(0);
-        if groups.len() > 1 && largest <= 4 {
+        if groups.len() > 1 && largest <= 6 && largest < stage.s.live().len() {
             if let Some(f) = climb.run(&stage, groups, samples, vec![], left)? {
                 return Ok(Some(f));
             }
@@ -455,6 +499,9 @@ pub(super) struct Climb<'a> {
     short: bool,
     /// A bound that is good enough.
     enough: Option<Q>,
+    /// Cached ideal + monomial normal-form tables keyed by `(view_ptr, degree)`
+    /// so `level = 0..3` at the same degree never recompute the Grobner basis.
+    ideals: HashMap<(usize, u32), Ideal>,
 }
 
 /// How long to look for a point that meets a bound.
@@ -478,6 +525,7 @@ impl<'a> Climb<'a> {
             below: None,
             short: false,
             enough: None,
+            ideals: HashMap::new(),
         }
     }
 
@@ -628,10 +676,30 @@ impl<'a> Climb<'a> {
         spare: &mut usize,
         left: &mut usize,
     ) -> Result<(Option<Found>, bool)> {
+        let key = (Rc::as_ptr(v) as usize, reach.degree);
+        let mut ideal = match self.ideals.remove(&key) {
+            Some(cached) => cached,
+            None => v.ideal(reach.degree, left)?,
+        };
+        let res = self.attempt_with_ideal(v, reach, effort, samples, spare, &mut ideal, left);
+        self.ideals.insert(key, ideal);
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_with_ideal(
+        &mut self,
+        v: &Rc<View>,
+        reach: Reach,
+        effort: Effort,
+        samples: &[Vec<f64>],
+        spare: &mut usize,
+        ideal: &mut Ideal,
+        left: &mut usize,
+    ) -> Result<(Option<Found>, bool)> {
         let Reach { degree, power, .. } = reach;
         let before = *left;
-        let mut ideal = v.ideal(degree, left)?;
-        let Some(r) = v.relax(reach, &mut ideal, left)? else {
+        let Some(r) = v.relax(reach, ideal, left)? else {
             return Ok((None, false));
         };
         if !self.done.insert(r.print()) {
@@ -665,7 +733,7 @@ impl<'a> Climb<'a> {
         if let Some(q) = enough.filter(|_| v.stage.squared.is_none()) {
             let c = r.within(&Rationals, &q, &r.faces(), &n, &fit, left)?;
             let value = Poly::constant(q);
-            let write = |c| v.write(&value, c, power, &ideal, left);
+            let write = |c| v.write(&value, c, power, ideal, left);
             if let Some(proof) = c.map(write).transpose()?.flatten() {
                 let field = Field::default();
                 if self.question.proves(field.clone(), &value, &proof, left)? {
@@ -683,7 +751,7 @@ impl<'a> Climb<'a> {
             }
         }
         // A point whose value meets the bound shows that the bound is tight.
-        let around = v.region(&n.moments, samples, &mut ideal, left)?;
+        let around = v.region(&n.moments, samples, ideal, left)?;
         let mut hunt = Hunt {
             question: self.question,
             stage: &v.stage,
@@ -736,7 +804,7 @@ impl<'a> Climb<'a> {
         }
         let Some((field, x, point)) = found else {
             if effort == Effort::All {
-                self.below(v, reach, &ideal, &r, &n, &fit, left)?;
+                self.below(v, reach, ideal, &r, &n, &fit, left)?;
             }
             return Ok((None, true));
         };
@@ -749,7 +817,7 @@ impl<'a> Climb<'a> {
         let proof = if let Some(q) = rational(&value) {
             let c = self.certificate(&Rationals, &q, first, &mut hunt, v, &r, &n, &fit, left)?;
             let level = Poly::constant(q);
-            c.map(|c| v.write(&level, c, power, &ideal, left))
+            c.map(|c| v.write(&level, c, power, ideal, left))
                 .transpose()?
                 .flatten()
         } else {

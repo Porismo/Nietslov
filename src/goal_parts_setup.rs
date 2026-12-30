@@ -1000,6 +1000,39 @@ impl Question {
             Some(sums.collect())
         })
     }
+    /// For each list of arbitrary-precision factors `(var, values_per_seat)`,
+    /// compute the exact product-sum over all feasible assignments using `Product(Int)`.
+    pub(crate) fn products_big(
+        &self,
+        lists: &[Vec<(u32, Vec<Int>)>],
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Vec<Int>>> {
+        self.within(|| {
+            let set = self.state::<Product>()?;
+            let priced = |st: &State<Product>, of: &[(u32, Vec<Int>)]| {
+                let mut st = st.clone();
+                for (v, xs) in of {
+                    let d = &set.digits[*v as usize];
+                    let (all, at) = (st.dom[d.of as usize], &mut st.gain[d.of as usize]);
+                    let old = at.take();
+                    let gain = (0..128 - all.leading_zeros() as usize).map(|p| {
+                        let one = Product(xs[d.at(p)].clone());
+                        old.as_ref().map_or(one.clone(), |g| g[p].times(&one))
+                    });
+                    *at = Some(Rc::new(gain.collect()));
+                }
+                st
+            };
+            let mut s = Solver::new(set.count, left, usage);
+            let sums = lists.iter().map(|of| {
+                s.whole = set.whole.as_ref().map(|st| priced(st, of));
+                s.start(priced(&set.state, of), None).map(|w| w.0)
+            });
+            Some(sums.collect())
+        })
+    }
+
     pub(crate) fn least(
         &self,
         left: &mut usize,
