@@ -1,8 +1,8 @@
 //! Bring a question into the form the search works on: sums over lists of
 //! weights, small tables and labels that all differ.
 use super::{
-    small, BigCost, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Product, Rc, Result,
-    Row, Solver, State, Step, Table, Total, Weight,
+    bits, small, BigCost, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Product,
+    ProductVec, Rc, Result, Row, Solver, State, Step, Table, Total, Weight,
 };
 use crate::{
     goal::{
@@ -11,6 +11,7 @@ use crate::{
     },
     Int, Nat,
 };
+use num_traits::{One, Zero};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Unknowns that take one of `sizes[i]` positions, and conditions on them.
@@ -316,7 +317,7 @@ impl Setup {
             (v, l.collect())
         });
         let terms = terms.collect();
-        vec![Con::Group(Rc::new(Group { terms, labels }))]
+        vec![Con::Group(Rc::new(Group::new(terms, labels)))]
     }
 }
 
@@ -411,10 +412,7 @@ fn groups(rows: &mut Vec<Row>, cons: &mut Vec<Con>, sizes: &[usize]) {
         let terms = group
             .into_iter()
             .map(|(v, xs)| (v, xs.iter().map(|&x| x as u16).collect()));
-        cons.push(Con::Group(Rc::new(Group {
-            terms: terms.collect(),
-            labels: fresh,
-        })));
+        cons.push(Con::Group(Rc::new(Group::new(terms.collect(), fresh))));
     }
     for ((a, b), no) in rest {
         if no.iter().any(|m| *m != 0) {
@@ -970,12 +968,53 @@ impl Question {
         self.run(None, left, usage)
     }
     /// For each list of factors, what their product adds up to.
+    /// When 2..=32 lists are requested, evaluates all of them in a single pass
+    /// of the decomposed finite solver using the canonical `ProductVec` semiring.
     pub(crate) fn products(
         &self,
         lists: &[Vec<Factor>],
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<Vec<Int>>> {
+        if lists.is_empty() {
+            return Some(Ok(vec![]));
+        }
+        if (2..=32).contains(&lists.len()) {
+            let t_count = lists.len();
+            return self.within(|| {
+                let set = self.state::<ProductVec>()?;
+                let priced = |st: &State<ProductVec>| {
+                    let mut st = st.clone();
+                    let mut by_var: BTreeMap<usize, Vec<Vec<Int>>> = BTreeMap::new();
+                    for (t_idx, of) in lists.iter().enumerate() {
+                        for (v, xs, k) in of {
+                            let d = &set.digits[*v as usize];
+                            let of_idx = d.of as usize;
+                            let all = st.dom[of_idx];
+                            let len = 128 - all.leading_zeros() as usize;
+                            let grid = by_var
+                                .entry(of_idx)
+                                .or_insert_with(|| vec![vec![Int::one(); t_count]; len]);
+                            for (p, row) in grid.iter_mut().enumerate() {
+                                row[t_idx] *= Int::from(xs[d.at(p)]).pow(*k);
+                            }
+                        }
+                    }
+                    for (of_idx, grid) in by_var {
+                        let gain: Vec<ProductVec> =
+                            grid.into_iter().map(ProductVec::from_vec).collect();
+                        st.gain[of_idx] = Some(Rc::new(gain));
+                    }
+                    st
+                };
+                let mut s = Solver::new(set.count, left, usage);
+                s.whole = set.whole.as_ref().map(priced);
+                Some(
+                    s.start(priced(&set.state), None)
+                        .map(|w| w.into_vec(t_count)),
+                )
+            });
+        }
         self.within(|| {
             let set = self.state::<Product>()?;
             let priced = |st: &State<Product>, of: &[Factor]| {
@@ -1001,13 +1040,53 @@ impl Question {
         })
     }
     /// For each list of arbitrary-precision factors `(var, values_per_seat)`,
-    /// compute the exact product-sum over all feasible assignments using `Product(Int)`.
+    /// compute the exact product-sum over all feasible assignments using `Product(Int)`
+    /// (or single-pass `ProductVec` when 2..=32 lists are evaluated together).
     pub(crate) fn products_big(
         &self,
         lists: &[Vec<(u32, Vec<Int>)>],
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<Vec<Int>>> {
+        if lists.is_empty() {
+            return Some(Ok(vec![]));
+        }
+        if (2..=32).contains(&lists.len()) {
+            let t_count = lists.len();
+            return self.within(|| {
+                let set = self.state::<ProductVec>()?;
+                let priced = |st: &State<ProductVec>| {
+                    let mut st = st.clone();
+                    let mut by_var: BTreeMap<usize, Vec<Vec<Int>>> = BTreeMap::new();
+                    for (t_idx, of) in lists.iter().enumerate() {
+                        for (v, xs) in of {
+                            let d = &set.digits[*v as usize];
+                            let of_idx = d.of as usize;
+                            let all = st.dom[of_idx];
+                            let len = 128 - all.leading_zeros() as usize;
+                            let grid = by_var
+                                .entry(of_idx)
+                                .or_insert_with(|| vec![vec![Int::one(); t_count]; len]);
+                            for (p, row) in grid.iter_mut().enumerate() {
+                                row[t_idx] *= &xs[d.at(p)];
+                            }
+                        }
+                    }
+                    for (of_idx, grid) in by_var {
+                        let gain: Vec<ProductVec> =
+                            grid.into_iter().map(ProductVec::from_vec).collect();
+                        st.gain[of_idx] = Some(Rc::new(gain));
+                    }
+                    st
+                };
+                let mut s = Solver::new(set.count, left, usage);
+                s.whole = set.whole.as_ref().map(priced);
+                Some(
+                    s.start(priced(&set.state), None)
+                        .map(|w| w.into_vec(t_count)),
+                )
+            });
+        }
         self.within(|| {
             let set = self.state::<Product>()?;
             let priced = |st: &State<Product>, of: &[(u32, Vec<Int>)]| {
@@ -1261,7 +1340,30 @@ impl Question {
                     return Ok(None);
                 };
                 let saved = s.usage.record.take();
+                s.big_cap = Some(&v + Int::one());
                 let built = (|| -> Result<Vec<usize>> {
+                    let bounds = |st: &State<BigCost>| -> (Int, Int) {
+                        let mut lo = Int::zero();
+                        let mut hi = Int::zero();
+                        for (i, &m) in st.dom.iter().enumerate() {
+                            let Some(g) = &st.gain[i] else { continue };
+                            let mut v_lo: Option<&Int> = None;
+                            let mut v_hi: Option<&Int> = None;
+                            for p in bits(m) {
+                                if let Some(c) = g[p].big_cost() {
+                                    v_lo = Some(v_lo.map_or(c, |old| old.min(c)));
+                                    v_hi = Some(v_hi.map_or(c, |old| old.max(c)));
+                                }
+                            }
+                            if let Some(c) = v_lo {
+                                lo += c;
+                            }
+                            if let Some(c) = v_hi {
+                                hi += c;
+                            }
+                        }
+                        (lo, hi)
+                    };
                     let mut at = vec![0; self.sizes.len()];
                     for i in (0..at.len() - self.helpers).rev() {
                         let (d, all) = (&digits[i], self.sizes[i]);
@@ -1269,11 +1371,24 @@ impl Question {
                         for p in 0..all {
                             let mut next = state.clone();
                             next.dom[of] &= d.mask(128, p);
+                            if next.dom[of] == 0 {
+                                continue;
+                            }
                             s.whole = whole.clone();
                             if let Some(w) = &mut s.whole {
                                 w.dom[of] &= d.mask(128, p);
                             }
-                            if p + 1 == all || s.start(next.clone(), None)?.0.as_ref() == Some(&v) {
+                            if p + 1 == all {
+                                state = next;
+                                whole = s.whole.take();
+                                at[i] = p;
+                                break;
+                            }
+                            let (lo, hi) = bounds(&next);
+                            if lo <= v
+                                && hi >= v
+                                && s.start(next.clone(), None)?.0.as_ref() == Some(&v)
+                            {
                                 state = next;
                                 whole = s.whole.take();
                                 at[i] = p;
@@ -1283,6 +1398,7 @@ impl Question {
                     }
                     Ok(at)
                 })();
+                s.big_cap = None;
                 s.usage.record = saved;
                 let at = built?;
                 Ok(Some((v + base.0.unwrap(), at)))

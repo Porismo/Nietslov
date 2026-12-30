@@ -123,6 +123,21 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Wave 3-B finite solver structural performance
+
+Run `nietslov run perf-wave3-finite-structural --output results` outside the
+checkout. The [study](perf_wave3_finite_structural.rs) verifies exact answers,
+replay, Lean exports, and release-mode timings for the PR-P5 upgrades:
+Lengauer–Tarjan (1979) / Cooper–Harvey–Kennedy (2001) dominator-tree directed
+strong bridges with spanning-arborescence multi-arc filtering, Tarjan–Yannakakis
+(1984) Maximum Cardinality Search (MCS) and Rose (1970) Min-Fill orderings in
+`Near::best`, warm-started `Con::Group` multipliers + conservative power-of-two
+right-shift `BigCost` surrogates in `Floor` and `best_big` bounds pruning,
+Duffin (1965) / Valdes–Tarjan–Lawler (1979) degree-2 series-parallel
+contraction in `Solver::gather`, Tarjan (1972) articulation-point (1-separator)
+branching priority in `Cases`, and the canonical single-pass `ProductVec`
+vector semiring for multi-term `Question::products` / `products_big`.
+
 ## Wave 3-A CAD and symbolic series structural performance
 
 Run `nietslov run perf-wave3-cad-series --output results` outside the checkout.

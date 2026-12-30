@@ -1120,6 +1120,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::perf_wave3_cad_series),
     },
+    Experiment {
+        name: "perf-wave3-finite-structural",
+        title: "Do dominator bridges, MCS/Min-Fill, BigCost Floor, series-parallel contraction, articulation splits, and ProductVec elevate finite scaling?",
+        requires: &[],
+        native: Some(experiments::perf_wave3_finite_structural),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

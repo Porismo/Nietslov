@@ -2,6 +2,8 @@
 //! unit it is broken by. Then every unknown takes its cheapest value on its
 //! own, and no choice that keeps all conditions costs less than the sum.
 use super::{bits, Con, Field, Mask, Op, Pair, Weight};
+use crate::Int;
+use num_traits::ToPrimitive;
 use std::rc::Rc;
 
 /// So many steps of price make one unit of cost.
@@ -30,6 +32,9 @@ pub(super) struct Floor {
     most: i64,
     /// All costs are multiples of it.
     grain: i64,
+    /// Power-of-two right shift (`0` for `i64` `Cost`, `> 0` for conservative
+    /// floor-shifted `BigCost` surrogates: `sum floor(v_i / 2^s) <= floor(sum v_i / 2^s)`).
+    shift: u32,
     /// Nothing costs more.
     pub(super) top: i64,
     /// The entries as they are met, with the spot first.
@@ -103,7 +108,12 @@ impl Floor {
                     heft = heft.checked_add((g.terms.len() + g.labels) as i64)?;
                     for l in 0..g.labels {
                         let used = self.over[l] > 0;
-                        self.row(used.into(), tight && used, 0);
+                        let init_price = if used {
+                            g.price.get(l).map_or(0, |p| p.get())
+                        } else {
+                            0
+                        };
+                        self.row(used.into(), tight && used, init_price);
                     }
                 }
                 _ => {}
@@ -136,16 +146,40 @@ impl Floor {
             return None;
         }
         self.most = ROOM / heft.max(1);
-        (self.grain, self.top) = (0, 0);
+        (self.grain, self.top, self.shift) = (0, 0, 0);
         self.place.clear();
         self.cost.clear();
         let mut all = 0i64;
+        // Detect if `W` is arbitrary-precision `BigCost` (where `cost()` is `None`
+        // but `big_cost()` is `Some(&Int)`) and pick a conservative floor right-shift.
+        let mut use_big = false;
+        let mut max_bits = 0u64;
+        for (&m, g_opt) in dom.iter().zip(gain) {
+            let Some(g) = g_opt else { continue };
+            for p in bits(m) {
+                if g[p].cost().is_none() {
+                    let bv = g[p].big_cost()?;
+                    use_big = true;
+                    max_bits = max_bits.max(bv.bits());
+                }
+            }
+        }
+        if use_big {
+            self.shift = max_bits.saturating_sub(36) as u32;
+        }
         for (&m, gain) in dom.iter().zip(gain) {
             let (mut top, mut most) = (0, None);
             let mut first = None;
             for p in bits(m) {
                 let cost = match gain {
-                    Some(g) => g[p].cost()?,
+                    Some(g) => {
+                        if use_big {
+                            let bv = g[p].big_cost()?;
+                            (bv >> self.shift).to_i64()?
+                        } else {
+                            g[p].cost()?
+                        }
+                    }
                     None => 0,
                 };
                 top = top.max(cost.abs());
@@ -155,7 +189,7 @@ impl Floor {
                 self.cost.push(cost);
             }
             all = all.checked_add(top)?;
-            self.top += most.unwrap_or(0);
+            self.top = self.top.checked_add(most.unwrap_or(0))?;
         }
         if all >= ROOM / UNIT {
             return None;
@@ -322,6 +356,14 @@ impl Floor {
         less
     }
 
+    /// Conservative shifted goal for an arbitrary-precision `BigCost` upper bound `spare`:
+    /// since `c_lo(v) = floor(v / 2^shift)`, any assignment with `sum v_i <= spare`
+    /// necessarily satisfies `sum c_lo(v_i) <= floor(spare / 2^shift)`.
+    pub(super) fn goal_big(&self, spare: &Int) -> Option<i64> {
+        let shifted = (spare >> self.shift).to_i64()?;
+        Some(self.goal(shifted))
+    }
+
     /// The next look at the same conditions starts from these prices.
     pub(super) fn keep<'a>(&self, cons: impl Iterator<Item = &'a Con>) {
         let mut at = 0;
@@ -331,7 +373,14 @@ impl Floor {
                     r.price.set(self.price[at]);
                     at += 1;
                 }
-                Con::Group(g) => at += g.labels,
+                Con::Group(g) => {
+                    for l in 0..g.labels {
+                        if let Some(cell) = g.price.get(l) {
+                            cell.set(self.price[at + l]);
+                        }
+                    }
+                    at += g.labels;
+                }
                 _ => {}
             }
         }

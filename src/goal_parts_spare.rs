@@ -81,7 +81,7 @@ impl Con {
             Con::Group(g) => {
                 let terms = g.terms.iter().filter(|t| mine(t.0)).cloned().collect();
                 let labels = g.labels;
-                vec![Con::Group(Rc::new(Group { terms, labels }))]
+                vec![Con::Group(Rc::new(Group::new(terms, labels)))]
             }
             Con::Row(r) if r.op != Op::Differ => {
                 let ends = |t: &(u32, List)| t.1.ends(dom[at(t.0)]);

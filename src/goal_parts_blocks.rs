@@ -602,10 +602,10 @@ mod tests {
                 let mut names: Vec<u16> = (0..self.labels as u16).collect();
                 (1..self.labels).for_each(|i| names.swap(i, roll(seed, i + 1)));
                 let names: Rc<[u16]> = names.into();
-                Con::Group(Rc::new(Group {
-                    terms: s.iter().map(|&v| (v as u32, names.clone())).collect(),
-                    labels: self.labels,
-                }))
+                Con::Group(Rc::new(Group::new(
+                    s.iter().map(|&v| (v as u32, names.clone())).collect(),
+                    self.labels,
+                )))
             };
             State {
                 vars: (0..self.own.len() as u32).collect(),

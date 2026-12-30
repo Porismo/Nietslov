@@ -547,7 +547,123 @@ impl Near {
                 }
             }
         }
+        // Classical elimination orderings: Tarjan-Yannakakis (1984) Maximum
+        // Cardinality Search (exact perfect elimination order on chordal graphs)
+        // and Rose (1970) Min-Fill (low treewidth/pathwidth on sparse graphs).
+        // Evaluated strictly non-degrading against `most`.
+        let mut try_cand = |order: Vec<u32>| {
+            let cost = choices(&self.along(&order));
+            if cost < most {
+                most = cost;
+                best = Some(order);
+            }
+        };
+        if n >= 3 {
+            *steps += n + self.with[0].iter().map(Vec::len).sum::<usize>();
+            let mcs = self.mcs(slim);
+            let mut mcs_rev = mcs.clone();
+            mcs_rev.reverse();
+            try_cand(mcs);
+            try_cand(mcs_rev);
+            if n <= 96 {
+                if let Some(mf) = self.min_fill(steps) {
+                    let mut mf_rev = mf.clone();
+                    mf_rev.reverse();
+                    try_cand(mf);
+                    try_cand(mf_rev);
+                }
+            }
+        }
         best
+    }
+
+    /// Tarjan-Yannakakis (1984) Maximum Cardinality Search on the primal graph.
+    fn mcs(&self, start: usize) -> Vec<u32> {
+        let n = self.bits.len();
+        let mut visited = vec![false; n];
+        let mut weight = vec![0u32; n];
+        let mut order = Vec::with_capacity(n);
+        let mut cur = start;
+        for _ in 0..n {
+            visited[cur] = true;
+            order.push(cur as u32);
+            for &u in &self.with[0][cur] {
+                if !visited[u as usize] {
+                    weight[u as usize] += 1;
+                }
+            }
+            if order.len() == n {
+                break;
+            }
+            cur = (0..n)
+                .filter(|&v| !visited[v])
+                .max_by_key(|&v| {
+                    (
+                        weight[v],
+                        std::cmp::Reverse(self.with[0][v].len()),
+                        std::cmp::Reverse(v),
+                    )
+                })
+                .unwrap();
+        }
+        order
+    }
+
+    /// Rose (1970) Min-Fill elimination ordering on the primal graph (`n <= 96`)
+    /// using `u128` adjacency bitsets so fill counting runs in `O(deg(v))`.
+    fn min_fill(&self, steps: &mut usize) -> Option<Vec<u32>> {
+        let n = self.bits.len();
+        if n > 96 {
+            return None;
+        }
+        let mut adj = vec![0u128; n];
+        for (v, nbrs) in self.with[0].iter().enumerate() {
+            for &u in nbrs {
+                let u = u as usize;
+                if u != v {
+                    adj[v] |= 1u128 << u;
+                    adj[u] |= 1u128 << v;
+                }
+            }
+        }
+        let mut alive = (1u128 << n) - 1;
+        let mut order = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut best_v = 0usize;
+            let mut best_key = (u32::MAX, u32::MAX, usize::MAX);
+            let mut rem = alive;
+            while rem != 0 {
+                let v = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let nbrs = adj[v] & alive;
+                let deg = nbrs.count_ones();
+                let mut fill = 0u32;
+                let mut scan = nbrs;
+                while scan != 0 {
+                    let u = scan.trailing_zeros() as usize;
+                    scan &= scan - 1;
+                    // Count missing edges among `nbrs` incident to `u`.
+                    let missing = nbrs & !(adj[u] | (1u128 << u));
+                    fill += missing.count_ones();
+                }
+                *steps += 1 + deg as usize;
+                let key = (fill / 2, deg, v);
+                if key < best_key {
+                    best_key = key;
+                    best_v = v;
+                }
+            }
+            order.push(best_v as u32);
+            alive &= !(1u128 << best_v);
+            let nbrs = adj[best_v] & alive;
+            let mut scan = nbrs;
+            while scan != 0 {
+                let u = scan.trailing_zeros() as usize;
+                scan &= scan - 1;
+                adj[u] |= nbrs & !(1u128 << u);
+            }
+        }
+        Some(order)
     }
 
     /// What this order has to remember.
