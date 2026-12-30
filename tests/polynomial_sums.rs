@@ -94,7 +94,7 @@ fn replay_rejects_a_polynomial_that_only_fits_the_last_value() {
 #[test]
 fn no_guesses_about_ambiguous_scopes_or_domains() {
     for q in [
-        "Sum 2^k for k=1..n",
+        "Sum 2^(k^2) for k=1..n",
         "Sum 1/i for i=1..n",
         "Sum k^13 for k=1..n",
         "Sum k^2 for k=-2..3",
@@ -122,6 +122,7 @@ fn lean_proves_every_endpoint_and_checks_large_n_without_enumeration() {
         "Sum k^5 for k=1..1000000000000",
         "Sum 1/2 for k=4..2",
         "Sum k^12 for k=0..m",
+        "Sum 2^k for k=1..n",
     ] {
         assert!(lean::verify_goal(&solved(q)).unwrap());
     }
