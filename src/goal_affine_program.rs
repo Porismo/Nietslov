@@ -123,6 +123,28 @@ impl Dictionary {
     }
 }
 
+/// Fast float-guided Dixon p-adic LP solver without exact simplex fallback.
+/// Returns `Ok(Some([point, weights]))` when certified optimal, or `Ok(None)`
+/// when infeasible, unbounded, or numerically unsure.
+pub(in crate::goal) fn corner_best(
+    mut rows: Vec<Vec<Q>>,
+    cost: Vec<Q>,
+    left: &mut usize,
+) -> Result<Option<[Vec<Q>; 2]>> {
+    let below = |r: &Vec<Q>| r.last().is_some_and(Signed::is_negative);
+    let below: Vec<bool> = rows.iter().map(below).collect();
+    for (r, _) in rows.iter_mut().zip(&below).filter(|x| *x.1) {
+        r.iter_mut().for_each(|x| *x = -std::mem::take(x));
+    }
+    let Corner::Best([point, mut weights]) = best(&rows, &cost, left)? else {
+        return Ok(None);
+    };
+    for (w, _) in weights.iter_mut().zip(&below).filter(|x| *x.1) {
+        *w = -std::mem::take(w);
+    }
+    Ok(Some([point, weights]))
+}
+
 /// A point x >= 0 with Ax = b and the least cost, if one is found, and the
 /// multipliers of the rows that prove it best. Every row ends with its right
 /// side, and `cost` with a zero.

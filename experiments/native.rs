@@ -663,3 +663,7 @@ pub use perf_core_algebra::study as perf_core_algebra;
 #[path = "perf_wave1_markov_sos.rs"]
 mod perf_wave1_markov_sos;
 pub use perf_wave1_markov_sos::study as perf_wave1_markov_sos;
+
+#[path = "perf_wave2_algebra_milp_diophantine.rs"]
+mod perf_wave2_algebra_milp_diophantine;
+pub use perf_wave2_algebra_milp_diophantine::study as perf_wave2_algebra_milp_diophantine;
