@@ -95,6 +95,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::grobner_elimination),
     },
     Experiment {
+        name: "integer-programs",
+        title: "Do exact MILP dual/cut/branch trees, binary quadratic continued fractions, Hensel lifting, and ternary-conic reciprocity replay cleanly and export integer LP proofs to Lean?",
+        requires: &[],
+        native: Some(experiments::integer_programs),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],

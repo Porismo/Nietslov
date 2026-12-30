@@ -1,0 +1,17 @@
+{
+  "title": "Fundamental Pell witnesses beyond shell search",
+  "source": "The fundamental positive solution of x^2 - 61*y^2 = 1 is (1766319049, 226153980) and of x^2 - 109*y^2 = 1 is (158070671986249, 15140424455100), recovered directly from the continued fraction of sqrt(D).",
+  "problem": "Model integer x,y; x^2-61*y^2=1; x>0; y>0; impossible",
+  "expected": {
+    "kind": "witness"
+  },
+  "changed": [
+    {
+      "change": "discriminant 109 with 15-digit fundamental witness",
+      "problem": "Model integer x,y; x^2-109*y^2=1; x>0; y>0; impossible",
+      "expected": {
+        "kind": "witness"
+      }
+    }
+  ]
+}

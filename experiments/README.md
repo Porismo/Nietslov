@@ -87,10 +87,27 @@ discovery responses before and after the change.
 | 90 existing goals | 2.01 | 1.76 | 6.58 | 6.38 |
 
 The later search for [integer points](#can-ordinary-questions-be-settled-without-a-special-method)
-tries finite ranges, moduli and nearby points. It settles none of these 100
-either. All of them end with `budget exhausted`. Because the search now uses
-its whole budget, a batch takes 0.48 s of CPU time, up from 0.03 s in the
-same session.
+tries finite ranges, moduli and nearby points. It settled none of these 100
+before exact Diophantine rules were added (all 100 ended with `budget exhausted`
+after 0.48 s per batch). With `binary-quadratic` (Lagrange continued-fraction
+period parity) and `local-obstruction` (projective prime-power Hensel lifting
+and ternary-conic quadratic reciprocity), Nietslov now independently proves and
+replays **61 of the 100** declarations (16/16 `pell`, 8/10 `t61`, 14/18 `t73`,
+7/10 `t710`, 6/12 `t711`, 9/18 `t78`, 1/16 `t75`), plus all 11 parity controls,
+with zero search during certificate replay.
+
+## Unbounded MILP and Diophantine engine
+
+Run `nietslov run integer-programs --output results` outside the checkout. The
+[study](integer_programs.rs) checks 16 exact cases across unbounded integer and
+mixed-integer linear programming (`integer-program`: Chvátal-Gomory cuts,
+branch-and-bound, forced linear `determine`, and linear infeasibility),
+binary-quadratic continued fractions (`binary-quadratic`: even-period negative
+Pell refutations and 10- to 15-digit fundamental witnesses), and Diophantine
+obstructions (`local-obstruction`: projective cubic Hensel lifting modulo 4 and
+9, Mordell curves, and ternary conic surfaces), verifying standalone Lean
+4.37.1 proof export on pure-integer MILP and Pell witness cases and confirming
+that four tampered certificates fail replay.
 
 ## Rational witness width
 

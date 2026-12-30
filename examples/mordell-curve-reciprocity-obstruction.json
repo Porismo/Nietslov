@@ -1,0 +1,24 @@
+{
+  "title": "Mordell curves refuted by quadratic reciprocity",
+  "source": "Neither y^2 = x^3 - 3 nor y^2 = x^3 + 7 has a single congruence obstruction, yet shifting to a completed square and factoring exposes a positive factor whose Jacobi symbol forces an odd prime with quadratic non-residue.",
+  "problem": "Model integer x,y; y^2=x^3-3; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "Lebesgue-Nagell curve y^2 = x^3 + 7",
+      "problem": "Model integer x,y; y^2=x^3+7; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    },
+    {
+      "change": "three-variable conic surface refuted by polynomial reciprocity",
+      "problem": "Model integer x,y,z; 2+x^2+y^2+x*y*z-z^2=0; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    }
+  ]
+}

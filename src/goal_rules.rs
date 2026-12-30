@@ -64,6 +64,9 @@ rules! {
     Refutation "refutation" "Show that no real point meets all rows by a sum of squares equal to minus one.";
     Lift "lift" "Replace square roots, absolute values, extrema, and pure trigonometric or exponential terms with polynomial relations.";
     Grobner "grobner" "Compute a graded reverse lexicographic Gröbner basis with cofactors and rational univariate representation.";
+    IntegerProgram "integer-program" "Solve an unbounded mixed-integer linear system with exact dual, cutting-plane, and branch-and-bound certificates.";
+    BinaryQuadratic "binary-quadratic" "Decide a binary quadratic integer equation by the continued fraction of its discriminant.";
+    LocalObstruction "local-obstruction" "Refute an integer polynomial system by prime-power Hensel lifting or quadratic-reciprocity factor obstructions.";
 }
 
 /// A set of rules, written as a list of names.
