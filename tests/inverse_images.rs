@@ -107,7 +107,7 @@ fn the_domain_and_the_requested_variable_are_part_of_the_question() {
         "Model integer t; t^2=7; find t^4",
         "Model nonnegative t; t^2=7; t<0; find t^4",
         "Evaluate trace([[1,2],[3,4]]^0)",
-        "Evaluate trace([[1,2],[3,4]]^32)",
+        "Evaluate trace([[1,2],[3,4]]^33)",
         "Evaluate trace([[1,1/0],[2,3]]^2)",
         "Evaluate det([[1]]^2+[[1,0],[0,1]])",
     ] {
