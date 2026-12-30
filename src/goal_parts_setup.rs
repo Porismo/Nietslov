@@ -1,8 +1,8 @@
 //! Bring a question into the form the search works on: sums over lists of
 //! weights, small tables and labels that all differ.
 use super::{
-    small, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Product, Rc, Result, Row,
-    Solver, State, Step, Table, Total, Weight,
+    small, BigCost, Con, Cost, Form, Fun, Group, Links, List, Mask, Op, Pair, Product, Rc, Result,
+    Row, Solver, State, Step, Table, Total, Weight,
 };
 use crate::{
     goal::{
@@ -29,6 +29,8 @@ pub(crate) struct Question {
 
 /// A function of one unknown, to a power.
 pub(crate) type Factor = (u32, List, u32);
+/// An arbitrary-precision integer weight times a product of small-domain factors.
+pub(crate) type BigTerm = (Int, Vec<Factor>);
 
 /// Tables with more entries or more values stay expressions.
 const ENTRIES: usize = 1 << 14;
@@ -1052,6 +1054,207 @@ impl Question {
             let mut s = Solver::new(set.count, left, usage);
             s.whole = set.whole;
             Some(s.start(set.state, Some(inner)).map(|w| w.0.is_none()))
+        })
+    }
+
+    /// Build a `BigCost` state with arbitrary-precision additive/factored objective
+    /// weights (lifting the `2^52` `BOUND` cap on finite optimization).
+    fn state_big(&self, terms: &[BigTerm], mut base: Int) -> Option<Setting<BigCost>> {
+        if self.sizes.iter().any(|&n| n == 0 || n > VALUES) {
+            return None;
+        }
+        let mut bare = self.clone();
+        bare.target.clear();
+        let (tied, digits) = bare.tied();
+        let (mut state, _, few) = tied.plain::<BigCost>(false)?;
+        let mut whole = if few {
+            tied.plain::<BigCost>(true)
+        } else {
+            None
+        }
+        .map(|p| p.0);
+        let mut next_fun_id = 1u32 << 28;
+        let add_gain = |st: &mut State<BigCost>, var: usize, delta: &[Int]| {
+            let m = st.dom[var];
+            let len = 128 - m.leading_zeros() as usize;
+            let mut cur = match st.gain[var].take() {
+                Some(g) => (*g).clone(),
+                None => vec![BigCost::unit(); len],
+            };
+            if cur.len() < len {
+                cur.resize(len, BigCost::unit());
+            }
+            for (g, d) in cur.iter_mut().zip(delta) {
+                *g = g.times(&BigCost(Some(d.clone())));
+            }
+            st.gain[var] = Some(Rc::new(cur));
+        };
+        for (coeff, factors) in terms {
+            if factors.is_empty() {
+                base += coeff;
+                continue;
+            }
+            if let [(v, xs, power)] = &factors[..] {
+                let d = &digits[*v as usize];
+                let of = d.of as usize;
+                let len = tied.sizes[of];
+                let delta: Vec<Int> = (0..len)
+                    .map(|p| coeff * Int::from(xs[d.at(p)]).pow(*power))
+                    .collect();
+                add_gain(&mut state, of, &delta);
+                if let Some(w) = &mut whole {
+                    add_gain(w, of, &delta);
+                }
+                continue;
+            }
+            // Multi-variable product with large coefficient: compute its small table
+            // into a helper variable and attach the arbitrary-precision weight there.
+            let mut grouped: BTreeMap<u32, Vec<(usize, List, u32)>> = BTreeMap::new();
+            for (v, xs, power) in factors {
+                let d = &digits[*v as usize];
+                grouped
+                    .entry(d.of)
+                    .or_default()
+                    .push((*v as usize, xs.clone(), *power));
+            }
+            let args: Vec<u32> = grouped.keys().copied().collect();
+            let sizes: Vec<usize> = args.iter().map(|&u| tied.sizes[u as usize]).collect();
+            let total_combos = sizes.iter().try_fold(1usize, |n, &s| n.checked_mul(s))?;
+            if total_combos > ENTRIES {
+                return None;
+            }
+            let mut pick = vec![0usize; sizes.len()];
+            let mut out = Vec::with_capacity(total_combos);
+            for mut k in 0..total_combos {
+                for (p, s) in pick.iter_mut().zip(&sizes) {
+                    *p = k % s;
+                    k /= s;
+                }
+                let mut prod = 1i64;
+                for (&u, &pos) in args.iter().zip(&pick) {
+                    for (orig_v, xs, power) in &grouped[&u] {
+                        let d = &digits[*orig_v];
+                        let val = xs[d.at(pos)].checked_pow(*power)?;
+                        prod = prod.checked_mul(val)?;
+                    }
+                }
+                out.push(prod);
+            }
+            let mut values = out.clone();
+            values.sort_unstable();
+            values.dedup();
+            if values.len() > VALUES {
+                return None;
+            }
+            let to: Vec<u8> = out
+                .iter()
+                .map(|x| values.binary_search(x).unwrap() as u8)
+                .collect();
+            let commutes = matches!(sizes[..], [n, m] if n == m && (0..total_combos).all(|t| to[t] == to[t / n + t % n * n]));
+            let fun = Rc::new(Fun {
+                id: next_fun_id,
+                sizes,
+                to,
+                commutes,
+            });
+            next_fun_id += 1;
+            let helper_gain: Vec<BigCost> = values
+                .iter()
+                .map(|&val| BigCost(Some(coeff * Int::from(val))))
+                .collect();
+            let helper_dom = Mask::MAX >> (128 - values.len());
+            for st in [Some(&mut state), whole.as_mut()].into_iter().flatten() {
+                let u = st.vars.len() as u32;
+                st.vars.push(u);
+                st.dom.push(helper_dom);
+                st.gain.push(Some(Rc::new(helper_gain.clone())));
+                let slots = args.iter().chain([&u]).map(|&v| (v, 0)).collect();
+                st.cons.push(Con::Table(Rc::new(Table {
+                    fun: fun.clone(),
+                    slots,
+                })));
+            }
+        }
+        let count = state
+            .vars
+            .len()
+            .max(whole.as_ref().map_or(0, |w| w.vars.len()));
+        Some(Setting {
+            state,
+            whole,
+            count,
+            base: BigCost(Some(base)),
+            digits,
+        })
+    }
+
+    /// Arbitrary-precision minimum over finite choices (no `2^52` cap).
+    pub(crate) fn least_big(
+        &self,
+        terms: &[BigTerm],
+        base: Int,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<BigCost>> {
+        self.within(|| {
+            let set = self.state_big(terms, base)?;
+            let mut s = Solver::new(set.count, left, usage);
+            s.whole = set.whole;
+            Some(s.start(set.state, None).map(|w| w.times(&set.base)))
+        })
+    }
+
+    /// Arbitrary-precision minimum with attaining assignment (no `2^52` cap).
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn best_big(
+        &self,
+        terms: &[BigTerm],
+        base: Int,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Option<(Int, Vec<usize>)>>> {
+        self.within(|| {
+            let Setting {
+                mut state,
+                mut whole,
+                count,
+                base,
+                digits,
+            } = self.state_big(terms, base)?;
+            let mut s = Solver::new(count, left, usage);
+            s.whole = whole.clone();
+            let found = (|| {
+                let Some(v) = s.start(state.clone(), None)?.0 else {
+                    return Ok(None);
+                };
+                let saved = s.usage.record.take();
+                let built = (|| -> Result<Vec<usize>> {
+                    let mut at = vec![0; self.sizes.len()];
+                    for i in (0..at.len() - self.helpers).rev() {
+                        let (d, all) = (&digits[i], self.sizes[i]);
+                        let of = d.of as usize;
+                        for p in 0..all {
+                            let mut next = state.clone();
+                            next.dom[of] &= d.mask(128, p);
+                            s.whole = whole.clone();
+                            if let Some(w) = &mut s.whole {
+                                w.dom[of] &= d.mask(128, p);
+                            }
+                            if p + 1 == all || s.start(next.clone(), None)?.0.as_ref() == Some(&v) {
+                                state = next;
+                                whole = s.whole.take();
+                                at[i] = p;
+                                break;
+                            }
+                        }
+                    }
+                    Ok(at)
+                })();
+                s.usage.record = saved;
+                let at = built?;
+                Ok(Some((v + base.0.unwrap(), at)))
+            })();
+            Some(found)
         })
     }
 }

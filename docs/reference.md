@@ -1628,9 +1628,17 @@ Some general facts shorten this.
   add, and some free row has at least the average share. Exchanging or negating
   rows and columns changes no size, so one of each kind is enough.
 
-Every number on the way stays below 2⁵². Counts, totals and the products of a
-sum have no limit. If a question needs other larger numbers, the search visits
-all choices and calculates with exact fractions. `work`
+Every constraint intermediate stays below 2⁵². Counts, totals, products of a
+sum, and polynomial objective weights for `minimum`, `maximum`, `minimizer`,
+`maximizer`, and `find` have no limit: when objective weights exceed 2⁵², the
+solver switches automatically to arbitrary-precision `BigCost` weights while
+retaining `line` DP, `cases` memoization, `FinitePlan` guided replay, and Lean
+4.37.1 export. `Cases` and `Share` turns also resume iteratively across
+`slice *= 2` rounds via an explicit frame stack (`CaseTrack`) without
+restarting from scratch, undirected `joined`/`loop_free` frontier DP uses
+pre-indexed transition tables, and directed `joined` graphs force cut-variable
+bridges during propagation. If a question needs other larger intermediates, the
+search visits all choices and calculates with exact fractions. `work`
 counts parts, listed choices and other steps in like units. `table_bytes`
 limits what steps 4 and 5 remember, which only saves time. With no memory at all
 the same answer comes later or not at all.

@@ -47,7 +47,7 @@ mod thin;
 pub(super) use det::{reach, value};
 pub(super) use form::{Form, Look, Step};
 pub(super) use links::{Link, Links};
-pub(super) use setup::{Factor, Question, BASE};
+pub(super) use setup::{BigTerm, Factor, Question, BASE};
 
 /// A set of positions in the value list of one unknown.
 pub(super) type Mask = u128;
@@ -526,6 +526,62 @@ impl Weight for Cost {
     }
 }
 
+/// Arbitrary-precision least cost for objectives whose weights exceed `BOUND` (`2^52`).
+/// Uses the full finite CSP/DP engine (`Line`, `Cases`, `Split`, `Memory`, `Gather`,
+/// `Twins`, `Links`, `Blocks`, `Ranks`) without any `i64` arithmetic cap.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct BigCost(pub Option<Int>);
+impl Weight for BigCost {
+    const LEAST: bool = false;
+    fn unit() -> Self {
+        Self(Some(Int::zero()))
+    }
+    fn none() -> Self {
+        Self(None)
+    }
+    fn is_none(&self) -> bool {
+        self.0.is_none()
+    }
+    fn add(&mut self, other: &Self) {
+        self.0 = match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Some(a.min(b).clone()),
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
+        };
+    }
+    fn times(&self, other: &Self) -> Self {
+        Self(self.0.as_ref().zip(other.0.as_ref()).map(|(a, b)| a + b))
+    }
+    fn repeat(&self, _: u32) -> Self {
+        self.clone()
+    }
+    fn worth(x: i64) -> Self {
+        Self(Some(Int::from(x)))
+    }
+    fn level(xs: &mut [Self]) -> Self {
+        let low = xs.iter().filter_map(|x| x.0.as_ref()).min().cloned();
+        if let Some(l) = &low {
+            for x in xs.iter_mut() {
+                if let Some(v) = &mut x.0 {
+                    *v -= l;
+                }
+            }
+        }
+        Self(low)
+    }
+    fn words(&self, out: &mut Vec<u64>) {
+        match &self.0 {
+            None => out.push(0),
+            Some(v) => {
+                let digits = v.iter_u64_digits();
+                out.push(1 + u64::from(v < &Int::zero()) + 2 * digits.len() as u64);
+                out.extend(digits);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Op {
     AtMost,
@@ -648,6 +704,17 @@ struct State<W> {
     gain: Vec<Option<Rc<Vec<W>>>>,
     cons: Vec<Con>,
     pairs: Vec<Rc<Pair>>,
+}
+impl<W> Default for State<W> {
+    fn default() -> Self {
+        Self {
+            vars: vec![],
+            dom: vec![],
+            gain: vec![],
+            cons: vec![],
+            pairs: vec![],
+        }
+    }
 }
 
 /// The domains while conditions act on them. The clock tells which
@@ -1388,6 +1455,44 @@ struct Known<W> {
 /// A question, what it may cost, and how far it is along a line.
 type Along<W> = Box<(State<W>, Option<i64>, Track<W>)>;
 
+/// Explicit resumable frame for `Cases` and `Share` search turns across
+/// `slice *= 2` rounds, eliminating scratch restarts while preserving
+/// exact `FinitePlan` replay semantics.
+enum CaseFrame<W> {
+    Split {
+        parts: Vec<State<W>>,
+        lows: Vec<i64>,
+        index: usize,
+        later: i64,
+        total: W,
+        cap: Option<i64>,
+    },
+    Branch {
+        st: State<W>,
+        key: Option<Rc<[u8]>>,
+        before: usize,
+        kinds: Vec<(u32, Mask, u32)>,
+        index: usize,
+        total: W,
+        cap: Option<i64>,
+        room: Option<i64>,
+    },
+}
+
+enum CasePending<W> {
+    Solve(State<W>, Option<i64>, Option<usize>),
+    Part(State<W>, Option<i64>),
+}
+
+enum CaseTrack<W> {
+    Init(State<W>, Option<i64>),
+    Open {
+        frames: Vec<CaseFrame<W>>,
+        pending: Option<CasePending<W>>,
+    },
+    Done,
+}
+
 pub(super) struct Solver<'a, W> {
     left: &'a mut usize,
     usage: &'a mut ResourceUsage,
@@ -1465,6 +1570,14 @@ impl<'a, W: Weight> Solver<'a, W> {
         if self.steps > self.stop {
             return Err(TURN.into());
         }
+        Ok(())
+    }
+
+    /// Deduct work without throwing `TURN`, so resumable frames can pause
+    /// cleanly at frame boundaries without repeating work.
+    fn spend_budget(&mut self, n: usize) -> Result<()> {
+        *self.left = std::mem::take(self.left).checked_sub(n).ok_or(EXHAUSTED)?;
+        self.steps += n;
         Ok(())
     }
 
@@ -1788,6 +1901,9 @@ impl<'a, W: Weight> Solver<'a, W> {
         let top: i64 = st.dom.iter().enumerate().filter_map(worst).sum();
         let (mut gap, mut slice) = (1, SLICE);
         let mut shared = None;
+        let mut cases_capped: Option<(i64, CaseTrack<W>)> = None;
+        let mut cases_free = CaseTrack::Init(st.clone(), None);
+        let mut share_free: Option<CaseTrack<W>> = None;
         self.set_out(&st, None);
         loop {
             for (way, free) in name::TURNS {
@@ -1801,21 +1917,60 @@ impl<'a, W: Weight> Solver<'a, W> {
                         }
                     }
                 }
-                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
-                    continue;
-                };
-                let result = loop {
-                    let cap = (!free).then_some(low + gap);
-                    match self.solve(st.clone(), cap, None) {
-                        Ok(w) if w.is_none() && cap.is_some_and(|c| c <= top) => {
-                            low += gap;
-                            gap *= 2;
-                            self.least = Some(low);
+                let found = if !free {
+                    self.way = way;
+                    self.stop = self.steps + slice;
+                    self.won_line = false;
+                    let res = loop {
+                        let cap = low + gap;
+                        let track = match &mut cases_capped {
+                            Some((c, t)) if *c == cap => t,
+                            slot => {
+                                *slot = Some((cap, CaseTrack::Init(st.clone(), Some(cap))));
+                                &mut slot.as_mut().unwrap().1
+                            }
+                        };
+                        match self.run_case(track) {
+                            Ok(Some(w)) if w.is_none() && cap <= top => {
+                                low += gap;
+                                gap *= 2;
+                                self.least = Some(low);
+                                cases_capped = None;
+                            }
+                            Ok(w) => break Ok(w),
+                            Err(e) if e == TURN => {
+                                let found = self.found.take();
+                                self.won_line = found.is_some();
+                                break Ok(found);
+                            }
+                            Err(e) => break Err(e),
                         }
-                        result => break result,
+                    };
+                    self.stop = usize::MAX;
+                    res?
+                } else if way == name::CASES {
+                    self.way = name::CASES;
+                    self.stop = self.steps + slice;
+                    self.run_case_turn(&mut cases_free)?
+                } else {
+                    if !W::LEAST || !may(Rule::Share) {
+                        continue;
                     }
+                    if shared.is_none() {
+                        self.stop = usize::MAX;
+                        shared = Some(self.shared(&st)?);
+                        if let Some(sh) = shared.as_ref().unwrap() {
+                            share_free = Some(CaseTrack::Init(sh.clone(), None));
+                        }
+                    }
+                    let Some(track) = share_free.as_mut() else {
+                        continue;
+                    };
+                    self.way = name::SHARE;
+                    self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
+                    self.run_case_turn(track)?
                 };
-                if let Some(w) = self.ended(result)? {
+                if let Some(w) = found {
                     let step = if self.won_line {
                         self.line_step()
                     } else if way == name::SHARE {
@@ -1835,6 +1990,8 @@ impl<'a, W: Weight> Solver<'a, W> {
     /// than the last. What one has found out about a part stays true.
     fn turns(&mut self, st: State<W>, cap: Option<i64>) -> Result<W> {
         let (mut slice, mut shared) = (SLICE, None);
+        let mut cases_track = CaseTrack::Init(st.clone(), cap);
+        let mut share_track: Option<CaseTrack<W>> = None;
         self.set_out(&st, cap);
         let mut ways = [name::CASES, name::LINE, name::SHARE];
         loop {
@@ -1849,11 +2006,29 @@ impl<'a, W: Weight> Solver<'a, W> {
                         }
                     }
                 }
-                let Some(st) = self.version(&st, &mut shared, way, slice)? else {
-                    continue;
+                let found = if way == name::CASES {
+                    self.way = name::CASES;
+                    self.stop = self.steps + slice;
+                    self.run_case_turn(&mut cases_track)?
+                } else {
+                    if !W::LEAST || !may(Rule::Share) {
+                        continue;
+                    }
+                    if shared.is_none() {
+                        self.stop = usize::MAX;
+                        shared = Some(self.shared(&st)?);
+                        if let Some(sh) = shared.as_ref().unwrap() {
+                            share_track = Some(CaseTrack::Init(sh.clone(), cap));
+                        }
+                    }
+                    let Some(track) = share_track.as_mut() else {
+                        continue;
+                    };
+                    self.way = name::SHARE;
+                    self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
+                    self.run_case_turn(track)?
                 };
-                let result = self.solve(st.clone(), cap, None);
-                if let Some(w) = self.ended(result)? {
+                if let Some(w) = found {
                     let step = if self.won_line {
                         self.line_step()
                     } else if way == name::SHARE {
@@ -1868,6 +2043,22 @@ impl<'a, W: Weight> Solver<'a, W> {
             ways.reverse();
             slice *= 2;
         }
+    }
+
+    /// Run one turn of a resumable `CaseTrack`, translating a winning `line`
+    /// probe into `self.won_line = true` and resetting `self.stop`.
+    fn run_case_turn(&mut self, track: &mut CaseTrack<W>) -> Result<Option<W>> {
+        self.won_line = false;
+        let out = match self.run_case(track) {
+            Err(e) if e == TURN => {
+                let found = self.found.take();
+                self.won_line = found.is_some();
+                Ok(found)
+            }
+            other => other,
+        };
+        self.stop = usize::MAX;
+        out
     }
 
     /// Get ready to go along a line.
@@ -1887,92 +2078,298 @@ impl<'a, W: Weight> Solver<'a, W> {
         found
     }
 
-    /// What a turn has found, if it is the last one.
-    fn ended(&mut self, result: Result<W>) -> Result<Option<W>> {
-        self.won_line = false;
-        let result = match result {
-            Err(e) if e == TURN => {
-                let found = self.found.take();
-                self.won_line = found.is_some();
-                Ok(found)
-            }
-            result => result.map(Some),
+    fn solve(&mut self, st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
+        let mut track = CaseTrack::Open {
+            frames: vec![],
+            pending: Some(CasePending::Solve(st, cap, changed)),
         };
-        if !matches!(result, Ok(None)) {
-            self.stop = usize::MAX;
-        }
-        result
+        self.run_case(&mut track)?.ok_or_else(|| TURN.into())
     }
 
-    /// Start the turn of a way with the question as it sees it, if it can
-    /// help.
-    fn version<'s>(
-        &mut self,
-        plain: &'s State<W>,
-        shared: &'s mut Option<Option<State<W>>>,
-        way: u8,
-        slice: usize,
-    ) -> Result<Option<&'s State<W>>> {
-        self.way = way;
-        if way != name::SHARE {
-            self.stop = self.steps + slice;
-            return Ok(Some(plain));
-        }
-        if !W::LEAST || !may(Rule::Share) {
+    /// Execute or resume a `Cases`/`Share` search iteratively up to `self.stop`.
+    /// Returns `Ok(None)` when paused at a turn boundary so the next `slice *= 2`
+    /// round continues from the exact saved frame without restarting from scratch.
+    fn run_case(&mut self, track: &mut CaseTrack<W>) -> Result<Option<W>> {
+        if matches!(track, CaseTrack::Init(..)) {
+            let CaseTrack::Init(st, cap) = std::mem::replace(track, CaseTrack::Done) else {
+                unreachable!()
+            };
+            *track = CaseTrack::Open {
+                frames: vec![],
+                pending: Some(CasePending::Solve(st, cap, None)),
+            };
+        } else if matches!(track, CaseTrack::Done) {
             return Ok(None);
         }
-        if shared.is_none() {
-            self.stop = usize::MAX;
-            *shared = Some(self.shared(plain)?);
-        }
-        // Where it applies, it is the most likely to settle a long search. One
-        // long turn costs less than two that begin anew.
-        self.stop = self.steps + if slice > SLICE { 8 * slice } else { slice };
-        Ok(shared.as_ref().unwrap().as_ref())
-    }
-
-    fn solve(&mut self, mut st: State<W>, cap: Option<i64>, changed: Option<usize>) -> Result<W> {
-        let size: usize = st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
-        self.spend(1 + size / 256)?;
-        if self.steps > self.pause {
-            let (before, stop) = (self.steps, self.stop);
-            self.pause = usize::MAX;
-            self.found = self.line(LOOK / 3 * 2)?;
-            if self.found.is_some() {
-                return Err(TURN.into());
-            }
-            self.stop = stop.saturating_add(self.steps - before);
-        }
-        let sound = self.tidy(&mut st, cap, changed);
-        let toil = std::mem::take(&mut self.toil);
-        self.spend(toil)?;
-        if !sound {
-            return Ok(W::none());
-        }
-        let mut total = W::unit();
-        let mut parts = self.split(st, &mut total);
-        parts.sort_by_key(|p| p.vars.len());
-        let lows: Vec<i64> = match cap {
-            Some(_) if parts.len() > 1 => parts.iter().map(|p| self.low(p, 1)).collect(),
-            _ => vec![0; parts.len()],
+        let CaseTrack::Open { frames, pending } = track else {
+            unreachable!()
         };
-        let mut later: i64 = lows.iter().sum();
-        for (p, low) in parts.into_iter().zip(lows) {
-            later -= low;
-            let room = cap.zip(total.cost()).map(|(c, t)| c - t - later);
-            if room.is_some_and(|r| r <= 0) {
-                return Ok(W::none());
+        let mut delivered: Option<W> = None;
+        loop {
+            // Propagate a completed child value up through parent frames first.
+            if let Some(w) = delivered.take() {
+                match frames.last_mut() {
+                    None => {
+                        *track = CaseTrack::Done;
+                        return Ok(Some(w));
+                    }
+                    Some(CaseFrame::Split { total, .. }) => {
+                        if w.is_none() {
+                            frames.pop();
+                            delivered = Some(W::none());
+                        } else {
+                            *total = total.times(&w);
+                        }
+                        continue;
+                    }
+                    Some(CaseFrame::Branch {
+                        kinds,
+                        index,
+                        total,
+                        room,
+                        ..
+                    }) => {
+                        let n = kinds[*index - 1].2;
+                        total.add(&if n > 1 { w.repeat(n) } else { w });
+                        if W::LEAST {
+                            if let Some(v) = total.cost() {
+                                *room = Some(room.map_or(v, |r| r.min(v)));
+                                if v == 0 {
+                                    *index = kinds.len();
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
             }
-            let w = self.part(p, room)?;
-            if w.is_none() {
-                return Ok(w);
+            // Pause cleanly between frames when the turn slice is reached.
+            if self.steps > self.stop {
+                return Ok(None);
             }
-            total = total.times(&w);
+            // Process a pending `Solve` or `Part` entry.
+            if let Some(item) = pending.take() {
+                match item {
+                    CasePending::Solve(mut st, cap, changed) => {
+                        let size: usize =
+                            st.cons.iter().map(Con::size).sum::<usize>() + st.pairs.len();
+                        self.spend_budget(1 + size / 256)?;
+                        if self.steps > self.pause {
+                            let (before, stop) = (self.steps, self.stop);
+                            self.pause = usize::MAX;
+                            self.found = self.line(LOOK / 3 * 2)?;
+                            if self.found.is_some() {
+                                *pending = Some(CasePending::Solve(st, cap, changed));
+                                return Err(TURN.into());
+                            }
+                            self.stop = stop.saturating_add(self.steps - before);
+                        }
+                        let sound = self.tidy(&mut st, cap, changed);
+                        let toil = std::mem::take(&mut self.toil);
+                        self.spend_budget(toil)?;
+                        if !sound {
+                            delivered = Some(W::none());
+                            continue;
+                        }
+                        let mut total = W::unit();
+                        let mut parts = self.split(st, &mut total);
+                        parts.sort_by_key(|p| p.vars.len());
+                        let lows: Vec<i64> = match cap {
+                            Some(_) if parts.len() > 1 => {
+                                parts.iter().map(|p| self.low(p, 1)).collect()
+                            }
+                            _ => vec![0; parts.len()],
+                        };
+                        let later: i64 = lows.iter().sum();
+                        frames.push(CaseFrame::Split {
+                            parts,
+                            lows,
+                            index: 0,
+                            later,
+                            total,
+                            cap,
+                        });
+                    }
+                    CasePending::Part(mut st, cap) => {
+                        for (i, &v) in st.vars.iter().enumerate() {
+                            self.place[v as usize] = i as u32;
+                        }
+                        if W::LEAST && st.cons.iter().any(Con::is_det) {
+                            if may(Rule::Volume) {
+                                match self.spread(&st, cap) {
+                                    Ok(Some(w)) => {
+                                        delivered = Some(w);
+                                        continue;
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) if e == TURN => {
+                                        *pending = Some(CasePending::Part(st, cap));
+                                        return Ok(None);
+                                    }
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                            for c in &mut st.cons {
+                                if let Con::Form(f) = c {
+                                    let get = |v: u32| st.dom[self.place[v as usize] as usize];
+                                    let steps = form::known(&f.steps, get, true);
+                                    let steps =
+                                        steps.unwrap_or_else(|n| vec![Step::Sum(n, vec![])]);
+                                    *f = Rc::new(Form::new(f.op, f.rhs, steps));
+                                }
+                            }
+                            *pending = Some(CasePending::Solve(st, cap, None));
+                            continue;
+                        }
+                        self.net.draw(&st, &self.place);
+                        let small = st.dom.iter().try_fold(1u32, |n, m| {
+                            n.checked_mul(m.count_ones()).filter(|&n| n < 64)
+                        });
+                        let key: Option<Rc<[u8]>> = if small.is_some() || !may(Rule::Memory) {
+                            self.classes.rank.clear();
+                            None
+                        } else {
+                            self.spend_budget(self.net.size() / 1024)?;
+                            let old = self.drawn.find(&self.net);
+                            if let Some(w) = old.as_ref().and_then(|key| self.known(key, cap)) {
+                                delivered = Some(w);
+                                continue;
+                            }
+                            self.net.name(&mut self.classes, None, &[]);
+                            match old {
+                                None => {
+                                    let key: Rc<[u8]> = self.classes.key[..].into();
+                                    let all = self.usage.limits.table_bytes;
+                                    let free = all.saturating_sub(self.live + self.held);
+                                    self.drawn.keep(key.clone(), free.min(all / 16));
+                                    if let Some(w) = self.known(&key, cap) {
+                                        delivered = Some(w);
+                                        continue;
+                                    }
+                                    Some(key)
+                                }
+                                old => old,
+                            }
+                        };
+                        let before = self.steps;
+                        let step = |i: u32| self.first[st.vars[i as usize] as usize];
+                        let now = match self.way {
+                            name::SHARE => (0..st.vars.len() as u32).map(step).min(),
+                            _ => None,
+                        };
+                        let net = &self.net;
+                        let ways =
+                            net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
+                        let mut kinds: Vec<(u32, Mask, u32)> = vec![];
+                        for (i, m) in ways {
+                            let twin = |k: &&mut (u32, Mask, u32)| {
+                                k.1 == m
+                                    && k.0 != i
+                                    && net.twin(k.0, i)
+                                    && may(Rule::Twins)
+                                    && self.alike(&st, k.0, i)
+                            };
+                            match kinds.iter_mut().find(twin) {
+                                Some(k) => k.2 += 1,
+                                None => kinds.push((i, m, 1)),
+                            }
+                        }
+                        let price = |&(i, m, _): &(u32, Mask, u32)| {
+                            let g = st.gain[i as usize].as_ref();
+                            g.and_then(|g| g[first(m)].cost()).unwrap_or(0)
+                        };
+                        if W::LEAST {
+                            kinds.sort_by_key(price);
+                        }
+                        frames.push(CaseFrame::Branch {
+                            st,
+                            key,
+                            before,
+                            kinds,
+                            index: 0,
+                            total: W::none(),
+                            cap,
+                            room: cap,
+                        });
+                    }
+                }
+                continue;
+            }
+            // Advance the top frame on the stack.
+            match frames.last_mut() {
+                None => {
+                    *track = CaseTrack::Done;
+                    return Ok(Some(W::none()));
+                }
+                Some(CaseFrame::Split {
+                    parts,
+                    lows,
+                    index,
+                    later,
+                    total,
+                    cap,
+                }) => {
+                    if *index < parts.len() {
+                        let i = *index;
+                        *index += 1;
+                        *later -= lows[i];
+                        let room = cap.zip(total.cost()).map(|(c, t)| c - t - *later);
+                        if room.is_some_and(|r| r <= 0) {
+                            frames.pop();
+                            delivered = Some(W::none());
+                        } else {
+                            let p = std::mem::take(&mut parts[i]);
+                            *pending = Some(CasePending::Part(p, room));
+                        }
+                    } else {
+                        let total = std::mem::replace(total, W::none());
+                        let cap = *cap;
+                        frames.pop();
+                        if cap.zip(total.cost()).is_some_and(|(c, t)| t >= c) {
+                            delivered = Some(W::none());
+                        } else {
+                            delivered = Some(total);
+                        }
+                    }
+                }
+                Some(CaseFrame::Branch {
+                    st,
+                    kinds,
+                    index,
+                    room,
+                    ..
+                }) => {
+                    if *index < kinds.len() {
+                        let (i, m, _) = kinds[*index];
+                        *index += 1;
+                        let mut next = st.clone();
+                        next.dom[i as usize] &= m;
+                        *pending = Some(CasePending::Solve(next, *room, Some(i as usize)));
+                    } else {
+                        let Some(CaseFrame::Branch {
+                            key,
+                            before,
+                            total,
+                            cap,
+                            ..
+                        }) = frames.pop()
+                        else {
+                            unreachable!()
+                        };
+                        if let Some(key) = key {
+                            let exact = !W::LEAST || cap.is_none() || !total.is_none();
+                            let value = if exact {
+                                total.clone()
+                            } else {
+                                W::worth(cap.unwrap())
+                            };
+                            self.store(key, value, exact, self.steps.saturating_sub(before));
+                        }
+                        delivered = Some(total);
+                    }
+                }
+            }
         }
-        if cap.zip(total.cost()).is_some_and(|(c, t)| t >= c) {
-            return Ok(W::none());
-        }
-        Ok(total)
     }
 
     /// Unknowns without conditions leave through `total`. The others fall
@@ -2073,114 +2470,6 @@ impl<'a, W: Weight> Solver<'a, W> {
             }
         }
         parts
-    }
-
-    fn part(&mut self, mut st: State<W>, cap: Option<i64>) -> Result<W> {
-        for (i, &v) in st.vars.iter().enumerate() {
-            self.place[v as usize] = i as u32;
-        }
-        if W::LEAST && st.cons.iter().any(Con::is_det) {
-            if may(Rule::Volume) {
-                if let Some(w) = self.spread(&st, cap)? {
-                    return Ok(w);
-                }
-            }
-            for c in &mut st.cons {
-                if let Con::Form(f) = c {
-                    let get = |v: u32| st.dom[self.place[v as usize] as usize];
-                    let steps = form::known(&f.steps, get, true);
-                    let steps = steps.unwrap_or_else(|n| vec![Step::Sum(n, vec![])]);
-                    *f = Rc::new(Form::new(f.op, f.rhs, steps));
-                }
-            }
-            return self.solve(st, cap, None);
-        }
-        self.net.draw(&st, &self.place);
-        // Naming a small part costs more than solving it.
-        let small = st.dom.iter().try_fold(1u32, |n, m| {
-            n.checked_mul(m.count_ones()).filter(|&n| n < 64)
-        });
-        let key: Option<Rc<[u8]>> = if small.is_some() || !may(Rule::Memory) {
-            self.classes.rank.clear();
-            None
-        } else {
-            self.spend(self.net.size() / 1024)?;
-            // The same drawing as before still has its name.
-            let old = self.drawn.find(&self.net);
-            if let Some(w) = old.as_ref().and_then(|key| self.known(key, cap)) {
-                return Ok(w);
-            }
-            self.net.name(&mut self.classes, None, &[]);
-            match old {
-                None => {
-                    let key: Rc<[u8]> = self.classes.key[..].into();
-                    let all = self.usage.limits.table_bytes;
-                    let free = all.saturating_sub(self.live + self.held);
-                    self.drawn.keep(key.clone(), free.min(all / 16));
-                    if let Some(w) = self.known(&key, cap) {
-                        return Ok(w);
-                    }
-                    Some(key)
-                }
-                old => old,
-            }
-        };
-        let before = self.steps;
-        let step = |i: u32| self.first[st.vars[i as usize] as usize];
-        let now = match self.way {
-            name::SHARE => (0..st.vars.len() as u32).map(step).min(),
-            _ => None,
-        };
-        let net = &self.net;
-        let ways = net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
-        // Unknowns that can change places need only one of them tried.
-        let mut kinds: Vec<(u32, Mask, u32)> = vec![];
-        for (i, m) in ways {
-            let twin = |k: &&mut (u32, Mask, u32)| {
-                k.1 == m
-                    && k.0 != i
-                    && net.twin(k.0, i)
-                    && may(Rule::Twins)
-                    && self.alike(&st, k.0, i)
-            };
-            match kinds.iter_mut().find(twin) {
-                Some(k) => k.2 += 1,
-                None => kinds.push((i, m, 1)),
-            }
-        }
-        let price = |&(i, m, _): &(u32, Mask, u32)| {
-            let g = st.gain[i as usize].as_ref();
-            g.and_then(|g| g[first(m)].cost()).unwrap_or(0)
-        };
-        if W::LEAST {
-            kinds.sort_by_key(price);
-        }
-        let mut total = W::none();
-        let mut room = cap;
-        for &(i, m, n) in &kinds {
-            let mut next = st.clone();
-            next.dom[i as usize] &= m;
-            let w = self.solve(next, room, Some(i as usize))?;
-            total.add(&if n > 1 { w.repeat(n) } else { w });
-            if W::LEAST {
-                if let Some(v) = total.cost() {
-                    room = Some(room.map_or(v, |r| r.min(v)));
-                    if v == 0 {
-                        break;
-                    }
-                }
-            }
-        }
-        if let Some(key) = key {
-            let exact = !W::LEAST || cap.is_none() || !total.is_none();
-            let value = if exact {
-                total.clone()
-            } else {
-                W::worth(cap.unwrap())
-            };
-            self.store(key, value, exact, self.steps - before);
-        }
-        Ok(total)
     }
 
     /// What was found out about the part with this name, if that is enough.

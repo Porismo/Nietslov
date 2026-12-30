@@ -107,6 +107,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::real_qe_and_series),
     },
     Experiment {
+        name: "finite-scaling",
+        title: "Do resumable Cases/Share turns, arbitrary-precision BigCost finite optima beyond 2^52, pre-indexed Web grid percolation, and directed bridge forcing preserve exact replay and Lean export?",
+        requires: &[],
+        native: Some(experiments::finite_scaling),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],

@@ -75,11 +75,17 @@ struct Tail {
 /// Points and the pairs of them that each unknown can choose.
 struct Web {
     joined: bool,
-    /// The positions of the unknown of each step, and its pairs.
+    /// The positions of the unknown of each step, and its pairs (global vertex IDs).
     base: Vec<Mask>,
     steps: Vec<Vec<(u8, u8, Mask)>>,
+    /// Same pairs indexed directly into `live[k]` to eliminate binary searches during DP.
+    local_steps: Vec<Vec<(u8, u8, Mask)>>,
     /// The points that matter before each step.
     live: Vec<Vec<u8>>,
+    /// For each transition `k -> k + 1`, the indices in `live[k]` that survive in `live[k + 1]`.
+    survive: Vec<Vec<u8>>,
+    /// Bitmask of indices in `live[k]` that survive into `live[k + 1]`.
+    survive_mask: Vec<u128>,
 }
 
 /// Labels that are all different, by the place of the unknown in the order.
@@ -367,55 +373,76 @@ impl Line {
     fn weave(&mut self, web: u32, k: usize, of: &[u8], p: usize) -> u32 {
         self.toil += 32 + 8 * of.len();
         let w = &self.webs[web as usize];
-        let mut of = of.to_vec();
-        let seat = |x: u8| w.live[k].binary_search(&x).unwrap();
-        for &(a, b, _) in w.steps[k].iter().filter(|s| s.2 >> p & 1 == 1) {
-            let (a, b) = (of[seat(a)], of[seat(b)]);
-            if a & 127 != b & 127 {
-                let need = (a | b) & 128;
-                let into = a & 127 | need;
-                of.iter_mut()
-                    .filter(|x| **x & 127 == a & 127 || **x & 127 == b & 127)
-                    .for_each(|x| *x = into);
+        let n = of.len();
+        let mut buf = [0u8; 128];
+        buf[..n].copy_from_slice(of);
+        for &(ia, ib, mask) in &w.local_steps[k] {
+            if mask >> p & 1 == 0 {
+                continue;
+            }
+            let (a, b) = (buf[ia as usize], buf[ib as usize]);
+            let (ga, gb) = (a & 127, b & 127);
+            if ga != gb {
+                let into = ga | ((a | b) & 128);
+                for x in &mut buf[..n] {
+                    let g = *x & 127;
+                    if g == ga || g == gb {
+                        *x = into;
+                    }
+                }
             } else if !w.joined {
                 return NONE;
             }
         }
-        self.woven(web, k + 1, &of, k)
+        self.woven(web, k + 1, &buf[..n], k)
     }
 
     /// Give the numbers of the points anew, for the points that still matter.
     fn woven(&mut self, web: u32, k: usize, of: &[u8], from: usize) -> u32 {
         let w = &self.webs[web as usize];
         let live = &w.live[k];
-        let keep = |i: usize| live.binary_search(&w.live[from][i]).is_ok();
+        let keep_mask = w.survive_mask[from];
         if w.joined {
             // How many groups have to be joined, and can they still be?
-            let mut need: Vec<u8> = of.iter().copied().filter(|x| x & 128 > 0).collect();
-            need.sort_unstable();
-            need.dedup();
-            if need.len() < 2 {
+            let mut need_seen = 0u128;
+            let mut need_open = 0u128;
+            for (i, &x) in of.iter().enumerate() {
+                if x & 128 > 0 {
+                    let bit = 1u128 << (x & 127);
+                    need_seen |= bit;
+                    if (keep_mask >> i) & 1 != 0 {
+                        need_open |= bit;
+                    }
+                }
+            }
+            if need_seen.count_ones() < 2 {
                 return ALL;
             }
-            let open = |x: &u8| (0..of.len()).any(|i| of[i] == *x && keep(i));
-            if !need.iter().all(open) {
+            if need_seen != need_open {
                 return NONE;
             }
         }
         if live.is_empty() {
             return ALL;
         }
-        let mut names: Vec<u8> = vec![];
+        let mut rename = [CLOSED; 128];
+        let mut next_name = 0u8;
         let mut new = Vec::with_capacity(live.len());
-        for (i, x) in of.iter().enumerate() {
-            if keep(i) && *x == CLOSED {
+        for &idx in &w.survive[from] {
+            let x = of[idx as usize];
+            if x == CLOSED {
                 new.push(CLOSED);
-            } else if keep(i) {
-                let name = names.iter().position(|y| y == x).unwrap_or(names.len());
-                if name == names.len() {
-                    names.push(*x);
-                }
-                new.push(name as u8 | x & 128);
+            } else {
+                let g = (x & 127) as usize;
+                let name = if rename[g] == CLOSED {
+                    let id = next_name;
+                    next_name += 1;
+                    rename[g] = id;
+                    id
+                } else {
+                    rename[g]
+                };
+                new.push(name | (x & 128));
             }
         }
         if k + 1 == w.steps.len() {
@@ -728,11 +755,45 @@ impl Line {
         }
         let web = self.webs.len() as u32;
         let base = |&u: &u32| self.base[u as usize];
+        let local_steps: Vec<Vec<(u8, u8, Mask)>> = steps
+            .iter()
+            .enumerate()
+            .map(|(k, ps)| {
+                ps.iter()
+                    .map(|&(a, b, m)| {
+                        (
+                            live[k].binary_search(&a).unwrap() as u8,
+                            live[k].binary_search(&b).unwrap() as u8,
+                            m,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut survive = Vec::with_capacity(live.len());
+        let mut survive_mask = Vec::with_capacity(live.len());
+        for from in 0..live.len() {
+            let mut idxs = Vec::new();
+            let mut mask = 0u128;
+            if let Some(next_live) = live.get(from + 1) {
+                for (i, &v) in live[from].iter().enumerate() {
+                    if next_live.binary_search(&v).is_ok() {
+                        idxs.push(i as u8);
+                        mask |= 1u128 << i;
+                    }
+                }
+            }
+            survive.push(idxs);
+            survive_mask.push(mask);
+        }
         self.webs.push(Web {
             joined: l.joined,
             base: std::iter::once(0).chain(scope.iter().map(base)).collect(),
             steps,
+            local_steps,
             live,
+            survive,
+            survive_mask,
         });
         match self.woven(web, 1, &names, 0) {
             NONE => return false,

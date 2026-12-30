@@ -7,8 +7,8 @@ use super::{
 use crate::{
     goal::{
         parts::{
-            reach, small, value, Factor, Form, Link, Links, List, Look, Op, Question, Step, BASE,
-            BOUND,
+            reach, small, value, BigTerm, Factor, Form, Link, Links, List, Look, Op, Question,
+            Step, BASE, BOUND,
         },
         rules::{may, Rule},
         Answer, ResourceUsage,
@@ -1198,12 +1198,159 @@ impl Graph {
                 if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
                     steps.truncate(mark);
                 }
+                if let Some(result) = self.chosen_big(p, left, usage) {
+                    return result;
+                }
+                if let (Some(steps), Some(mark)) = (&mut usage.record, mark) {
+                    steps.truncate(mark);
+                }
                 if usage.replay.is_some() {
                     return Err("invalid finite replay plan".into());
                 }
                 self.listed(p, left)
             }
         }
+    }
+
+    /// Arbitrary-precision fallback for `minimum`, `maximum`, `minimizer`,
+    /// `maximizer`, and `find` when objective weights exceed `BOUND` (`2^52`).
+    fn chosen_big(
+        &self,
+        p: &Problem,
+        left: &mut usize,
+        usage: &mut ResourceUsage,
+    ) -> Option<Result<Answer>> {
+        if !matches!(self.measure, None | Some(Measure::Same))
+            || !matches!(
+                p.task,
+                Goal::Minimum | Goal::Maximum | Goal::Measure | Goal::Determine
+            )
+        {
+            return None;
+        }
+        let (terms_map, _) = self.products()?;
+        let idle = self.idle(&terms_map);
+        let mut r = match Reader::new(self, &idle, left) {
+            Ok(r) => r?,
+            Err(e) => return Some(Err(e)),
+        };
+        for (hole, reason) in &r.holes {
+            let mut q = r.choice()?;
+            q.forms
+                .push(Form::new(Op::AtMost, -1, r.steps(&[(-1, *hole)])?));
+            match q.count(left, usage)? {
+                Ok(n) if n.is_zero() => {}
+                Ok(_) => return Some(Err(reason.clone())),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        let none = |g: &Self| {
+            if g.witness {
+                Ok(Answer::Empty)
+            } else {
+                Err(EMPTY.into())
+            }
+        };
+        match r.shorten(&self.rows, left)? {
+            Ok(true) => {}
+            Ok(false) => return Some(none(self)),
+            Err(e) => return Some(Err(e)),
+        }
+        let q = r.question(&self.rows, false)?;
+        let factored = r.factors(&terms_map)?;
+        let denom = factored
+            .iter()
+            .fold(Int::one(), |acc, (c, _)| acc.lcm(c.denom()));
+        let build_terms = |sign: i64| -> (Vec<BigTerm>, Int) {
+            let mut big_terms = Vec::new();
+            let mut base = Int::zero();
+            let s = Int::from(sign);
+            for (c, fs) in &factored {
+                let w = &s * c.numer() * (&denom / c.denom());
+                if fs.is_empty() {
+                    base += w;
+                } else {
+                    big_terms.push((w, fs.clone()));
+                }
+            }
+            (big_terms, base)
+        };
+        if let Some(Measure::Same) = self.measure {
+            let mut ends = vec![];
+            for sign in [1, -1] {
+                let (big_terms, base) = build_terms(sign);
+                match q.least_big(&big_terms, base, left, usage)? {
+                    Ok(c) => match c.0 {
+                        Some(v) => ends.push(Int::from(sign) * v),
+                        None => return Some(none(self)),
+                    },
+                    Err(e) => return Some(Err(e)),
+                }
+            }
+            return Some(if ends[0] == ends[1] {
+                Ok(Answer::Value {
+                    value: Q::new(ends[0].clone(), denom).to_string(),
+                })
+            } else {
+                Err("quantity varies".into())
+            });
+        }
+        let sign = if p.task == Goal::Maximum { -1 } else { 1 };
+        let (big_terms, base) = build_terms(sign);
+        if self.witness {
+            if let Some(replay) = &usage.replay {
+                return Some(match replay.answer().clone() {
+                    Answer::Empty => match q.least_big(&big_terms, base, left, usage)? {
+                        Err(e) => Err(e),
+                        Ok(c) if c.0.is_none() => none(self),
+                        Ok(_) => Err("answer does not follow".into()),
+                    },
+                    ans @ Answer::Extremum { identity: None, .. } => {
+                        let Answer::Extremum { ref value, .. } = ans else {
+                            unreachable!()
+                        };
+                        let Ok(claimed_q) = value.parse::<Q>() else {
+                            return Some(Err("invalid finite replay plan".into()));
+                        };
+                        let scaled = claimed_q * Q::from_integer(denom.clone());
+                        if !scaled.is_integer() {
+                            return Some(Err("invalid finite replay plan".into()));
+                        }
+                        let expected = Int::from(sign) * scaled.to_integer();
+                        match q.least_big(&big_terms, base, left, usage)? {
+                            Err(e) => Err(e),
+                            Ok(c) if c.0.as_ref() == Some(&expected) => Ok(ans),
+                            Ok(_) => Err("answer does not follow".into()),
+                        }
+                    }
+                    _ => Err("invalid finite replay plan".into()),
+                });
+            }
+            return Some(match q.best_big(&big_terms, base, left, usage)? {
+                Err(e) => Err(e),
+                Ok(None) => none(self),
+                Ok(Some((v, at))) => {
+                    let place = |xs: &[i64], low: usize| match xs.len() > WIDE {
+                        true => at[low] + DIGIT * at[low + 1],
+                        false => at[low],
+                    };
+                    let x: Vec<i128> = (r.lists.iter().zip(&r.first))
+                        .map(|(xs, &low)| xs[place(xs, low as usize)].into())
+                        .collect();
+                    let best = Q::new(Int::from(sign) * v, denom);
+                    Ok(assignment(p, best.to_string(), &x, None))
+                }
+            });
+        }
+        Some(match q.least_big(&big_terms, base, left, usage)? {
+            Err(e) => Err(e),
+            Ok(c) => match c.0 {
+                None => none(self),
+                Some(v) => Ok(Answer::Value {
+                    value: Q::new(Int::from(sign) * v, denom).to_string(),
+                }),
+            },
+        })
     }
 
     /// None: some number is too large.
