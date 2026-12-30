@@ -467,6 +467,41 @@ impl Stage {
         if f.is_zero() || rows.is_empty() || rows.len() > WIDTH {
             return Ok(f.is_zero());
         }
+        // Exact Dixon p-adic fast path when the objective and every equation are
+        // affine-linear (eliminates single-prime 10^9 denominator reconstruction failures).
+        if f.degree() == 1 && rows.iter().all(|(_, p, _)| p.degree() == 1) {
+            let nvars = s.names.len();
+            spend(left, rows.len() * nvars)?;
+            let to_row = |p: &Poly| -> Vec<Q> {
+                let mut v = vec![Q::zero(); nvars];
+                for (m, c) in &p.0 {
+                    if let Some((var, 1)) = m.powers().next() {
+                        v[var] = c.clone();
+                    }
+                }
+                v
+            };
+            let mat: Vec<Vec<Q>> = rows.iter().map(|(_, p, _)| to_row(p)).collect();
+            let query = to_row(&f);
+            if let Ok(fac) = crate::linear::factor(&mat, &[query]) {
+                if let Some(Some(weights)) = fac.queries.into_iter().next() {
+                    let terms: Vec<(String, Vec<(usize, u32)>)> = fac
+                        .ports
+                        .into_iter()
+                        .zip(weights)
+                        .filter(|(_, w)| !w.is_zero())
+                        .map(|(k, w)| (w.to_string(), vec![(rows[k].0, 1)]))
+                        .collect();
+                    let mut next = self.clone();
+                    next.apply(Step::Express { terms }, left)?;
+                    if next.s.objective.degree() == 0 {
+                        *self = next;
+                        return Ok(true);
+                    }
+                }
+            }
+            return Ok(false);
+        }
         // Products of the rows, of the right degree if all are homogeneous.
         let top = f.degree();
         let even = |p: &Poly| p.0.keys().all(|m| m.degree() == p.degree());

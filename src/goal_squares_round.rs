@@ -506,7 +506,9 @@ impl Relaxation {
     }
 
     /// Look for an exact certificate at a fixed target value without a prior
-    /// numerical optimization.
+    /// numerical optimization. Short-circuits software-float `narrow()` when
+    /// `f64` already shows large infeasibility residual (`miss > 1e-2`),
+    /// avoiding expensive 256-bit/512-bit SDPs on infeasible lower degrees.
     pub fn feasible<S: Scalars>(
         &self,
         scalars: &S,
@@ -514,8 +516,63 @@ impl Relaxation {
         size: &[f64],
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
-        if let Some(c) = self.round(scalars, value, self.whole(scalars), None, size, 0, left)? {
-            return Ok(Some(c));
+        let Some(mut f) = self.frame(scalars, value, self.whole(scalars), size, left)? else {
+            return Ok(None);
+        };
+        if f.solved() {
+            return Ok(Some(Vec::new()));
+        }
+        if f.bases.iter().all(Vec::is_empty) {
+            return Ok(None);
+        }
+        let mut program: Program = f.program();
+        let mut o = program.solve(Aim::Centre, 1e-10, 80, left)?;
+        if o.miss > 1e-6 {
+            let trace = |(k, n): (usize, &usize)| (k, (0..*n).map(|i| (i, i, 1.0)).collect());
+            program.cost = program.sizes.iter().enumerate().map(trace).collect();
+            let other = program.solve(Aim::Centre, 1e-10, 80, left)?;
+            if other.miss < o.miss {
+                o = other;
+            }
+        }
+        if o.miss > 1e-2 {
+            // Clearly infeasible at this relaxation degree; do not spend Long<4>/Long<8> SDPs.
+            return Ok(None);
+        }
+        if o.miss <= 1e-4 {
+            let spread = o.sizes(&program.sizes);
+            let lowest = spread
+                .iter()
+                .flatten()
+                .map(|x| x.0)
+                .fold(f64::INFINITY, f64::min);
+            if o.miss < 1e-6 && lowest > 1e-9 {
+                let x = f.plain(&o.x);
+                if let Some(c) = self.settle(&mut f, &x, left)? {
+                    return Ok(Some(c));
+                }
+            }
+            if lowest <= 1e-3 {
+                let ratios = o.ratios(&program.sizes);
+                let list = (cuts(&ratios, true).into_iter().map(|c| (&ratios, c)))
+                    .chain(cuts(&spread, false).into_iter().map(|c| (&spread, c)));
+                let mut tried = BTreeSet::new();
+                for (spread, cut) in list {
+                    let (kernels, true) = kernels(scalars, &below(spread, cut), &f.scale, left)?
+                    else {
+                        continue;
+                    };
+                    if kernels.iter().all(|k| k.pivots.is_empty())
+                        || !tried.insert(format!("{kernels:?}"))
+                    {
+                        continue;
+                    }
+                    let next = f.without(&kernels, left)?;
+                    if let Some(c) = self.round(scalars, value, next, None, size, 1, left)? {
+                        return Ok(Some(c));
+                    }
+                }
+            }
         }
         self.narrow(scalars, value, &self.faces(), size, left)
     }

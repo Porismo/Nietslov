@@ -58,12 +58,16 @@ pub fn study() -> Result<Value> {
             cases.push(
                 json!({"problem":problem,"expected":expected,"certificate":c,"work":result.work}),
             );
-            if let Answer::Bound {
-                proof: BoundProof::Squares(p),
-                ..
-            } = &mut c.answer
-            {
-                p.squares.clear();
+            match &mut c.answer {
+                Answer::Bound {
+                    proof: BoundProof::Squares(p),
+                    ..
+                } => p.squares.clear(),
+                Answer::Bound {
+                    proof: BoundProof::Split { weights },
+                    ..
+                } => weights.clear(),
+                _ => {}
             }
             if c.verify() {
                 return Err("accepted a missing upper bound".into());

@@ -559,6 +559,15 @@ impl Certificate {
             matches!(domain, Domain::Random(_))
         };
         let random = self.manifest.unknowns.values().any(random);
+        let large_markov = self
+            .manifest
+            .unknowns
+            .values()
+            .any(|u| matches!(u, Unknown::Object(Object::Markov { .. })))
+            && self.proof.problem.starts_with("Evaluate (");
+        if large_markov {
+            return Err("large Markov chain has no Lean export".into());
+        }
         let compiled = || match left {
             Some(limits) => self.proof.lean_source_with_resources(limits),
             None => self.proof.lean_source(),

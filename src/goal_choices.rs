@@ -944,9 +944,9 @@ impl<'a> Reader<'a> {
             turn *= 4;
         }
     }
-    /// Scaled positive integer weights per variable (clearing denominators and
-    /// dividing out the common numerator factor). None if any weight exceeds i64.
-    fn scaled_weights(&self) -> Option<Vec<Option<Vec<i64>>>> {
+    /// Scaled positive integer weights per variable (arbitrary precision `Int`,
+    /// clearing denominators and dividing out the common numerator factor).
+    fn scaled_weights_big(&self) -> Vec<Option<Vec<Int>>> {
         let mut out = Vec::with_capacity(self.graph.weights.len());
         for w in &self.graph.weights {
             let Some(ws) = w else {
@@ -959,18 +959,13 @@ impl<'a> Reader<'a> {
                 .map(|q| (q * Q::from_integer(lcm.clone())).to_integer())
                 .collect();
             let g = ints.iter().fold(Int::zero(), |acc, x| acc.gcd(x));
-            let small: Option<Vec<i64>> = ints
-                .into_iter()
-                .map(|x| num_traits::ToPrimitive::to_i64(&(x / &g)))
-                .collect();
-            out.push(Some(small?));
+            out.push(Some(ints.into_iter().map(|x| x / &g).collect()));
         }
-        Some(out)
+        out
     }
 
-    /// Factor list representing the product of surviving weights across all
-    /// weighted variables. None if any weighted variable is split into two digits.
-    fn weight_factors(&self, scaled: &[Option<Vec<i64>>]) -> Option<Vec<Factor>> {
+    /// Arbitrary-precision weight factors for surviving weighted variables.
+    fn weight_factors_big(&self, scaled: &[Option<Vec<Int>>]) -> Option<Vec<(u32, Vec<Int>)>> {
         let mut factors = vec![];
         for (v, ws) in scaled.iter().enumerate() {
             let Some(ws) = ws else {
@@ -979,90 +974,131 @@ impl<'a> Reader<'a> {
             if self.lists[v].len() > WIDE {
                 return None;
             }
-            let own: Vec<i64> = self.seats[v].iter().map(|&s| ws[s as usize]).collect();
-            factors.push((self.first[v], own.into(), 1));
+            let own: Vec<Int> = self.seats[v]
+                .iter()
+                .map(|&s| ws[s as usize].clone())
+                .collect();
+            factors.push((self.first[v], own));
         }
         Some(factors)
     }
 
-    /// Merge variable weight factors into a term's product factors.
-    fn merge_weights(w_factors: &[Factor], term: &[Factor]) -> Option<Vec<Factor>> {
-        let mut by_var: BTreeMap<u32, (List, u32)> = BTreeMap::new();
-        for (v, xs, p) in w_factors {
-            by_var.insert(*v, (xs.clone(), *p));
+    /// Merge arbitrary-precision variable weight factors into a term's product factors.
+    fn merge_weights_big(w_factors: &[(u32, Vec<Int>)], term: &[Factor]) -> Vec<(u32, Vec<Int>)> {
+        let mut by_var: BTreeMap<u32, Vec<Int>> = BTreeMap::new();
+        for (v, xs) in w_factors {
+            by_var.insert(*v, xs.clone());
         }
         for (v, xs, p) in term {
-            if let Some((w_xs, _)) = by_var.get(v) {
-                let combined: Option<Vec<i64>> = w_xs
-                    .iter()
-                    .zip(xs.iter())
-                    .map(|(&w, &x)| x.checked_pow(*p)?.checked_mul(w))
-                    .collect();
-                by_var.insert(*v, (combined?.into(), 1));
+            let pows: Vec<Int> = xs.iter().map(|&x| Int::from(x).pow(*p)).collect();
+            if let Some(w_xs) = by_var.get_mut(v) {
+                for (w, x) in w_xs.iter_mut().zip(pows) {
+                    *w *= x;
+                }
             } else {
-                by_var.insert(*v, (xs.clone(), *p));
+                by_var.insert(*v, pows);
             }
         }
-        Some(by_var.into_iter().map(|(v, (xs, p))| (v, xs, p)).collect())
+        by_var.into_iter().collect()
     }
 
-    /// Weighted expectation for factored or general targets.
+    /// Weighted expectation for factored or general targets (supports arbitrary-precision
+    /// weights via `q.products_big`, avoiding exponential `Graph::listed` fallback).
     fn weighted_expectation(
         &self,
         q: &mut Question,
         apart: Option<&(BTreeMap<Factors, Q>, bool)>,
-        w_factors: &[Factor],
+        w_big: &[(u32, Vec<Int>)],
         left: &mut usize,
         usage: &mut ResourceUsage,
     ) -> Option<Result<Option<Q>>> {
-        // Fast path: factored product sum using q.products.
+        // Fast path: factored product sum using arbitrary-precision q.products_big.
         if let Some(terms) = apart.and_then(|a| self.factors(&a.0)) {
-            let merged: Option<Vec<Vec<Factor>>> = terms
-                .iter()
-                .map(|(_, fs)| Self::merge_weights(w_factors, fs))
-                .collect();
-            if let Some(merged) = merged {
-                let mut lists = Vec::with_capacity(1 + merged.len());
-                lists.push(w_factors.to_vec());
-                lists.extend(merged);
-                return Some(q.products(&lists, left, usage)?.map(|sums| {
-                    let mut it = sums.into_iter().map(Q::from_integer);
-                    let denom = it.next().unwrap();
-                    if denom.is_zero() {
-                        return None;
-                    }
-                    let numer: Q = it.zip(&terms).map(|(s, t)| s * &t.0).sum();
-                    Some(numer / denom)
-                }));
+            let mut lists = Vec::with_capacity(1 + terms.len());
+            lists.push(w_big.to_vec());
+            for (_, fs) in &terms {
+                lists.push(Self::merge_weights_big(w_big, fs));
             }
+            return Some(q.products_big(&lists, left, usage)?.map(|sums| {
+                let mut it = sums.into_iter().map(Q::from_integer);
+                let denom = it.next().unwrap();
+                if denom.is_zero() {
+                    return None;
+                }
+                let numer: Q = it.zip(&terms).map(|(s, t)| s * &t.0).sum();
+                Some(numer / denom)
+            }));
         }
-        // General path: multiply target Step tree by weight reads if safe, else None (falls back to listed).
+        // General path: only couple weighted variables that fit i64 and are actually
+        // needed (drop completely unconstrained variables not touching the target,
+        // whose positive total weight cancels identically from numerator and denominator).
         let (target, by) = self.place[self.graph.target];
         if target == LARGE.0 {
             return None;
         }
+        let steps_base = self.steps(&[(1, target)])?;
+        let mut active_vars: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        for step in &steps_base {
+            if let Step::Read(v, _) = step {
+                active_vars.insert(*v);
+            }
+        }
+        for f in &q.forms {
+            for step in &f.steps {
+                if let Step::Read(v, _) = step {
+                    active_vars.insert(*v);
+                }
+            }
+        }
+        for g in &q.distinct {
+            for expr in g {
+                for step in expr {
+                    if let Step::Read(v, _) = step {
+                        active_vars.insert(*v);
+                    }
+                }
+            }
+        }
+        for l in &q.links {
+            for link in &l.pairs {
+                active_vars.insert(link.by);
+            }
+        }
+        let active_w: Vec<&(u32, Vec<Int>)> = w_big
+            .iter()
+            .filter(|(v, _)| active_vars.contains(v))
+            .collect();
         let (lo, hi) = ends(&self.values[target]);
         let mut mag = lo.unsigned_abs().max(hi.unsigned_abs()) as i128;
-        for (_, w_xs, _) in w_factors {
-            let max_w = *w_xs.iter().max().unwrap_or(&1);
-            if !small(max_w) {
-                return None;
+        let mut small_w: Vec<(u32, List)> = Vec::with_capacity(active_w.len());
+        for (v, w_xs) in &active_w {
+            let mut list = Vec::with_capacity(w_xs.len());
+            let mut max_w = 1i64;
+            for x in w_xs {
+                let x64 = num_traits::ToPrimitive::to_i64(x)?;
+                if !small(x64) {
+                    return None;
+                }
+                max_w = max_w.max(x64);
+                list.push(x64);
             }
             mag = mag.checked_mul(max_w as i128)?;
             if !i64::try_from(mag).is_ok_and(small) {
                 return None;
             }
+            small_w.push((*v, list.into()));
         }
-        let mut steps = self.steps(&[(1, target)])?;
-        for (v, w_xs, _) in w_factors {
+        let mut steps = steps_base;
+        for (v, w_xs) in small_w {
             let last = (steps.len() - 1) as u32;
             let w_id = steps.len() as u32;
-            steps.push(Step::Read(*v, w_xs.clone()));
+            steps.push(Step::Read(v, w_xs));
             steps.push(Step::Times(last, w_id));
         }
         let mut q_num = q.clone();
         q_num.target = steps;
-        let denom = match q.products(&[w_factors.to_vec()], left, usage)? {
+        let active_w_owned: Vec<(u32, Vec<Int>)> = active_w.into_iter().cloned().collect();
+        let denom = match q.products_big(&[active_w_owned], left, usage)? {
             Ok(mut v) => v.pop().unwrap(),
             Err(e) => return Some(Err(e)),
         };
@@ -1425,9 +1461,9 @@ impl Graph {
         };
         if let Some(Measure::Probability(_)) = self.measure {
             if self.has_weights() {
-                let scaled = r.scaled_weights()?;
-                let w_given = r.weight_factors(&scaled)?;
-                let all = match q.products(&[w_given], left, usage)? {
+                let scaled = r.scaled_weights_big();
+                let w_given = r.weight_factors_big(&scaled)?;
+                let all = match q.products_big(&[w_given], left, usage)? {
                     Ok(mut v) => v.pop().unwrap(),
                     Err(e) => return Some(Err(e)),
                 };
@@ -1436,9 +1472,9 @@ impl Graph {
                 }
                 let some = match r.shorten(&self.rows, left)? {
                     Ok(true) => {
-                        let w_event = r.weight_factors(&scaled)?;
+                        let w_event = r.weight_factors_big(&scaled)?;
                         let qe = r.question(&self.rows, true)?;
-                        match qe.products(&[w_event], left, usage)? {
+                        match qe.products_big(&[w_event], left, usage)? {
                             Ok(mut v) => Ok(v.pop().unwrap()),
                             Err(e) => Err(e),
                         }
@@ -1502,8 +1538,8 @@ impl Graph {
                 })
             };
             if self.has_weights() {
-                let scaled = r.scaled_weights()?;
-                let w_factors = r.weight_factors(&scaled)?;
+                let scaled = r.scaled_weights_big();
+                let w_factors = r.weight_factors_big(&scaled)?;
                 return Some(
                     match r.weighted_expectation(&mut q, apart.as_ref(), &w_factors, left, usage)? {
                         Err(e) => Err(e),

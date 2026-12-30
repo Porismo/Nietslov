@@ -123,6 +123,19 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Wave 1 Markov, weighted space, and SOS structural performance
+
+Run `nietslov run perf-wave1-markov-sos --output results` outside the checkout.
+The [study](perf_wave1_markov_sos.rs) verifies exact answers, replay, and
+release-mode timings for the PR-P2 upgrades: Tarjan SCC + Grassmann–Taksar–Heyman
+(1985) + Dixon $p$-adic Markov chains scaling cleanly from 12 through 100 states
+and `at(100, ...)` transient queries (lifting the old 8-constraint `Model`,
+`WIDTH = 63`, and `MAX_TRANSIENT_VARS = 120` walls), 16-variable $10^{20}$-weighted
+finite expectations via `BigFactor` `Product(Int)` DP (avoiding $2^{16}$ Cartesian
+enumeration), and decomposed Positivstellensatz/SOS refutations (Nullstellensatz
+with non-empty inequalities, infeasible-degree short-circuit before `Long<4>`/`Long<8>`
+SDPs, chordal cliques, cached `Ideal`, and Bareiss fraction-free LDLT).
+
 ## Core algebra structural performance
 
 Run `nietslov run perf-core-algebra --output results` outside the checkout. The

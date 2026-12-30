@@ -58,7 +58,7 @@ fn collected_products_preserve_multiplicity() {
     let direct = m.clone();
     assert_eq!(direct.compile().unwrap(), r.compiled);
     assert!(c.verify_against(&m, None).unwrap());
-    let changed = r.compiled.replacen("(2)*", "(3)*", 1);
+    let changed = r.compiled.replace("(2)*", "(3)*");
     assert_ne!(changed, r.compiled);
     c.proof.problem = changed;
     assert!(!c.proof.verify());

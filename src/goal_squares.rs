@@ -1598,16 +1598,34 @@ impl Stage {
 
 /// The sum of gram[i][j] * basis[i] * basis[j].
 fn weave(basis: &[Poly], gram: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
+    let n = basis.len();
+    let two = Q::from_integer(Int::from(2));
     let mut sum = Poly::default();
-    for (b, row) in basis.iter().zip(gram) {
+    for i in 0..n {
+        let b = &basis[i];
         let mut r = Poly::default();
-        for (c, q) in basis.iter().zip(row) {
-            spend(left, price(c.0.values(), q.0.values()))?;
-            q.0.iter().for_each(|(m, q)| r.shifted(c, *m, q));
+        // Exploit Gram symmetry: diagonal once, off-diagonal upper triangle doubled.
+        let diag = &gram[i][i];
+        if !diag.is_zero() {
+            spend(left, price(b.0.values(), diag.0.values()))?;
+            diag.0.iter().for_each(|(m, q)| r.shifted(b, *m, q));
             bounded(r.0.len())?;
         }
-        sum.combine(&b.product(&r, left)?, &Q::one());
-        bounded(sum.0.len())?;
+        for j in (i + 1)..n {
+            let q = &gram[i][j];
+            if q.is_zero() {
+                continue;
+            }
+            let c = &basis[j];
+            spend(left, price(c.0.values(), q.0.values()))?;
+            q.0.iter()
+                .for_each(|(m, coeff)| r.shifted(c, *m, &(coeff * &two)));
+            bounded(r.0.len())?;
+        }
+        if !r.is_zero() {
+            sum.combine(&b.product(&r, left)?, &Q::one());
+            bounded(sum.0.len())?;
+        }
     }
     Ok(sum)
 }
@@ -1714,31 +1732,66 @@ fn glance(a: &[Vec<Q>]) -> Option<bool> {
     (low < 0.0 && top.is_negative()).then_some(false)
 }
 
+/// Bareiss (1968) fraction-free exact symmetric PSD test over `Z` after clearing
+/// the common denominator once (eliminates rational GCD & denominator swell on
+/// rank-deficient PSD Gram matrices).
 fn eliminated(a: &[Vec<Q>], left: &mut usize) -> Result<bool> {
+    use num_integer::Integer;
     let n = a.len();
-    let mut a = a.to_vec();
+    if n == 0 {
+        return Ok(true);
+    }
+    let mut scale = Int::one();
+    for row in a {
+        for v in row {
+            if !v.denom().is_one() {
+                scale = scale.lcm(v.denom());
+            }
+        }
+    }
+    let mut m: Vec<Vec<Int>> = a
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|v| {
+                    if scale.is_one() {
+                        v.numer().clone()
+                    } else {
+                        v.numer() * (&scale / v.denom())
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mut prev = Int::one();
     for k in 0..n {
-        if a[k][k].is_negative() || a[k][k].is_zero() && a[k][k + 1..].iter().any(|v| !v.is_zero())
+        if m[k][k].is_negative()
+            || (m[k][k].is_zero() && m[k][k + 1..].iter().any(|v| !v.is_zero()))
         {
             return Ok(false);
         }
-        if a[k][k].is_zero() {
+        if m[k][k].is_zero() {
             continue;
         }
-        let (head, tail) = a.split_at_mut(k + 1);
-        let top = &head[k];
-        for row in tail.iter_mut() {
-            if row[k].is_zero() {
-                continue;
+        let diag = m[k][k].clone();
+        let top_words = (diag.bits() as usize / 64) + 1;
+        for i in (k + 1)..n {
+            let pivot_col = m[i][k].clone();
+            let col_words = (pivot_col.bits() as usize / 64) + 1;
+            spend(left, (n - k) * top_words.max(col_words))?;
+            for j in i..n {
+                let mut val = &diag * &m[i][j];
+                if !pivot_col.is_zero() && !m[k][j].is_zero() {
+                    val -= &pivot_col * &m[k][j];
+                }
+                let next = if prev.is_one() { val } else { val / &prev };
+                m[i][j] = next.clone();
+                m[j][i] = next;
             }
-            let t = &row[k] / &top[k];
-            // The numbers grow with every step.
-            spend(left, price([&t].into_iter(), top[k..].iter()))?;
-            for j in k..n {
-                let v = &t * &top[j];
-                row[j] -= v;
-            }
+            m[i][k] = Int::zero();
+            m[k][i] = Int::zero();
         }
+        prev = diag;
     }
     Ok(true)
 }
