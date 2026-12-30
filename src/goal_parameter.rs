@@ -2,7 +2,7 @@
 //! in a coordinate gives that coordinate as a quotient of polynomials in
 //! the others. The extremum over the last one is then found exactly.
 use super::{
-    critical::{Kind, Optimum, Quotient, Rule},
+    critical::{Kind, LimitBound, Optimum, Quotient, Rule},
     feasible::charge,
     real::{shared, without, Real},
     sparse::{self, Sparse},
@@ -335,6 +335,36 @@ impl Parameter {
     }
 
     pub(super) fn answer(&self, p: &Problem, left: &mut usize) -> Result<Answer> {
+        if matches!(p.task, Goal::Infimum | Goal::Supremum) {
+            let LimitBound {
+                value,
+                attained,
+                at,
+            } = if p.task == Goal::Infimum {
+                self.objective.infimum(left)?
+            } else {
+                self.objective.supremum(left)?
+            };
+            let example = match at {
+                Some(ref pt) => {
+                    let coords = self.example(pt, left)?;
+                    Some(
+                        p.vars
+                            .iter()
+                            .cloned()
+                            .zip(coords)
+                            .map(|(key, x)| Ok((key, x.number(left)?)))
+                            .collect::<Result<_>>()?,
+                    )
+                }
+                None => None,
+            };
+            return Ok(Answer::LimitBound {
+                value: value.number(left)?,
+                attained,
+                example,
+            });
+        }
         let Optimum { value, at } = if p.task == Goal::Minimum {
             self.objective.minimum(left)?
         } else {
@@ -381,7 +411,9 @@ impl Parameter {
                     && p.admissible(&xs, left)?
                     && (self.objective).attains(&value, at, p.task == Goal::Minimum, left)?
             }
-            Answer::AlgebraicExtremum { .. } => self.answer(p, left)? == *a,
+            Answer::AlgebraicExtremum { .. } | Answer::LimitBound { .. } => {
+                self.answer(p, left)? == *a
+            }
             _ => false,
         };
         valid.then_some(()).ok_or_else(|| INVALID.into())
@@ -420,6 +452,9 @@ impl Problem {
         a: &Answer,
         left: &mut usize,
     ) -> Result<String> {
+        if matches!(self.task, Goal::Infimum | Goal::Supremum) {
+            return Err("an infimum or supremum proof has no Lean export".into());
+        }
         self.parameter(left)?.ok_or(INVALID)?.lean(self, a, left)
     }
 }

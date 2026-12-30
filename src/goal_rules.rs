@@ -67,6 +67,8 @@ rules! {
     IntegerProgram "integer-program" "Solve an unbounded mixed-integer linear system with exact dual, cutting-plane, and branch-and-bound certificates.";
     BinaryQuadratic "binary-quadratic" "Decide a binary quadratic integer equation by the continued fraction of its discriminant.";
     LocalObstruction "local-obstruction" "Refute an integer polynomial system by prime-power Hensel lifting or quadratic-reciprocity factor obstructions.";
+    CellProjection "cell-projection" "Eliminate a real quantifier by exact two-dimensional cylindrical algebraic decomposition.";
+    Telescoping "telescoping" "Find an exact hypergeometric antidifference or C-finite linear recurrence closed form.";
 }
 
 /// A set of rules, written as a list of names.

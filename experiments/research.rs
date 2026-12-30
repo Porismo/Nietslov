@@ -101,6 +101,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::integer_programs),
     },
     Experiment {
+        name: "real-qe-and-series",
+        title: "Do 1D infimum/supremum bounds, 2D Collins CAD quantifier elimination, Gosper hypergeometric sums, and C-finite linear recurrences replay cleanly and export inductive proofs to Lean?",
+        requires: &[],
+        native: Some(experiments::real_qe_and_series),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],

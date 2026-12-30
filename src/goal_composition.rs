@@ -317,6 +317,9 @@ impl Block {
             guards: vec![],
             checks: vec![],
             sum: None,
+            hyper_sum: None,
+            recurrence: None,
+            quantified: vec![],
             matrix: None,
             calculus: None,
         })

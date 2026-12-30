@@ -268,6 +268,12 @@ pub enum Constraint {
         filter: Option<String>,
         require: String,
     },
+    Exists {
+        exists: Names<String>,
+        #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+        require: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -291,6 +297,10 @@ pub enum Goal {
     /// An attaining assignment, or empty for a proved infeasible finite space.
     Maximizer(String),
     Maximum(String),
+    /// Greatest lower bound over a real domain (attained or unattained).
+    Infimum(String),
+    /// Least upper bound over a real domain (attained or unattained).
+    Supremum(String),
     Count(String),
     Sum(String),
     Expectation(String),

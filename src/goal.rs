@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 #[path = "goal_assume.rs"]
 pub(crate) mod assume;
 pub use assume::Assumption;
+#[path = "goal_cad.rs"]
+mod cad;
+pub use cad::CadProof;
 #[path = "goal_calculus.rs"]
 mod calculus;
 #[path = "goal_composition.rs"]
@@ -56,6 +59,9 @@ mod roots;
 pub(crate) mod rules;
 use rules::may;
 pub use rules::{Rule, Rules, RULES};
+#[path = "goal_series_closed.rs"]
+mod series_closed;
+pub use series_closed::{ClosedForm, RecurrenceTerm};
 #[path = "goal_sum.rs"]
 mod sum;
 pub use finite::IndexTrial;
@@ -95,12 +101,15 @@ pub enum Goal {
     Observables,
     Minimum,
     Maximum,
+    Infimum,
+    Supremum,
     Image,
     Count,
     Factor,
     Matrix,
     Eigenvalues,
     Sum,
+    Recurrence,
     Derivative,
     Integral,
 }
@@ -288,6 +297,14 @@ pub enum Answer {
         value: AlgebraicNumber,
         example: BTreeMap<String, AlgebraicNumber>,
     },
+    /// An exact greatest lower bound or least upper bound, whether attained or
+    /// approached asymptotically or at an open boundary.
+    LimitBound {
+        value: AlgebraicNumber,
+        attained: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        example: Option<BTreeMap<String, AlgebraicNumber>>,
+    },
     /// Every element of the declared field except these sorted rationals.
     Cofinite {
         excluded: Vec<String>,
@@ -340,6 +357,24 @@ pub enum Answer {
         upper: String,
         coefficients: Vec<String>,
         below_start: String,
+        value: Option<String>,
+    },
+    /// A hypergeometric sum closed form proved by Gosper telescoping.
+    ClosedSum {
+        start: String,
+        upper: String,
+        formula: String,
+        closed_form: ClosedForm,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
+    /// A C-finite linear recurrence closed form.
+    ClosedSequence {
+        name: String,
+        variable: String,
+        terms: Vec<RecurrenceTerm>,
+        formula: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<String>,
     },
     Derivative {
@@ -485,6 +520,9 @@ struct Problem {
     checks: Vec<input::Check>,
     task: Goal,
     sum: Option<sum::Range>,
+    hyper_sum: Option<Box<series_closed::HyperSum>>,
+    recurrence: Option<Box<series_closed::Recurrence>>,
+    quantified: Vec<cad::QuantifiedClause>,
     matrix: Option<input::Matrix>,
     calculus: Option<calculus::Operation>,
     finite: Option<finite::Domain>,
@@ -528,6 +566,9 @@ impl Problem {
             guards: vec![],
             checks: vec![],
             sum: None,
+            hyper_sum: None,
+            recurrence: None,
+            quantified: vec![],
             matrix: None,
             calculus: None,
             finite: None,
@@ -830,7 +871,10 @@ impl Problem {
         if let Some(space) = &self.space {
             return space.solve(self, left, trace, usage).map(Some);
         }
-        if matches!(self.task, Goal::Minimum | Goal::Maximum) {
+        if matches!(
+            self.task,
+            Goal::Minimum | Goal::Maximum | Goal::Infimum | Goal::Supremum
+        ) {
             let found = if may(Rule::TurningPoint) {
                 self.turning_point(left)?
             } else {
@@ -1453,6 +1497,67 @@ fn direct_search(
     result.unit = p.unit.take();
     result.clauses = std::mem::take(&mut p.clauses);
     let mut left = initial;
+    if let Some(hs) = &p.hyper_sum {
+        let attempt = hs.discover(&mut left);
+        result.work = initial - left;
+        match attempt {
+            Ok(answer) => {
+                result.certificate = Some(Certificate {
+                    schema: SCHEMA.into(),
+                    assumptions: vec![],
+                    composition: None,
+                    projection: None,
+                    finite: None,
+                    problem: problem.into(),
+                    depth: 0,
+                    answer,
+                });
+            }
+            Err(reason) => result.reason = Some(reason),
+        }
+        return result;
+    }
+    if let Some(rec) = &p.recurrence {
+        let attempt = rec.discover(&mut left);
+        result.work = initial - left;
+        match attempt {
+            Ok(answer) => {
+                result.certificate = Some(Certificate {
+                    schema: SCHEMA.into(),
+                    assumptions: vec![],
+                    composition: None,
+                    projection: None,
+                    finite: None,
+                    problem: problem.into(),
+                    depth: 0,
+                    answer,
+                });
+            }
+            Err(reason) => result.reason = Some(reason),
+        }
+        return result;
+    }
+    if !p.quantified.is_empty() {
+        let attempt = cad::solve(p, &mut left);
+        result.work = initial - left;
+        match attempt {
+            Ok(Some((answer, proof))) => {
+                result.certificate = Some(Certificate {
+                    schema: SCHEMA.into(),
+                    assumptions: vec![],
+                    composition: None,
+                    projection: Some(proof),
+                    finite: None,
+                    problem: problem.into(),
+                    depth: 0,
+                    answer,
+                });
+            }
+            Ok(None) => result.reason = Some("quantified real problem unresolved".into()),
+            Err(reason) => result.reason = Some(reason),
+        }
+        return result;
+    }
     if matches!(p.task, Goal::Observables | Goal::Factor) || roots::applies(p) {
         let attempt = match p.task {
             Goal::Observables => p
@@ -2136,6 +2241,38 @@ impl Certificate {
         if p.task == Goal::Observables {
             return Err("missing observable basis".into());
         }
+        if let Some(hs) = &p.hyper_sum {
+            if self.depth != 0
+                || self.projection.is_some()
+                || self.composition.is_some()
+                || self.finite.is_some()
+                || !hs.verify(&self.answer)?
+            {
+                return Err("invalid telescoping sum identity".into());
+            }
+            return Ok(p);
+        }
+        if let Some(rec) = &p.recurrence {
+            if self.depth != 0
+                || self.projection.is_some()
+                || self.composition.is_some()
+                || self.finite.is_some()
+                || !rec.verify(&self.answer)?
+            {
+                return Err("invalid recurrence closed form".into());
+            }
+            return Ok(p);
+        }
+        if !p.quantified.is_empty() {
+            let Some(proof) = &self.projection else {
+                return Err("missing CAD proof".into());
+            };
+            if self.depth != 0 || proof.cad.is_none() {
+                return Err("invalid CAD proof".into());
+            }
+            proof.check(&p, &self.answer, &mut limit)?;
+            return Ok(p);
+        }
         if let Some(proof) = &self.projection {
             if self.depth != 0 || p.space.is_some() || p.periodic.is_some() {
                 return Err("invalid projection depth".into());
@@ -2161,7 +2298,12 @@ impl Certificate {
             }
             return Ok(p);
         }
-        if p.space.is_none() && matches!(p.task, Goal::Minimum | Goal::Maximum) {
+        if p.space.is_none()
+            && matches!(
+                p.task,
+                Goal::Minimum | Goal::Maximum | Goal::Infimum | Goal::Supremum
+            )
+        {
             if self.depth != 0 {
                 return Err("invalid bound depth".into());
             }
@@ -2312,10 +2454,21 @@ impl Certificate {
         if let Some(claimed) = self.claimed()? {
             return squares::lean::lean(claimed, work);
         }
+        if let Some(hs) = &p.hyper_sum {
+            return hs.lean(&p, &self.answer);
+        }
+        if let Some(rec) = &p.recurrence {
+            return rec.lean(&p, &self.answer);
+        }
         if let Some(proof) = &self.projection {
             return proof.lean(&p, &self.answer, &mut { work });
         }
-        if p.space.is_none() && matches!(p.task, Goal::Minimum | Goal::Maximum) {
+        if p.space.is_none()
+            && matches!(
+                p.task,
+                Goal::Minimum | Goal::Maximum | Goal::Infimum | Goal::Supremum
+            )
+        {
             return p.turning_point_lean(&self.answer, &mut { work });
         }
         if let Some(periodic) = &p.periodic {
@@ -2355,8 +2508,12 @@ impl Certificate {
             }
             Answer::RealRoots { .. } => return input::equation::lean(&p, &mut { work }),
             Answer::RealPoints { .. } => return Err("missing RUR projection".into()),
-            Answer::Extremum { .. } | Answer::Bound { .. } | Answer::AlgebraicExtremum { .. } => {
-                return Err("unexpected extremum".into())
+            Answer::Extremum { .. }
+            | Answer::Bound { .. }
+            | Answer::AlgebraicExtremum { .. }
+            | Answer::LimitBound { .. } => return Err("unexpected extremum".into()),
+            Answer::ClosedSum { .. } | Answer::ClosedSequence { .. } => {
+                return Err("missing telescoping problem".into())
             }
             Answer::Derivative { .. } | Answer::Antiderivative { .. } | Answer::Integral { .. } => {
                 return calculus::proof(&p, &self.answer)

@@ -520,6 +520,22 @@ Diophantine problems:
   identities `scale(t) * f(x) == A(t)*U(x)^2 + B(t)*V(x)^2 + C(t)*W(x)^2`
   refute Mordell curves and Diophantine surfaces that have solutions modulo
   every modulus. Every certificate replays independently without search.
+- **`cell-projection` (`projection.cad`)**: Exact two-dimensional Collins
+  Cylindrical Algebraic Decomposition eliminates `forall x [where ...]: ...`
+  and `exists x [where ...]: ...` clauses over a single real parameter (in
+  both `Model` and real-quantified `manifest` declarations). Bareiss
+  fraction-free Sylvester resultants, discriminants, and exact algebraic fiber
+  sign evaluation certify `impossible`, `find`, `minimum`, `maximum`,
+  `infimum`, and `supremum` goals (returning `Answer::LimitBound` when a
+  1D or quantified bound is approached without attainment).
+- **`telescoping` (`Answer::ClosedSum` and `Answer::ClosedSequence`)**:
+  Exact Gosper hypergeometric telescoping (`Sum EXPR for i=A..B` for rational,
+  exponential-polynomial, and factorial summands) and C-finite linear
+  recurrence closed forms (`Recurrence a(0)=..., a(1)=...; a(n)=... [; at n=K]`
+  over `Q` and quadratic extensions `Q(sqrt(d))`). Certificates verify the
+  telescoping or recurrence identities algebraically without search and export
+  standalone Lean 4.37.1 inductive proofs for rational/exponential-polynomial
+  sums and rational-root recurrences.
 
 The order of the steps does not depend on the budget, so the reported `work`
 is enough to repeat an answer. `Count EQUATIONS over nonnegative integers`

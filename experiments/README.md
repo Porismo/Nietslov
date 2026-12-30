@@ -109,6 +109,20 @@ obstructions (`local-obstruction`: projective cubic Hensel lifting modulo 4 and
 4.37.1 proof export on pure-integer MILP and Pell witness cases and confirming
 that four tampered certificates fail replay.
 
+## Real quantifier elimination and symbolic series
+
+Run `nietslov run real-qe-and-series --output results` outside the checkout.
+The [study](real_qe_and_series.rs) verifies 17 exact cases across 1D
+`infimum`/`supremum` (`LimitBound`), 2D Collins CAD real quantifier
+elimination (`cell-projection`: universal, existential, guarded, algebraic
+critical points, unattained open bounds, and quantified impossibility), Gosper
+hypergeometric sums (`telescoping`: rational, exponential-polynomial, and
+factorial summands, both numeric and symbolic), and C-finite linear recurrences
+(distinct rational roots, repeated roots, and quadratic surds such as
+Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
+rational/exponential-polynomial sums and rational-root recurrences and verifying
+that three tampered certificates fail replay.
+
 ## Rational witness width
 
 Run `nietslov run witness-width --output witnesses` outside the checkout

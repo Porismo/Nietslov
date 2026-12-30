@@ -1939,19 +1939,75 @@ fn lower(
                 filter,
                 require,
             } => {
-                if forall.is_empty() || forall.len() > 8 {
-                    return Err("expected 1 to 8 indices".into());
+                if !finite
+                    && forall.len() == 1
+                    && forall.values().next().map(String::as_str) == Some("real")
+                {
+                    let (var, _) = forall.iter().next().unwrap();
+                    c.bind(var)?;
+                    c.cells
+                        .insert(var.clone(), BTreeMap::from([(vec![], var.clone())]));
+                    let compiled = (|| -> Result<String> {
+                        let req = c.predicate(require)?.join(" & ");
+                        match filter {
+                            Some(f) => {
+                                let flt = c.predicate(f)?.join(" & ");
+                                Ok(format!("forall {var} where {flt}: {req}"))
+                            }
+                            None => Ok(format!("forall {var}: {req}")),
+                        }
+                    })();
+                    c.cells.shift_remove(var);
+                    c.used.shift_remove(var);
+                    let clause = compiled.map_err(|e| format!("constraints[{number}]: {e}"))?;
+                    tests.insert(clause);
+                } else {
+                    if forall.is_empty() || forall.len() > 8 {
+                        return Err("expected 1 to 8 indices".into());
+                    }
+                    let vars = forall
+                        .iter()
+                        .map(|(x, y)| (x.as_str(), y.as_str()))
+                        .collect::<Vec<_>>();
+                    let before = c.predicates;
+                    c.each(&vars, filter.as_deref(), require, &mut tests)
+                        .map_err(|e| format!("constraints[{number}]: {e}"))?;
+                    if before == c.predicates {
+                        return Err("empty quantified restriction".into());
+                    }
                 }
-                let vars = forall
-                    .iter()
-                    .map(|(x, y)| (x.as_str(), y.as_str()))
-                    .collect::<Vec<_>>();
-                let before = c.predicates;
-                c.each(&vars, filter.as_deref(), require, &mut tests)
-                    .map_err(|e| format!("constraints[{number}]: {e}"))?;
-                if before == c.predicates {
-                    return Err("empty quantified restriction".into());
+            }
+            Constraint::Exists {
+                exists,
+                filter,
+                require,
+            } => {
+                if finite
+                    || exists.len() != 1
+                    || exists.values().next().map(String::as_str) != Some("real")
+                {
+                    return Err(format!(
+                        "constraints[{number}]: exists requires a single real variable on a real model"
+                    ));
                 }
+                let (var, _) = exists.iter().next().unwrap();
+                c.bind(var)?;
+                c.cells
+                    .insert(var.clone(), BTreeMap::from([(vec![], var.clone())]));
+                let compiled = (|| -> Result<String> {
+                    let req = c.predicate(require)?.join(" & ");
+                    match filter {
+                        Some(f) => {
+                            let flt = c.predicate(f)?.join(" & ");
+                            Ok(format!("exists {var} where {flt}: {req}"))
+                        }
+                        None => Ok(format!("exists {var}: {req}")),
+                    }
+                })();
+                c.cells.shift_remove(var);
+                c.used.shift_remove(var);
+                let clause = compiled.map_err(|e| format!("constraints[{number}]: {e}"))?;
+                tests.insert(clause);
             }
         }
     }
@@ -2135,6 +2191,8 @@ fn lower(
                     "maximum {}",
                     c.target(s, &mut rows, &mut facts, true, finite)?
                 ),
+                Goal::Infimum(s) if !finite => format!("infimum {}", c.expr(s, 0)?),
+                Goal::Supremum(s) if !finite => format!("supremum {}", c.expr(s, 0)?),
                 Goal::Sum(s) if finite => format!("sum {}", c.expr(s, 0)?),
                 Goal::Expectation(s) if finite => format!("expectation {}", c.expr(s, 0)?),
                 Goal::Probability(s) if finite => {
