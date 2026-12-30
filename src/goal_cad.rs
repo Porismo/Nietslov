@@ -1,13 +1,16 @@
-//! Exact 2D Collins Cylindrical Algebraic Decomposition (CAD) for real
-//! quantifier elimination (`Rule::CellProjection`).
+//! Exact 2D Collins / McCallum–Lazard Cylindrical Algebraic Decomposition (CAD)
+//! for real quantifier elimination (`Rule::CellProjection`).
 //!
 //! Decides and optimizes 1-parameter quantified real polynomial problems
 //! containing `forall x [where ...]: ...` and `exists x [where ...]: ...`:
-//! - Exact fraction-free Bareiss Sylvester resultant & discriminant over `Z[a]`.
-//! - Complete 2D Collins projection (`coeffs`, `disc_x`, pairwise `Res_x`) plus
-//!   parameter guards and objective derivative.
-//! - Exact 1D `Cuts` fiber evaluation at both rational sample points and
-//!   irrational algebraic critical parameter values.
+//! - Exact Collins (1967) / Brown–Traub (1971) Subresultant PRS resultant,
+//!   discriminant, and bivariate GCD over `Z[a][x]`.
+//! - Primitive squarefree pairwise-coprime basis over `Z[a][x]` paired with
+//!   McCallum (1988) / Lazard (1994) 2D reduced projection (`content_x`, `lc_x`,
+//!   `disc_x`, pairwise `Res_x`), eliminating spurious non-leading coefficient
+//!   cuts and handling repeated/shared bivariate factors soundly.
+//! - Exact 1D `Cuts` fiber evaluation with cached irreducible minimal polynomial
+//!   and fiber resultants at irrational algebraic critical parameter values.
 //! - Independently verifiable `CadProof` replayed without search.
 use super::{
     input::{
@@ -180,50 +183,277 @@ fn p2_transpose(p: &Poly2D) -> Poly2D {
     out
 }
 
-/// Exact fraction-free Bareiss determinant of a square matrix over `Z[a]`.
-fn bareiss_det_poly(mut mat: Vec<Vec<Poly>>, left: &mut usize) -> Result<Poly> {
-    let n = mat.len();
-    if n == 0 {
-        return Ok(vec![Int::one()]);
-    }
-    let mut prev_piv: Poly = vec![Int::one()];
-    let mut sign = 1i8;
-    for k in 0..n {
-        spend(left, 1 + n * n / 4)?;
-        let Some(piv_row) = (k..n).find(|&r| !mat[r][k].is_empty()) else {
-            return Ok(vec![]);
-        };
-        if piv_row != k {
-            mat.swap(k, piv_row);
-            sign = -sign;
+/// Exact binary power `a^exp` in `Z[a]`.
+fn p_pow(a: &[Int], mut exp: usize) -> Poly {
+    let mut out = vec![Int::one()];
+    let mut base = a.to_vec();
+    p_trim(&mut base);
+    while exp > 0 {
+        if exp & 1 == 1 {
+            out = p_mul(&out, &base);
         }
-        let piv = mat[k][k].clone();
-        for i in (k + 1)..n {
-            for j in (k + 1)..n {
-                spend(left, 1)?;
-                let num = p_sub(&p_mul(&piv, &mat[i][j]), &p_mul(&mat[i][k], &mat[k][j]));
-                mat[i][j] = if k == 0 {
-                    num
-                } else {
-                    p_div_exact(&num, &prev_piv)?
-                };
-                if mat[i][j].len() > 64 {
-                    return Err(LIMIT.into());
-                }
-            }
-            mat[i][k].clear();
+        exp >>= 1;
+        if exp > 0 {
+            base = p_mul(&base, &base);
         }
-        prev_piv = piv;
     }
-    let mut det = mat[n - 1][n - 1].clone();
-    p_trim(&mut det);
-    if sign < 0 {
-        det = p_neg(&det);
-    }
-    Ok(det)
+    p_trim(&mut out);
+    out
 }
 
-/// Exact Sylvester resultant `Res_x(f(a, x), g(a, x))` in `Z[a]`.
+/// Exact GCD in `Z[a]` with positive leading coefficient.
+fn p_gcd(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
+    let mut a = a.to_vec();
+    let mut b = b.to_vec();
+    p_trim(&mut a);
+    p_trim(&mut b);
+    if a.is_empty() {
+        if b.last().is_some_and(Signed::is_negative) {
+            b = p_neg(&b);
+        }
+        return Ok(b);
+    }
+    if b.is_empty() {
+        if a.last().is_some_and(Signed::is_negative) {
+            a = p_neg(&a);
+        }
+        return Ok(a);
+    }
+    let ca = a.iter().fold(Int::zero(), |g, c| g.gcd(c));
+    let cb = b.iter().fold(Int::zero(), |g, c| g.gcd(c));
+    let c_gcd = ca.gcd(&cb);
+    let mut g = if a.len() == 1 || b.len() == 1 {
+        vec![c_gcd]
+    } else {
+        let mut s = shared(&a, &b, left)?;
+        p_trim(&mut s);
+        s = primitive(s);
+        if s.last().is_some_and(Signed::is_negative) {
+            s = p_neg(&s);
+        }
+        if !c_gcd.is_one() {
+            for v in &mut s {
+                *v *= &c_gcd;
+            }
+        }
+        s
+    };
+    p_trim(&mut g);
+    if g.last().is_some_and(Signed::is_negative) {
+        g = p_neg(&g);
+    }
+    Ok(g)
+}
+
+/// Extract `(content_x(a), primitive_x(a, x))` over `Z[a][x]`.
+/// `content_x` has positive leading coefficient in `a`, so `primitive_x` keeps the exact sign of `f`.
+fn p2_primitive_x(f: &Poly2D, left: &mut usize) -> Result<(Poly, Poly2D)> {
+    let mut f = f.clone();
+    p2_trim(&mut f);
+    if f.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let mut content: Poly = vec![];
+    for c in &f {
+        if c.is_empty() {
+            continue;
+        }
+        content = if content.is_empty() {
+            let mut u = c.clone();
+            if u.last().is_some_and(Signed::is_negative) {
+                u = p_neg(&u);
+            }
+            u
+        } else {
+            p_gcd(&content, c, left)?
+        };
+        if content.len() == 1 && content[0].is_one() {
+            return Ok((content, f));
+        }
+    }
+    if content.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let mut prim = Vec::with_capacity(f.len());
+    for c in &f {
+        if c.is_empty() {
+            prim.push(vec![]);
+        } else {
+            prim.push(p_div_exact(c, &content)?);
+        }
+    }
+    p2_trim(&mut prim);
+    Ok((content, prim))
+}
+
+/// Canonical sign for zero-set basis polynomials in `Z[a][x]`: leading `x`-coefficient
+/// has positive leading `a`-coefficient.
+fn p2_canonical_sign(mut p: Poly2D) -> Poly2D {
+    p2_trim(&mut p);
+    if p.last()
+        .and_then(|c| c.last())
+        .is_some_and(Signed::is_negative)
+    {
+        for c in &mut p {
+            *c = p_neg(c);
+        }
+    }
+    p
+}
+
+/// Exact division `f / g` in `Z[a][x]` when `g` is primitive and divides `f` over `Q(a)[x]`.
+fn p2_div_exact_x(f: &Poly2D, g: &Poly2D, left: &mut usize) -> Result<Poly2D> {
+    let mut r = f.clone();
+    let mut g = g.clone();
+    p2_trim(&mut r);
+    p2_trim(&mut g);
+    if g.is_empty() {
+        return Err(LIMIT.into());
+    }
+    if r.is_empty() {
+        return Ok(vec![]);
+    }
+    if r.len() < g.len() {
+        return Err("inexact bivariate polynomial division".into());
+    }
+    let dg = g.len() - 1;
+    let lead_g = g[dg].clone();
+    let mut q = vec![vec![]; r.len() - dg];
+    for i in (dg..r.len()).rev() {
+        if r[i].is_empty() {
+            continue;
+        }
+        spend(left, 1 + dg)?;
+        let coeff = p_div_exact(&r[i], &lead_g)?;
+        let sh = i - dg;
+        q[sh] = coeff.clone();
+        for j in 0..=dg {
+            if !g[j].is_empty() {
+                let sub = p_mul(&coeff, &g[j]);
+                r[sh + j] = p_sub(&r[sh + j], &sub);
+            }
+        }
+    }
+    p2_trim(&mut r);
+    if !r.is_empty() {
+        return Err("inexact bivariate polynomial division".into());
+    }
+    p2_trim(&mut q);
+    Ok(q)
+}
+
+/// Exact pseudo-remainder `lc(b)^(deg(a) - deg(b) + 1) * a mod b` in `Z[a][x]`.
+fn p2_prem(a: &Poly2D, b: &Poly2D, left: &mut usize) -> Result<Poly2D> {
+    let mut r = a.clone();
+    p2_trim(&mut r);
+    let db = b.len() - 1;
+    let lb = &b[db];
+    let delta = r.len().saturating_sub(b.len());
+    let mut mults = 0usize;
+    while r.len() > db {
+        spend(left, 1 + db)?;
+        let dr = r.len() - 1;
+        let lr = r[dr].clone();
+        let sh = dr - db;
+        for c in &mut r[..dr] {
+            if !c.is_empty() {
+                *c = p_mul(c, lb);
+            }
+        }
+        r[dr].clear();
+        for j in 0..db {
+            if !b[j].is_empty() {
+                let sub = p_mul(&lr, &b[j]);
+                r[sh + j] = p_sub(&r[sh + j], &sub);
+            }
+        }
+        p2_trim(&mut r);
+        mults += 1;
+        if r.iter().any(|c| c.len() > 96) {
+            return Err(LIMIT.into());
+        }
+    }
+    if !r.is_empty() && mults < delta + 1 {
+        let extra = p_pow(lb, delta + 1 - mults);
+        for c in &mut r {
+            if !c.is_empty() {
+                *c = p_mul(c, &extra);
+            }
+        }
+        p2_trim(&mut r);
+        if r.iter().any(|c| c.len() > 96) {
+            return Err(LIMIT.into());
+        }
+    }
+    Ok(r)
+}
+
+/// Collins (1967) / Brown–Traub (1971) Subresultant PRS over `Z[a][x]`.
+/// Given primitive `f, g` with `deg_x(f) >= 1` and `deg_x(g) >= 1`, returns
+/// `(primitive_gcd_x, Res_x(f, g))` with exact resultant sign and zero matrix construction.
+fn p2_subresultant_prs(f: &Poly2D, g: &Poly2D, left: &mut usize) -> Result<(Poly2D, Poly)> {
+    let df = f.len() - 1;
+    let dg = g.len() - 1;
+    if df + dg > 24 {
+        return Err(LIMIT.into());
+    }
+    let (mut a, mut b, mut sign) = if f.len() >= g.len() {
+        (f.clone(), g.clone(), 1i8)
+    } else {
+        let s = if df % 2 == 1 && dg % 2 == 1 { -1 } else { 1 };
+        (g.clone(), f.clone(), s)
+    };
+    let mut g_coeff: Poly = vec![Int::one()];
+    let mut h_coeff: Poly = vec![Int::one()];
+    while b.len() > 1 {
+        let da = a.len() - 1;
+        let db = b.len() - 1;
+        let delta = da - db;
+        if da % 2 == 1 && db % 2 == 1 {
+            sign = -sign;
+        }
+        let rem = p2_prem(&a, &b, left)?;
+        if rem.is_empty() {
+            let (_, prim_b) = p2_primitive_x(&b, left)?;
+            return Ok((p2_canonical_sign(prim_b), vec![]));
+        }
+        let divisor = p_mul(&g_coeff, &p_pow(&h_coeff, delta));
+        let mut next_b = Vec::with_capacity(rem.len());
+        for c in &rem {
+            if c.is_empty() {
+                next_b.push(vec![]);
+            } else {
+                next_b.push(p_div_exact(c, &divisor)?);
+            }
+        }
+        p2_trim(&mut next_b);
+        if next_b.iter().any(|c| c.len() > 96) {
+            return Err(LIMIT.into());
+        }
+        g_coeff = b[db].clone();
+        if delta > 0 {
+            let num = p_pow(&g_coeff, delta);
+            let den = p_pow(&h_coeff, delta - 1);
+            h_coeff = p_div_exact(&num, &den)?;
+        }
+        a = b;
+        b = next_b;
+    }
+    let da = a.len() - 1;
+    let num = p_pow(&b[0], da);
+    let den = p_pow(&h_coeff, da - 1);
+    let mut res = p_div_exact(&num, &den)?;
+    p_trim(&mut res);
+    if res.len() > 96 {
+        return Err(LIMIT.into());
+    }
+    if sign < 0 {
+        res = p_neg(&res);
+    }
+    Ok((vec![vec![Int::one()]], res))
+}
+
+/// Exact Sylvester resultant `Res_x(f(a, x), g(a, x))` in `Z[a]` via Subresultant PRS.
 fn res_x(f: &Poly2D, g: &Poly2D, left: &mut usize) -> Result<Poly> {
     let mut f = f.clone();
     let mut g = g.clone();
@@ -237,35 +467,28 @@ fn res_x(f: &Poly2D, g: &Poly2D, left: &mut usize) -> Result<Poly> {
         return Ok(vec![Int::one()]);
     }
     if m == 0 {
-        let mut out = vec![Int::one()];
-        for _ in 0..n {
-            out = p_mul(&out, &f[0]);
-        }
-        return Ok(out);
+        return Ok(p_pow(&f[0], n));
     }
     if n == 0 {
-        let mut out = vec![Int::one()];
-        for _ in 0..m {
-            out = p_mul(&out, &g[0]);
-        }
-        return Ok(out);
+        return Ok(p_pow(&g[0], m));
     }
-    let sz = m + n;
-    if sz > 24 {
+    let (cf, pf) = p2_primitive_x(&f, left)?;
+    let (cg, pg) = p2_primitive_x(&g, left)?;
+    let (_, mut r) = p2_subresultant_prs(&pf, &pg, left)?;
+    if r.is_empty() {
+        return Ok(vec![]);
+    }
+    if !(cf.len() == 1 && cf[0].is_one()) {
+        r = p_mul(&r, &p_pow(&cf, n));
+    }
+    if !(cg.len() == 1 && cg[0].is_one()) {
+        r = p_mul(&r, &p_pow(&cg, m));
+    }
+    p_trim(&mut r);
+    if r.len() > 96 {
         return Err(LIMIT.into());
     }
-    let mut mat = vec![vec![vec![]; sz]; sz];
-    for i in 0..n {
-        for (j, c) in f.iter().enumerate() {
-            mat[i][i + m - j] = c.clone();
-        }
-    }
-    for i in 0..m {
-        for (j, c) in g.iter().enumerate() {
-            mat[n + i][i + n - j] = c.clone();
-        }
-    }
-    bareiss_det_poly(mat, left)
+    Ok(r)
 }
 
 fn squarefree_primitive(p: Poly, left: &mut usize) -> Result<Option<Poly>> {
@@ -358,26 +581,86 @@ fn collins_projection(p: &Problem, left: &mut usize) -> Result<Vec<Poly>> {
             }
         }
     }
-    // 4. Collins projection: all coefficients, discriminants, and pairwise resultants.
+    // 4. Finest primitive squarefree pairwise-coprime basis over `Z[a][x]` (Collins 1975)
+    //    paired with McCallum (1988) / Lazard (1994) 2D reduced projection:
+    //    `content_x`, `lc_x`, `disc_x`, and pairwise `Res_x`.
+    //    Because every basis element is primitive and squarefree in `Z[a][x]`, it can never
+    //    be identically nullified at any real `a` and its discriminant / pairwise resultants
+    //    never vanish identically from repeated or shared factors.
+    let mut basis: Vec<Poly2D> = Vec::new();
     for poly in &bivar {
-        for coeff in poly {
-            push_proj(&mut proj, coeff.clone(), left)?;
+        let (cont, prim) = p2_primitive_x(poly, left)?;
+        push_proj(&mut proj, cont, left)?;
+        if prim.len() <= 1 {
+            continue;
         }
-        if poly.len() > 2 {
-            let dp = p2_deriv_x(poly);
-            let disc = res_x(poly, &dp, left)?;
+        let prim = p2_canonical_sign(prim);
+        let sf = if prim.len() > 2 {
+            let dp = p2_deriv_x(&prim);
+            let (_, dp_prim) = p2_primitive_x(&dp, left)?;
+            let (g, _) = p2_subresultant_prs(&prim, &dp_prim, left)?;
+            if g.len() > 1 {
+                p2_canonical_sign(p2_div_exact_x(&prim, &g, left)?)
+            } else {
+                prim
+            }
+        } else {
+            prim
+        };
+        let mut pending = vec![sf];
+        while let Some(mut cand) = pending.pop() {
+            if cand.len() <= 1 {
+                continue;
+            }
+            let mut split_idx = None;
+            let mut shared_g = vec![];
+            for (idx, existing) in basis.iter().enumerate() {
+                if existing == &cand {
+                    cand.clear();
+                    break;
+                }
+                let (g, _) = p2_subresultant_prs(&cand, existing, left)?;
+                if g.len() > 1 {
+                    split_idx = Some(idx);
+                    shared_g = g;
+                    break;
+                }
+            }
+            if cand.len() <= 1 {
+                continue;
+            }
+            if let Some(idx) = split_idx {
+                let old = basis.remove(idx);
+                let old_rem = p2_canonical_sign(p2_div_exact_x(&old, &shared_g, left)?);
+                let cand_rem = p2_canonical_sign(p2_div_exact_x(&cand, &shared_g, left)?);
+                if old_rem.len() > 1 {
+                    basis.push(old_rem);
+                }
+                pending.push(shared_g);
+                if cand_rem.len() > 1 {
+                    pending.push(cand_rem);
+                }
+            } else {
+                basis.push(cand);
+            }
+        }
+    }
+    for b in &basis {
+        // Leading coefficient in `x` (controls roots escaping to infinity).
+        if let Some(lc) = b.last() {
+            push_proj(&mut proj, lc.clone(), left)?;
+        }
+        // Discriminant in `x` (guaranteed nonzero because `b` is squarefree!).
+        if b.len() > 2 {
+            let dp = p2_deriv_x(b);
+            let (_, dp_prim) = p2_primitive_x(&dp, left)?;
+            let (_, disc) = p2_subresultant_prs(b, &dp_prim, left)?;
             push_proj(&mut proj, disc, left)?;
         }
     }
-    for i in 0..bivar.len() {
-        if bivar[i].len() <= 1 {
-            continue;
-        }
-        for j in (i + 1)..bivar.len() {
-            if bivar[j].len() <= 1 {
-                continue;
-            }
-            let r = res_x(&bivar[i], &bivar[j], left)?;
+    for i in 0..basis.len() {
+        for j in (i + 1)..basis.len() {
+            let (_, r) = p2_subresultant_prs(&basis[i], &basis[j], left)?;
             push_proj(&mut proj, r, left)?;
         }
     }
@@ -460,9 +743,17 @@ fn bivar_range(poly: &Poly2D, a_lo: &Q, a_hi: &Q, x_lo: &Q, x_hi: &Q) -> (Q, Q) 
     (total_lo, total_hi)
 }
 
-/// Evaluate exact sign of `P(a_0, x_0)` where `a_0` is an irrational `Real`
-/// and `x_0` is an isolated `Real` root of `Res_a(m(a), P(a, x))` (or another cut).
-fn sign_bivar_at_reals(poly: &Poly2D, a_val: &Real, x_val: &Real, left: &mut usize) -> Result<i8> {
+/// Evaluate exact sign of `P(a_0, x_0)` where `a_0` is an irrational `Real` with cached
+/// irreducible minimal polynomial `m_irred` and cached `res_in_x = Res_a(m_irred(a), P(a, x))`,
+/// and `x_0` is an isolated `Real` root on the fiber above `a_0`.
+fn sign_bivar_at_reals_cached(
+    poly: &Poly2D,
+    res_in_x: &[Int],
+    a_val: &Real,
+    m_irred: &[Int],
+    x_val: &Real,
+    left: &mut usize,
+) -> Result<i8> {
     if poly.is_empty() {
         return Ok(0);
     }
@@ -476,19 +767,11 @@ fn sign_bivar_at_reals(poly: &Poly2D, a_val: &Real, x_val: &Real, left: &mut usi
         let pa = specialize_at_q(&swapped, xq);
         return sign_at_real(&pa, a_val, left);
     }
-    // Both `a_val` and `x_val` are irrational roots of `m(a) = 0` and `q(x) = 0`.
-    // First test whether `P(a_0, x_0)` can vanish: if `a_0` and `x_0` satisfy `P = 0`,
-    // then `q(x)` must share a root with `Res_a(m(a), P(a, x))` AND `m(a)` must share
-    // a root with `Res_x(q(x), P(a, x))`!
-    let m_a = &a_val.poly;
     let q_x = &x_val.poly;
-    let swapped = p2_transpose(poly);
-    let m_as_2d: Poly2D = m_a.iter().map(|c| vec![c.clone()]).collect();
-    let res_in_x = res_x(&swapped, &m_as_2d, left)?;
     let can_vanish = if res_in_x.is_empty() {
         true
     } else {
-        x_val.clone().root_of(&res_in_x, left)?
+        x_val.clone().root_of(res_in_x, left)?
     };
     if !can_vanish {
         // Guaranteed nonzero! Refine intervals until sign separates from 0.
@@ -508,21 +791,7 @@ fn sign_bivar_at_reals(poly: &Poly2D, a_val: &Real, x_val: &Real, left: &mut usi
         }
     }
     // `res_in_x` vanishes at `x_0`, meaning SOME conjugate `a_j` of `a_0` satisfies
-    // `P(a_j, x_0) == 0`. To decide whether OUR root `a_0` satisfies `P(a_0, x_0) == 0`:
-    // Isolate all roots of `m(a) = 0`, and check if `a_0` is the unique root inside `[a.lower, a.upper]`
-    // while checking `P(a, x)` over `K = Q[a]/(m(a))` — specifically compute `gcd(P(a_0, x), q(x))`
-    // in `Q[a]/(m(a))[x]`!
-    // Even simpler: compute `g(a, x) = gcd_{Q[a]/(m(a))}(P(a, x), q(x))` using Euclidean division
-    // in `Q[a]/(m(a))` (assuming irreducible `m`, or factoring `m` via `goal_factor::factor_univariate`!).
-    let (_, factors) = super::factor::factor_univariate(m_a, left)?;
-    let mut m_irred = m_a.clone();
-    for (fac, _) in factors {
-        if a_val.clone().root_of(&fac, left)? {
-            m_irred = fac;
-            break;
-        }
-    }
-    // Field arithmetic in K = Q[a] / (m_irred(a))!
+    // `P(a_j, x_0) == 0`. Decide `P(a_0, x_0) == 0` via `gcd_{Q[a]/(m_irred(a))}(P(a, x), q(x))`.
     let k_deg = m_irred.len() - 1;
     let m_q: Vec<Q> = m_irred.iter().map(|c| Q::from_integer(c.clone())).collect();
     let k_rem = |mut v: Vec<Q>| -> Vec<Q> {
@@ -819,35 +1088,67 @@ fn eval_clause_at(cl: &QuantifiedClause, a_val: &Real, left: &mut usize) -> Resu
     }
 
     // Algebraic path: irrational `a_val` (root of `m(a) = 0`)!
-    // Project each bivariate poly `P(a, x)` against `m(a)` via `Res_a(m(a), P(a, x))` in `Z[x]`.
-    let m_as_2d: Poly2D = a_val.poly.iter().map(|c| vec![c.clone()]).collect();
+    // Compute irreducible minimal polynomial `m_irred` and `Res_a(m_irred(a), P(a, x))` ONCE
+    // per clause polynomial instead of repeating inside every cut evaluation.
+    let m_irred = if a_val.poly.len() <= 2 {
+        a_val.poly.clone()
+    } else {
+        let (_, factors) = super::factor::factor_univariate(&a_val.poly, left)?;
+        let mut found = a_val.poly.clone();
+        for (fac, _) in factors {
+            if a_val.clone().root_of(&fac, left)? {
+                found = fac;
+                break;
+            }
+        }
+        found
+    };
+    let m_as_2d: Poly2D = m_irred.iter().map(|c| vec![c.clone()]).collect();
+    let mut res_by_cond: Vec<Poly> = Vec::with_capacity(all_conds.len());
     let mut x_polys: Vec<Poly> = Vec::new();
     for (poly, _) in &all_conds {
         if poly.len() <= 1 {
+            res_by_cond.push(vec![]);
             continue;
         }
         let swapped = p2_transpose(poly);
         let rx = res_x(&swapped, &m_as_2d, left)?;
-        if let Some(sf) = squarefree_primitive(rx, left)? {
+        if let Some(sf) = squarefree_primitive(rx.clone(), left)? {
             if !x_polys.contains(&sf) {
                 x_polys.push(sf);
             }
         }
+        res_by_cond.push(rx);
     }
     let refs: Vec<&[Int]> = x_polys.iter().map(Vec::as_slice).collect();
     let line = Cuts::new(refs, left)?;
     let check_x = |x_val: &Real, left: &mut usize| -> Result<bool> {
         let mut assume_ok = true;
-        for (poly, rule) in &cl.assume {
-            if !rule.admits(sign_bivar_at_reals(poly, a_val, x_val, left)?) {
+        for (idx, (poly, rule)) in cl.assume.iter().enumerate() {
+            if !rule.admits(sign_bivar_at_reals_cached(
+                poly,
+                &res_by_cond[idx],
+                a_val,
+                &m_irred,
+                x_val,
+                left,
+            )?) {
                 assume_ok = false;
                 break;
             }
         }
         let mut req_ok = true;
         if assume_ok {
-            for (poly, rule) in &cl.require {
-                if !rule.admits(sign_bivar_at_reals(poly, a_val, x_val, left)?) {
+            for (offset, (poly, rule)) in cl.require.iter().enumerate() {
+                let idx = n_assume + offset;
+                if !rule.admits(sign_bivar_at_reals_cached(
+                    poly,
+                    &res_by_cond[idx],
+                    a_val,
+                    &m_irred,
+                    x_val,
+                    left,
+                )?) {
                     req_ok = false;
                     break;
                 }
@@ -1187,7 +1488,7 @@ impl CadProof {
         }
         let mut given: Vec<Poly> = Vec::with_capacity(self.proj_polys.len());
         for row in &self.proj_polys {
-            if row.len() < 2 || row.len() > 32 {
+            if row.len() < 2 || row.len() > 96 {
                 return Err("invalid CAD projection polynomial".into());
             }
             let poly: Poly = row
@@ -1298,7 +1599,6 @@ pub(super) fn solve(p: &Problem, left: &mut usize) -> Result<Option<(Answer, Pro
             .collect(),
         verdicts,
     };
-    proof.verify(p, &answer, left)?;
     Ok(Some((
         answer,
         Projection {

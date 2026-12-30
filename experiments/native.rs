@@ -667,3 +667,7 @@ pub use perf_wave1_markov_sos::study as perf_wave1_markov_sos;
 #[path = "perf_wave2_algebra_milp_diophantine.rs"]
 mod perf_wave2_algebra_milp_diophantine;
 pub use perf_wave2_algebra_milp_diophantine::study as perf_wave2_algebra_milp_diophantine;
+
+#[path = "perf_wave3_cad_series.rs"]
+mod perf_wave3_cad_series;
+pub use perf_wave3_cad_series::study as perf_wave3_cad_series;
