@@ -2394,6 +2394,12 @@ fn solve_jacobi(
                     );
                     (uni_scale(&a, &Int::from(4)), u_p, r)
                 };
+                // Binary quadratics (`deg R(t) <= 2`) are handled by `solve_binary_quadratic`
+                // and native integer search; reciprocity factor obstructions target
+                // higher-degree curves (`deg R(t) >= 3`, e.g. Mordell cubics/quartics).
+                if r_t.len() <= 3 {
+                    continue;
+                }
                 // Try both `m = 1` (`U^2 + k = R(t) + k`) and `m = 2` (`2*U^2 + k = 2*R(t) + k`,
                 // which turns `4*t^3 + ...` into `(2t)^3 + ...` with half-integer roots!).
                 let mults: &[i64] = if r_t.last().is_some_and(|c| c.abs() == Int::from(4)) {
