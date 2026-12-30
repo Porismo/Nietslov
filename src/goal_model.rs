@@ -37,6 +37,7 @@ const INVALID: &str = "invalid model declaration";
 const DOMAIN: &str = "model domain violation";
 const MAX: usize = 64;
 
+#[derive(Clone)]
 pub(super) enum Object {
     Scalar(Expr),
     Point([Expr; 2]),
@@ -209,6 +210,9 @@ impl Problem {
             space: None,
             periodic: None,
             sum: None,
+            hyper_sum: None,
+            recurrence: None,
+            quantified,
             matrix: None,
             calculus: None,
             finite: None,
@@ -233,7 +237,7 @@ impl Problem {
             task,
             Goal::Minimum | Goal::Maximum | Goal::Determine | Goal::Impossible
         );
-        if !known || vars.len() > squares::WIDTH {
+        if !known || vars.len() > squares::WIDTH || !quantified.is_empty() {
             return None;
         }
         let poly = |terms: &Terms, den: &Int| -> Option<Poly> {
@@ -774,6 +778,7 @@ struct Model<'a> {
     definitions: BTreeMap<&'a str, (&'a str, &'a str, bool)>,
     constraints: Vec<Expr>,
     guards: Vec<Guard>,
+    quantified: Vec<crate::goal::cad::QuantifiedClause>,
     checks: Vec<Check>,
 }
 
@@ -990,6 +995,8 @@ impl<'a> Model<'a> {
             None => s.split_once(' ').unwrap_or((s, "")),
         };
         match head {
+            "forall" => self.quantified_clause(true, rest),
+            "exists" => self.quantified_clause(false, rest),
             "rel" => self.define(rest),
             "poly" => self.polynomial(rest),
             "seq" => self.sequence(rest),
@@ -1037,6 +1044,76 @@ impl<'a> Model<'a> {
             _ if s.contains(['=', '<', '>']) => self.condition(s, None),
             _ => self.apply(s),
         }
+    }
+
+    fn quantified_clause(&mut self, universal: bool, rest: &str) -> Result<()> {
+        if self.names.len() != 1 || self.quantified.len() >= 8 {
+            return Err("quantified clauses require a single real parameter".into());
+        }
+        let (header, body) = rest
+            .split_once(':')
+            .ok_or("expected ':' in quantified clause")?;
+        let header = header.trim();
+        let (var_part, where_part) = header
+            .split_once(" where ")
+            .map_or((header, None), |(v, w)| (v, Some(w)));
+        let var = name(var_part)?;
+        if self.symbols.contains_key(var) || self.definitions.contains_key(var) {
+            return Err("quantified variable shadows a declared name".into());
+        }
+        let mut local = self.symbols.clone();
+        local.insert(var.to_owned(), Object::Scalar(Expr::Variable(1)));
+        let parse_conj = |text: &str,
+                          checks: &mut Vec<Check>|
+         -> Result<Vec<(crate::goal::cad::Poly2D, critical::Rule)>> {
+            let mut out = Vec::new();
+            for atom in text.split('&') {
+                let atom = atom.trim();
+                if atom.is_empty() {
+                    return Err("empty comparison in quantified clause".into());
+                }
+                let found = ["<=", ">=", "!=", "=", "<", ">"]
+                    .into_iter()
+                    .find_map(|op| atom.split_once(op).map(|(a, b)| (a, op, b)));
+                let Some((a, op, b)) = found else {
+                    return Err("expected comparison in quantified clause".into());
+                };
+                let lhs = expression(a, &local, checks)?;
+                let rhs = expression(b, &local, checks)?;
+                let (expr, rule) = match op {
+                    "=" => (binary('-', lhs, rhs), critical::Rule::Zero),
+                    "!=" => (binary('-', lhs, rhs), critical::Rule::Nonzero),
+                    ">=" => (binary('-', lhs, rhs), critical::Rule::Nonnegative),
+                    ">" => (binary('-', lhs, rhs), critical::Rule::Positive),
+                    "<=" => (binary('-', rhs, lhs), critical::Rule::Nonnegative),
+                    "<" => (binary('-', rhs, lhs), critical::Rule::Positive),
+                    _ => unreachable!(),
+                };
+                let (mut terms, den) = expr.compile(2)?;
+                if den.is_negative() {
+                    for (_, c) in &mut terms {
+                        *c = -c.clone();
+                    }
+                }
+                let poly = crate::goal::cad::compile_bivar(&terms)?;
+                out.push((poly, rule));
+            }
+            Ok(out)
+        };
+        let assume = match where_part {
+            Some(w) => parse_conj(w, &mut self.checks)?,
+            None => Vec::new(),
+        };
+        let require = parse_conj(body, &mut self.checks)?;
+        if require.is_empty() {
+            return Err("empty quantified requirement".into());
+        }
+        self.quantified.push(crate::goal::cad::QuantifiedClause {
+            universal,
+            assume,
+            require,
+        });
+        Ok(())
     }
 
     fn finish(mut self, request: Option<&str>) -> Result<Problem> {
@@ -1113,6 +1190,9 @@ impl<'a> Model<'a> {
             positive_rows: None,
             quotient: None,
             sum: None,
+            hyper_sum: None,
+            recurrence: None,
+            quantified: self.quantified,
             matrix: None,
             calculus: None,
         })
@@ -1222,8 +1302,11 @@ pub(super) fn observation(body: &str) -> Result<(Problem, Goal, Expr)> {
 }
 
 fn extremum(goal: &str) -> Option<(Goal, &str)> {
-    let minimum = goal.strip_prefix("minimum ").map(|s| (Goal::Minimum, s));
-    minimum.or_else(|| Some((Goal::Maximum, goal.strip_prefix("maximum ")?)))
+    goal.strip_prefix("minimum ")
+        .map(|s| (Goal::Minimum, s))
+        .or_else(|| goal.strip_prefix("maximum ").map(|s| (Goal::Maximum, s)))
+        .or_else(|| goal.strip_prefix("infimum ").map(|s| (Goal::Infimum, s)))
+        .or_else(|| goal.strip_prefix("supremum ").map(|s| (Goal::Supremum, s)))
 }
 
 // The extremum of a quotient such as x + 1/x. Keep each divisor, because

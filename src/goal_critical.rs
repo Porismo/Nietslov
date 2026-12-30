@@ -54,7 +54,7 @@ pub(in crate::goal) enum Rule {
 }
 
 impl Rule {
-    fn admits(self, sign: i8) -> bool {
+    pub(in crate::goal) fn admits(self, sign: i8) -> bool {
         match self {
             Self::Positive => sign > 0,
             Self::Nonnegative => sign >= 0,
@@ -80,16 +80,22 @@ pub(in crate::goal) struct Optimum {
     pub at: Real,
 }
 
+pub(in crate::goal) struct LimitBound {
+    pub value: Real,
+    pub attained: bool,
+    pub at: Option<Real>,
+}
+
 // The cuts in increasing order, each with the polynomials that vanish
 // there, and one rational point in every gap around them.
-struct Cuts<'a> {
-    polys: Vec<&'a [Int]>,
-    cuts: Vec<(Real, u128)>,
-    samples: Vec<Q>,
+pub(in crate::goal) struct Cuts<'a> {
+    pub(in crate::goal) polys: Vec<&'a [Int]>,
+    pub(in crate::goal) cuts: Vec<(Real, u128)>,
+    pub(in crate::goal) samples: Vec<Q>,
 }
 
 impl<'a> Cuts<'a> {
-    fn new(polys: Vec<&'a [Int]>, left: &mut usize) -> Result<Self> {
+    pub(in crate::goal) fn new(polys: Vec<&'a [Int]>, left: &mut usize) -> Result<Self> {
         if polys.len() > 128 {
             return Err("condition limit".into());
         }
@@ -132,7 +138,7 @@ impl<'a> Cuts<'a> {
     }
 
     // A polynomial without a root at a cut keeps its sign around it.
-    fn sign(&self, poly: usize, gap: usize, cut: bool) -> i8 {
+    pub(in crate::goal) fn sign(&self, poly: usize, gap: usize, cut: bool) -> i8 {
         if cut && self.cuts[gap].1 >> poly & 1 == 1 {
             return 0;
         }
@@ -140,7 +146,7 @@ impl<'a> Cuts<'a> {
     }
 
     // The conditions come first among the polynomials.
-    fn admits(&self, rules: &[(Poly, Rule)], gap: usize, cut: bool) -> bool {
+    pub(in crate::goal) fn admits(&self, rules: &[(Poly, Rule)], gap: usize, cut: bool) -> bool {
         let mut rules = rules.iter().enumerate();
         rules.all(|(i, (_, rule))| rule.admits(self.sign(i, gap, cut)))
     }
@@ -329,7 +335,73 @@ impl Quotient {
         })
     }
 
+    pub fn supremum(&self, left: &mut usize) -> Result<LimitBound> {
+        let mut p = self.clone();
+        p.num = p.num.into_iter().map(|c| -c).collect();
+        let bound = p.infimum(left)?;
+        Ok(LimitBound {
+            value: bound.value.moved(&-Q::one(), &Q::zero()),
+            attained: bound.attained,
+            at: bound.at,
+        })
+    }
+
+    pub fn infimum(&self, left: &mut usize) -> Result<LimitBound> {
+        let (best, least) = self.lower_analysis(left)?;
+        match (best, least) {
+            (Some((mut bv, at)), Some((mut lv, _))) => {
+                if lv.compare(&mut bv, left)?.is_lt() {
+                    Ok(LimitBound {
+                        value: lv,
+                        attained: false,
+                        at: None,
+                    })
+                } else {
+                    Ok(LimitBound {
+                        value: bv,
+                        attained: true,
+                        at: Some(at),
+                    })
+                }
+            }
+            (Some((bv, at)), None) => Ok(LimitBound {
+                value: bv,
+                attained: true,
+                at: Some(at),
+            }),
+            (None, Some((lv, _))) => Ok(LimitBound {
+                value: lv,
+                attained: false,
+                at: None,
+            }),
+            (None, None) => Err(EMPTY.into()),
+        }
+    }
+
     pub fn minimum(&self, left: &mut usize) -> Result<Optimum> {
+        let (best, mut least) = self.lower_analysis(left)?;
+        let reason = |least: &Option<(Real, bool)>| match least {
+            None => EMPTY,
+            Some((_, true)) => IRRATIONAL,
+            Some((_, false)) => OPEN,
+        };
+        let mut best = best.ok_or_else(|| reason(&least))?;
+        if let Some((x, _)) = &mut least {
+            if x.compare(&mut best.0, left)?.is_lt() {
+                return Err(reason(&least).into());
+            }
+        }
+        Ok(Optimum {
+            value: best.0,
+            at: best.1,
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn lower_analysis(
+        &self,
+        left: &mut usize,
+    ) -> Result<(Option<(Real, Real)>, Option<(Real, bool)>)> {
         // A divisor that is zero everywhere vanishes on every point.
         if self.divisors.iter().any(Vec::is_empty) {
             return Err(if self.inhabited(left)? { POLE } else { EMPTY }.into());
@@ -430,31 +502,22 @@ impl Quotient {
                 None => least = Some((x, marked)),
             }
         }
-        let reason = |least: &Option<(Real, bool)>| match least {
-            None => EMPTY,
-            Some((_, true)) => IRRATIONAL,
-            Some((_, false)) => OPEN,
-        };
         let mut found = found.into_iter();
-        let mut best = found.next().ok_or_else(|| reason(&least))?;
-        for mut next in found {
-            let order = next.0.compare(&mut best.0, left)?;
-            // Among equal values prefer a rational point.
-            if order.is_lt()
-                || order.is_eq() && next.1.exact().is_some() && best.1.exact().is_none()
-            {
-                best = next;
+        let best = if let Some(mut best) = found.next() {
+            for mut next in found {
+                let order = next.0.compare(&mut best.0, left)?;
+                // Among equal values prefer a rational point.
+                if order.is_lt()
+                    || order.is_eq() && next.1.exact().is_some() && best.1.exact().is_none()
+                {
+                    best = next;
+                }
             }
-        }
-        if let Some((x, _)) = &mut least {
-            if x.compare(&mut best.0, left)?.is_lt() {
-                return Err(reason(&least).into());
-            }
-        }
-        Ok(Optimum {
-            value: best.0,
-            at: best.1,
-        })
+            Some(best)
+        } else {
+            None
+        };
+        Ok((best, least))
     }
 
     // A common finite limit at both infinities, if there is one.

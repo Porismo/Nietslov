@@ -1,0 +1,58 @@
+{
+  "title": "Quantified real feasibility and existential parameter optimization",
+  "source": "Exact 2D cylindrical algebraic decomposition decides impossibility and existential constraints across both native Model statements and real-quantified manifests.",
+  "problem": "Model real a; forall x: x^2+a*x+1>=0; a>2; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "existential root constraint on a nonnegative parameter",
+      "problem": "Model real a; exists x: x^2+a*x+1=0; a>=0; minimum a",
+      "expected": "2"
+    },
+    {
+      "change": "manifest with a universal real quantifier",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "a": "real"
+        },
+        "constraints": [
+          {
+            "forall": {
+              "x": "real"
+            },
+            "require": "x^2 + a*x + 1 >= 0"
+          }
+        ],
+        "goal": {
+          "maximum": "a"
+        }
+      },
+      "expected": "2"
+    },
+    {
+      "change": "manifest with a guarded existential real quantifier",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "a": "real"
+        },
+        "constraints": [
+          {
+            "exists": {
+              "x": "real"
+            },
+            "where": "x > 0",
+            "require": "x^2 + a*x + 1 = 0"
+          }
+        ],
+        "goal": {
+          "maximum": "a"
+        }
+      },
+      "expected": "-2"
+    }
+  ]
+}

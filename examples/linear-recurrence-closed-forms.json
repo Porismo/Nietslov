@@ -1,0 +1,26 @@
+{
+  "title": "Exact closed forms for C-finite linear recurrences",
+  "source": "Characteristic polynomial factorization and exact confluent Vandermonde linear algebra solve constant-coefficient linear recurrences over Q and quadratic extensions Q(sqrt(d)), exporting standalone Lean 4.37.1 strong-induction proofs for rational-root recurrences.",
+  "problem": "Recurrence a(0)=1, a(1)=3; a(n)=3*a(n-1)-2*a(n-2); at n=10",
+  "expected": "2047",
+  "changed": [
+    {
+      "change": "repeated rational characteristic root",
+      "problem": "Recurrence a(0)=1, a(1)=4; a(n)=4*a(n-1)-4*a(n-2); at n=10",
+      "expected": "11264"
+    },
+    {
+      "change": "Fibonacci recurrence with quadratic surd characteristic roots",
+      "problem": "Recurrence a(0)=0, a(1)=1; a(n)=a(n-1)+a(n-2); at n=20",
+      "expected": "6765"
+    },
+    {
+      "change": "symbolic closed form for distinct rational roots",
+      "problem": "Recurrence a(0)=1, a(1)=3; a(n)=3*a(n-1)-2*a(n-2)",
+      "expected": {
+        "kind": "closed_sequence",
+        "formula": "-1 + 2*(2)^n"
+      }
+    }
+  ]
+}

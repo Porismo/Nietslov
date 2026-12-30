@@ -1,0 +1,27 @@
+{
+  "title": "Universally quantified polynomial parameter bounds by 2D Collins CAD",
+  "source": "Exact fraction-free Sylvester resultants, discriminants, and fiber sign evaluation eliminate a universal real quantifier to optimize a real parameter, including algebraic critical values and unattained open bounds.",
+  "problem": "Model real a; forall x: x^2+a*x+1>=0; minimum a",
+  "expected": "-2",
+  "changed": [
+    {
+      "change": "irrational algebraic critical point from a quartic inequality",
+      "problem": "Model real a; forall x: x^4+a*x^2+1/2>=0; minimum a",
+      "expected": "-sqrt(2)"
+    },
+    {
+      "change": "strict universal positivity yields an unattained infimum",
+      "problem": "Model real a; forall x: x^2+a*x+1>0; infimum a",
+      "expected": {
+        "kind": "limit_bound",
+        "value": "-2",
+        "attained": false
+      }
+    },
+    {
+      "change": "guarded universal quantifier on a half-line",
+      "problem": "Model real a; forall x where x>=2: x^2+a*x+1>=0; minimum a",
+      "expected": "-5/2"
+    }
+  ]
+}

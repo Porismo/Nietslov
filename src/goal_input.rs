@@ -953,6 +953,20 @@ fn standard(text: &str, deferred: &mut Deferred) -> Result<Problem> {
     if let Some(body) = text.trim().strip_prefix("Theory ") {
         return theory::read(body, &mut deferred.text);
     }
+    if text.trim().starts_with("Recurrence ") {
+        let rec = super::series_closed::parse_recurrence(text.trim())
+            .ok_or_else(|| SYNTAX.to_string())?;
+        let mut p = Problem::observation(Goal::Recurrence, vec![rec.var_name.clone()]);
+        p.recurrence = Some(Box::new(rec));
+        return Ok(p);
+    }
+    if text.trim().starts_with("Sum ") {
+        if let Some(hs) = super::series_closed::parse_hyper_sum(text.trim()) {
+            let mut p = Problem::observation(Goal::Sum, vec![hs.index.to_string()]);
+            p.hyper_sum = Some(Box::new(hs));
+            return Ok(p);
+        }
+    }
     check_commas(text)?;
     direct(text, false)
 }
@@ -1317,6 +1331,9 @@ fn direct(text: &str, fold: bool) -> Result<Problem> {
         checks,
         task,
         sum,
+        hyper_sum: None,
+        recurrence: None,
+        quantified: vec![],
         matrix: None,
         calculus: calculation.map(|c| c.op),
         finite,

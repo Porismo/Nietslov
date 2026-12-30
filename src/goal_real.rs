@@ -20,7 +20,7 @@ pub(in crate::goal) fn trim(mut p: Poly) -> Poly {
     p
 }
 
-pub(super) fn derivative(p: &[Int]) -> Poly {
+pub(in crate::goal) fn derivative(p: &[Int]) -> Poly {
     let terms = p.iter().enumerate().skip(1);
     terms.map(|(i, c)| c * Int::from(i)).collect()
 }
@@ -76,11 +76,11 @@ fn clearing(p: &[Int], den: &Int) -> Int {
     den.pow(p.len().saturating_sub(1) as u32)
 }
 
-pub(super) fn at(p: &[Int], x: &Q) -> Q {
+pub(in crate::goal) fn at(p: &[Int], x: &Q) -> Q {
     Q::new(scaled(p, x), clearing(p, x.denom()))
 }
 
-pub(super) fn sign(p: &[Int], x: &Q) -> i8 {
+pub(in crate::goal) fn sign(p: &[Int], x: &Q) -> i8 {
     scaled(p, x).cmp(&Int::zero()) as i8
 }
 
@@ -120,7 +120,7 @@ fn remainder(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
 }
 
 /// The greatest common divisor, primitive with a positive leading coefficient.
-pub(super) fn shared(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
+pub(in crate::goal) fn shared(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
     charge(left, a.len() + b.len())?;
     let (mut a, mut b) = (a.to_vec(), b.to_vec());
     while b.len() > 1 {
@@ -135,7 +135,7 @@ pub(super) fn shared(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
 }
 
 /// Drop every factor that the second polynomial has too.
-pub(super) fn without(p: Poly, q: &[Int], left: &mut usize) -> Result<Poly> {
+pub(in crate::goal) fn without(p: Poly, q: &[Int], left: &mut usize) -> Result<Poly> {
     let g = shared(&p, q, left)?;
     if g.len() < 2 {
         return Ok(p);
@@ -544,7 +544,7 @@ fn conjugates(xs: &mut [Real], mut p: Poly, left: &mut usize) -> Result<()> {
 /// The values of a polynomial on an interval lie between these two. Over
 /// a common denominator d the steps stay in integers: after k steps the
 /// ends are the value times d^(k-1).
-pub(super) fn range(p: &[Int], lo: &Q, hi: &Q) -> (Q, Q) {
+pub(in crate::goal) fn range(p: &[Int], lo: &Q, hi: &Q) -> (Q, Q) {
     let d = lo.denom().lcm(hi.denom());
     let [l, h] = [lo, hi].map(|x| x.numer() * (&d / x.denom()));
     let (mut a, mut b, mut power) = (Int::zero(), Int::zero(), Int::one());

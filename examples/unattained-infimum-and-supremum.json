@@ -1,0 +1,47 @@
+{
+  "title": "Unattained infimum and supremum over open and unbounded real domains",
+  "source": "Exact 1D critical-point and boundary/asymptotic limit analysis computes greatest lower bounds and least upper bounds even when approached only at open endpoints or infinity.",
+  "problem": "Model real x; x>0; infimum 1/x",
+  "expected": {
+    "kind": "limit_bound",
+    "value": "0",
+    "attained": false
+  },
+  "changed": [
+    {
+      "change": "asymptotic supremum of a bounded rational function",
+      "problem": "Model real x; supremum x^2/(1+x^2)",
+      "expected": {
+        "kind": "limit_bound",
+        "value": "1",
+        "attained": false
+      }
+    },
+    {
+      "change": "attained infimum on an open half-line",
+      "problem": "Model real x; x>0; infimum x+1/x",
+      "expected": {
+        "kind": "limit_bound",
+        "value": "2",
+        "attained": true
+      }
+    },
+    {
+      "change": "manifest infimum over positive reals",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "x": "positive"
+        },
+        "goal": {
+          "infimum": "1/x"
+        }
+      },
+      "expected": {
+        "kind": "limit_bound",
+        "value": "0",
+        "attained": false
+      }
+    }
+  ]
+}

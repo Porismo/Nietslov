@@ -1,0 +1,31 @@
+{
+  "title": "Hypergeometric telescoping sums by Gosper's algorithm",
+  "source": "Gosper's exact rational shift resultant constructs certified antidifferences for rational, exponential-polynomial, and factorial hypergeometric sums, with standalone Lean 4.37.1 inductive proofs for rational and exponential-polynomial families.",
+  "problem": "Sum 1/(i*(i+1)) for i=1..100",
+  "expected": "100/101",
+  "changed": [
+    {
+      "change": "odd-factor rational telescoping sum",
+      "problem": "Sum 1/((2*i-1)*(2*i+1)) for i=1..50",
+      "expected": "50/101"
+    },
+    {
+      "change": "symbolic rational closed form",
+      "problem": "Sum 1/((2*i-1)*(2*i+1)) for i=1..n",
+      "expected": {
+        "kind": "closed_sum",
+        "formula": "(n)/(2*n + 1)"
+      }
+    },
+    {
+      "change": "exponential-polynomial hypergeometric sum",
+      "problem": "Sum i^2*2^i for i=1..10",
+      "expected": "169978"
+    },
+    {
+      "change": "factorial hypergeometric sum",
+      "problem": "Sum i*i! for i=1..10",
+      "expected": "39916799"
+    }
+  ]
+}

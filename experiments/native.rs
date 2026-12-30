@@ -647,3 +647,7 @@ pub use grobner_elimination::study as grobner_elimination;
 #[path = "integer_programs.rs"]
 mod integer_programs;
 pub use integer_programs::study as integer_programs;
+
+#[path = "real_qe_and_series.rs"]
+mod real_qe_and_series;
+pub use real_qe_and_series::study as real_qe_and_series;

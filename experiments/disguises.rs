@@ -143,7 +143,12 @@ fn weaker(row: &str) -> Option<String> {
 
 /// One of the conditions again, or a weaker one.
 fn again(rows: &[&str], dice: &mut Dice) -> Option<String> {
-    let plain = |r: &&&str| !r.starts_with("let ") && !r.starts_with(ASSUMED);
+    let plain = |r: &&&str| {
+        !r.starts_with("let ")
+            && !r.starts_with(ASSUMED)
+            && !r.starts_with("forall ")
+            && !r.starts_with("exists ")
+    };
     let rows: Vec<_> = rows.iter().filter(plain).collect();
     if rows.is_empty() || dice.below(2) == 0 {
         return None;
@@ -324,7 +329,7 @@ fn collect(v: &Value, own: &mut Vec<String>) {
         Value::Object(map) => {
             for (k, x) in map {
                 match k.as_str() {
-                    "given" | "unknowns" | "forall" | "permute" | "tables" => {
+                    "given" | "unknowns" | "forall" | "exists" | "permute" | "tables" => {
                         own.extend(x.as_object().into_iter().flat_map(|m| m.keys().cloned()));
                     }
                     "indices" => {

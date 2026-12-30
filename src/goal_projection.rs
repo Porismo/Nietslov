@@ -71,6 +71,9 @@ pub struct Projection {
     /// Certified Diophantine impossibility proof (Pell period, Hensel, or Jacobi).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diophantine: Option<Box<super::diophantine::DiophantineProof>>,
+    /// Certified 2D Collins CAD proof for a quantified real polynomial problem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cad: Option<Box<super::cad::CadProof>>,
 }
 
 impl Problem {
@@ -798,7 +801,8 @@ impl Projection {
             && self.rur.is_none()
             && self.kkt.is_none()
             && self.milp.is_none()
-            && self.diophantine.is_none();
+            && self.diophantine.is_none()
+            && self.cad.is_none();
         rest.then_some(&self.identity[..])
     }
     fn factors<'a>(
@@ -839,6 +843,7 @@ impl Projection {
                 || self.kkt.is_some()
                 || self.milp.is_some()
                 || self.diophantine.is_some()
+                || self.cad.is_some()
             {
                 return Err(UNKNOWN.into());
             }
@@ -854,6 +859,7 @@ impl Projection {
                 || self.rur.is_some()
                 || self.milp.is_some()
                 || self.diophantine.is_some()
+                || self.cad.is_some()
             {
                 return Err(UNKNOWN.into());
             }
@@ -869,6 +875,7 @@ impl Projection {
                 || self.rur.is_some()
                 || self.kkt.is_some()
                 || self.diophantine.is_some()
+                || self.cad.is_some()
             {
                 return Err(UNKNOWN.into());
             }
@@ -884,10 +891,27 @@ impl Projection {
                 || self.rur.is_some()
                 || self.kkt.is_some()
                 || self.milp.is_some()
+                || self.cad.is_some()
             {
                 return Err(UNKNOWN.into());
             }
             return dio.verify(p, a, left);
+        }
+        if let Some(cad) = &self.cad {
+            if !self.multipliers.is_empty()
+                || !self.powers.is_empty()
+                || !self.excluded.is_empty()
+                || !self.positive_factor.is_empty()
+                || self.quadratic.is_some()
+                || self.preimages.is_some()
+                || self.rur.is_some()
+                || self.kkt.is_some()
+                || self.milp.is_some()
+                || self.diophantine.is_some()
+            {
+                return Err(UNKNOWN.into());
+            }
+            return cad.verify(p, a, left);
         }
         if p.guarded_image() {
             let roots = self.preimages.as_ref().ok_or(MISSING)?;
@@ -1136,6 +1160,9 @@ impl Projection {
         }
         if let Some(dio) = &self.diophantine {
             return dio.lean(p, a, left);
+        }
+        if let Some(cad) = &self.cad {
+            return cad.lean(p, a, left);
         }
         if let Some(roots) = &self.preimages {
             return self.filtered_lean(p, a, roots, left);
