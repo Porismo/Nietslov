@@ -499,9 +499,10 @@ pub(super) struct Climb<'a> {
     short: bool,
     /// A bound that is good enough.
     enough: Option<Q>,
-    /// Cached ideal + monomial normal-form tables keyed by `(view_ptr, degree)`
-    /// so `level = 0..3` at the same degree never recompute the Grobner basis.
-    ideals: HashMap<(usize, u32), Ideal>,
+    /// Cached ideal + monomial normal-form tables keyed by `(view_ptr, degree)`.
+    /// Retains `Rc<View>` alongside the `Ideal` so the heap address cannot be
+    /// reused by a later `View` with different equations/cliques (preventing ABA hits).
+    ideals: HashMap<(usize, u32), (Rc<View>, Ideal)>,
 }
 
 /// How long to look for a point that meets a bound.
@@ -678,11 +679,11 @@ impl<'a> Climb<'a> {
     ) -> Result<(Option<Found>, bool)> {
         let key = (Rc::as_ptr(v) as usize, reach.degree);
         let mut ideal = match self.ideals.remove(&key) {
-            Some(cached) => cached,
+            Some((_, cached)) => cached,
             None => v.ideal(reach.degree, left)?,
         };
         let res = self.attempt_with_ideal(v, reach, effort, samples, spare, &mut ideal, left);
-        self.ideals.insert(key, ideal);
+        self.ideals.insert(key, (Rc::clone(v), ideal));
         res
     }
 
