@@ -325,9 +325,54 @@ theorem one_pos {c : Nat → K} : 0 < (Tree.num 1).val c := denote_pos 0
 theorem gap {a b : K} (h : a ≤ b) : 0 ≤ b - a := by grind
 theorem wide {a b : K} (h : a < b) : 0 ≤ b - a := by grind
 theorem level {a b : K} (h : a = b) : a - b = 0 := by grind
+theorem apart {a b : K} (h : a ≠ b) : b - a ≠ 0 := by grind
 theorem rise {a b : K} (h : a < b) : 0 < b - a := by grind
 theorem back {a b c : K} (e : a = b) (h : 0 ≤ a - c) : 0 ≤ b - c := e ▸ h
 theorem still {a b c : K} (e : a = b) (h : a - c = 0) : b - c = 0 := e ▸ h
+theorem impossible {c : Nat → K} (h : 0 ≤ (Tree.sub (.num 0) (.num 1)).val c) : False := by
+  have h1 : 0 ≤ (Tree.num 0).val c - (Tree.num 1).val c := h
+  have h0 : (Tree.num 0).val c = (0 : K) := run_zero c
+  have h2 : (Tree.num 1).val c = (1 : K) := (number c 1).trans Semiring.natCast_one
+  have h3 : (0 : K) < 1 := OrderedRing.zero_lt_one
+  grind
+theorem undone_ratio [IsCharP K 0] {c : Nat → K} {r p : Tree} {num : Int} {den : Nat}
+    (he : (Tree.sub (.mul (.over (.num num) den) p) r).val c = 0)
+    (hr : r.val c ≠ 0) :
+    ∃ u : K, u * p.val c = 1 := by
+  have h1 : (Tree.over (.num num) den).val c * p.val c = r.val c := by
+    have : (Tree.over (.num num) den).val c * p.val c - r.val c = 0 := he
+    grind
+  have hp : p.val c ≠ 0 := by
+    intro h0
+    rw [h0, Semiring.mul_zero] at h1
+    exact hr h1.symm
+  exact undone hp
+theorem undone_pos_ratio [IsCharP K 0] {c : Nat → K} {r p : Tree} {num den : Nat}
+    (he : (Tree.sub (.mul (.over (.num ((num + 1 : Nat) : Int)) den) p) r).val c = 0)
+    (hr : 0 < r.val c) :
+    ∃ u : K, u * p.val c = 1 ∧ 0 < u := by
+  have h1 : (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c * p.val c = r.val c := by
+    have : (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c * p.val c - r.val c = 0 := he
+    grind
+  have hnum : (0 : K) < (Tree.num ((num + 1 : Nat) : Int)).val c := denote_pos num
+  have hden : (0 : K) < ((den + 1 : Nat) : K) := OrderedRing.pos_natCast_of_pos (R := K) _ (Nat.succ_pos den)
+  have hq : (0 : K) < (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c := by
+    have hc : run c (Tree.num ((num + 1 : Nat) : Int)).whole = ((den + 1 : Nat) : K) * (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c := by
+      rw [← Nat.one_mul (den + 1)]; exact (Tree.over (.num ((num + 1 : Nat) : Int)) den).clear c
+    have hval : run c (Tree.num ((num + 1 : Nat) : Int)).whole = (Tree.num ((num + 1 : Nat) : Int)).val c := by
+      rw [(Tree.num _).clear c, Tree.by, Semiring.natCast_one, Semiring.one_mul]
+    rw [hval] at hc
+    by_cases hpos : 0 < (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c
+    · exact hpos
+    · have := OrderedRing.mul_nonneg (Std.le_of_lt hden) (b := - (Tree.over (.num ((num + 1 : Nat) : Int)) den).val c) (by grind)
+      grind
+  have hp : 0 < p.val c := by
+    by_cases hpos : 0 < p.val c
+    · exact hpos
+    · have := OrderedRing.mul_nonneg (Std.le_of_lt hq) (b := - p.val c) (by grind)
+      grind
+  obtain ⟨u, hu⟩ := undone (high hp)
+  exact ⟨u, hu, undone_pos hu hp⟩
 
 variable {c : Nat → K} {a b : Tree}
 /-- A number is positive if some multiple is at least another positive number. -/

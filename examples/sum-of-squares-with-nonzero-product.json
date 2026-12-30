@@ -1,0 +1,24 @@
+{
+  "title": "Sum of squares with nonzero product",
+  "source": "Real Positivstellensatz with a strict or nonzero guard: x^2 + y^2 = 0 forces x = y = 0 over the reals, contradicting x*y != 0.",
+  "problem": "Model real x,y; x^2+y^2=0; x*y!=0; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "strictly positive definite quadratic inequality",
+      "problem": "Model real x,y; x^2-2*x*y+2*y^2+1<=0; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    },
+    {
+      "change": "strict positivity against nonpositivity",
+      "problem": "Model real x; x>0; x<=0; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    }
+  ]
+}

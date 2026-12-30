@@ -152,7 +152,58 @@ fn aside<P: Ring>(p: &P, s: &Statement<P>, n: usize, left: &mut usize) -> Result
     Ok(false)
 }
 
+/// Whether linear rows force a linear polynomial to be nonnegative.
+fn nonneg_aside<P: Ring>(p: &P, s: &Statement<P>, n: usize, left: &mut usize) -> Result<bool> {
+    let Some(p) = line(p, n) else {
+        return Ok(false);
+    };
+    let turned = |p: &BTreeMap<usize, Q>| p.iter().map(|(k, c)| (*k, -c)).collect();
+    let mut parts = vec![BTreeMap::from([(0, Q::one())])];
+    for q in &s.least {
+        parts.extend(line(q, n));
+    }
+    for q in s.equal.iter().filter_map(|q| line(q, n)) {
+        parts.extend([turned(&q), q]);
+    }
+    let keys: BTreeSet<usize> = parts.iter().flat_map(|x| x.keys().copied()).collect();
+    if p.keys().any(|k| !keys.contains(k)) {
+        return Ok(false);
+    }
+    let at = |m: &BTreeMap<usize, Q>, k: usize| m.get(&k).cloned().unwrap_or_else(Q::zero);
+    let rows: Vec<Vec<Q>> = keys
+        .iter()
+        .map(|k| {
+            parts
+                .iter()
+                .map(|m| at(m, *k))
+                .chain([at(&p, *k)])
+                .collect()
+        })
+        .collect();
+    Ok(cheapest(rows, vec![Q::zero(); parts.len() + 1], left)?.is_some())
+}
+
 impl Graph {
+    /// Whether `id` (with polynomial `p`) is provably nonnegative on the allowed domain.
+    pub(super) fn nonnegative<P: Ring + Terms>(
+        &self,
+        id: Id,
+        p: &P,
+        values: &[Option<P>],
+        s: &Statement<P>,
+        left: &mut usize,
+    ) -> Result<bool> {
+        if crate::goal::squares::rows::nonnegative(p, false) {
+            return Ok(true);
+        }
+        let rows = rows(s);
+        let mut known = HashMap::new();
+        if !self.sign(id, values, &rows, &mut known).below {
+            return Ok(true);
+        }
+        nonneg_aside(p, s, s.names.len(), left)
+    }
+
     /// The factors of these values that may be zero. None if one of them needs
     /// a quotient itself. `values` holds the polynomials of all parts.
     pub(super) fn uncertain<P: Ring>(
@@ -219,7 +270,10 @@ impl Graph {
                     _ => ANY,
                 }
             }
-            Node::Det(_) | Node::Call(..) => ANY,
+            Node::Det(_) => ANY,
+            Node::Call(name, _) if name == "sqrt" => Sign::least(false),
+            Node::Call(name, _) if name == "exp" => Sign::least(true),
+            Node::Call(..) => ANY,
         };
         // Compare with rows that differ by a factor and a constant.
         if let Some((key, by, more)) = values.get(id).and_then(Option::as_ref).and_then(P::shape) {

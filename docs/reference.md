@@ -506,6 +506,19 @@ is enough to repeat an answer. `Count EQUATIONS over nonnegative integers`
 keeps its [finite index and its Lean proof](#integer-domains) where that
 index applies.
 
+The goal `impossible` also works over `real`, `nonnegative`, and `positive`
+unknowns (in both `Model` and `manifest`). When a real feasible point is found,
+it is returned as `witness` and checked directly. Otherwise the rule
+`refutation` searches for a Positivstellensatz certificate proving
+`−1 = squares + equations` (introducing Rabinowitsch inverses for `!=` and
+strict `>` rows when needed), stored in `projection.identity`. The same rule
+also proves real-nonzero divisors (such as `a^2 + b^2 != 0` under `a*b != 0`)
+and exports polynomial refutations and refuted divisors to Lean 4.37.1. Real
+models also support exact algebraic lifting (rule `lift`) of `sqrt` (on
+provably nonnegative radicands), `abs`, `min`, `max`, and pure `sin`/`cos`/`tan`
+or `exp` variables via polynomial auxiliary relations and verified `atan2(s, c)`
+or `ln(u)` witnesses.
+
 `lean_source` exports the other counts, exclusions and points when every
 unknown is an integer and every equation and condition has integer
 coefficients. The theorem states the declared conditions over `Int`, with

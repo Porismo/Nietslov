@@ -77,6 +77,7 @@ impl Reader<'_> {
         {
             match (name, args.len()) {
                 ("abs" | "sqrt" | "floor" | "ceil" | "factorial", 1)
+                | ("sin" | "cos" | "tan" | "exp", 1)
                 | ("choose" | "binom" | "mod" | "gcd" | "lcm", 2)
                 | ("min" | "max" | "range" | "median", 1..) => (),
                 _ => return Err(SYNTAX.into()),

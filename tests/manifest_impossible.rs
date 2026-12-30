@@ -77,9 +77,11 @@ fn no_evidence_is_unknown_and_invalid_declarations_fail() {
     let mut invalid = m;
     invalid.goal = nietslov::manifest::Goal::Impossible(false);
     assert!(invalid.compile().is_err());
+    check(&problem(json!({"x":"real"}), &["x=0"]), false);
+    check(&problem(json!({"x":"real"}), &["x^2+1=0"]), true);
     for bad in [
         problem(json!({"x":"integer"}), &[]),
-        problem(json!({"x":"real"}), &["x=0"]),
+        problem(json!({"x":"real","y":"integer"}), &["x=y"]),
         problem(json!({"x":"integer"}), &["not (x<1)"]),
         problem(json!({"x":"integer"}), &["not (x=0 and y=1)"]),
         problem(json!({"x":"integer"}), &["not (x=0) or x=1"]),

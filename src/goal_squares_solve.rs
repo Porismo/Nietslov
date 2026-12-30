@@ -2,6 +2,7 @@
 use super::{
     guide::Guide,
     ideal::Ideal,
+    lend,
     number::{rational, Field},
     part,
     point::{Dice, Finder, Region, Tie},
@@ -12,10 +13,13 @@ use super::{
     steps::{Stage, Step},
     symmetry::Permutation,
     view::{layout, Reach, View},
-    Squares, Statement, SPENT,
+    SquareBlock, Squares, Statement, DEGREE, SPENT, WIDTH,
 };
-use crate::{Rational as Q, Result};
-use num_traits::{One, Zero};
+use crate::{
+    goal::rules::{may, Rule},
+    Int, Rational as Q, Result,
+};
+use num_traits::{FromPrimitive, One, Signed, Zero};
 use std::{collections::BTreeSet, rc::Rc};
 
 /// A proved value. Without a point it is only a bound.
@@ -86,6 +90,228 @@ impl Statement {
             ..Climb::new(self)
         };
         self.search(climb, left)
+    }
+
+    /// Look for an exact feasible point meeting all rows (and integer/rational
+    /// coordinate requirements), with rational declared coordinates.
+    pub fn witness(&self, declared: usize, left: &mut usize) -> Result<Option<(Field, Vec<Poly>)>> {
+        let field = Field::default();
+        let n = self.names.len();
+        let mut candidates: Vec<Vec<f64>> = vec![vec![0.0; n], vec![1.0; n]];
+        let samples = Finder::plain(self).samples(&mut Dice::new(1), left)?;
+        candidates.extend(samples);
+        let ok_declared = |x: &[Poly]| {
+            (0..declared)
+                .all(|i| self.lifted.iter().any(|l| l.var() == i) || rational(&x[i]).is_some())
+                && self.lifted.iter().all(|l| match l {
+                    super::Lifted::Trig { sin, cos, .. } => {
+                        rational(&x[*sin]).is_some() && rational(&x[*cos]).is_some()
+                    }
+                    super::Lifted::Exp { exp, .. } => rational(&x[*exp]).is_some(),
+                })
+        };
+        for pt in &candidates {
+            for tol in [1e-6, 1e-3, 1e-1] {
+                let mut x = Vec::with_capacity(n);
+                let mut valid = true;
+                for (i, &v) in pt.iter().enumerate() {
+                    let is_whole = self.exact.iter().any(|&(k, w)| k == i && w);
+                    let q = if is_whole {
+                        Int::from_f64(v.round()).map(Q::from_integer)
+                    } else {
+                        simplest(v - tol, v + tol)
+                    };
+                    if let Some(q) = q {
+                        x.push(Poly::constant(q));
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if !valid {
+                    continue;
+                }
+                self.complete(&field, &mut x, left)?;
+                if self.attained(&field, &x, left)? && ok_declared(&x) {
+                    return Ok(Some((field, x)));
+                }
+            }
+        }
+        let mut stage = Stage::new(self.clone(), Field::default());
+        if stage.settle(false, left).is_ok() {
+            let mut climb = Climb::new(self);
+            if let Ok(Some(f)) = climb.constant(&stage, left) {
+                if let Some(x) = f.point {
+                    if self.attained(&f.field, &x, left)? && ok_declared(&x) {
+                        return Ok(Some((f.field, x)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Prove that no real point meets all rows by exhibiting a Positivstellensatz
+    /// certificate for `-1 = squares + equations` (with Rabinowitsch inverses
+    /// for `!=` and strict `>` rows when needed).
+    pub fn refute(&self, left: &mut usize) -> Result<Option<Squares>> {
+        if !may(Rule::Refutation) || !self.open.is_empty() {
+            return Ok(None);
+        }
+        let mut base = self.clone();
+        base.objective = Poly::default();
+        // Stage 1: direct Positivstellensatz without adding inverses.
+        let mut stage = Stage::new(base.clone(), Field::default());
+        let _ = stage.settle(false, left);
+        if let Some(proof) = base.refute_stage(&stage, left)? {
+            return Ok(Some(proof));
+        }
+        // Stage 2: invert nonzero (`apart`) rows via Rabinowitsch trick.
+        if !base.apart.is_empty() && base.names.len() + base.apart.len() <= WIDTH {
+            let mut stage = Stage::new(base.clone(), Field::default());
+            let mut ok = true;
+            for row in 0..base.apart.len() {
+                if stage
+                    .apply(Step::Inverse { strict: false, row }, left)
+                    .is_err()
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                let _ = stage.settle(false, left);
+                if let Some(proof) = base.refute_stage(&stage, left)? {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        // Stage 3: invert strict (`>`) rows (and any `apart` rows).
+        let strict_rows: Vec<usize> = base
+            .strict
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &s)| s.then_some(i))
+            .collect();
+        if !strict_rows.is_empty()
+            && base.names.len() + base.apart.len() + strict_rows.len() <= WIDTH
+        {
+            let mut stage = Stage::new(base.clone(), Field::default());
+            let mut ok = true;
+            for row in 0..base.apart.len() {
+                if stage
+                    .apply(Step::Inverse { strict: false, row }, left)
+                    .is_err()
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            for row in strict_rows {
+                if !ok
+                    || stage
+                        .apply(Step::Inverse { strict: true, row }, left)
+                        .is_err()
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                let _ = stage.settle(false, left);
+                if let Some(proof) = base.refute_stage(&stage, left)? {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn refute_stage(&self, stage: &Stage, left: &mut usize) -> Result<Option<Squares>> {
+        let one = Poly::constant(Q::one());
+        // Direct constant contradictions after settlement.
+        for (i, p) in stage.s.equal.iter().enumerate() {
+            if p.degree() == 0 && !p.is_zero() {
+                let c = p.get(Monomial::ONE);
+                let proof = Squares {
+                    steps: stage.steps.clone(),
+                    equations: vec![(i, (-c.recip()).to_string())],
+                    ..Squares::default()
+                };
+                if self.proves(Field::default(), &one, &proof, left)? {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        for (i, p) in stage.s.least.iter().enumerate() {
+            if p.degree() == 0 && p.get(Monomial::ONE).is_negative() {
+                let c = -p.get(Monomial::ONE);
+                let proof = Squares {
+                    steps: stage.steps.clone(),
+                    squares: vec![SquareBlock {
+                        rows: vec![i],
+                        basis: vec!["1".into()],
+                        gram: vec![vec![c.recip().to_string()]],
+                    }],
+                    ..Squares::default()
+                };
+                if self.proves(Field::default(), &one, &proof, left)? {
+                    return Ok(Some(proof));
+                }
+            }
+        }
+        let live = stage.s.live();
+        if live.is_empty() {
+            return Ok(None);
+        }
+        let size = vec![1.0; stage.s.names.len()];
+        let view = View::shifted(stage.clone(), vec![live], vec![], size.clone(), left)?;
+        let rows = stage.s.equal.iter().chain(&stage.s.least);
+        let top = rows
+            .map(Poly::degree)
+            .max()
+            .unwrap_or(0)
+            .next_multiple_of(2)
+            .max(2);
+        let count = stage.s.least.iter().filter(|p| p.degree() > 0).count();
+        let max_level = count.min(3);
+        let has_eq = stage.s.equal.iter().any(|p| !p.is_zero());
+        for degree in (2..=(top + 4).min(DEGREE)).step_by(2) {
+            let mut ideal = view.ideal(degree, left)?;
+            if has_eq && ideal.reduce(&one, left)?.is_zero() {
+                if let Some(proof) = view.write(&one, vec![], 0, &ideal, left)? {
+                    if self.proves(Field::default(), &one, &proof, left)? {
+                        return Ok(Some(proof));
+                    }
+                }
+            }
+            let min_level = usize::from(!has_eq && count > 0);
+            for level in min_level..=max_level {
+                let reach = Reach {
+                    degree,
+                    level,
+                    power: 0,
+                };
+                let Some(r) = view.relax(reach, &mut ideal, left)? else {
+                    continue;
+                };
+                let found = lend(left, 2, |left| {
+                    r.feasible(&Rationals, &Q::one(), &size, left)
+                });
+                let cert = match found {
+                    Ok(Some(c)) => c,
+                    Ok(None) => continue,
+                    Err(e) if e == SPENT => return Err(e),
+                    Err(_) => continue,
+                };
+                if let Some(proof) = view.write(&one, cert, 0, &ideal, left)? {
+                    if self.proves(Field::default(), &one, &proof, left)? {
+                        return Ok(Some(proof));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn search(&self, mut climb: Climb, left: &mut usize) -> Result<Option<Found>> {

@@ -277,6 +277,13 @@ impl Graph {
     }
 
     fn lean_rows(&self) -> Result<Rows> {
+        if self
+            .nodes
+            .iter()
+            .any(|n| matches!(n, Node::Call(..) | Node::Binary('>' | '<', ..)))
+        {
+            return Err("algebraic lifting has no Lean export".into());
+        }
         let mut rows = Rows::default();
         let trees = self.trees(&mut rows, None);
         let get = |i: usize| trees[i].as_ref().map(|t| t.0.clone()).ok_or_else(long);
@@ -344,9 +351,13 @@ impl Problem {
             None => {
                 let read = |e: &Expr| tree(e).ok_or_else(long);
                 let zero = Tree::Number(Int::zero());
-                let target = &self.target.as_ref().ok_or_else(long)?.0;
+                let target = match &self.target {
+                    Some((e, _, _)) => read(e)?,
+                    None if self.task == super::Goal::Impossible => zero.clone(),
+                    None => return Err(long()),
+                };
                 let mut rows = Rows {
-                    target: Some(read(target)?),
+                    target: Some(target),
                     ..Rows::default()
                 };
                 for e in &self.original {

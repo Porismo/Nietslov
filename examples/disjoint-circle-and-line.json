@@ -1,0 +1,63 @@
+{
+  "title": "Disjoint circle and line",
+  "source": "Real semi-algebraic infeasibility: the unit circle x^2 + y^2 = 1 and the line x + y = 2 do not meet over the reals, proved by a Positivstellensatz sum-of-squares refutation.",
+  "manifest": {
+    "version": 1,
+    "unknowns": {
+      "x": "real",
+      "y": "real"
+    },
+    "constraints": [
+      "x^2 + y^2 = 1",
+      "x + y = 2"
+    ],
+    "goal": {
+      "impossible": true
+    }
+  },
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "farther line",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "x": "real",
+          "y": "real"
+        },
+        "constraints": [
+          "x^2 + y^2 = 1",
+          "x + y = 3"
+        ],
+        "goal": {
+          "impossible": true
+        }
+      },
+      "expected": {
+        "kind": "empty"
+      }
+    },
+    {
+      "change": "secant line with a real intersection",
+      "manifest": {
+        "version": 1,
+        "unknowns": {
+          "x": "real",
+          "y": "real"
+        },
+        "constraints": [
+          "x^2 + y^2 = 1",
+          "x + y = 1"
+        ],
+        "goal": {
+          "impossible": true
+        }
+      },
+      "expected": {
+        "kind": "witness"
+      }
+    }
+  ]
+}

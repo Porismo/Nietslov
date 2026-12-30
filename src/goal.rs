@@ -1820,9 +1820,32 @@ impl Certificate {
         })
     }
 
+    /// A Positivstellensatz refutation of an impossible real model.
+    fn refutation(&self) -> Result<Option<&squares::Squares>> {
+        Ok(match (&self.answer, &self.projection) {
+            (Answer::Empty, Some(proof)) if !proof.identity.is_empty() => {
+                let [proof] = proof.sole().ok_or("invalid identity")? else {
+                    return Err("invalid identity".into());
+                };
+                Some(proof)
+            }
+            _ => None,
+        })
+    }
+
     /// A best value with a proof that the writer in `squares::lean` knows.
     fn claimed(&self) -> Result<Option<squares::lean::Claimed<'_>>> {
         use squares::lean::{By, Claimed};
+        if let Some(proof) = self.refutation()? {
+            static EMPTY: BTreeMap<String, String> = BTreeMap::new();
+            return Ok(Some(Claimed {
+                text: &self.problem,
+                value: "1",
+                example: &EMPTY,
+                points: &[],
+                proof: By::Refutation(proof),
+            }));
+        }
         let (value, example, points, proof) = match (self.squares()?, &self.answer) {
             (Some((value, example, points, all)), _) => (value, example, points, By::Squares(all)),
             (
@@ -1859,6 +1882,13 @@ impl Certificate {
         if self.schema != SCHEMA || self.depth > DEPTH {
             return Err("invalid goal witness".into());
         }
+        if let Some(proof) = self.refutation()? {
+            if self.depth != 0 || self.composition.is_some() || self.finite.is_some() {
+                return Err("invalid bound depth".into());
+            }
+            let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+            return squares::check_refutation(&self.problem, proof, &mut left);
+        }
         let squares = self.squares()?;
         let bound = matches!(self.answer, Answer::Bound { .. });
         if bound || squares.is_some() {
@@ -1891,6 +1921,24 @@ impl Certificate {
         {
             // Discovery reads a box without points the same way.
             p
+        } else if matches!(self.answer, Answer::Witness { .. }) {
+            match input::parse(&self.problem) {
+                Ok(p) => p,
+                Err(_) => {
+                    let mut left = limits.map_or(squares::REPLAY, |l| l.work);
+                    let Answer::Witness { values } = &self.answer else {
+                        unreachable!()
+                    };
+                    if self.depth != 0
+                        || self.projection.is_some()
+                        || self.composition.is_some()
+                        || self.finite.is_some()
+                    {
+                        return Err("invalid model witness".into());
+                    }
+                    return squares::check_witness(&self.problem, values, &mut left);
+                }
+            }
         } else {
             input::parse(&self.problem)?
         };
@@ -1916,10 +1964,10 @@ impl Certificate {
             return Err("missing image identity".into());
         }
         if let Answer::Witness { values } = &self.answer {
-            if p.task != Goal::Impossible
-                || p.space.is_some()
-                || !p.witnessed(values, &mut limit)?
-            {
+            if p.task != Goal::Impossible || p.space.is_some() {
+                return Err("invalid model witness".into());
+            }
+            if !p.witnessed(values, &mut limit)? {
                 return Err("invalid model witness".into());
             }
             return Ok(p);
@@ -2188,7 +2236,12 @@ impl Certificate {
                 .map(|(i, k)| format!("v{i} = ({} : K)", values[k]))
                 .collect::<Vec<_>>()
                 .join(" ∧ "),
-            Answer::Witness { .. } => return p.integer_lean(&self.answer, None, &mut { work }),
+            Answer::Witness { .. } => {
+                if p.space.is_some() {
+                    return Err("algebraic lifting has no Lean export".into());
+                }
+                return p.integer_lean(&self.answer, None, &mut { work });
+            }
             Answer::Empty if p.task == Goal::Impossible => {
                 return p.integer_lean(&self.answer, None, &mut { work })
             }

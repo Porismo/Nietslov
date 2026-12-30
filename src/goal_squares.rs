@@ -152,6 +152,94 @@ pub(in crate::goal) fn coarse<T>(left: &mut usize, run: impl FnOnce(&mut usize) 
     out
 }
 
+/// A declared variable that was lifted into algebraic coordinates.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::goal) enum Lifted {
+    /// Pure angle variable `var` with hidden `(sin, cos)` on the unit circle.
+    Trig { var: usize, sin: usize, cos: usize },
+    /// Pure exponential variable `var` with hidden `exp > 0`.
+    Exp { var: usize, exp: usize },
+}
+
+impl Lifted {
+    pub fn var(&self) -> usize {
+        match *self {
+            Self::Trig { var, .. } | Self::Exp { var, .. } => var,
+        }
+    }
+
+    /// Format the exact declared variable value from the hidden coordinates.
+    pub fn format(&self, field: &Field, x: &[Poly]) -> String {
+        match *self {
+            Self::Trig { sin, cos, .. } => {
+                if x[sin].is_zero() && x[cos] == Poly::constant(Q::one()) {
+                    "0".into()
+                } else {
+                    format!("atan2({}, {})", field.write(&x[sin]), field.write(&x[cos]))
+                }
+            }
+            Self::Exp { exp, .. } => {
+                if x[exp] == Poly::constant(Q::one()) {
+                    "0".into()
+                } else {
+                    format!("ln({})", field.write(&x[exp]))
+                }
+            }
+        }
+    }
+
+    /// Validate a declared witness string against the hidden coordinates.
+    pub fn check(&self, text: &str, field: &mut Field, x: &[Poly]) -> Result<bool> {
+        let text = text.trim();
+        match *self {
+            Self::Trig { sin, cos, .. } => {
+                if text == "0" {
+                    return Ok(x[sin].is_zero() && x[cos] == Poly::constant(Q::one()));
+                }
+                let Some(inner) = text
+                    .strip_prefix("atan2(")
+                    .and_then(|s| s.strip_suffix(')'))
+                else {
+                    return Ok(false);
+                };
+                let parts = split_top_level(inner);
+                if parts.len() != 2 {
+                    return Ok(false);
+                }
+                let (s, c) = (field.read(parts[0].trim())?, field.read(parts[1].trim())?);
+                Ok(s == x[sin] && c == x[cos])
+            }
+            Self::Exp { exp, .. } => {
+                if text == "0" {
+                    return Ok(x[exp] == Poly::constant(Q::one()));
+                }
+                let Some(inner) = text.strip_prefix("ln(").and_then(|s| s.strip_suffix(')')) else {
+                    return Ok(false);
+                };
+                Ok(field.read(inner.trim())? == x[exp])
+            }
+        }
+    }
+}
+
+fn split_top_level(s: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let (mut depth, mut start) = (0i32, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
 /// Minimise `objective` where each `equal` is zero, each `least` is
 /// nonnegative, or positive if `strict`, and no `apart` is zero.
 #[derive(Clone, Debug, Default)]
@@ -169,6 +257,10 @@ pub(in crate::goal) struct Statement<P = Poly> {
     /// Unknowns that have to be fractions, or whole numbers if marked. Bounds
     /// hold for all real numbers, only a point has to obey this.
     pub exact: Vec<(usize, bool)>,
+    /// Declared variables replaced by lifted trig/exp hidden coordinates.
+    pub lifted: Vec<Lifted>,
+    /// Hidden variable indices introduced specifically as quotient inverses.
+    pub quotient_vars: Vec<usize>,
 }
 
 impl<P: Ring> Statement<P> {
@@ -192,10 +284,25 @@ impl<P: Ring> Statement<P> {
             };
         }
         let x = self.fresh()?;
+        self.quotient_vars.push(self.names.len() - 1);
         let mut row = x.product(p, left)?;
         row.combine(&P::constant(Q::one()), &-Q::one());
         self.equal.push(row);
         Ok(x)
+    }
+
+    pub fn example_map(&self, p: &Problem, field: &Field, x: &[Poly]) -> BTreeMap<String, String> {
+        p.vars
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let text = match self.lifted.iter().find(|l| l.var() == i) {
+                    Some(l) => l.format(field, x),
+                    None => field.write(&x[i]),
+                };
+                (n.clone(), text)
+            })
+            .collect()
     }
 }
 
@@ -226,7 +333,12 @@ pub(in crate::goal) fn reads(text: &str, left: &mut usize) -> (Option<bool>, Opt
     let mut own = all;
     let short = |left: &mut usize| {
         let (_, s) = draft(text, left).ok()??;
-        matches!(s.sides(left), Ok(Some(_))).then_some(s.exact.is_empty())
+        let ok = s.open.is_empty()
+            || matches!(s.sides(left), Ok(Some(_)))
+            || !s.equal.is_empty()
+            || !s.least.is_empty()
+            || !s.apart.is_empty();
+        ok.then_some(s.exact.is_empty())
     };
     let read = long(text, &mut own);
     let real = match &read {
@@ -295,9 +407,9 @@ pub(in crate::goal) fn discover(
         }
         // Given rows may add up to the answer.
         if may(Rule::Rows) {
-            if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
+            if let Ok(Some((p, s, f))) = lend(left, 2, |left| added(text, left)) {
                 if f.point.is_some() {
-                    return Ok(certificate(text, &p, f, None));
+                    return Ok(certificate(text, &p, &s.lifted, f, None));
                 }
                 offer(text, &p, f, partial);
             }
@@ -326,8 +438,8 @@ pub(in crate::goal) fn program(text: &str, left: &mut usize) -> Result<Option<Ce
         return Ok(None);
     }
     metered(left, |left| {
-        let found = added(text, left)?.filter(|(_, f)| f.point.is_some());
-        Ok(found.and_then(|(p, f)| certificate(text, &p, f, None)))
+        let found = added(text, left)?.filter(|(_, _, f)| f.point.is_some());
+        Ok(found.and_then(|(p, s, f)| certificate(text, &p, &s.lifted, f, None)))
     })
 }
 
@@ -348,9 +460,9 @@ pub(super) fn check_powers(
 pub(in crate::goal) fn plain(text: &str, left: &mut usize) -> Result<Option<Certificate>> {
     metered(left, |left| {
         if may(Rule::Rows) {
-            if let Ok(Some((p, f))) = lend(left, 2, |left| added(text, left)) {
+            if let Ok(Some((p, s, f))) = lend(left, 2, |left| added(text, left)) {
                 if f.point.is_some() {
-                    return Ok(certificate(text, &p, f, None));
+                    return Ok(certificate(text, &p, &s.lifted, f, None));
                 }
             }
         }
@@ -358,18 +470,42 @@ pub(in crate::goal) fn plain(text: &str, left: &mut usize) -> Result<Option<Cert
     })
 }
 
-/// Look for squares that add up to the distance from the best value.
+/// Look for squares that add up to the distance from the best value, or
+/// refute an impossible real model via a Positivstellensatz identity.
 fn direct(
     text: &str,
     partial: &mut Option<PartialBound>,
     left: &mut usize,
 ) -> Result<Option<Certificate>> {
-    if !may(Rule::Squares) {
-        return Ok(None);
-    }
     let Some((p, mut s)) = draft(text, left)? else {
         return Ok(None);
     };
+    if p.task == Goal::Impossible {
+        let Some(divisors) = lend(left, 2, |left| s.divisors(left))? else {
+            return Ok(None);
+        };
+        if let Some((field, x)) = lend(left, 4, |left| s.witness(p.vars.len(), left))? {
+            let values = s.example_map(&p, &field, &x);
+            return Ok(Some(Certificate::direct(text, Answer::Witness { values })));
+        }
+        if !may(Rule::Refutation) {
+            return Ok(None);
+        }
+        let Some(mut proof) = s.refute(left)? else {
+            return Ok(None);
+        };
+        proof.divisors = divisors;
+        return Ok(Some(Certificate {
+            projection: Some(Projection {
+                identity: vec![proof],
+                ..Projection::default()
+            }),
+            ..Certificate::direct(text, Answer::Empty)
+        }));
+    }
+    if !may(Rule::Squares) {
+        return Ok(None);
+    }
     let Some(divisors) = lend(left, 2, |left| s.divisors(left))? else {
         return Ok(None);
     };
@@ -394,7 +530,7 @@ fn direct(
             offer(text, &p, f, partial);
             Ok(None)
         }
-        Some(f) => Ok(certificate(text, &p, f, other)),
+        Some(f) => Ok(certificate(text, &p, &s.lifted, f, other)),
         None => Ok(None),
     }
 }
@@ -453,6 +589,7 @@ pub(in crate::goal) fn bounds(
 fn certificate(
     text: &str,
     p: &Problem,
+    lifted: &[Lifted],
     f: solve::Found,
     other: Option<Squares>,
 ) -> Option<Certificate> {
@@ -461,8 +598,14 @@ fn certificate(
     let example = p
         .vars
         .iter()
-        .zip(&x)
-        .map(|(n, x)| (n.clone(), f.field.write(x)))
+        .enumerate()
+        .map(|(i, n)| {
+            let v = match lifted.iter().find(|l| l.var() == i) {
+                Some(l) => l.format(&f.field, &x),
+                None => f.field.write(&x[i]),
+            };
+            (n.clone(), v)
+        })
         .collect();
     let mut proof = Box::new(f.proof);
     proof.hidden = x[p.vars.len()..].iter().map(|x| f.field.write(x)).collect();
@@ -498,10 +641,16 @@ fn long(text: &str, left: &mut usize) -> Result<Option<(Problem, Statement<wide:
     Ok(g.statement(&p, left)?.map(|s| (p, s)))
 }
 
-fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>> {
+fn added(
+    text: &str,
+    left: &mut usize,
+) -> Result<Option<(Problem, Statement<wide::Wide>, solve::Found)>> {
     let Some((p, mut s)) = long(text, left)? else {
         return Ok(None);
     };
+    if p.task == Goal::Impossible {
+        return Ok(None);
+    }
     let exact = std::mem::take(&mut s.exact);
     let Some(mut f) = s.added(left)? else {
         return Ok(None);
@@ -509,7 +658,7 @@ fn added(text: &str, left: &mut usize) -> Result<Option<(Problem, solve::Found)>
     s.exact = exact;
     s.keep(&mut f, left)?;
     let fits = p.task != Goal::Determine || f.proof.squares.is_empty();
-    Ok(fits.then_some((p, f)))
+    Ok(fits.then_some((p, s, f)))
 }
 
 /// A question about many alike elements.
@@ -976,6 +1125,82 @@ fn inspect(
         .or_else(|_| check_long(text, value, example, proofs, left))
 }
 
+/// Replay a Positivstellensatz refutation of an impossible real model.
+pub(super) fn check_refutation(text: &str, proof: &Squares, left: &mut usize) -> Result<Problem> {
+    metered(left, |left| {
+        if !proof.hidden.is_empty() || proof.averages.is_some() {
+            return Err(BAD.into());
+        }
+        let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
+        let valid = p.task == Goal::Impossible
+            && s.divides(&proof.divisors, left)?
+            && s.proves(Field::default(), &Poly::constant(Q::one()), proof, left)?;
+        valid.then_some(p).ok_or_else(|| BAD.into())
+    })
+}
+
+/// Replay a feasible point witness for an impossible real/algebraic model.
+pub(super) fn check_witness(
+    text: &str,
+    values: &BTreeMap<String, String>,
+    left: &mut usize,
+) -> Result<Problem> {
+    metered(left, |left| {
+        let (p, s) = draft(text, left)?.ok_or(BAD)?;
+        if p.task != Goal::Impossible || values.len() != p.vars.len() {
+            return Err(BAD.into());
+        }
+        let mut field = Field::default();
+        let mut x = vec![Poly::default(); s.names.len()];
+        for (i, n) in p.vars.iter().enumerate() {
+            let text = values.get(n).ok_or(BAD)?;
+            if let Some(l) = s.lifted.iter().find(|l| l.var() == i) {
+                match l {
+                    Lifted::Trig { sin, cos, .. } => {
+                        if text.trim() == "0" {
+                            x[*sin] = Poly::default();
+                            x[*cos] = Poly::constant(Q::one());
+                        } else if let Some(inner) = text
+                            .trim()
+                            .strip_prefix("atan2(")
+                            .and_then(|s| s.strip_suffix(')'))
+                        {
+                            let parts = split_top_level(inner);
+                            if parts.len() != 2 {
+                                return Err(BAD.into());
+                            }
+                            x[*sin] = field.read(parts[0].trim())?;
+                            x[*cos] = field.read(parts[1].trim())?;
+                        } else {
+                            return Err(BAD.into());
+                        }
+                    }
+                    Lifted::Exp { exp, .. } => {
+                        if text.trim() == "0" {
+                            x[*exp] = Poly::constant(Q::one());
+                        } else if let Some(inner) = text
+                            .trim()
+                            .strip_prefix("ln(")
+                            .and_then(|s| s.strip_suffix(')'))
+                        {
+                            x[*exp] = field.read(inner.trim())?;
+                        } else {
+                            return Err(BAD.into());
+                        }
+                    }
+                }
+            } else {
+                let q: Q = text.parse().map_err(|_| BAD)?;
+                x[i] = Poly::constant(q);
+            }
+        }
+        s.complete(&field, &mut x, left)?;
+        s.attained(&field, &x, left)?
+            .then_some(p)
+            .ok_or_else(|| BAD.into())
+    })
+}
+
 fn check_short(
     text: &str,
     value: &str,
@@ -986,7 +1211,7 @@ fn check_short(
     let (p, mut s) = draft(text, left)?.ok_or(BAD)?;
     let (proof, other) = proofs.split_first().ok_or(BAD)?;
     let mut field = named(proofs)?;
-    let x = example_point(&p, example, &proof.hidden, &mut field)?;
+    let x = example_point_lifted(&p, &s.lifted, example, &proof.hidden, &mut field)?;
     let value = field.read(value)?.scaled(&sign(p.task));
     // An identity without squares bounds the expression on both sides.
     let enough = match other {
@@ -1030,14 +1255,42 @@ fn example_point(
     hidden: &[String],
     field: &mut Field,
 ) -> Result<Vec<Poly>> {
-    let named = p.vars.iter().map(|n| example.get(n));
+    example_point_lifted(p, &[], example, hidden, field)
+}
+
+fn example_point_lifted(
+    p: &Problem,
+    lifted: &[Lifted],
+    example: &BTreeMap<String, String>,
+    hidden: &[String],
+    field: &mut Field,
+) -> Result<Vec<Poly>> {
     if example.len() != p.vars.len() {
         return Err(BAD.into());
     }
-    named
-        .chain(hidden.iter().map(Some))
-        .map(|v| field.read(v.ok_or(BAD)?))
-        .collect()
+    if lifted.is_empty() {
+        let named = p.vars.iter().map(|n| example.get(n));
+        return named
+            .chain(hidden.iter().map(Some))
+            .map(|v| field.read(v.ok_or(BAD)?))
+            .collect();
+    }
+    let mut x = vec![Poly::default(); p.vars.len() + hidden.len()];
+    for (k, v) in hidden.iter().enumerate() {
+        x[p.vars.len() + k] = field.read(v)?;
+    }
+    for (i, n) in p.vars.iter().enumerate() {
+        let text = example.get(n).ok_or(BAD)?;
+        if let Some(l) = lifted.iter().find(|l| l.var() == i) {
+            if !l.check(text, field, &x)? {
+                return Err(BAD.into());
+            }
+            x[i] = Poly::default();
+        } else {
+            x[i] = field.read(text)?;
+        }
+    }
+    Ok(x)
 }
 
 fn check_long(
@@ -1052,7 +1305,7 @@ fn check_long(
         return Err(BAD.into());
     };
     let mut field = Field::default();
-    let x = example_point(&p, example, &proof.hidden, &mut field)?;
+    let x = example_point_lifted(&p, &s.lifted, example, &proof.hidden, &mut field)?;
     let value = super::projection::number(value)? * sign(p.task);
     let valid = (p.task != Goal::Determine || proof.squares.is_empty())
         && x.len() == s.names.len()
@@ -1128,20 +1381,57 @@ impl<P: Terms> Statement<P> {
         Ok(())
     }
 
-    /// Give the unknowns that stand for inverses the values that their rows
-    /// demand.
+    /// Give the unknowns that stand for inverses or square roots the values
+    /// that their rows demand.
     fn complete(&self, field: &Field, x: &mut [Poly], left: &mut usize) -> Result<()> {
         for i in (0..x.len()).filter(|i| self.names[*i].starts_with('~')) {
+            if self.lifted.iter().any(|l| match *l {
+                Lifted::Trig { sin, cos, .. } => i == sin || i == cos,
+                Lifted::Exp { exp, .. } => i == exp,
+            }) {
+                continue;
+            }
             let last = |p: &&P| p.terms().flat_map(|t| t.0).map(|u| u.0).max() == Some(i);
             let Some(row) = self.equal.iter().find(last) else {
                 continue;
             };
-            x[i] = Poly::default();
-            let none = field.value(row, x, left)?;
-            x[i] = Poly::constant(Q::one());
-            let by = none.minus(&field.value(row, x, left)?);
-            if let Some(by) = rational(&by).filter(|q| !q.is_zero()) {
-                x[i] = none.scaled(&by.recip());
+            let max_deg = row
+                .terms()
+                .flat_map(|(m, _)| m)
+                .filter(|(u, _)| *u == i)
+                .map(|(_, k)| k)
+                .max()
+                .unwrap_or(0);
+            if max_deg == 1 {
+                x[i] = Poly::default();
+                let none = field.value(row, x, left)?;
+                x[i] = Poly::constant(Q::one());
+                let by = none.minus(&field.value(row, x, left)?);
+                if let Some(by) = rational(&by).filter(|q| !q.is_zero()) {
+                    x[i] = none.scaled(&by.recip());
+                }
+            } else if max_deg == 2 {
+                x[i] = Poly::default();
+                let c0 = field.value(row, x, left)?;
+                x[i] = Poly::constant(Q::one());
+                let c1 = field.value(row, x, left)?;
+                x[i] = Poly::constant(-Q::one());
+                let cm1 = field.value(row, x, left)?;
+                // Pure quadratic `a * u^2 + c0 = 0` when `c1 == cm1`.
+                if c1 == cm1 {
+                    let a = c1.minus(&c0);
+                    if let (Some(a), Some(c0)) = (rational(&a), rational(&c0)) {
+                        if !a.is_zero() {
+                            let rad = -c0 / a;
+                            if !rad.is_negative() {
+                                let r = Q::new(rad.numer().sqrt(), rad.denom().sqrt());
+                                if &r * &r == rad {
+                                    x[i] = Poly::constant(r);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Ok(())

@@ -7,7 +7,10 @@ use super::{
     point::{Dice, Finder},
     spend, Poly, Squares, Statement, BAD, GRAIN, SPENT,
 };
-use crate::{Rational as Q, Result};
+use crate::{
+    goal::rules::{may, Rule},
+    Rational as Q, Result,
+};
 use num_traits::One;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -25,31 +28,44 @@ pub struct Divisor {
 }
 
 /// A divisor, or minus a divisor, as an objective that is at least this
-/// positive value.
+/// positive value — or a refutation statement with `d = 0` added.
 pub(super) struct Kept<'a> {
     pub s: Statement,
     pub field: Field,
     pub value: Poly,
     pub proof: &'a Squares,
+    pub refuted: bool,
 }
 
 impl Statement {
     /// Another objective under the rows that need no quotient.
     fn about(&self, objective: Poly) -> Self {
-        let hidden = self.names.iter().position(|n| n.starts_with('~'));
-        let count = hidden.unwrap_or(self.names.len());
-        let plain = |p: &&Poly| (count..self.names.len()).all(|i| !p.uses(i));
-        let least = self.least.iter().zip(&self.strict).filter(|x| plain(&x.0));
+        let drop_from = if self.lifted.is_empty() {
+            self.names
+                .iter()
+                .position(|n| n.starts_with('~'))
+                .unwrap_or(self.names.len())
+        } else {
+            self.names.len()
+        };
+        let keep = |p: &&Poly| {
+            let uses_quotient = self.quotient_vars.iter().any(|&i| p.uses(i));
+            let uses_dropped = (drop_from..self.names.len()).any(|i| p.uses(i));
+            !uses_quotient && !uses_dropped
+        };
+        let least = self.least.iter().zip(&self.strict).filter(|x| keep(&x.0));
         let (least, strict) = least.map(|(p, s)| (p.clone(), *s)).unzip();
         Self {
-            names: self.names[..count].to_vec(),
-            equal: self.equal.iter().filter(plain).cloned().collect(),
+            names: self.names[..drop_from].to_vec(),
+            equal: self.equal.iter().filter(keep).cloned().collect(),
             least,
             strict,
-            apart: self.apart.iter().filter(plain).cloned().collect(),
+            apart: self.apart.iter().filter(keep).cloned().collect(),
             objective,
             open: vec![],
             exact: vec![],
+            lifted: vec![],
+            quotient_vars: vec![],
         }
     }
 
@@ -113,21 +129,43 @@ impl Statement {
 
     /// Prove that no open divisor is ever zero.
     pub fn divisors(&mut self, left: &mut usize) -> Result<Option<Vec<Divisor>>> {
-        let Some(sides) = self.sides(left)? else {
-            return Ok(None);
-        };
         let mut out = vec![];
-        for (sign, s) in sides {
-            let Some(f) = lend(left, 2, |left| s.solve(left))? else {
+        for d in &self.open {
+            let mut proved = None;
+            let mut s = self.about(d.clone());
+            let points = Finder::plain(&s).samples(&mut Dice::new(1), left)?;
+            let below = points.iter().filter(|x| d.at(x) < 0.0).count();
+            let sign = match below {
+                _ if points.is_empty() => None,
+                0 => Some(Q::one()),
+                n if n == points.len() => Some(-Q::one()),
+                _ => None,
+            };
+            if let Some(sign) = sign {
+                s.objective = d.scaled(&sign);
+                if let Some(f) = lend(left, 2, |left| s.solve(left))? {
+                    if f.field.sign(&f.value) == Some(Ordering::Greater) {
+                        proved = Some(Divisor {
+                            value: f.field.write(&f.value.scaled(&sign)),
+                            proof: f.proof,
+                        });
+                    }
+                }
+            }
+            if proved.is_none() && may(Rule::Refutation) {
+                let mut r = self.about(Poly::default());
+                r.equal.push(d.clone());
+                if let Some(proof) = lend(left, 2, |left| r.refute(left))? {
+                    proved = Some(Divisor {
+                        value: "0".into(),
+                        proof,
+                    });
+                }
+            }
+            let Some(div) = proved else {
                 return Ok(None);
             };
-            if f.field.sign(&f.value) != Some(Ordering::Greater) {
-                return Ok(None);
-            }
-            out.push(Divisor {
-                value: f.field.write(&f.value.scaled(&sign)),
-                proof: f.proof,
-            });
+            out.push(div);
         }
         self.open.clear();
         Ok(Some(out))
@@ -141,6 +179,17 @@ impl Statement {
         let own = |(d, by): (&Poly, &'a Divisor)| {
             let mut field = Field::default();
             let value = field.read(&by.value)?;
+            if value.is_zero() {
+                let mut s = self.about(Poly::default());
+                s.equal.push(d.clone());
+                return Ok(Kept {
+                    s,
+                    field,
+                    value: Poly::constant(Q::one()),
+                    proof: &by.proof,
+                    refuted: true,
+                });
+            }
             let sign = match field.sign(&value) {
                 Some(Ordering::Greater) => Q::one(),
                 Some(Ordering::Less) => -Q::one(),
@@ -151,6 +200,7 @@ impl Statement {
                 field,
                 value: value.scaled(&sign),
                 proof: &by.proof,
+                refuted: false,
             })
         };
         self.open.iter().zip(proofs).map(own).collect()

@@ -39,8 +39,8 @@ const TYPES: &[&str] = &[
     "positive_integer",
 ];
 const FUNCTIONS: &[&str] = &[
-    "sum", "product", "min", "max", "mean", "abs", "sqrt", "mod", "sumsq", "det", "gcd", "lcm",
-    "total", "avg",
+    "sum", "product", "min", "max", "mean", "abs", "sqrt", "sin", "cos", "tan", "exp", "mod",
+    "sumsq", "det", "gcd", "lcm", "total", "avg",
 ];
 
 #[derive(Default)]
@@ -1816,8 +1816,12 @@ fn lower(
         matches!(u, Unknown::Scalar(Domain::Named(s))
             if matches!(s.as_str(),"integer"|"natural"|"positive_integer"))
     });
-    if matches!(d.goal, Goal::Impossible(_)) && !finite && !integral {
-        return Err("impossible requires integer domains".into());
+    let real_only = d.unknowns.values().all(|u| {
+        matches!(u, Unknown::Scalar(Domain::Named(s))
+            if matches!(s.as_str(), "real" | "nonnegative" | "positive"))
+    });
+    if matches!(d.goal, Goal::Impossible(_)) && !finite && !integral && !real_only {
+        return Err("impossible requires integer or real domains".into());
     }
     c.finite = finite;
     c.define(&d.definitions)?;

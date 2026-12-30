@@ -1,0 +1,18 @@
+{
+  "title": "Piecewise linear extremum",
+  "source": "Maximizing a linear functional over the L1 unit ball |x| + |y| <= 1 gives the dual L-infinity norm 2 at (0, 1).",
+  "problem": "Model real x,y; abs(x)+abs(y)<=1; maximum x+2*y",
+  "expected": "2",
+  "changed": [
+    {
+      "change": "nonconvex difference of absolute values on an interval",
+      "problem": "Model real x; x>=-2; x<=2; maximum abs(x-1)-2*abs(x)",
+      "expected": "1"
+    },
+    {
+      "change": "sum of two distances on a line",
+      "problem": "Model real x; minimum abs(x-1)+abs(x-3)",
+      "expected": "2"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "title": "Harmonic and exponential bounds",
+  "source": "Exact algebraic lifting of trigonometric and exponential expressions: 3*sin(t) + 4*cos(t) reaches 5 at atan2(3/5, 4/5), and exp(t) + 4*exp(-t) reaches 4 at ln(2).",
+  "problem": "Model real t; maximum 3*sin(t)+4*cos(t)",
+  "expected": "5",
+  "changed": [
+    {
+      "change": "exponential AM-GM bound",
+      "problem": "Model real t; minimum exp(t)+4*exp(-t)",
+      "expected": "4"
+    },
+    {
+      "change": "tangent on an arc bounded away from zero cosine",
+      "problem": "Model real t; cos(t)>=1/2; maximum tan(t)",
+      "expected": "sqrt(3)"
+    }
+  ]
+}

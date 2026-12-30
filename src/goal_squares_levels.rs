@@ -475,6 +475,7 @@ impl Levels {
             objective: write(&self.s.objective)?,
             open: vec![],
             exact: vec![],
+            ..Statement::default()
         };
         let mut first = 0;
         for g in &self.groups {

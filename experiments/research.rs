@@ -77,6 +77,12 @@ pub const CATALOG: &[Experiment] = &[
         native: Some(experiments::finite_replay),
     },
     Experiment {
+        name: "real-refutation",
+        title: "Do Positivstellensatz refutations and exact algebraic lifting certify real infeasibility, real-nonzero divisors, and non-polynomial bounds?",
+        requires: &[],
+        native: Some(experiments::real_refutation),
+    },
+    Experiment {
         name: "impossible-manifests",
         title: "Can the same integer declarations be checked by two independent engines?",
         requires: &[],
