@@ -99,20 +99,34 @@ impl<'a> Cuts<'a> {
         if polys.len() > 128 {
             return Err("condition limit".into());
         }
-        let mut cuts: Vec<(Real, u128)> = vec![];
+        // Deduplicate primitive polynomials before factoring/isolating so shared
+        // conditions/divisors are never factored or isolated more than once.
+        let mut unique: Vec<(Poly, u128)> = Vec::new();
         for (i, p) in polys.iter().enumerate() {
+            let norm = primitive(trim(p.to_vec()));
+            if norm.len() < 2 {
+                continue;
+            }
+            if let Some((_, mask)) = unique.iter_mut().find(|(u, _)| *u == norm) {
+                *mask |= 1u128 << i;
+            } else {
+                unique.push((norm, 1u128 << i));
+            }
+        }
+        let mut cuts: Vec<(Real, u128)> = vec![];
+        for (p, poly_mask) in unique {
             let mut k = 0;
-            for mut x in roots(p, left)? {
+            for mut x in roots(&p, left)? {
                 loop {
                     match cuts.get_mut(k) {
-                        None => cuts.push((x, 1 << i)),
+                        None => cuts.push((x, poly_mask)),
                         Some((y, mask)) => match x.compare(y, left)? {
                             Ordering::Greater => {
                                 k += 1;
                                 continue;
                             }
-                            Ordering::Equal => *mask |= 1 << i,
-                            Ordering::Less => cuts.insert(k, (x, 1 << i)),
+                            Ordering::Equal => *mask |= poly_mask,
+                            Ordering::Less => cuts.insert(k, (x, poly_mask)),
                         },
                     }
                     k += 1;

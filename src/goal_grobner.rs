@@ -490,12 +490,18 @@ fn uni_rem(a: &[Q], b: &[Q], left: &mut usize) -> Result<Vec<Q>> {
 fn uni_gcd(mut a: Vec<Q>, mut b: Vec<Q>, left: &mut usize) -> Result<Vec<Q>> {
     uni_trim(&mut a);
     uni_trim(&mut b);
-    while !b.is_empty() {
-        let r = uni_rem(&a, &b, left)?;
-        a = b;
-        b = r;
+    if a.is_empty() {
+        return Ok(uni_monic(b));
     }
-    Ok(uni_monic(a))
+    if b.is_empty() {
+        return Ok(uni_monic(a));
+    }
+    let to_z = |p: &[Q]| -> Vec<Int> {
+        let den = p.iter().fold(Int::one(), |acc, c| acc.lcm(c.denom()));
+        p.iter().map(|c| (c * &den).to_integer()).collect()
+    };
+    let g = super::factor::gcd_univariate(&to_z(&a), &to_z(&b), left)?;
+    Ok(uni_monic(g.into_iter().map(Q::from_integer).collect()))
 }
 
 fn uni_deriv(a: &[Q]) -> Vec<Q> {

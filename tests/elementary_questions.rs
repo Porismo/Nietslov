@@ -748,7 +748,7 @@ const EXPORTED: [(&str, &[(&str, &str)]); 11] = [
             // The polynomial of the value, the end of its interval, a
             // condition and the objective.
             ("(-24 : K)", "(-25 : K)"),
-            ("< (82191239/16777216 : K)", "< (41095613/8388608 : K)"),
+            ("< (5136953/1048576 : K)", "< (5136951/1048576 : K)"),
             ("(∀ v0 : K, 0 < v0 →", "(∀ v0 : K, 0 ≤ v0 →"),
             ("0 ≤ (((2 : K) * v0)", "0 ≤ (((1 : K) * v0)"),
         ],

@@ -1096,6 +1096,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::reuse),
     },
+    Experiment {
+        name: "perf-core-algebra",
+        title: "Do 1960s-80s modular, Hensel, subresultant, and Descartes methods accelerate exact core algebra?",
+        requires: &[],
+        native: Some(experiments::perf_core_algebra),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

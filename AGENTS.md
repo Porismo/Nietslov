@@ -40,12 +40,22 @@ with a reproducible experiment in the same pull request.**
 
 ## Keep the hot path hot
 
+- Follow the eight structural principles and six verifiable invariants in
+  [`docs/performance-rubric.md`](docs/performance-rubric.md) across every
+  engine: decompose and block-triangularize coupled systems before solving,
+  factor polynomials to primitive irreducibles before isolation/projection/
+  dispersion, eliminate intermediate expression swell via fraction-free /
+  modular-CRT / $p$-adic / subtraction-free arithmetic, prefer sign-variation
+  and linear-algebra minimalism over remainder chains, quotient by symmetry
+  and cache canonical invariants, carry witnesses in a single pass without
+  redundant re-discovery, avoid AST-to-text round-trips and full-vector scans,
+  and pre-charge bit-length work before allocating large numbers.
 - Factor independent subproblems and common expressions wherever applicable.
   Prepare, validate and compile once. Keep parsing, serialization, setup and
   evidence gathering outside repeated computation.
 - Measure the changed path against its predecessor in release mode. Report
-  the workload, results and any regressions. Verify equality independently
-  of timings.
+  the workload, results, work counts and any regressions. Verify equality
+  independently of timings.
 
 ## One engine
 

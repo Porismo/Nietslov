@@ -2,7 +2,7 @@
 //! No root list, proposed source questions or Boolean formula is supplied.
 use crate::{Int, Result};
 use num_integer::Integer;
-use num_traits::{One, Signed, Zero};
+use num_traits::{Signed, Zero};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -76,27 +76,10 @@ fn trim(p: &mut Poly) {
     }
 }
 
-// Euclidean remainder over Q, clearing denominators after each step.
+// Unified modular/HEUGCD primitive polynomial GCD over Z[x].
 pub(crate) fn common(left: &[Int], right: &[Int], budget: &mut usize) -> Option<Poly> {
     charge(budget, left.len().checked_add(right.len())?)?;
-    let (mut a, mut b) = (left.to_vec(), right.to_vec());
-    while b.len() > 1 {
-        while a.len() >= b.len() {
-            charge(budget, a.len())?;
-            let shift = a.len() - b.len();
-            let lead = a.last()?.clone();
-            for x in &mut a {
-                *x *= b.last()?;
-            }
-            for (x, y) in a[shift..].iter_mut().zip(&b) {
-                *x -= &lead * y;
-            }
-            trim(&mut a);
-            a = primitive(a);
-        }
-        std::mem::swap(&mut a, &mut b);
-    }
-    Some(if b.is_empty() { a } else { vec![Int::one()] })
+    crate::goal::factor::gcd_univariate_ops(left, right, budget).ok()
 }
 
 // Exact division by a nonconstant primitive polynomial.

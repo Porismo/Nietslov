@@ -1,6 +1,10 @@
-//! Exact real algebraic numbers. Sturm's theorem counts the roots of a
-//! polynomial between two rationals, so no comparison ever rounds. The work
-//! grows with the length of the numbers.
+//! Exact real algebraic numbers.
+//!
+//! Polynomials are factored into primitive irreducibles before isolation so
+//! rational roots are exact immediately and every irrational `Real` carries
+//! its minimal polynomial. Real roots of each irreducible factor are isolated
+//! using Vincent-Collins-Akritas (1976) Descartes sign-variation subdivision
+//! (pure bit-shifts and `+1` Taylor shifts, zero Sturm chain swell).
 use super::{feasible::charge, Int, Q};
 use crate::{
     goal::AlgebraicNumber,
@@ -10,8 +14,6 @@ use crate::{
 use num_integer::{Integer, Roots};
 use num_traits::{One, Signed, Zero};
 use std::cmp::Ordering;
-
-const INEXACT: &str = "inexact polynomial division";
 
 pub(in crate::goal) fn trim(mut p: Poly) -> Poly {
     while p.last().is_some_and(Zero::is_zero) {
@@ -84,54 +86,10 @@ pub(in crate::goal) fn sign(p: &[Int], x: &Q) -> i8 {
     scaled(p, x).cmp(&Int::zero()) as i8
 }
 
-// The remainder of a by b times a positive number, without content. The
-// work of a step grows with the lengths of all coefficients.
-fn remainder(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
-    let (mut r, top) = (a.to_vec(), b.last().unwrap());
-    let size = |p: &[Int]| p.iter().map(words).sum::<usize>();
-    while r.len() >= b.len() {
-        let long = longest(&r).max(longest(b));
-        charge(left, r.len() + (size(&r) + size(b)) * long / 2048)?;
-        let shift = r.len() - b.len();
-        let lead = r.last().unwrap() * top.signum();
-        for x in &mut r {
-            *x *= top.abs();
-        }
-        for (x, y) in r[shift..].iter_mut().zip(b) {
-            *x -= &lead * y;
-        }
-        r = trim(r);
-        // Reduce first, because most common divisors are short.
-        let mut c = Int::zero();
-        for x in &r {
-            c = if c.is_zero() {
-                x.abs()
-            } else {
-                c.gcd(&(x % &c))
-            };
-        }
-        if !c.is_one() {
-            for x in &mut r {
-                *x /= &c;
-            }
-        }
-    }
-    Ok(r)
-}
-
 /// The greatest common divisor, primitive with a positive leading coefficient.
+/// Delegates to the unified HEUGCD / multi-prime CRT univariate GCD engine.
 pub(in crate::goal) fn shared(a: &[Int], b: &[Int], left: &mut usize) -> Result<Poly> {
-    charge(left, a.len() + b.len())?;
-    let (mut a, mut b) = (a.to_vec(), b.to_vec());
-    while b.len() > 1 {
-        let r = remainder(&a, &b, left)?;
-        (a, b) = (b, r);
-    }
-    Ok(if b.is_empty() {
-        primitive(a)
-    } else {
-        vec![Int::one()]
-    })
+    crate::goal::factor::gcd_univariate(a, b, left)
 }
 
 /// Drop every factor that the second polynomial has too.
@@ -140,43 +98,12 @@ pub(in crate::goal) fn without(p: Poly, q: &[Int], left: &mut usize) -> Result<P
     if g.len() < 2 {
         return Ok(p);
     }
-    divide(&p, &g).ok_or_else(|| INEXACT.into())
-}
-
-// Sturm's chain of a squarefree polynomial. Positive factors of the
-// remainders do not change the signs.
-struct Chain(Vec<Poly>);
-
-impl Chain {
-    fn new(p: &Poly, left: &mut usize) -> Result<Self> {
-        let mut chain = vec![p.clone(), derivative(p)];
-        while let [.., a, b] = chain.as_slice() {
-            if b.len() < 2 {
-                break;
-            }
-            let r = remainder(a, b, left)?;
-            chain.push(r.into_iter().map(|x| -x).collect());
-        }
-        Ok(Self(chain))
-    }
-
-    fn changes(&self, x: &Q, left: &mut usize) -> Result<usize> {
-        charge(left, self.0.iter().map(|p| effort(p, x)).sum())?;
-        let signs = self.0.iter().map(|p| sign(p, x));
-        let signs = signs.filter(|s| *s != 0).collect::<Vec<_>>();
-        Ok(signs.windows(2).filter(|w| w[0] != w[1]).count())
-    }
-}
-
-// Whether a squarefree polynomial has a root strictly between two numbers.
-fn contains(p: &Poly, lo: &Q, hi: &Q, left: &mut usize) -> Result<bool> {
-    let chain = Chain::new(p, left)?;
-    let end = usize::from(sign(p, hi) == 0);
-    Ok(chain.changes(lo, left)? > chain.changes(hi, left)? + end)
+    divide(&p, &g).ok_or_else(|| "inexact polynomial division".into())
 }
 
 /// `lower` itself if both ends agree. Otherwise an irrational number, the
-/// only root of the squarefree polynomial strictly between the ends.
+/// only root of its irreducible primitive minimal polynomial strictly between
+/// `lower` and `upper`.
 #[derive(Clone, Debug)]
 pub(in crate::goal) struct Real {
     pub poly: Poly,
@@ -205,7 +132,6 @@ impl Real {
         }
         let mid = (&self.lower + &self.upper) / Int::from(2);
         charge(left, effort(&self.poly, &mid))?;
-        // The sign just above the lower end, which can be another root.
         let first = match sign(&self.poly, &self.lower) {
             0 => sign(&derivative(&self.poly), &self.lower),
             s => s,
@@ -231,13 +157,14 @@ impl Real {
                 return Ok(Ordering::Greater);
             }
             if !distinct {
-                // Each interval has one root of its polynomial. A root of
-                // both in the overlap is therefore both numbers.
-                if self.root_of(&other.poly, left)? {
-                    let g = shared(&self.poly, &other.poly, left)?;
+                // Both irrational Reals carry their irreducible primitive minimal polynomial.
+                // Equal irrationals must share the exact same minimal polynomial AND have a
+                // sign change on the overlap interval (irreducible deg >= 2 never vanishes at Q).
+                if self.exact().is_none() && other.exact().is_none() && self.poly == other.poly {
                     let lo = (&self.lower).max(&other.lower);
                     let hi = (&self.upper).min(&other.upper);
-                    if contains(&g, lo, hi, left)? {
+                    charge(left, effort(&self.poly, lo) + effort(&self.poly, hi))?;
+                    if sign(&self.poly, lo) * sign(&self.poly, hi) < 0 {
                         return Ok(Ordering::Equal);
                     }
                 }
@@ -249,12 +176,22 @@ impl Real {
     }
 
     /// Whether the number is a root of the polynomial.
+    /// For an irrational `Real` with irreducible primitive `self.poly`, this is
+    /// an exact Gauss-lemma divisibility check with zero Sturm chains or GCDs.
     pub fn root_of(&self, p: &[Int], left: &mut usize) -> Result<bool> {
         if let Some(x) = self.exact() {
             return Ok(sign(p, x) == 0);
         }
-        let g = shared(&self.poly, p, left)?;
-        Ok(g.len() > 1 && contains(&g, &self.lower, &self.upper, left)?)
+        let p = trim(p.to_vec());
+        if p.is_empty() {
+            return Ok(true);
+        }
+        if p.len() < self.poly.len() {
+            return Ok(false);
+        }
+        let cost = 1 + (p.len() * self.poly.len() * longest(&p) * longest(&self.poly)) / 1024;
+        charge(left, cost)?;
+        Ok(divide(&p, &self.poly).is_some())
     }
 
     /// A rational strictly between two numbers in increasing order.
@@ -430,115 +367,206 @@ impl Real {
     }
 }
 
-/// Every real root in increasing order.
+/// In-place Ruffini-Horner Taylor shift `p(t) -> p(t + 1)` using pure additions.
+fn shift_plus_one(p: &mut [Int]) {
+    let d = p.len().saturating_sub(1);
+    for i in 0..d {
+        for j in (i..d).rev() {
+            let next = p[j + 1].clone();
+            p[j] += next;
+        }
+    }
+}
+
+/// Remove the maximal shared power of 2 from all nonzero coefficients of `p`.
+fn strip_twos(p: &mut [Int]) {
+    let mut min_tz = u64::MAX;
+    for c in p.iter() {
+        if let Some(tz) = c.trailing_zeros() {
+            min_tz = min_tz.min(tz);
+            if min_tz == 0 {
+                return;
+            }
+        }
+    }
+    if min_tz > 0 && min_tz < u64::MAX {
+        let shift = min_tz as usize;
+        for c in p.iter_mut() {
+            if !c.is_zero() {
+                *c >>= shift;
+            }
+        }
+    }
+}
+
+/// Descartes sign variations of `(t + 1)^d * h(1 / (t + 1))`, bounding the number
+/// of roots of `h` in `(0, 1)` (exact when `0` or `1` for squarefree `h` with `h(0), h(1) != 0`).
+fn variations_01(h: &[Int]) -> usize {
+    let mut r: Vec<Int> = h.iter().rev().cloned().collect();
+    shift_plus_one(&mut r);
+    let mut prev = 0i8;
+    let mut changes = 0usize;
+    for c in &r {
+        let s = c.cmp(&Int::zero()) as i8;
+        if s != 0 {
+            if prev != 0 && s != prev {
+                changes += 1;
+            }
+            prev = s;
+        }
+    }
+    changes
+}
+
+/// Tight power-of-2 Fujiwara upper bound exponent `k` such that every positive
+/// real root of `f` lies strictly below `2^k`.
+fn bound_exp(f: &[Int]) -> usize {
+    let d = f.len() - 1;
+    let lc_bits = f[d].bits() as usize;
+    let mut k = 0usize;
+    for (i, c) in f[..d].iter().enumerate() {
+        if c.is_zero() {
+            continue;
+        }
+        // Require 2 * |c| < |lc| * (2^(k-1))^(d - i), guaranteeing sum_{i<d} |c_i/lc| B^{i-d} < 1.
+        let gap = d - i;
+        let num_bits = c.bits() as usize + 2;
+        let diff = num_bits.saturating_sub(lc_bits);
+        let needed = 1 + diff.div_ceil(gap);
+        k = k.max(needed);
+    }
+    k
+}
+
+fn dyadic_q(num: Int, shift_exp: i64) -> Q {
+    if shift_exp >= 0 {
+        Q::from_integer(num << (shift_exp as usize))
+    } else {
+        Q::new(num, Int::one() << ((-shift_exp) as usize))
+    }
+}
+
+/// Isolate all positive real roots of a primitive irreducible polynomial `f` of
+/// degree `>= 2` (so `f(q) != 0` for all `q ∈ Q`) via Vincent-Collins-Akritas (1976).
+fn isolate_positive_irreducible(f: &[Int], left: &mut usize) -> Result<Vec<(Q, Q)>> {
+    let d = f.len() - 1;
+    // Quick Descartes check on f itself: 0 sign variations => 0 positive roots.
+    {
+        let mut prev = 0i8;
+        let mut v = 0usize;
+        for c in f {
+            let s = c.cmp(&Int::zero()) as i8;
+            if s != 0 {
+                if prev != 0 && s != prev {
+                    v += 1;
+                }
+                prev = s;
+            }
+        }
+        if v == 0 {
+            return Ok(vec![]);
+        }
+    }
+    let k = bound_exp(f);
+    let mut h0: Poly = f.iter().enumerate().map(|(i, c)| c << (k * i)).collect();
+    strip_twos(&mut h0);
+
+    let mut out = Vec::new();
+    // Stack holds `(h, a, depth)` representing interval `(a * 2^(k - depth), (a + 1) * 2^(k - depth))`.
+    let mut stack: Vec<(Poly, Int, usize)> = vec![(h0, Int::zero(), 0)];
+    while let Some((h, a, depth)) = stack.pop() {
+        charge(left, 1 + (d * d * longest(&h)) / 1024)?;
+        let v = variations_01(&h);
+        if v == 0 {
+            continue;
+        }
+        if v == 1 {
+            let exp = (k as i64) - (depth as i64);
+            let lo = dyadic_q(a.clone(), exp);
+            let hi = dyadic_q(a + Int::one(), exp);
+            out.push((lo, hi));
+            continue;
+        }
+        // Bisect (0, 1) into (0, 1/2) and (1/2, 1) with pure shifts and additions.
+        let mut h_left: Poly = h.iter().enumerate().map(|(i, c)| c << (d - i)).collect();
+        let mut h_right = h_left.clone();
+        shift_plus_one(&mut h_right);
+        strip_twos(&mut h_left);
+        strip_twos(&mut h_right);
+        let a2 = a << 1;
+        // Push right child first so DFS pops left-to-right (sorted ascending!).
+        stack.push((h_right, &a2 + Int::one(), depth + 1));
+        stack.push((h_left, a2, depth + 1));
+    }
+    Ok(out)
+}
+
+/// Isolate all real roots of an irreducible primitive `f` of degree `>= 2`.
+fn isolate_irreducible(f: Poly, left: &mut usize) -> Result<Vec<Real>> {
+    // Negative roots of f(x) are negated positive roots of f(-x).
+    let neg_f: Poly = f
+        .iter()
+        .enumerate()
+        .map(|(i, c)| if i % 2 == 1 { -c } else { c.clone() })
+        .collect();
+    let neg_intervals = isolate_positive_irreducible(&neg_f, left)?;
+    let pos_intervals = isolate_positive_irreducible(&f, left)?;
+    let mut out = Vec::with_capacity(neg_intervals.len() + pos_intervals.len());
+    for (lo, hi) in neg_intervals.into_iter().rev() {
+        out.push(Real {
+            poly: f.clone(),
+            lower: -hi,
+            upper: -lo,
+        });
+    }
+    for (lo, hi) in pos_intervals {
+        out.push(Real {
+            poly: f.clone(),
+            lower: lo,
+            upper: hi,
+        });
+    }
+    Ok(out)
+}
+
+/// Every real root in increasing order, each carrying its irreducible primitive
+/// minimal polynomial.
 pub(in crate::goal) fn roots(p: &[Int], left: &mut usize) -> Result<Vec<Real>> {
     let p = primitive(trim(p.to_vec()));
     if p.len() < 2 {
         return Ok(vec![]);
     }
-    let mut p = without(p.clone(), &derivative(&p), left)?;
-    let chain = Chain::new(&p, left)?;
-    let top = p.last().unwrap().clone();
-    let bound = Int::from(2) + p.iter().map(Signed::abs).max().unwrap() / &top;
-    let ends = (Q::from_integer(-&bound), Q::from_integer(bound));
-    let mut out: Vec<Real> = vec![];
-    let mut pending = vec![(
-        chain.changes(&ends.0, left)?,
-        chain.changes(&ends.1, left)?,
-        ends,
-    )];
-    while let Some((a, b, (lo, hi))) = pending.pop() {
-        // a - b roots lie in (lo, hi], and a root at hi is already known.
-        let n = a - b - usize::from(sign(&p, &hi) == 0);
-        if n == 0 {
-            continue;
+    charge(left, 1)?;
+    let (_, factors) = crate::goal::factor::factor_univariate(&p, left)?;
+    let mut out: Vec<Real> = Vec::new();
+    for (f, _mult) in factors {
+        if f.len() == 2 {
+            // Linear factor f[1]*x + f[0] -> exact rational root -f[0] / f[1].
+            out.push(Real::from(Q::new(-&f[0], f[1].clone())));
+        } else if f.len() > 2 {
+            out.extend(isolate_irreducible(f, left)?);
         }
-        if n == 1 {
-            let mut x = Real {
-                poly: p.clone(),
-                lower: lo,
-                upper: hi,
-            };
-            // A rational root times the leading coefficient is an integer.
-            while x.exact().is_none() && (&x.upper - &x.lower) * &top >= Q::one() {
-                x.refine(left)?;
+    }
+    // Sort distinct irreducible roots without redundant Sturm chains.
+    // Insertion sort with exact `compare` handles overlapping intervals of distinct factors cleanly.
+    let mut sorted: Vec<Real> = Vec::with_capacity(out.len());
+    for mut x in out {
+        let mut idx = sorted.len();
+        while idx > 0 {
+            if x.compare(&mut sorted[idx - 1], left)?.is_lt() {
+                idx -= 1;
+            } else {
+                break;
             }
-            if x.exact().is_none() {
-                let k = Q::new((&x.lower * &top).floor().to_integer() + 1, top.clone());
-                if k < x.upper && sign(&p, &k) == 0 {
-                    x = k.into();
-                }
-            }
-            out.push(x);
-            continue;
         }
-        let mid = (&lo + &hi) / Int::from(2);
-        let m = chain.changes(&mid, left)?;
-        if sign(&p, &mid) == 0 {
-            out.push(mid.clone().into());
-        }
-        pending.push((a, m, (lo, mid.clone())));
-        pending.push((m, b, (mid, hi)));
+        sorted.insert(idx, x);
     }
-    // An irrational root needs no rational factors.
-    for x in out.iter().filter(|x| x.exact().is_some()) {
-        p = divide(&p, &x.poly).ok_or(INEXACT)?;
-    }
-    for x in out.iter_mut().filter(|x| x.exact().is_none()) {
-        x.poly = p.clone();
-    }
-    out.sort_by(|a, b| (&a.lower, &a.upper).cmp(&(&b.lower, &b.upper)));
-    conjugates(&mut out, p, left)?;
-    Ok(out)
+    Ok(sorted)
 }
 
 /// Every real root in increasing order, without a value if it is irrational.
 pub(in crate::goal) fn real_roots(p: &[Int], left: &mut usize) -> Result<Vec<Option<Q>>> {
     Ok(roots(p, left)?.iter().map(|x| x.exact().cloned()).collect())
-}
-
-// A quadratic number needs only its own quadratic. Two roots x and y are
-// conjugate if a*(x + y) and a*x*y are integers for the leading
-// coefficient a, so narrow intervals leave one candidate for each.
-fn conjugates(xs: &mut [Real], mut p: Poly, left: &mut usize) -> Result<()> {
-    for i in 0..xs.len() {
-        for j in i + 1..xs.len() {
-            let (before, after) = xs.split_at_mut(j);
-            let (x, y) = (&mut before[i], &mut after[0]);
-            if p.len() < 4 || x.poly != p || y.poly != p {
-                continue;
-            }
-            let top = p.last().unwrap();
-            let (sum, product) = loop {
-                let ends = [
-                    &x.lower * &y.lower,
-                    &x.lower * &y.upper,
-                    &x.upper * &y.lower,
-                    &x.upper * &y.upper,
-                ];
-                let sum = (&x.lower + &y.lower, &x.upper + &y.upper);
-                let product = (ends.iter().min().unwrap(), ends.iter().max().unwrap());
-                if (&sum.1 - &sum.0) * top < Q::one() && (product.1 - product.0) * top < Q::one() {
-                    break (sum.0 * top, product.0 * top);
-                }
-                x.refine(left)?;
-                y.refine(left)?;
-            };
-            let [sum, product] = [sum, product].map(|x| x.ceil().to_integer());
-            let q = primitive(vec![product, -sum, top.clone()]);
-            if x.root_of(&q, left)? && y.root_of(&q, left)? {
-                p = divide(&p, &q).ok_or(INEXACT)?;
-                x.poly = q.clone();
-                y.poly = q;
-                for z in xs.iter_mut().filter(|z| z.exact().is_none()) {
-                    if z.poly.len() > p.len() {
-                        z.poly = p.clone();
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The values of a polynomial on an interval lie between these two. Over

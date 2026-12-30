@@ -204,15 +204,29 @@ fn q_gcd(a: &[Q], b: &[Q]) -> Result<Vec<Q>> {
     let mut r1 = b.to_vec();
     q_trim(&mut r0);
     q_trim(&mut r1);
-    while !r1.is_empty() {
-        let (_, r2) = q_divmod(&r0, &r1)?;
-        r0 = r1;
-        r1 = r2;
+    if r0.is_empty() {
+        if let Some(lead) = r1.last().cloned() {
+            return Ok(q_scale(&r1, &(Q::one() / lead)));
+        }
+        return Ok(vec![]);
     }
-    if let Some(lead) = r0.last().cloned() {
-        r0 = q_scale(&r0, &(Q::one() / lead));
+    if r1.is_empty() {
+        if let Some(lead) = r0.last().cloned() {
+            return Ok(q_scale(&r0, &(Q::one() / lead)));
+        }
+        return Ok(vec![]);
     }
-    Ok(r0)
+    let to_z = |p: &[Q]| -> Vec<Int> {
+        let den = p.iter().fold(Int::one(), |acc, c| acc.lcm(c.denom()));
+        p.iter().map(|c| (c * &den).to_integer()).collect()
+    };
+    let mut ops = 1usize << 26;
+    let g = super::factor::gcd_univariate_ops(&to_z(&r0), &to_z(&r1), &mut ops)?;
+    let mut out: Vec<Q> = g.into_iter().map(Q::from_integer).collect();
+    if let Some(lead) = out.last().cloned() {
+        out = q_scale(&out, &(Q::one() / lead));
+    }
+    Ok(out)
 }
 
 fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {

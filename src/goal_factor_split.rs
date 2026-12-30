@@ -223,6 +223,28 @@ pub(super) fn split(f: &Terms, n: usize, left: &mut usize) -> Result<(Int, Vec<(
             out.push((vec![(m, Int::one())], low));
         }
     }
+    // Univariate fast path: bypass Kronecker table size cap, shifting, and redundant rebuild.
+    if n == 1 {
+        let deg = f.iter().map(|(m, _)| m[0]).max().unwrap_or(0);
+        if deg > 0 {
+            let mut dense = vec![Int::zero(); deg + 1];
+            for (m, c) in &f {
+                dense[m[0]] = c / &content;
+            }
+            for (part, k) in powers(&dense, left)? {
+                for g in irreducible(&part, left)? {
+                    let t: Terms = g
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, c)| !c.is_zero())
+                        .map(|(d, c)| (vec![d], c))
+                        .collect();
+                    out.push((t, k));
+                }
+            }
+        }
+        return Ok((content, out));
+    }
     let radix: Vec<usize> = (0..n)
         .map(|i| 1 + f.iter().map(|(m, _)| m[i]).max().unwrap_or(0))
         .collect();

@@ -129,25 +129,18 @@ impl Reader<'_> {
             }
         }
         if name == "trace" && exponent > 1 && sum.is_none() {
-            // Only diagonal entries of the final power are needed. All
-            // copies of symbolic entries share a single expansion budget.
             let mut left = 512;
+            let powered = matrix_power(&rows, exponent, &mut left)?;
             let trace = (0..n)
-                .map(|i| power_entry(&rows, i, i, exponent, &mut left))
-                .reduce(|a, b| Ok(binary('+', a?, b?)))
-                .unwrap()?;
+                .map(|i| powered[i][i].clone())
+                .reduce(add_expr)
+                .unwrap();
             trace.lower()?;
             return Ok(trace);
         }
         let mut rows = if exponent > 1 {
             let mut left = 512;
-            (0..n)
-                .map(|i| {
-                    (0..n)
-                        .map(|j| power_entry(&rows, i, j, exponent, &mut left))
-                        .collect::<Result<Vec<_>>>()
-                })
-                .collect::<Result<Vec<_>>>()?
+            matrix_power(&rows, exponent, &mut left)?
         } else {
             rows
         };
@@ -183,20 +176,85 @@ impl Reader<'_> {
     }
 }
 
-fn power_entry(rows: &[Vec<Expr>], i: usize, j: usize, k: usize, left: &mut usize) -> Result<Expr> {
-    if k == 1 {
-        return rows[i][j].substitute(&[], left);
+fn add_expr(a: Expr, b: Expr) -> Expr {
+    match (a, b) {
+        (Expr::Number(x), Expr::Number(y)) => Expr::Number(x + y),
+        (Expr::Number(x), other) if x.is_zero() => other,
+        (other, Expr::Number(y)) if y.is_zero() => other,
+        (a, b) => binary('+', a, b),
     }
-    (0..rows.len())
-        .map(|r| {
-            Ok(binary(
-                '*',
-                rows[i][r].substitute(&[], left)?,
-                power_entry(rows, r, j, k - 1, left)?,
-            ))
+}
+
+fn mul_expr(a: Expr, b: Expr, left: &mut usize) -> Result<Expr> {
+    match (a, b) {
+        (Expr::Number(x), Expr::Number(y)) => Ok(Expr::Number(x * y)),
+        (Expr::Number(x), _) | (_, Expr::Number(x)) if x.is_zero() => Ok(Expr::Number(Q::zero())),
+        (Expr::Number(x), other) | (other, Expr::Number(x)) if x.is_one() => {
+            other.substitute(&[], left)
+        }
+        (a, b) => Ok(binary(
+            '*',
+            a.substitute(&[], left)?,
+            b.substitute(&[], left)?,
+        )),
+    }
+}
+
+fn matrix_mul(a: &[Vec<Expr>], b: &[Vec<Expr>], left: &mut usize) -> Result<Vec<Vec<Expr>>> {
+    let n = a.len();
+    let mut out = vec![vec![Expr::Number(Q::zero()); n]; n];
+    for i in 0..n {
+        for j in 0..n {
+            let mut acc = Expr::Number(Q::zero());
+            for r in 0..n {
+                let prod = mul_expr(a[i][r].clone(), b[r][j].clone(), left)?;
+                acc = add_expr(acc, prod);
+            }
+            out[i][j] = acc;
+        }
+    }
+    Ok(out)
+}
+
+/// Binary matrix exponentiation `A^k` in `O(n^3 log k)` operations with constant folding.
+fn matrix_power(rows: &[Vec<Expr>], mut k: usize, left: &mut usize) -> Result<Vec<Vec<Expr>>> {
+    let n = rows.len();
+    let mut base: Vec<Vec<Expr>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|e| {
+                    if let Ok(v) = closed(e) {
+                        Ok(Expr::Number(v))
+                    } else {
+                        e.substitute(&[], left)
+                    }
+                })
+                .collect::<Result<Vec<_>>>()
         })
-        .reduce(|a, b| Ok(binary('+', a?, b?)))
-        .unwrap()
+        .collect::<Result<Vec<_>>>()?;
+    let mut acc: Option<Vec<Vec<Expr>>> = None;
+    while k > 0 {
+        if k & 1 == 1 {
+            acc = Some(match acc {
+                None => base.clone(),
+                Some(cur) => matrix_mul(&cur, &base, left)?,
+            });
+        }
+        k >>= 1;
+        if k > 0 {
+            base = matrix_mul(&base, &base, left)?;
+        }
+    }
+    Ok(acc.unwrap_or_else(|| {
+        (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| Expr::Number(if i == j { Q::one() } else { Q::zero() }))
+                    .collect()
+            })
+            .collect()
+    }))
 }
 
 // Expanding by the first row leaves only a column mask to carry.
