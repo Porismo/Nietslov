@@ -643,3 +643,7 @@ pub use markov_chains::study as markov_chains;
 #[path = "grobner_elimination.rs"]
 mod grobner_elimination;
 pub use grobner_elimination::study as grobner_elimination;
+
+#[path = "integer_programs.rs"]
+mod integer_programs;
+pub use integer_programs::study as integer_programs;

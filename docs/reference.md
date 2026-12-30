@@ -497,9 +497,29 @@ certificate. If there is none, `composition.plan` names the proof:
 | `integer_range` | Derives the ranges again and visits every candidate. |
 | `{"residues":{"modulus":9}}` | Substitutes every residue class into the equations. |
 
-The second command above gives the modulus 9. An equation without a finite
-range, without such a modulus and without a point near zero stays open. For
-example, x² − 61y² = 1 has its first solution with y > 0 at y = 226153980.
+The second command above gives the modulus 9. Beyond finite boxes and single
+residue moduli, three general integer rules close unbounded linear and
+Diophantine problems:
+
+- **`integer-program` (`projection.milp`)**: Exact rational simplex with
+  row-GCD lattice checks, Chvátal-Gomory integrality cuts, and branch-and-bound
+  certifies unbounded integer and mixed-integer `minimum`, `maximum`,
+  `determine`, and `impossible` goals (including integrality gaps where real
+  relaxations fail). Pure-integer MILP certificates export standalone Lean
+  4.37.1 proofs (`omega` + branch splits).
+- **`binary-quadratic` (`projection.diophantine`, `PellPeriod`)**: Exact
+  continued-fraction period analysis of `sqrt(D)` for binary quadratic integer
+  equations (`D = b^2 - 4ac > 0` non-square) extracts huge fundamental
+  witnesses (such as `x^2 - 61*y^2 = 1` with `y = 226153980`, or `D = 109`
+  with 15-digit `x`) and proves impossibility via Lagrange's theorem whenever
+  `0 < |N| < sqrt(D)` is absent from the convergent norms.
+- **`local-obstruction` (`projection.diophantine`, `Hensel` and `Jacobi`)**:
+  Projective and inhomogeneous prime-power Hensel lifting (`mod p^k`,
+  excluding the origin on homogeneous systems with a `!= 0` origin guard) and
+  ternary conic quadratic-reciprocity obstructions on completed-square
+  identities `scale(t) * f(x) == A(t)*U(x)^2 + B(t)*V(x)^2 + C(t)*W(x)^2`
+  refute Mordell curves and Diophantine surfaces that have solutions modulo
+  every modulus. Every certificate replays independently without search.
 
 The order of the steps does not depend on the budget, so the reported `work`
 is enough to repeat an answer. `Count EQUATIONS over nonnegative integers`

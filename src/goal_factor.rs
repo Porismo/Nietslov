@@ -66,6 +66,37 @@ pub(super) fn discover(p: &Problem, left: &mut usize) -> Result<Answer> {
     }
 }
 
+/// Univariate integer factorization `(content, Vec<(primitive_factor_ascending, multiplicity)>)`.
+pub(super) type UnivariateFactors = (Int, Vec<(Vec<Int>, usize)>);
+
+/// Factor a univariate integer polynomial (ascending coefficients) over `Z[t]`.
+pub(super) fn factor_univariate(coeffs: &[Int], left: &mut usize) -> Result<UnivariateFactors> {
+    let mut terms: Terms = coeffs
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.is_zero())
+        .map(|(d, c)| (vec![d], c.clone()))
+        .collect();
+    if terms.is_empty() {
+        return Ok((Int::zero(), vec![]));
+    }
+    if terms.len() == 1 && terms[0].0[0] == 0 {
+        return Ok((terms[0].1.clone(), vec![]));
+    }
+    terms.sort();
+    let (content, raw) = metered(left, |ops| split::split(&terms, 1, ops))?;
+    let mut out = Vec::with_capacity(raw.len());
+    for (t, mult) in raw {
+        let deg = t.iter().map(|(m, _)| m[0]).max().unwrap_or(0);
+        let mut dense = vec![Int::zero(); deg + 1];
+        for (m, c) in t {
+            dense[m[0]] = c;
+        }
+        out.push((dense, mult));
+    }
+    Ok((content, out))
+}
+
 fn read(terms: &[(Vec<usize>, String)], n: usize) -> Option<Terms> {
     let mut out = Terms::with_capacity(terms.len());
     for (m, c) in terms {

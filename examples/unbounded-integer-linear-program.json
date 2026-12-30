@@ -1,0 +1,18 @@
+{
+  "title": "Unbounded integer linear programs with integrality gaps",
+  "source": "Exact rational simplex with Chvátal-Gomory integrality cuts and branch-and-bound certifies large-scale unbounded integer optima where the real relaxation is strictly looser and sublevel enumeration cannot reach the optimum, exporting standalone Lean 4.37.1 proofs.",
+  "problem": "Model integer x,y; 2*x+2*y>=200001; x>=0; y>=0; minimum x+y",
+  "expected": "100001",
+  "changed": [
+    {
+      "change": "branch-and-bound integer maximum with fractional LP optimum",
+      "problem": "Model integer x,y; 2*x+3*y<=200007; 3*x+2*y<=200007; x>=0; y>=0; maximum x+y",
+      "expected": "80002"
+    },
+    {
+      "change": "unbounded weighted integer linear minimum",
+      "problem": "Model integer x,y; 2*x+2*y>=200005; x>=0; y>=0; minimum 3*x+5*y",
+      "expected": "300009"
+    }
+  ]
+}

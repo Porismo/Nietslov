@@ -1,0 +1,22 @@
+{
+  "title": "Unbounded integer linear infeasibility and forced values",
+  "source": "Farkas duality combined with Chvátal-Gomory cuts certifies that an unbounded system of linear inequalities has no integer solution (2x + 2y >= 3 and 2x + 2y <= 3) or uniquely determines an affine integer observation (2x + 2y >= 3 and 2x + 2y <= 5 forces x + y = 2).",
+  "problem": "Model integer x,y; 2*x+2*y>=3; 2*x+2*y<=3; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "unbounded integer inequalities forcing a unique linear sum",
+      "problem": "Model integer x,y; 2*x+2*y>=3; 2*x+2*y<=5; find x+y",
+      "expected": "2"
+    },
+    {
+      "change": "branch-and-bound integer infeasibility",
+      "problem": "Model integer x,y; 2*x+2*y>=3; 2*x-2*y>=1; 4*x<=3; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    }
+  ]
+}

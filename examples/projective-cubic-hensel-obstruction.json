@@ -1,0 +1,17 @@
+{
+  "title": "Homogeneous cubics with projective Hensel obstructions",
+  "source": "Every nontrivial integer solution of a homogeneous cubic scales to a primitive tuple; lifting the projective affine charts modulo 2^2 and 3^2 leaves no primitive solution.",
+  "problem": "Model integer x,y,z; 2*x^3+y^3+y^2*z-z^3=0; x^2+y^2+z^2!=0; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "projective 3-adic obstruction modulo 9",
+      "problem": "Model integer x,y,z; 3*x^3+y^3+y^2*z-z^3=0; x^2+y^2+z^2!=0; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    }
+  ]
+}

@@ -940,8 +940,8 @@ fn the_study_answers_every_question() {
         assert_eq!(family["answered"], family["lean"], "{family}");
         asked += family["questions"].as_u64().unwrap();
     }
-    assert_eq!(asked, 1153);
+    assert_eq!(asked, 1154);
     assert_eq!(report["no_lean"], json!({}));
-    assert_eq!(report["cases"].as_array().unwrap().len(), 1153);
-    assert_eq!(report["refusals"].as_array().unwrap().len(), 13);
+    assert_eq!(report["cases"].as_array().unwrap().len(), 1154);
+    assert_eq!(report["refusals"].as_array().unwrap().len(), 11);
 }

@@ -15,6 +15,9 @@ mod calculus;
 #[path = "goal_composition.rs"]
 mod composition;
 pub use composition::{Composition, Plan as CompositionPlan, Split as CompositionSplit};
+#[path = "goal_diophantine.rs"]
+mod diophantine;
+pub use diophantine::DiophantineProof;
 #[path = "goal_factor.rs"]
 mod factor;
 pub use factor::IrreducibleFactor;
@@ -26,6 +29,9 @@ pub use grobner::{KktProof, RurProof};
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) use input::{fits, lean_formula, parts, polynomial_terms, series, EXPANSION, LIMIT};
+#[path = "goal_milp.rs"]
+mod milp;
+pub use milp::{MilpNode, MilpProof};
 #[path = "goal_operator.rs"]
 mod identities;
 #[path = "goal_parts.rs"]
@@ -1051,7 +1057,8 @@ fn relaxed(problem: &str, usage: &mut ResourceUsage) -> Discovery {
     let quarter = DEFAULT_BUDGET / 4;
     let (mut spent, mut partial) = (0, None);
     let mut result = Discovery::default();
-    for share in [3 * quarter, budget] {
+    let mut tried_milp = false;
+    for share in [2 * quarter, budget] {
         let own = share.min(budget - spent);
         usage.limits.work = own;
         result = other_methods(problem, usage);
@@ -1069,8 +1076,60 @@ fn relaxed(problem: &str, usage: &mut ResourceUsage) -> Discovery {
             result.settle(c);
             break;
         }
+        // Before a second enumeration round consumes the rest of the budget,
+        // try exact MILP for unbounded linear integer/mixed programs.
+        if !tried_milp && budget > spent {
+            tried_milp = true;
+            let mut deferred = input::Deferred::default();
+            if let Ok(p) = input::prepare(problem, &mut deferred) {
+                let mut left = budget - spent;
+                if let Ok(Some((answer, proof))) = milp::solve(&p, &mut left) {
+                    result.settle(Certificate {
+                        schema: SCHEMA.into(),
+                        problem: problem.into(),
+                        depth: 0,
+                        answer,
+                        projection: proof,
+                        composition: None,
+                        finite: None,
+                        assumptions: vec![],
+                    });
+                    spent = budget - left;
+                    break;
+                }
+                spent = budget - left;
+            }
+        }
         if done {
             break;
+        }
+    }
+    let upgrade_sublevel = result.certificate.as_ref().is_some_and(|c| {
+        matches!(
+            c.answer,
+            Answer::Extremum {
+                identity: Some(BoundIdentity::Sublevel),
+                ..
+            }
+        )
+    });
+    if (result.certificate.is_none() || upgrade_sublevel) && !tried_milp && budget > spent {
+        let mut deferred = input::Deferred::default();
+        if let Ok(p) = input::prepare(problem, &mut deferred) {
+            let mut left = budget - spent;
+            if let Ok(Some((answer, proof))) = milp::solve(&p, &mut left) {
+                result.settle(Certificate {
+                    schema: SCHEMA.into(),
+                    problem: problem.into(),
+                    depth: 0,
+                    answer,
+                    projection: proof,
+                    composition: None,
+                    finite: None,
+                    assumptions: vec![],
+                });
+            }
+            spent = budget - left;
         }
     }
     if result.certificate.is_none() {
@@ -1576,6 +1635,11 @@ fn direct_search(
                     {
                         projection::cofinite::image(p, &mut left).map(|answer| (answer, None))
                     }
+                    Ok(None) if p.task == Goal::Determine => match milp::solve(p, &mut left) {
+                        Ok(Some((answer, proof))) => Ok((answer, proof)),
+                        Ok(None) => Err(reason),
+                        Err(e) => Err(e),
+                    },
                     Ok(None) => Err(reason),
                 }
             }
@@ -1601,7 +1665,53 @@ fn direct_search(
     }
     // Integer coordinates allow a finite search where elimination fails.
     let settled = match p.task {
-        Goal::Impossible => p.settle(&mut left),
+        Goal::Impossible => {
+            // Give the native residue/range search a fast pass first so existing
+            // small proofs stay unchanged, then try exact MILP and Diophantine
+            // engines before spending the remainder on deeper shell search.
+            let fast = left.min(DEFAULT_BUDGET / 8);
+            let mut fast_left = fast;
+            let first = p.settle(&mut fast_left);
+            left -= fast - fast_left;
+            match first {
+                Ok(Some(hit)) => Ok(Some(hit)),
+                Err(e) if e != "budget exhausted" => Err(e),
+                _ => {
+                    let exact = match milp::solve(p, &mut left) {
+                        Ok(Some(hit)) => Ok(Some(hit)),
+                        Ok(None) => diophantine::solve(p, &mut left),
+                        Err(e) => Err(e),
+                    };
+                    match exact {
+                        Ok(Some((answer, proof))) => {
+                            result.work = initial - left;
+                            result.reason = None;
+                            result.certificate = Some(Certificate {
+                                schema: SCHEMA.into(),
+                                assumptions: vec![],
+                                problem: problem.into(),
+                                depth: 0,
+                                answer,
+                                projection: proof,
+                                composition: None,
+                                finite: None,
+                            });
+                            return result;
+                        }
+                        Err(e) => Err(e),
+                        Ok(None) => {
+                            if left > 0 && fast < initial {
+                                p.settle(&mut left)
+                            } else if matches!(first, Err(ref e) if e == "budget exhausted") {
+                                Err("budget exhausted".into())
+                            } else {
+                                Ok(None)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Several equations in one unknown have the real roots that they share.
         Goal::Solutions if p.vars.len() == 1 && p.real_coordinates => {
             input::equation::solve(p, &mut left).map(|answer| Some((answer, None)))

@@ -1,0 +1,24 @@
+{
+  "title": "Negative Pell equations with even continued-fraction period",
+  "source": "Although x^2 - 34*y^2 = -1 and x^2 - 146*y^2 = -1 have solutions modulo every integer, Lagrange's theorem certifies impossibility because sqrt(34) and sqrt(146) have even continued-fraction period 4.",
+  "problem": "Model integer x,y; x^2-34*y^2=-1; impossible",
+  "expected": {
+    "kind": "empty"
+  },
+  "changed": [
+    {
+      "change": "discriminant 146 with period 4",
+      "problem": "Model integer x,y; x^2-146*y^2=-1; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    },
+    {
+      "change": "norm equation with small target absent from convergents",
+      "problem": "Model integer x,y; x^2-19*y^2=2; impossible",
+      "expected": {
+        "kind": "empty"
+      }
+    }
+  ]
+}

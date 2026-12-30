@@ -65,6 +65,12 @@ pub struct Projection {
     /// equality-constrained multivariate polynomial extremum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kkt: Option<Box<super::grobner::KktProof>>,
+    /// Certified exact MILP dual / Chvátal-Gomory / branch-and-bound proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milp: Option<Box<super::milp::MilpProof>>,
+    /// Certified Diophantine impossibility proof (Pell period, Hensel, or Jacobi).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diophantine: Option<Box<super::diophantine::DiophantineProof>>,
 }
 
 impl Problem {
@@ -790,7 +796,9 @@ impl Projection {
             && self.quadratic.is_none()
             && self.preimages.is_none()
             && self.rur.is_none()
-            && self.kkt.is_none();
+            && self.kkt.is_none()
+            && self.milp.is_none()
+            && self.diophantine.is_none();
         rest.then_some(&self.identity[..])
     }
     fn factors<'a>(
@@ -829,6 +837,8 @@ impl Projection {
                 || self.quadratic.is_some()
                 || self.preimages.is_some()
                 || self.kkt.is_some()
+                || self.milp.is_some()
+                || self.diophantine.is_some()
             {
                 return Err(UNKNOWN.into());
             }
@@ -842,10 +852,42 @@ impl Projection {
                 || self.quadratic.is_some()
                 || self.preimages.is_some()
                 || self.rur.is_some()
+                || self.milp.is_some()
+                || self.diophantine.is_some()
             {
                 return Err(UNKNOWN.into());
             }
             return kkt.verify(p, a, left);
+        }
+        if let Some(milp) = &self.milp {
+            if !self.multipliers.is_empty()
+                || !self.powers.is_empty()
+                || !self.excluded.is_empty()
+                || !self.positive_factor.is_empty()
+                || self.quadratic.is_some()
+                || self.preimages.is_some()
+                || self.rur.is_some()
+                || self.kkt.is_some()
+                || self.diophantine.is_some()
+            {
+                return Err(UNKNOWN.into());
+            }
+            return milp.verify(p, a, left);
+        }
+        if let Some(dio) = &self.diophantine {
+            if !self.multipliers.is_empty()
+                || !self.powers.is_empty()
+                || !self.excluded.is_empty()
+                || !self.positive_factor.is_empty()
+                || self.quadratic.is_some()
+                || self.preimages.is_some()
+                || self.rur.is_some()
+                || self.kkt.is_some()
+                || self.milp.is_some()
+            {
+                return Err(UNKNOWN.into());
+            }
+            return dio.verify(p, a, left);
         }
         if p.guarded_image() {
             let roots = self.preimages.as_ref().ok_or(MISSING)?;
@@ -1088,6 +1130,12 @@ impl Projection {
         }
         if let Some(kkt) = &self.kkt {
             return kkt.lean(p, a, left);
+        }
+        if let Some(milp) = &self.milp {
+            return milp.lean(p, a, left);
+        }
+        if let Some(dio) = &self.diophantine {
+            return dio.lean(p, a, left);
         }
         if let Some(roots) = &self.preimages {
             return self.filtered_lean(p, a, roots, left);
