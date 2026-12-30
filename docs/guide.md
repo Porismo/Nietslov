@@ -773,22 +773,13 @@ nietslov run reuse
 ```
 
 Run `nietslov list` for the installed studies and their requirements.
-The self-contained experiments cover [observations](../experiments/README.md),
-[probe selection](../experiments/sweeps.md), decision graphs up to 4,096 bits
-and repeated queries. With Lean installed, run
+Every study runs natively in Rust. The self-contained experiments cover
+[observations](../experiments/README.md), [probe selection](../experiments/sweeps.md),
+decision graphs up to 4,096 bits and repeated queries. With Lean installed, run
 `nietslov run equivalence --output equivalents` to check the same questions
 across expressions, domains and interfaces. Each new output directory includes
 the result, evidence and producing revision. The [port record](../experiments/port.md)
 explains how we checked the previous engine and measured the new one.
-
-For studies marked `research`, install `python -m pip install '.[research]'`
-in a Python 3.13 virtual environment with a C++ compiler. This also installs
-the native CLI. Run the environment's `nietslov` from any directory.
-The wheel bundles the research scripts, inputs and reference evidence.
-It pins Milfoil, SciPy and Z3. The `law` and `interaction` simulations also
-need `c++` with C++17. Each run regenerates its outputs in a fresh directory
-and checks them against the evidence. Frozen conversations need no network
-or model calls.
 
 ## What lives where
 

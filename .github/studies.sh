@@ -10,7 +10,7 @@
 #   lean  the studies marked with the pinned Lean, which must be first on PATH
 #   all   both (the default)
 #   NAME  one of those studies
-# The studies that need the research environment are left out. STUDY_JOBS
+# Every study runs natively as `nietslov run NAME --output DIR`. STUDY_JOBS
 # sets how many studies run at once, by default one per processor.
 set -euo pipefail
 
@@ -41,10 +41,9 @@ lean="Lean $(sed 's/^.*:v//' "$root/lean/lean-toolchain")"
 out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/studies.XXXXXX")
 cd "$out"
 printf '{"operation":"list"}' | nietslov agent > catalog.json
-# Every study must run somewhere. A requirement other than the pinned Lean or
-# the research environment has no runner here, so it fails the check.
+# Every study must run either as base or with the pinned Lean.
 unknown=$(jq -r --arg lean "$lean" '.result[]
-  | select(all(.requires[]; . != "research") and .requires - [$lean] != [])
+  | select(.requires - [$lean] != [])
   | "\(.name) [\(.requires | join(", "))]"' catalog.json)
 if [ -n "$unknown" ]; then
   printf 'no runner for these studies:\n%s\n' "$unknown" >&2

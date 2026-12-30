@@ -5,30 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nietslov"
 version = "0.2.6"
-description = "An experimental engine for discovering representations from observations"
+description = "Exact representations of observations and finite relations"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 
-[project.optional-dependencies]
-research = [
-    "milfoil @ https://github.com/autonomio/Milfoil/archive/91ac60a85c8b58e0de9f68bd078ca4bcd684059e.zip",
-    "z3-solver==5.5.0.0",
-    "scipy==1.18.1",
-]
-
 [tool.setuptools]
-packages = ["nietslov", "_nietslov_archive"]
-package-dir = {nietslov = "bindings/python", "_nietslov_archive" = "."}
+packages = ["nietslov"]
+package-dir = {nietslov = "bindings/python"}
 include-package-data = false
-
-[tool.setuptools.package-data]
-"_nietslov_archive" = [
-    "arrow/**/*", "compression/**/*", "continuation/**/*", "contradiction/**/*",
-    "experiments/**/*", "discovery/**/*", "emergence/**/*", "evidence/**/*", "interaction/**/*",
-    "interpretation/**/*", "law/**/*", "readiness/**/*", "recognition/**/*",
-    "rule-discovery/**/*", "substrate/**/*", "time/**/*", "docs/numerical-representations.md",
-]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["**/__pycache__/*", "*.pyc"]

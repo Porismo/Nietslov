@@ -54,10 +54,9 @@ fn matches(d: &Decoder, network: &Network) -> Result<bool> {
 }
 pub fn observations() -> Result<Value> {
     let networks: Vec<Network> =
-        serde_json::from_str(include_str!("../continuation/networks.json"))
-            .map_err(|e| e.to_string())?;
-    let controls: Controls = serde_json::from_str(include_str!("../continuation/controls.json"))
-        .map_err(|e| e.to_string())?;
+        serde_json::from_str(include_str!("networks.json")).map_err(|e| e.to_string())?;
+    let controls: Controls =
+        serde_json::from_str(include_str!("controls.json")).map_err(|e| e.to_string())?;
     let mut single = BTreeSet::new();
     let mut misses = vec![BTreeSet::new(); 6];
     let mut seventh = 0;
