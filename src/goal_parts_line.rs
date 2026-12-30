@@ -1323,10 +1323,7 @@ fn renamed(con: &Con, at: impl Fn(u32) -> u32) -> Con {
         }
         Con::Group(g) => {
             let terms = g.terms.iter().map(|(v, xs)| (at(*v), xs.clone()));
-            Con::Group(Rc::new(Group {
-                terms: terms.collect(),
-                labels: g.labels,
-            }))
+            Con::Group(Rc::new(Group::new(terms.collect(), g.labels)))
         }
         Con::Table(t) => {
             let to = |&(v, m): &(u32, Mask)| if v == GONE { (v, m) } else { (at(v), m) };

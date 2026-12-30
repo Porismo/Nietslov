@@ -311,6 +311,9 @@ fn gcd(mut a: i64, mut b: i64) -> i64 {
 pub(super) trait Weight: Clone + Eq + Sized {
     /// Look only for something cheaper than what is known.
     const LEAST: bool = false;
+    /// True for minimization weights (`Cost` and `BigCost`) where multiplicity
+    /// of zero-cost intermediate witnesses does not affect the optimal value.
+    const IS_OPT: bool = false;
     /// The target matters.
     const PRICED: bool = true;
     fn unit() -> Self;
@@ -326,6 +329,9 @@ pub(super) trait Weight: Clone + Eq + Sized {
     fn level(xs: &mut [Self]) -> Self;
     fn words(&self, out: &mut Vec<u64>);
     fn cost(&self) -> Option<i64> {
+        None
+    }
+    fn big_cost(&self) -> Option<&Int> {
         None
     }
 }
@@ -482,11 +488,190 @@ impl Weight for Product {
     }
 }
 
+/// Canonical vector semiring for computing multiple product-sums in a single
+/// traversal of the decomposed finite solver (avoids `T` separate solves).
+/// Invariant: `Vec(v)` is non-empty and never has all entries equal (constant
+/// vectors collapse canonically to `Scalar(c)`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum ProductVec {
+    Scalar(Int),
+    Vec(Vec<Int>),
+}
+
+impl ProductVec {
+    pub(super) fn from_vec(v: Vec<Int>) -> Self {
+        if v.is_empty() {
+            return Self::Scalar(Int::zero());
+        }
+        if v.windows(2).all(|w| w[0] == w[1]) {
+            Self::Scalar(v.into_iter().next().unwrap())
+        } else {
+            Self::Vec(v)
+        }
+    }
+
+    pub(super) fn into_vec(self, len: usize) -> Vec<Int> {
+        match self {
+            Self::Scalar(c) => vec![c; len],
+            Self::Vec(v) => v,
+        }
+    }
+}
+
+impl Weight for ProductVec {
+    const PRICED: bool = false;
+    fn unit() -> Self {
+        Self::Scalar(One::one())
+    }
+    fn none() -> Self {
+        Self::Scalar(Zero::zero())
+    }
+    fn is_none(&self) -> bool {
+        match self {
+            Self::Scalar(c) => c.is_zero(),
+            Self::Vec(_) => false,
+        }
+    }
+    fn add(&mut self, other: &Self) {
+        match (self, other) {
+            (Self::Scalar(a), Self::Scalar(b)) => *a += b,
+            (this @ Self::Scalar(_), Self::Vec(b)) => {
+                let Self::Scalar(a) = this else {
+                    unreachable!()
+                };
+                if a.is_zero() {
+                    *this = Self::Vec(b.clone());
+                } else {
+                    let v: Vec<Int> = b.iter().map(|x| &*a + x).collect();
+                    *this = Self::from_vec(v);
+                }
+            }
+            (this @ Self::Vec(_), Self::Scalar(b)) => {
+                if !b.is_zero() {
+                    let Self::Vec(a) = this else { unreachable!() };
+                    for x in a.iter_mut() {
+                        *x += b;
+                    }
+                    if a.windows(2).all(|w| w[0] == w[1]) {
+                        *this = Self::Scalar(a[0].clone());
+                    }
+                }
+            }
+            (this @ Self::Vec(_), Self::Vec(b)) => {
+                let Self::Vec(a) = this else { unreachable!() };
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x += y;
+                }
+                if a.windows(2).all(|w| w[0] == w[1]) {
+                    *this = Self::Scalar(a[0].clone());
+                }
+            }
+        }
+    }
+    fn times(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Scalar(a), Self::Scalar(b)) => Self::Scalar(a * b),
+            (Self::Scalar(a), Self::Vec(b)) | (Self::Vec(b), Self::Scalar(a)) => {
+                if a.is_zero() {
+                    Self::Scalar(Int::zero())
+                } else if a.is_one() {
+                    Self::Vec(b.clone())
+                } else {
+                    Self::from_vec(b.iter().map(|x| x * a).collect())
+                }
+            }
+            (Self::Vec(a), Self::Vec(b)) => {
+                Self::from_vec(a.iter().zip(b).map(|(x, y)| x * y).collect())
+            }
+        }
+    }
+    fn repeat(&self, n: u32) -> Self {
+        if n == 0 {
+            return Self::Scalar(Int::zero());
+        }
+        if n == 1 {
+            return self.clone();
+        }
+        match self {
+            Self::Scalar(a) => Self::Scalar(a * n),
+            Self::Vec(a) => Self::from_vec(a.iter().map(|x| x * n).collect()),
+        }
+    }
+    fn worth(x: i64) -> Self {
+        Self::Scalar(x.into())
+    }
+    fn level(xs: &mut [Self]) -> Self {
+        let mut g = Int::zero();
+        let mut first_neg = None;
+        for x in xs.iter() {
+            match x {
+                Self::Scalar(c) => {
+                    if first_neg.is_none() && !c.is_zero() {
+                        first_neg = Some(c < &Int::zero());
+                    }
+                    g = g.gcd(c);
+                }
+                Self::Vec(v) => {
+                    for c in v {
+                        if first_neg.is_none() && !c.is_zero() {
+                            first_neg = Some(c < &Int::zero());
+                        }
+                        g = g.gcd(c);
+                    }
+                }
+            }
+            if g.is_one() && first_neg.is_some() {
+                break;
+            }
+        }
+        if g.is_zero() {
+            for x in xs.iter_mut() {
+                *x = Self::unit();
+            }
+            return Self::Scalar(Int::zero());
+        }
+        if first_neg == Some(true) {
+            g = -g;
+        }
+        if !g.is_one() {
+            for x in xs.iter_mut() {
+                match x {
+                    Self::Scalar(c) => *c = &*c / &g,
+                    Self::Vec(v) => {
+                        for c in v.iter_mut() {
+                            *c = &*c / &g;
+                        }
+                    }
+                }
+            }
+        }
+        Self::Scalar(g)
+    }
+    fn words(&self, out: &mut Vec<u64>) {
+        match self {
+            Self::Scalar(c) => {
+                out.push(0);
+                out.push(u64::from(c < &Int::zero()));
+                out.extend(c.iter_u64_digits());
+            }
+            Self::Vec(v) => {
+                out.push(v.len() as u64);
+                for c in v {
+                    let digits = c.iter_u64_digits();
+                    out.push(((digits.len() as u64) << 1) | u64::from(c < &Int::zero()));
+                    out.extend(digits);
+                }
+            }
+        }
+    }
+}
+
 /// The cheapest choice. Nothing at all costs more than any number.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Cost(pub Option<i64>);
 impl Weight for Cost {
     const LEAST: bool = true;
+    const IS_OPT: bool = true;
     fn unit() -> Self {
         Self(Some(0))
     }
@@ -533,6 +718,7 @@ impl Weight for Cost {
 pub(super) struct BigCost(pub Option<Int>);
 impl Weight for BigCost {
     const LEAST: bool = false;
+    const IS_OPT: bool = true;
     fn unit() -> Self {
         Self(Some(Int::zero()))
     }
@@ -579,6 +765,9 @@ impl Weight for BigCost {
                 out.extend(digits);
             }
         }
+    }
+    fn big_cost(&self) -> Option<&Int> {
+        self.0.as_ref()
     }
 }
 
@@ -634,6 +823,18 @@ struct Pair {
 struct Group {
     terms: Vec<(u32, Rc<[u16]>)>,
     labels: usize,
+    /// Warm-started Lagrangian multipliers for each label row in `Floor`.
+    price: Box<[Cell<i64>]>,
+}
+
+impl Group {
+    fn new(terms: Vec<(u32, Rc<[u16]>)>, labels: usize) -> Self {
+        Self {
+            terms,
+            labels,
+            price: vec![Cell::new(0); labels].into_boxed_slice(),
+        }
+    }
 }
 /// A function given by its table. Its value is one more unknown.
 struct Fun {
@@ -1079,7 +1280,8 @@ impl Group {
             if count > 2 {
                 let terms = some.cloned().collect();
                 let labels = self.labels;
-                out.cons.push(Con::Group(Rc::new(Group { terms, labels })));
+                out.cons
+                    .push(Con::Group(Rc::new(Group::new(terms, labels))));
                 continue;
             }
             let ((a, xs), (b, ys)) = (some.next().unwrap(), some.next().unwrap());
@@ -1525,6 +1727,9 @@ pub(super) struct Solver<'a, W> {
     toil: usize,
     /// Nothing at all is cheaper.
     pub(super) least: Option<i64>,
+    /// Optional strict upper bound for arbitrary-precision `BigCost` queries,
+    /// enabling conservative right-shift `Floor` Lagrangian pruning and trimming.
+    pub(super) big_cap: Option<Int>,
 }
 
 impl<'a, W: Weight> Solver<'a, W> {
@@ -1553,6 +1758,7 @@ impl<'a, W: Weight> Solver<'a, W> {
             stop: usize::MAX,
             toil: 0,
             least: None,
+            big_cap: None,
         }
     }
 
@@ -1663,7 +1869,9 @@ impl<'a, W: Weight> Solver<'a, W> {
                 }
             }
             clock = f.clock;
-            self.gather(st, &old, &mut pairs);
+            if self.gather(st, &old, &mut pairs) {
+                continue;
+            }
             let mut f = Field {
                 place: &self.place,
                 dom: &mut st.dom,
@@ -1675,7 +1883,13 @@ impl<'a, W: Weight> Solver<'a, W> {
                     let b = &mut self.floor;
                     Self::floor(b, &st.vars, &st.gain, &old, &pairs, &mut f, cap)
                 }
-                None => Some((false, 0)),
+                None => match &self.big_cap {
+                    Some(bc) => {
+                        let b = &mut self.floor;
+                        Self::floor_big(b, &st.vars, &st.gain, &old, &pairs, &mut f, bc)
+                    }
+                    None => Some((false, 0)),
+                },
             };
             clock = f.clock;
             let Some((less, toil)) = floor else {
@@ -1718,19 +1932,64 @@ impl<'a, W: Weight> Solver<'a, W> {
         (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
     }
 
-    /// Sum out every unknown that only one pair speaks of.
-    fn gather(&self, st: &mut State<W>, cons: &[(Con, u32)], pairs: &mut Vec<(Rc<Pair>, u32)>) {
-        let at = |v: u32| self.place[v as usize] as usize;
-        let mut uses = vec![0u32; st.vars.len()];
-        for (c, _) in cons {
-            c.each(|v| uses[at(v)] += 1);
+    /// Conservative right-shifted Lagrangian floor for arbitrary-precision `BigCost`.
+    fn floor_big(
+        b: &mut Floor,
+        vars: &[u32],
+        gain: &[Option<Rc<Vec<W>>>],
+        cons: &[(Con, u32)],
+        pairs: &[(Rc<Pair>, u32)],
+        f: &mut Field,
+        big_cap: &Int,
+    ) -> Option<(bool, usize)> {
+        if !may(Rule::Prices) {
+            return Some((false, 0));
         }
+        let (place, cons) = (f.place, || cons.iter().map(|c| &c.0));
+        let at = |v: u32| place[v as usize] as usize;
+        let pairs = pairs.iter().map(|p| &p.0);
+        if b.read(f.dom, gain, cons(), pairs, at).is_none() {
+            return Some((false, 0));
+        }
+        let spare = big_cap - Int::one();
+        let Some(goal) = b.goal_big(&spare) else {
+            return Some((false, 0));
+        };
+        let (low, rounds) = b.climb(goal, ROUNDS, true);
+        b.keep(cons());
+        let toil = (b.size() * rounds) >> 14;
+        (low <= goal).then(|| (b.trim(low, goal, vars, f), toil))
+    }
+
+    /// Sum out every unknown that only one pair speaks of (degree-1 leaf
+    /// elimination), plus degree-2 series-parallel contraction (Duffin 1965 /
+    /// Valdes-Tarjan-Lawler 1979) for zero-gain relay variables whose two
+    /// incident pairs compose exactly.
+    fn gather(
+        &self,
+        st: &mut State<W>,
+        cons: &[(Con, u32)],
+        pairs: &mut Vec<(Rc<Pair>, u32)>,
+    ) -> bool {
+        if !may(Rule::Gather) {
+            return false;
+        }
+        let at = |v: u32| self.place[v as usize] as usize;
+        let n = st.vars.len();
+        let mut con_uses = vec![0u32; n];
+        for (c, _) in cons {
+            c.each(|v| con_uses[at(v)] += 1);
+        }
+        let mut uses = con_uses.clone();
         for (p, _) in pairs.iter() {
             uses[at(p.a)] += 1;
             uses[at(p.b)] += 1;
         }
+        let mut skipped_deg2 = vec![false; n];
+        let mut contracted = false;
         let mut moved = true;
         while std::mem::take(&mut moved) {
+            // 1. Degree-1 leaf elimination.
             pairs.retain(|(p, _)| {
                 let (a, b) = (at(p.a), at(p.b));
                 let (from, to) = match (uses[a], uses[b]) {
@@ -1738,14 +1997,12 @@ impl<'a, W: Weight> Solver<'a, W> {
                     (_, 1) => (b, a),
                     _ => return true,
                 };
-                if !may(Rule::Gather) {
-                    return true;
-                }
                 let back = if from == a { p.back() } else { vec![] };
                 let ok = if from == a { &back } else { &p.ok };
                 let mut sum = vec![W::unit(); 128 - st.dom[to].leading_zeros() as usize];
                 for j in bits(st.dom[to]) {
-                    let w = st.weigh(from, ok[j] & st.dom[from]);
+                    let allowed = ok.get(j).copied().unwrap_or(0) & st.dom[from];
+                    let w = st.weigh(from, allowed);
                     sum[j] = match &st.gain[to] {
                         Some(g) => w.times(&g[j]),
                         None => w,
@@ -1759,7 +2016,104 @@ impl<'a, W: Weight> Solver<'a, W> {
                 moved = true;
                 false
             });
+            // 2. Degree-2 series-parallel contraction for zero-gain relay variables:
+            //    exact for minimization (`W::IS_OPT`) and whenever every allowed `(i, j)`
+            //    has a unique witness `k` (functional relay) for counting / expectations.
+            for v in 0..n {
+                if con_uses[v] != 0
+                    || uses[v] != 2
+                    || st.dom[v] == 0
+                    || st.gain[v].is_some()
+                    || skipped_deg2[v]
+                {
+                    continue;
+                }
+                let mut hit = [usize::MAX; 2];
+                let mut h = 0;
+                for (idx, (p, _)) in pairs.iter().enumerate() {
+                    if at(p.a) == v || at(p.b) == v {
+                        if h < 2 {
+                            hit[h] = idx;
+                        }
+                        h += 1;
+                    }
+                }
+                if h != 2 {
+                    skipped_deg2[v] = true;
+                    continue;
+                }
+                let (p1, p2) = (&pairs[hit[0]].0, &pairs[hit[1]].0);
+                let (a_var, ok_av) = if at(p1.a) == v {
+                    (p1.b, p1.back())
+                } else {
+                    (p1.a, p1.ok.clone())
+                };
+                let (b_var, ok_bv) = if at(p2.a) == v {
+                    (p2.b, p2.back())
+                } else {
+                    (p2.a, p2.ok.clone())
+                };
+                if a_var == b_var {
+                    skipped_deg2[v] = true;
+                    continue;
+                }
+                let (a, b) = (at(a_var), at(b_var));
+                let (da, db, dv) = (st.dom[a], st.dom[b], st.dom[v]);
+                if da == 0 || db == 0 {
+                    skipped_deg2[v] = true;
+                    continue;
+                }
+                let len_a = 128 - da.leading_zeros() as usize;
+                let mut ok_ab = vec![0u128; len_a];
+                let mut exact = true;
+                'compose: for i in bits(da) {
+                    let av = ok_av.get(i).copied().unwrap_or(0) & dv;
+                    if av == 0 {
+                        continue;
+                    }
+                    let mut mask = 0u128;
+                    for j in bits(db) {
+                        let bv = ok_bv.get(j).copied().unwrap_or(0) & av;
+                        if bv != 0 {
+                            if !W::IS_OPT && bv.count_ones() > 1 {
+                                exact = false;
+                                break 'compose;
+                            }
+                            mask |= 1 << j;
+                        }
+                    }
+                    ok_ab[i] = mask;
+                }
+                if !exact {
+                    skipped_deg2[v] = true;
+                    continue;
+                }
+                pairs.remove(hit[1]);
+                pairs.remove(hit[0]);
+                st.dom[v] = 0;
+                uses[v] = 0;
+                let before_len = pairs.len();
+                insert(
+                    pairs,
+                    Pair {
+                        a: a_var,
+                        b: b_var,
+                        ok: ok_ab,
+                    },
+                );
+                if pairs.len() == before_len {
+                    // Intersected into an existing `(a, b)` pair: degree of `a` and `b` dropped!
+                    uses[a] = uses[a].saturating_sub(1);
+                    uses[b] = uses[b].saturating_sub(1);
+                    skipped_deg2[a] = false;
+                    skipped_deg2[b] = false;
+                }
+                contracted = true;
+                moved = true;
+                break;
+            }
         }
+        contracted
     }
 
     /// Tidy a whole question once before the search.
@@ -2258,8 +2612,21 @@ impl<'a, W: Weight> Solver<'a, W> {
                             _ => None,
                         };
                         let net = &self.net;
-                        let ways =
-                            net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n));
+                        // Tarjan (1972) articulation-point (1-separator) priority:
+                        // when a small-domain cut vertex splits the constraint graph into
+                        // balanced subcomponents, branching on it triggers immediate
+                        // multiplicative decomposition in `self.split`.
+                        let ways = if self.way == name::CASES && now.is_none() {
+                            if let Some(cut_v) = articulation_branch(&st, &self.place) {
+                                bits(st.dom[cut_v])
+                                    .map(|p| (cut_v as u32, 1u128 << p))
+                                    .collect()
+                            } else {
+                                net.choose(&self.classes.rank, |_| true)
+                            }
+                        } else {
+                            net.choose(&self.classes.rank, |i| now.is_none_or(|n| step(i) == n))
+                        };
                         let mut kinds: Vec<(u32, Mask, u32)> = vec![];
                         for (i, m) in ways {
                             let twin = |k: &&mut (u32, Mask, u32)| {
@@ -2357,13 +2724,15 @@ impl<'a, W: Weight> Solver<'a, W> {
                             unreachable!()
                         };
                         if let Some(key) = key {
-                            let exact = !W::LEAST || cap.is_none() || !total.is_none();
-                            let value = if exact {
-                                total.clone()
-                            } else {
-                                W::worth(cap.unwrap())
-                            };
-                            self.store(key, value, exact, self.steps.saturating_sub(before));
+                            if self.big_cap.is_none() || !total.is_none() {
+                                let exact = !W::LEAST || cap.is_none() || !total.is_none();
+                                let value = if exact {
+                                    total.clone()
+                                } else {
+                                    W::worth(cap.unwrap())
+                                };
+                                self.store(key, value, exact, self.steps.saturating_sub(before));
+                            }
                         }
                         delivered = Some(total);
                     }
@@ -2556,6 +2925,120 @@ impl<'a, W: Weight> Solver<'a, W> {
         }
         let _ = self.usage.table(self.live + self.held + self.drawn.bytes);
     }
+}
+
+/// Tarjan (1972) O(n + m) articulation-point (1-separator) detector on the primal
+/// constraint graph. Returns a small-domain cut vertex (`2 <= |dom(v)| <= 4`) whose
+/// removal splits the component into balanced subcomponents (`max_part <= 3/4 * n`).
+fn articulation_branch<W>(st: &State<W>, place: &[u32]) -> Option<usize> {
+    let n = st.vars.len();
+    if n < 8 {
+        return None;
+    }
+    let at = |v: u32| place[v as usize] as usize;
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
+    for p in &st.pairs {
+        let (a, b) = (at(p.a), at(p.b));
+        if a != b {
+            adj[a].push(b);
+            adj[b].push(a);
+        }
+    }
+    let mut scope = Vec::new();
+    for c in st.cons.iter().filter(|c| !c.implied()) {
+        scope.clear();
+        c.each(|v| scope.push(at(v)));
+        scope.sort_unstable();
+        scope.dedup();
+        if scope.len() > 8 {
+            // A wide global constraint already couples too many variables as a clique.
+            return None;
+        }
+        for i in 0..scope.len() {
+            for j in (i + 1)..scope.len() {
+                adj[scope[i]].push(scope[j]);
+                adj[scope[j]].push(scope[i]);
+            }
+        }
+    }
+    for row in &mut adj {
+        row.sort_unstable();
+        row.dedup();
+    }
+    // Iterative Tarjan DFS tracking subtree sizes to compute exact max-component size
+    // when each articulation point is removed.
+    let mut disc = vec![0usize; n];
+    let mut low = vec![0usize; n];
+    let mut sub = vec![1usize; n];
+    let mut max_cut = vec![0usize; n];
+    let mut cut_sum = vec![0usize; n];
+    let mut is_art = vec![false; n];
+    let mut root_children = vec![0usize; n];
+    let mut time = 1usize;
+    let mut stack: Vec<(usize, usize, usize)> = Vec::with_capacity(n);
+    disc[0] = 1;
+    low[0] = 1;
+    stack.push((0, usize::MAX, 0));
+    while let Some((u, parent, idx)) = stack.last_mut() {
+        let (u, parent) = (*u, *parent);
+        if *idx < adj[u].len() {
+            let w = adj[u][*idx];
+            *idx += 1;
+            if w == parent {
+                continue;
+            }
+            if disc[w] == 0 {
+                time += 1;
+                disc[w] = time;
+                low[w] = time;
+                if parent == usize::MAX {
+                    root_children[u] += 1;
+                }
+                stack.push((w, u, 0));
+            } else if disc[w] < disc[u] {
+                low[u] = low[u].min(disc[w]);
+            }
+        } else {
+            stack.pop();
+            if parent != usize::MAX {
+                sub[parent] += sub[u];
+                low[parent] = low[parent].min(low[u]);
+                if low[u] >= disc[parent] {
+                    if parent != 0 {
+                        is_art[parent] = true;
+                    }
+                    max_cut[parent] = max_cut[parent].max(sub[u]);
+                    cut_sum[parent] += sub[u];
+                }
+            }
+        }
+    }
+    if time < n {
+        return None;
+    }
+    if root_children[0] >= 2 {
+        is_art[0] = true;
+    }
+    let mut best: Option<((u32, usize, usize), usize)> = None;
+    for v in 0..n {
+        if !is_art[v] {
+            continue;
+        }
+        let deg_dom = st.dom[v].count_ones();
+        if !(2..=4).contains(&deg_dom) {
+            continue;
+        }
+        let rest = n.saturating_sub(1 + cut_sum[v]);
+        let largest = max_cut[v].max(rest);
+        if largest * 4 > 3 * n {
+            continue;
+        }
+        let score = (deg_dom, largest, v);
+        if best.is_none_or(|(b, _)| score < b) {
+            best = Some((score, v));
+        }
+    }
+    best.map(|(_, v)| v)
 }
 
 /// The one that stands for all that are tied to this one.

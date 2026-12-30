@@ -304,31 +304,19 @@ impl Links {
                     }
                 }
             }
-            if stable && self.joined && n <= 64 && arcs.len() <= 128 {
-                // Directed bridge forcing: if removing all edges controlled by one
-                // open variable `(v, yes)` breaks strong connectivity among needed
-                // vertices, then `v` must choose a value in `yes`.
-                let mut candidates: Vec<(u32, Mask)> = Vec::new();
-                for x in &arcs {
-                    if let Some(by) = x.by {
-                        if !candidates.contains(&by) {
-                            candidates.push(by);
-                        }
-                    }
-                }
-                if candidates.len() <= 64 {
-                    for (v, yes) in candidates {
-                        if f.get(v) & !yes == 0 {
-                            continue;
-                        }
-                        let without = strong(n, &arcs, |x| x.by != Some((v, yes)));
-                        let mut homes = (0..n).filter(|&p| needed[p]).map(|p| without[p]);
-                        if let Some(first_home) = homes.next() {
-                            if homes.any(|h| h != first_home) {
-                                stable = false;
-                                if !f.keep(v, yes) {
-                                    return false;
-                                }
+            if stable && self.joined {
+                // Dominator-tree strong-bridge forcing (Lengauer-Tarjan 1979 /
+                // Cooper-Harvey-Kennedy 2001): find all single-arc strong bridges
+                // in O(n + m) for arbitrary graph sizes, and filter multi-arc
+                // variable candidates to those hitting a forward/reverse spanning
+                // arborescence before testing strong connectivity.
+                if let Some(root) = (0..n).find(|&p| needed[p]) {
+                    let forced = strong_bridge_candidates(n, &arcs, &needed, root, f);
+                    for (v, yes) in forced {
+                        if f.get(v) & !yes != 0 {
+                            stable = false;
+                            if !f.keep(v, yes) {
+                                return false;
                             }
                         }
                     }
@@ -375,6 +363,195 @@ impl Links {
         }
         true
     }
+}
+
+/// Compute immediate dominators from `root` on directed graph `adj` via
+/// iterative reverse-postorder intersection (Cooper-Harvey-Kennedy 2001).
+/// Returns `(idom, rpo, tree_edges)` where `idom[v]` is the immediate dominator
+/// of `v` (`usize::MAX` if unreachable), `rpo` is the reverse postorder list,
+/// and `tree_edges` marks arc indices lying on the DFS spanning arborescence.
+fn dominators(
+    n: usize,
+    arcs: &[Arc],
+    root: usize,
+    reverse: bool,
+) -> (Vec<usize>, Vec<usize>, Vec<bool>) {
+    let mut adj: Vec<Vec<(usize, usize)>> = vec![vec![]; n];
+    let mut pred: Vec<Vec<usize>> = vec![vec![]; n];
+    for (idx, x) in arcs.iter().enumerate() {
+        let (u, w) = if reverse { (x.b, x.a) } else { (x.a, x.b) };
+        adj[u].push((w, idx));
+        pred[w].push(u);
+    }
+    let mut seen = vec![false; n];
+    let mut post = Vec::with_capacity(n);
+    let mut tree_edge = vec![false; arcs.len()];
+    seen[root] = true;
+    let mut stack = vec![(root, 0usize)];
+    while let Some((v, i)) = stack.last_mut() {
+        if let Some(&(w, e_idx)) = adj[*v].get(*i) {
+            *i += 1;
+            if !std::mem::replace(&mut seen[w], true) {
+                tree_edge[e_idx] = true;
+                stack.push((w, 0));
+            }
+        } else {
+            post.push(*v);
+            stack.pop();
+        }
+    }
+    post.reverse();
+    let rpo = post;
+    let mut rpo_idx = vec![usize::MAX; n];
+    for (pos, &v) in rpo.iter().enumerate() {
+        rpo_idx[v] = pos;
+    }
+    let mut idom = vec![usize::MAX; n];
+    idom[root] = root;
+    let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+        while a != b {
+            while rpo_idx[a] > rpo_idx[b] {
+                a = idom[a];
+            }
+            while rpo_idx[b] > rpo_idx[a] {
+                b = idom[b];
+            }
+        }
+        a
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &v in rpo.iter().skip(1) {
+            let mut new_idom = usize::MAX;
+            for &p in &pred[v] {
+                if idom[p] != usize::MAX {
+                    new_idom = if new_idom == usize::MAX {
+                        p
+                    } else {
+                        intersect(p, new_idom, &idom)
+                    };
+                }
+            }
+            if new_idom != usize::MAX && idom[v] != new_idom {
+                idom[v] = new_idom;
+                changed = true;
+            }
+        }
+    }
+    (idom, rpo, tree_edge)
+}
+
+/// True if `anc` dominates `node` in the dominator tree `idom` rooted at `root`.
+fn dom_is_ancestor(idom: &[usize], root: usize, anc: usize, mut node: usize) -> bool {
+    while node != anc {
+        if node == root || node == usize::MAX {
+            return false;
+        }
+        let next = idom[node];
+        if next == node {
+            return false;
+        }
+        node = next;
+    }
+    true
+}
+
+/// Identify all open `(var, mask)` controls whose removal disconnects at least
+/// one needed vertex from `root` in either `G` or `G^R`.
+/// - Single-arc controls are decided in O(n + m) via forward & reverse dominator
+///   trees without any Kosaraju re-runs (works for unbounded graph sizes).
+/// - Multi-arc controls are filtered to those containing at least one spanning
+///   arborescence edge before checking strong connectivity.
+fn strong_bridge_candidates(
+    n: usize,
+    arcs: &[Arc],
+    needed: &[bool],
+    root: usize,
+    f: &Field,
+) -> Vec<(u32, Mask)> {
+    let mut forced: Vec<(u32, Mask)> = Vec::new();
+
+    // Count arcs per open `(v, yes)` control.
+    let mut counts: Vec<((u32, Mask), usize)> = Vec::new();
+    for x in arcs {
+        if let Some(by) = x.by {
+            match counts.iter_mut().find(|c| c.0 == by) {
+                Some(entry) => entry.1 += 1,
+                None => counts.push((by, 1)),
+            }
+        }
+    }
+    if counts.is_empty() {
+        return forced;
+    }
+
+    let (idom_f, rpo_f, tree_f) = dominators(n, arcs, root, false);
+    let (idom_r, rpo_r, tree_r) = dominators(n, arcs, root, true);
+
+    // 1. Exact O(n + m) dominator-tree strong bridges (covers all single-arc
+    //    bridges AND any single arc of a multi-arc control that is already a bridge).
+    for (idom, rpo, rev) in [(&idom_f, &rpo_f, false), (&idom_r, &rpo_r, true)] {
+        let mut sub_needed = needed.to_vec();
+        for &v in rpo.iter().rev() {
+            if v != root && idom[v] != usize::MAX && sub_needed[v] {
+                sub_needed[idom[v]] = true;
+            }
+        }
+        // For each vertex `w != root` with `sub_needed[w]`, count arcs `(u -> w)`
+        // originating outside `w`'s dominator subtree. If exactly one exists, it
+        // is a strong bridge!
+        let mut incoming_count = vec![0u32; n];
+        let mut incoming_arc = vec![usize::MAX; n];
+        for (idx, x) in arcs.iter().enumerate() {
+            let (u, w) = if rev { (x.b, x.a) } else { (x.a, x.b) };
+            if w == root || idom[u] == usize::MAX || !sub_needed[w] {
+                continue;
+            }
+            if !dom_is_ancestor(idom, root, w, u) {
+                incoming_count[w] = incoming_count[w].saturating_add(1);
+                incoming_arc[w] = idx;
+            }
+        }
+        for w in 0..n {
+            if incoming_count[w] == 1 {
+                if let Some(by) = arcs[incoming_arc[w]].by {
+                    if !forced.contains(&by) {
+                        forced.push(by);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Multi-arc controls: only a control hitting a forward or reverse spanning
+    //    arborescence edge can break strong connectivity among needed vertices.
+    if n <= 128 {
+        let mut multi_hits: Vec<(u32, Mask)> = Vec::new();
+        for (idx, x) in arcs.iter().enumerate() {
+            if !(tree_f[idx] || tree_r[idx]) {
+                continue;
+            }
+            let Some(by) = x.by else { continue };
+            if forced.contains(&by) || f.get(by.0) & !by.1 == 0 {
+                continue;
+            }
+            let is_multi = counts.iter().any(|&(k, cnt)| k == by && cnt > 1);
+            if is_multi && !multi_hits.contains(&by) {
+                multi_hits.push(by);
+            }
+        }
+        for (v, yes) in multi_hits.into_iter().take(64) {
+            let without = strong(n, arcs, |x| x.by != Some((v, yes)));
+            let mut homes = (0..n).filter(|&p| needed[p]).map(|p| without[p]);
+            if let Some(first_home) = homes.next() {
+                if homes.any(|h| h != first_home) && !forced.contains(&(v, yes)) {
+                    forced.push((v, yes));
+                }
+            }
+        }
+    }
+    forced
 }
 
 /// For each point one of those that it reaches and that reach it back.
