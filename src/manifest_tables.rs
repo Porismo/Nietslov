@@ -645,7 +645,8 @@ pub(super) struct Tables {
     order: Option<Order>,
     /// Units of work and bytes.
     limits: (usize, usize),
-    /// The steps that are left.
+    /// Initial and remaining small steps.
+    start: usize,
     work: usize,
     bytes: usize,
     peak: usize,
@@ -653,9 +654,11 @@ pub(super) struct Tables {
 
 impl Tables {
     pub(super) fn new(work: usize, bytes: usize) -> Self {
+        let start = work.saturating_mul(GRAIN);
         Self {
             limits: (work, bytes),
-            work: work.saturating_mul(GRAIN),
+            start,
+            work: start,
             ..Self::default()
         }
     }
@@ -686,7 +689,8 @@ impl Tables {
 
     /// The units of work and the largest number of bytes used so far.
     pub(super) fn used(&self) -> (usize, usize) {
-        (self.limits.0 - self.work / GRAIN, self.peak)
+        let spent = (self.start - self.work).div_ceil(GRAIN).min(self.limits.0);
+        (spent, self.peak)
     }
 
     /// Expand a polynomial. Its steps count against the same budget.

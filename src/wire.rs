@@ -965,7 +965,7 @@ pub(crate) fn solve(session: &mut Session, op: &str, args: &V) -> Result<V> {
                 let bound = outer.bound(expected.as_ref(), limits)?;
                 // Another declaration needs no proof to be told apart.
                 let source = match lean && (bound.0 || op == "lean_source") {
-                    true => Some(outer.formal(bound)?),
+                    true => Some(outer.formal(bound, limits)?),
                     false => None,
                 };
                 (outer.proof, bound.0, bound.1, source)

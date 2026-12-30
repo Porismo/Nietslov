@@ -1364,15 +1364,36 @@ fn glance(a: &[Vec<Q>]) -> Option<bool> {
         let Some(l) = numeric::cholesky(&less, n) else {
             continue;
         };
+        if !l.iter().all(|v| v.is_finite() && v.abs() <= 4.0) {
+            continue;
+        }
         let l: Vec<i128> = l.iter().map(|v| (v * one).round() as i128).collect();
         for i in 0..n {
             let mut spare = 0i128;
             for j in 0..n {
                 let k = i.min(j) + 1;
-                let sum: i128 = (0..k).map(|k| l[i * n + k] * l[j * n + k]).sum();
-                let rest = exact[i][j] - sum;
+                let Some(sum) = (0..k).try_fold(0i128, |acc, k| {
+                    l[i * n + k]
+                        .checked_mul(l[j * n + k])
+                        .and_then(|p| acc.checked_add(p))
+                }) else {
+                    continue 'margin;
+                };
+                let Some(rest) = exact[i][j].checked_sub(sum) else {
+                    continue 'margin;
+                };
                 // Every entry was rounded down by less than one.
-                spare += if i == j { rest } else { -rest.abs() - 1 };
+                let delta = if i == j {
+                    Some(rest)
+                } else {
+                    rest.checked_abs()
+                        .and_then(i128::checked_neg)
+                        .and_then(|v| v.checked_sub(1))
+                };
+                let Some(next) = delta.and_then(|d| spare.checked_add(d)) else {
+                    continue 'margin;
+                };
+                spare = next;
             }
             if spare < 0 {
                 continue 'margin;

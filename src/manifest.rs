@@ -503,14 +503,18 @@ impl Certificate {
     /// For tables given by rules it states the rules, and for random unknowns
     /// their laws.
     pub fn lean_source(&self) -> Result<String> {
-        self.formal(self.bound(None, None)?)
+        self.formal(self.bound(None, None)?, None)
     }
 
     pub fn lean_source_with_resources(&self, limits: goal::Resources) -> Result<String> {
-        self.formal(self.bound(None, Some(limits))?)
+        self.formal(self.bound(None, Some(limits))?, Some(limits))
     }
 
-    pub(crate) fn formal(&self, (bound, left): (bool, Option<goal::Resources>)) -> Result<String> {
+    pub(crate) fn formal(
+        &self,
+        (bound, left): (bool, Option<goal::Resources>),
+        limits: Option<goal::Resources>,
+    ) -> Result<String> {
         if !bound {
             return Err("manifest proof mismatch".into());
         }
@@ -535,7 +539,12 @@ impl Certificate {
         if !self.proof.verify_native(left)? {
             return Err("answer does not follow".into());
         }
-        compile::lean(&self.manifest, COMPILING, &self.proof.answer, compiled)
+        compile::lean(
+            &self.manifest,
+            limits.unwrap_or(COMPILING),
+            &self.proof.answer,
+            compiled,
+        )
     }
 
     /// Check the submitted input as well as the compiled mathematical proof.

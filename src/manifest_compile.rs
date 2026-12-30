@@ -236,7 +236,10 @@ impl Compiler {
                     .map(next)
                     .collect::<Result<Vec<_>>>()?;
                 if let ("mod", &[a, b]) = (id.trim(), &key[..]) {
-                    return a.checked_rem_euclid(b).ok_or_else(|| INDEX.into());
+                    return (b > 0)
+                        .then(|| a.checked_rem_euclid(b))
+                        .flatten()
+                        .ok_or_else(|| INDEX.into());
                 }
                 if let Some(v) = self.entry(id.trim(), &key)? {
                     return v.index().ok_or_else(|| format!("{INDEX}, not {s}={v}"));
