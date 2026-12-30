@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 #[path = "goal_factored.rs"]
 mod factored;
 pub(super) use factored::{
-    algebra, cheapest, inner, read as factored_model, sublevel, Above, Divided, Parts, Shown, Sum,
-    SurdPoly, Tree,
+    algebra, cheapest, corner_best, inner, read as factored_model, sublevel, Above, Divided, Parts,
+    Shown, Sum, SurdPoly, Tree,
 };
 pub use factored::{BoundDirection, Factorization, PartialBound, BOUND_SCHEMA};
 #[path = "goal_list.rs"]

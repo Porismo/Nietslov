@@ -705,25 +705,30 @@ struct Simplex {
 impl Simplex {
     fn pivot(&mut self, i: usize, j: usize, left: &mut usize) -> Result<()> {
         let cols = self.free.len();
-        spend(left, 1 + (cols + 1 + self.rows.len()) / 8)?;
+        let total_rows = self.rows.len();
         let (before, tail) = self.rows.split_at_mut(i);
         let (piv, after) = tail.split_first_mut().unwrap();
         let p = std::mem::replace(&mut piv[j], Q::one());
         let mut active = Vec::new();
+        let mut max_bits = p.numer().bits().max(p.denom().bits()) as usize;
         for (k, v) in piv.iter_mut().enumerate() {
             if !v.is_zero() {
                 *v /= &p;
-                if v.numer().bits() > 1024 || v.denom().bits() > 1024 {
+                let bits = v.numer().bits().max(v.denom().bits());
+                if bits > 1024 {
                     return Err(LIMIT.into());
                 }
+                max_bits = max_bits.max(bits as usize);
                 active.push(k);
             }
         }
+        let bit_factor = 1 + (max_bits / 64) * (max_bits / 64);
+        spend(left, 1 + ((cols + 1 + total_rows) * bit_factor) / 8)?;
         for r in before.iter_mut().chain(after) {
             if r[j].is_zero() {
                 continue;
             }
-            spend(left, 1 + active.len() / 8)?;
+            spend(left, 1 + (active.len() * bit_factor) / 8)?;
             let a = std::mem::take(&mut r[j]);
             for &k in &active {
                 r[k] -= &a * &piv[k];
@@ -733,15 +738,31 @@ impl Simplex {
         Ok(())
     }
 
+    /// Dantzig most-negative reduced-cost pricing with automatic Bland
+    /// anti-cycling fallback after degenerate stalling.
     fn improve(&mut self, obj: usize, allow_art: bool, left: &mut usize) -> Result<bool> {
         let cols = self.free.len();
+        let mut stale = 0usize;
+        let bland_after = 2 * self.m.max(4);
         loop {
             spend(left, 1 + cols / 8)?;
-            let enter = (0..cols)
-                .filter(|&j| {
-                    (allow_art || self.free[j] < self.n_orig) && self.rows[obj][j].is_negative()
-                })
-                .min_by_key(|&j| self.free[j]);
+            let enter = if stale >= bland_after {
+                (0..cols)
+                    .filter(|&j| {
+                        (allow_art || self.free[j] < self.n_orig) && self.rows[obj][j].is_negative()
+                    })
+                    .min_by_key(|&j| self.free[j])
+            } else {
+                (0..cols)
+                    .filter(|&j| {
+                        (allow_art || self.free[j] < self.n_orig) && self.rows[obj][j].is_negative()
+                    })
+                    .min_by(|&a, &b| {
+                        self.rows[obj][a]
+                            .cmp(&self.rows[obj][b])
+                            .then(self.free[a].cmp(&self.free[b]))
+                    })
+            };
             let Some(j) = enter else {
                 return Ok(true);
             };
@@ -749,9 +770,14 @@ impl Simplex {
                 .filter(|&i| self.rows[i][j].is_positive())
                 .map(|i| (&self.rows[i][cols] / &self.rows[i][j], self.basic[i], i))
                 .min();
-            let Some((_, _, i)) = leave else {
+            let Some((step, _, i)) = leave else {
                 return Ok(false);
             };
+            if step.is_zero() {
+                stale += 1;
+            } else {
+                stale = 0;
+            }
             self.pivot(i, j, left)?;
         }
     }
@@ -766,34 +792,161 @@ fn solve_lp(
 ) -> Result<LpResult> {
     let m_e = eqs.len();
     let m_i = ineqs.len();
-    let m = m_e + m_i;
-    let n_orig = 2 * n + m_i;
-    let mut rows = Vec::with_capacity(m + 2);
-    let mut flipped = Vec::with_capacity(m);
+    // Detect explicit `a_i * x_i >= 0` (a_i > 0) rows to avoid doubling already
+    // nonnegative variables (`natural` / `positive`), halving LP columns.
+    let mut nonneg_row: Vec<Option<(usize, Q)>> = vec![None; n];
+    let mut row_is_nonneg = vec![false; m_i];
+    for (idx, (a, b)) in ineqs.iter().enumerate() {
+        if !b.is_zero() {
+            continue;
+        }
+        let mut nz = None;
+        let mut count = 0usize;
+        for (i, c) in a.iter().enumerate() {
+            if !c.is_zero() {
+                count += 1;
+                if count > 1 {
+                    break;
+                }
+                if c.is_positive() {
+                    nz = Some((i, c.clone()));
+                }
+            }
+        }
+        if count == 1 {
+            if let Some((var, coeff)) = nz {
+                if nonneg_row[var].is_none() {
+                    nonneg_row[var] = Some((idx, coeff));
+                    row_is_nonneg[idx] = true;
+                }
+            }
+        }
+    }
+    let kept_ineqs: Vec<usize> = (0..m_i).filter(|&idx| !row_is_nonneg[idx]).collect();
+    let m_k = kept_ineqs.len();
+    let m = m_e + m_k;
+    let mut col_pos = vec![0usize; n];
+    let mut col_neg: Vec<Option<usize>> = vec![None; n];
+    let mut next_col = 0usize;
+    for i in 0..n {
+        col_pos[i] = next_col;
+        next_col += 1;
+        if nonneg_row[i].is_none() {
+            col_neg[i] = Some(next_col);
+            next_col += 1;
+        }
+    }
+    let n_orig = next_col + m_k;
+    if m == 0 {
+        // Pure nonnegative bounds only: x_i >= 0 for vars with nonneg_row, free otherwise.
+        if (0..n).any(|i| {
+            if nonneg_row[i].is_some() {
+                cost[i].is_negative()
+            } else {
+                !cost[i].is_zero()
+            }
+        }) {
+            return Ok(LpResult::Unbounded);
+        }
+        let mut ineq_mults = vec![Q::zero(); m_i];
+        for i in 0..n {
+            if let Some((orig, coeff)) = &nonneg_row[i] {
+                ineq_mults[*orig] = &cost[i] / coeff;
+            }
+        }
+        return Ok(LpResult::Optimal {
+            point: vec![Q::zero(); n],
+            value: Q::zero(),
+            eq_mults: vec![],
+            ineq_mults,
+        });
+    }
+    // Build standard-form rows `A y = b` (y >= 0) with signed RHS for `corner_best`.
+    let mut std_rows = Vec::with_capacity(m);
     for (a, b) in eqs {
         let mut r = vec![Q::zero(); n_orig + 1];
         for i in 0..n {
-            r[i] = a[i].clone();
-            r[n + i] = -&a[i];
-        }
-        r[n_orig] = b.clone();
-        let neg = r[n_orig].is_negative();
-        if neg {
-            for v in &mut r {
-                *v = -std::mem::take(v);
+            r[col_pos[i]] = a[i].clone();
+            if let Some(cn) = col_neg[i] {
+                r[cn] = -&a[i];
             }
         }
-        flipped.push(neg);
-        rows.push(r);
+        r[n_orig] = b.clone();
+        std_rows.push(r);
     }
-    for (j, (a, b)) in ineqs.iter().enumerate() {
+    for (t, &orig) in kept_ineqs.iter().enumerate() {
+        let (a, b) = &ineqs[orig];
         let mut r = vec![Q::zero(); n_orig + 1];
         for i in 0..n {
-            r[i] = a[i].clone();
-            r[n + i] = -&a[i];
+            r[col_pos[i]] = a[i].clone();
+            if let Some(cn) = col_neg[i] {
+                r[cn] = -&a[i];
+            }
         }
-        r[2 * n + j] = -Q::one();
+        r[next_col + t] = -Q::one();
         r[n_orig] = b.clone();
+        std_rows.push(r);
+    }
+    let mut std_cost = vec![Q::zero(); n_orig + 1];
+    for i in 0..n {
+        std_cost[col_pos[i]] = cost[i].clone();
+        if let Some(cn) = col_neg[i] {
+            std_cost[cn] = -&cost[i];
+        }
+    }
+    // Helper: recover full `ineq_mults` (including eliminated `x_i >= 0` bounds).
+    let finish_dual =
+        |eq_mults: Vec<Q>, kept_mults: &[Q], target_cost: Option<&[Q]>| -> (Vec<Q>, Vec<Q>) {
+            let mut ineq_mults = vec![Q::zero(); m_i];
+            for (&orig, w) in kept_ineqs.iter().zip(kept_mults) {
+                ineq_mults[orig] = w.clone();
+            }
+            for (i, nn) in nonneg_row.iter().enumerate() {
+                let Some((orig, coeff)) = nn else {
+                    continue;
+                };
+                let mut lhs_i = Q::zero();
+                for (w, (a, _)) in eq_mults.iter().zip(eqs) {
+                    if !w.is_zero() && !a[i].is_zero() {
+                        lhs_i += w * &a[i];
+                    }
+                }
+                for (&k_orig, w) in kept_ineqs.iter().zip(kept_mults) {
+                    if !w.is_zero() && !ineqs[k_orig].0[i].is_zero() {
+                        lhs_i += w * &ineqs[k_orig].0[i];
+                    }
+                }
+                let diff = match target_cost {
+                    Some(c) => &c[i] - lhs_i,
+                    None => -lhs_i,
+                };
+                ineq_mults[*orig] = diff / coeff;
+            }
+            (eq_mults, ineq_mults)
+        };
+    // Fast path: float-guided Dixon p-adic LP solver (`goal_corner::best`) — zero BigRational pivots!
+    if let Some([y, w]) = super::input::corner_best(std_rows.clone(), std_cost.clone(), left)? {
+        let point: Vec<Q> = (0..n)
+            .map(|i| match col_neg[i] {
+                Some(cn) => &y[col_pos[i]] - &y[cn],
+                None => y[col_pos[i]].clone(),
+            })
+            .collect();
+        let value: Q = cost.iter().zip(&point).map(|(c, x)| c * x).sum();
+        let (eq_mults, ineq_mults) = finish_dual(w[..m_e].to_vec(), &w[m_e..], Some(cost));
+        if ineq_mults.iter().all(|v| !v.is_negative()) {
+            return Ok(LpResult::Optimal {
+                point,
+                value,
+                eq_mults,
+                ineq_mults,
+            });
+        }
+    }
+    // Exact two-phase simplex fallback (also provides Farkas proofs for Infeasible and detects Unbounded).
+    let mut rows = Vec::with_capacity(m + 2);
+    let mut flipped = Vec::with_capacity(m);
+    for mut r in std_rows {
         let neg = r[n_orig].is_negative();
         if neg {
             for v in &mut r {
@@ -809,13 +962,8 @@ fn solve_lp(
             *p -= v;
         }
     }
-    let mut phase2 = vec![Q::zero(); n_orig + 1];
-    for i in 0..n {
-        phase2[i] = cost[i].clone();
-        phase2[n + i] = -&cost[i];
-    }
     rows.push(phase1);
-    rows.push(phase2);
+    rows.push(std_cost);
     let mut sim = Simplex {
         rows,
         basic: (n_orig..n_orig + m).collect(),
@@ -833,16 +981,17 @@ fn solve_lp(
                 w[id - n_orig] = Q::one() - &sim.rows[m][j];
             }
         }
-        let mut eq_mults = Vec::with_capacity(m_e);
-        let mut ineq_mults = Vec::with_capacity(m_i);
+        let mut eq_m = Vec::with_capacity(m_e);
+        let mut kept_m = Vec::with_capacity(m_k);
         for k in 0..m {
             let wk = if flipped[k] { -&w[k] } else { w[k].clone() };
             if k < m_e {
-                eq_mults.push(wk);
+                eq_m.push(wk);
             } else {
-                ineq_mults.push(wk);
+                kept_m.push(wk);
             }
         }
+        let (eq_mults, ineq_mults) = finish_dual(eq_m, &kept_m, None);
         return Ok(LpResult::Infeasible {
             eq_mults,
             ineq_mults,
@@ -866,7 +1015,12 @@ fn solve_lp(
             y[id] = sim.rows[i][n_orig].clone();
         }
     }
-    let point: Vec<Q> = (0..n).map(|i| &y[i] - &y[n + i]).collect();
+    let point: Vec<Q> = (0..n)
+        .map(|i| match col_neg[i] {
+            Some(cn) => &y[col_pos[i]] - &y[cn],
+            None => y[col_pos[i]].clone(),
+        })
+        .collect();
     let value: Q = cost.iter().zip(&point).map(|(c, x)| c * x).sum();
     let mut w = vec![Q::zero(); m];
     for (j, &id) in sim.free.iter().enumerate() {
@@ -874,16 +1028,17 @@ fn solve_lp(
             w[id - n_orig] = -&sim.rows[m + 1][j];
         }
     }
-    let mut eq_mults = Vec::with_capacity(m_e);
-    let mut ineq_mults = Vec::with_capacity(m_i);
+    let mut eq_m = Vec::with_capacity(m_e);
+    let mut kept_m = Vec::with_capacity(m_k);
     for k in 0..m {
         let wk = if flipped[k] { -&w[k] } else { w[k].clone() };
         if k < m_e {
-            eq_mults.push(wk);
+            eq_m.push(wk);
         } else {
-            ineq_mults.push(wk);
+            kept_m.push(wk);
         }
     }
+    let (eq_mults, ineq_mults) = finish_dual(eq_m, &kept_m, Some(cost));
     Ok(LpResult::Optimal {
         point,
         value,
@@ -892,8 +1047,12 @@ fn solve_lp(
     })
 }
 
-/// Fast row-GCD lattice infeasibility check for equality rows over integer vars.
-fn lattice_infeasible(sys: &LinearSystem) -> Option<MilpNode> {
+/// Fast row-GCD + Kannan-Bachem / Chou-Collins multi-row Hermite Normal Form (HNF)
+/// lattice infeasibility check for pure-integer equality systems `A x = b`.
+/// Produces a 2-node Chvátal-Gomory `Cut -> Dual` certificate (exported to Lean 4.37.1).
+fn lattice_infeasible(sys: &LinearSystem, left: &mut usize) -> Result<Option<MilpNode>> {
+    // 1. Fast O(m*n) single-row GCD check.
+    let mut pure_rows: Vec<(usize, Int, Vec<Int>, Q)> = Vec::new();
     for (idx, (a, b)) in sys.eqs.iter().enumerate() {
         if a.iter()
             .enumerate()
@@ -914,7 +1073,7 @@ fn lattice_infeasible(sys: &LinearSystem) -> Option<MilpNode> {
             cut_eq[idx] = mult.to_string();
             let mut leaf_eq = vec!["0".to_string(); sys.eqs.len()];
             leaf_eq[idx] = (-mult).to_string();
-            return Some(MilpNode::Cut {
+            return Ok(Some(MilpNode::Cut {
                 eq_mults: cut_eq,
                 ineq_mults: vec!["0".to_string(); sys.ineqs.len()],
                 cut_mults: vec![],
@@ -923,10 +1082,501 @@ fn lattice_infeasible(sys: &LinearSystem) -> Option<MilpNode> {
                     ineq_mults: vec!["0".to_string(); sys.ineqs.len()],
                     cut_mults: vec!["1".into()],
                 }),
-            });
+            }));
+        }
+        let scaled_b = b * &scale;
+        pure_rows.push((idx, scale, a_int, scaled_b));
+    }
+    // 2. Multi-row column-HNF (Kannan-Bachem 1979 / Chou-Collins 1982) on pure-integer equalities.
+    let m = pure_rows.len();
+    let n = sys.n;
+    if !(2..=24).contains(&m) || n > MAX_VARS {
+        return Ok(None);
+    }
+    let mut h: Vec<Vec<Int>> = pure_rows.iter().map(|(_, _, a, _)| a.clone()).collect();
+    let mut pivot_rows: Vec<usize> = Vec::new();
+    let mut rank = 0usize;
+    for r in 0..m {
+        if rank >= n {
+            break;
+        }
+        spend(left, 1 + m * n / 4)?;
+        loop {
+            let mut best_col = None;
+            let mut nz_count = 0usize;
+            for (c, entry) in h[r].iter().enumerate().take(n).skip(rank) {
+                if !entry.is_zero() {
+                    nz_count += 1;
+                    let abs_c = entry.abs();
+                    if best_col
+                        .as_ref()
+                        .is_none_or(|(_, prev): &(usize, Int)| abs_c < *prev)
+                    {
+                        best_col = Some((c, abs_c));
+                    }
+                }
+            }
+            let Some((pcol, _)) = best_col else {
+                break;
+            };
+            if pcol != rank {
+                for row in &mut h {
+                    row.swap(rank, pcol);
+                }
+            }
+            if nz_count == 1 {
+                break;
+            }
+            let piv = h[r][rank].clone();
+            for c in (rank + 1)..n {
+                if h[r][c].is_zero() {
+                    continue;
+                }
+                let q = h[r][c].div_floor(&piv);
+                if q.is_zero() {
+                    continue;
+                }
+                for row in &mut h {
+                    let sub = &q * &row[rank];
+                    row[c] -= sub;
+                    if row[c].bits() > 512 {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        if h[r][rank].is_zero() {
+            continue;
+        }
+        if h[r][rank].is_negative() {
+            for row in &mut h {
+                row[rank] = -&row[rank];
+            }
+        }
+        // Kannan-Bachem off-diagonal modular reduction to prevent intermediate swell.
+        let diag = h[r][rank].clone();
+        for c in 0..rank {
+            let q = h[r][c].div_floor(&diag);
+            if !q.is_zero() {
+                for row in &mut h {
+                    let sub = &q * &row[rank];
+                    row[c] -= sub;
+                    if row[c].bits() > 512 {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        pivot_rows.push(r);
+        rank += 1;
+    }
+    if rank < 2 {
+        return Ok(None);
+    }
+    // Forward-substitute `H_sub * z = b_sub` over Q.
+    let mut z = vec![Q::zero(); rank];
+    for i in 0..rank {
+        let pr = pivot_rows[i];
+        let mut rhs = pure_rows[pr].3.clone();
+        for j in 0..i {
+            rhs -= Q::from_integer(h[pr][j].clone()) * &z[j];
+        }
+        z[i] = rhs / Q::from_integer(h[pr][i].clone());
+    }
+    // If any z[k] is fractional, solve `H_sub^T * y = e_k` for the exact Integer Farkas witness!
+    let Some(frac_k) = (0..rank).find(|&i| !z[i].is_integer()) else {
+        return Ok(None);
+    };
+    let mut y = vec![Q::zero(); rank];
+    for i in (0..=frac_k).rev() {
+        let mut rhs = if i == frac_k { Q::one() } else { Q::zero() };
+        for j in (i + 1)..=frac_k {
+            let pr_j = pivot_rows[j];
+            rhs -= Q::from_integer(h[pr_j][i].clone()) * &y[j];
+        }
+        let pr_i = pivot_rows[i];
+        y[i] = rhs / Q::from_integer(h[pr_i][i].clone());
+    }
+    // Assemble multipliers on original `sys.eqs` and double-check exact integrality & fractional RHS.
+    let mut mults = vec![Q::zero(); sys.eqs.len()];
+    for i in 0..=frac_k {
+        let (orig_idx, ref scale, _, _) = pure_rows[pivot_rows[i]];
+        mults[orig_idx] = &y[i] * scale;
+    }
+    let mut lhs = vec![Q::zero(); n];
+    let mut rhs = Q::zero();
+    for (w, (a, b)) in mults.iter().zip(&sys.eqs) {
+        if w.is_zero() {
+            continue;
+        }
+        for (o, ai) in lhs.iter_mut().zip(a) {
+            *o += w * ai;
+        }
+        rhs += w * b;
+    }
+    if lhs.iter().enumerate().all(|(i, c)| {
+        if sys.is_int[i] {
+            c.is_integer()
+        } else {
+            c.is_zero()
+        }
+    }) && !rhs.is_integer()
+    {
+        let cut_eq: Vec<String> = mults.iter().map(ToString::to_string).collect();
+        let leaf_eq: Vec<String> = mults.iter().map(|w| (-w).to_string()).collect();
+        return Ok(Some(MilpNode::Cut {
+            eq_mults: cut_eq,
+            ineq_mults: vec!["0".to_string(); sys.ineqs.len()],
+            cut_mults: vec![],
+            child: Box::new(MilpNode::Dual {
+                eq_mults: leaf_eq,
+                ineq_mults: vec!["0".to_string(); sys.ineqs.len()],
+                cut_mults: vec!["1".into()],
+            }),
+        }));
+    }
+    Ok(None)
+}
+
+/// Derive a strictly separating Chvátal-Gomory cut (`MilpNode::Cut`) from the
+/// active tight constraints at a fractional LP vertex `point` using Dixon `linear::factor`.
+#[allow(clippy::type_complexity)]
+fn vertex_gomory_cut(
+    sys: &LinearSystem,
+    cuts: &[(Vec<Q>, Q)],
+    point: &[Q],
+    frac_var: usize,
+    left: &mut usize,
+) -> Result<Option<(Vec<Q>, Vec<Q>, Vec<Q>, Vec<Q>, Q)>> {
+    if !sys.is_int.iter().all(|&b| b) {
+        return Ok(None);
+    }
+    let n = sys.n;
+    let m_e = sys.eqs.len();
+    let m_i = sys.ineqs.len();
+    let m_c = cuts.len();
+    // Collect all tight rows (equalities + tight inequalities/cuts), scaled to integer `a`.
+    enum RowKind {
+        Eq(usize, Int),
+        Ineq(usize, Int),
+        Cut(usize, Int),
+    }
+    let mut tight_kinds = Vec::new();
+    let mut tight_a: Vec<Vec<Q>> = Vec::new();
+    let mut tight_b: Vec<Q> = Vec::new();
+    for (idx, (a, b)) in sys.eqs.iter().enumerate() {
+        let sc = a.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+        tight_kinds.push(RowKind::Eq(idx, sc.clone()));
+        tight_a.push(a.iter().map(|q| q * &sc).collect());
+        tight_b.push(b * &sc);
+    }
+    for (idx, (a, b)) in sys.ineqs.iter().enumerate() {
+        let val: Q = a.iter().zip(point).map(|(ai, xi)| ai * xi).sum();
+        if val == *b {
+            let sc = a.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+            tight_kinds.push(RowKind::Ineq(idx, sc.clone()));
+            tight_a.push(a.iter().map(|q| q * &sc).collect());
+            tight_b.push(b * &sc);
+        }
+    }
+    for (idx, (a, b)) in cuts.iter().enumerate() {
+        let val: Q = a.iter().zip(point).map(|(ai, xi)| ai * xi).sum();
+        if val == *b {
+            let sc = a.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+            tight_kinds.push(RowKind::Cut(idx, sc.clone()));
+            tight_a.push(a.iter().map(|q| q * &sc).collect());
+            tight_b.push(b * &sc);
+        }
+    }
+    if tight_a.len() < n {
+        return Ok(None);
+    }
+    spend(left, 1 + tight_a.len() * n / 4)?;
+    let mut e_pos = vec![Q::zero(); n];
+    e_pos[frac_var] = Q::one();
+    let mut e_neg = vec![Q::zero(); n];
+    e_neg[frac_var] = -Q::one();
+    let fit = match crate::linear::factor(&tight_a, &[e_pos, e_neg]) {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    for q_opt in fit.queries {
+        let Some(u_ports) = q_opt else {
+            continue;
+        };
+        let mut eq_m = vec![Q::zero(); m_e];
+        let mut ineq_m = vec![Q::zero(); m_i];
+        let mut cut_m = vec![Q::zero(); m_c];
+        let mut lhs = vec![Q::zero(); n];
+        let mut rhs = Q::zero();
+        for (&port_idx, u) in fit.ports.iter().zip(&u_ports) {
+            if u.is_zero() {
+                continue;
+            }
+            let w_scaled = match &tight_kinds[port_idx] {
+                RowKind::Eq(idx, sc) => {
+                    let frac = u - u.floor();
+                    eq_m[*idx] += &frac * sc;
+                    frac
+                }
+                RowKind::Ineq(idx, sc) => {
+                    let frac = u - u.floor();
+                    ineq_m[*idx] += &frac * sc;
+                    frac
+                }
+                RowKind::Cut(idx, sc) => {
+                    let frac = u - u.floor();
+                    cut_m[*idx] += &frac * sc;
+                    frac
+                }
+            };
+            if !w_scaled.is_zero() {
+                for (o, ai) in lhs.iter_mut().zip(&tight_a[port_idx]) {
+                    *o += &w_scaled * ai;
+                }
+                rhs += &w_scaled * &tight_b[port_idx];
+            }
+        }
+        if lhs.iter().all(Q::is_integer) && !rhs.is_integer() {
+            let rhs_ceil = rhs.ceil();
+            let at_pt: Q = lhs.iter().zip(point).map(|(a, x)| a * x).sum();
+            if rhs_ceil > at_pt
+                && lhs.iter().all(|c| c.numer().bits() <= 256)
+                && rhs_ceil.numer().bits() <= 256
+            {
+                return Ok(Some((eq_m, ineq_m, cut_m, lhs, rhs_ceil)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Try simple rounding of a fractional LP point to tighten the primal incumbent
+/// or find an immediate feasibility witness.
+fn try_round_point(sys: &LinearSystem, all_ineqs: &[(Vec<Q>, Q)], point: &[Q]) -> Option<Vec<Q>> {
+    let half = Q::new(Int::one(), Int::from(2));
+    let mut cands = Vec::with_capacity(3);
+    // Nearest integer
+    cands.push(
+        (0..sys.n)
+            .map(|i| {
+                if sys.is_int[i] {
+                    (&point[i] + &half).floor()
+                } else {
+                    point[i].clone()
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    // All floors
+    cands.push(
+        (0..sys.n)
+            .map(|i| {
+                if sys.is_int[i] {
+                    point[i].floor()
+                } else {
+                    point[i].clone()
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    // All ceils
+    cands.push(
+        (0..sys.n)
+            .map(|i| {
+                if sys.is_int[i] {
+                    point[i].ceil()
+                } else {
+                    point[i].clone()
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    for cand in cands {
+        let eq_ok = sys
+            .eqs
+            .iter()
+            .all(|(a, b)| a.iter().zip(&cand).map(|(ai, xi)| ai * xi).sum::<Q>() == *b);
+        if !eq_ok {
+            continue;
+        }
+        let ineq_ok = all_ineqs
+            .iter()
+            .all(|(a, b)| a.iter().zip(&cand).map(|(ai, xi)| ai * xi).sum::<Q>() >= *b);
+        if ineq_ok {
+            return Some(cand);
         }
     }
     None
+}
+
+/// Connected-component block decomposition for `Goal::Impossible`: if any
+/// decoupled variable block is MILP-infeasible, lift its proof tree to `sys`.
+fn component_infeasible(sys: &LinearSystem, left: &mut usize) -> Result<Option<MilpNode>> {
+    let n = sys.n;
+    if n < 2 {
+        return Ok(None);
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    let find = |p: &mut [usize], mut x: usize| {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    };
+    for (a, _) in sys.eqs.iter().chain(&sys.ineqs) {
+        let mut first = None;
+        for (i, c) in a.iter().enumerate() {
+            if !c.is_zero() {
+                let r = find(&mut parent, i);
+                if let Some(f) = first {
+                    parent[r] = f;
+                } else {
+                    first = Some(r);
+                }
+            }
+        }
+    }
+    let mut comps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        comps.entry(r).or_default().push(i);
+    }
+    if comps.len() < 2 {
+        return Ok(None);
+    }
+    let mut blocks: Vec<Vec<usize>> = comps.into_values().collect();
+    blocks.sort_by_key(|b| (b.len(), b[0]));
+    fn lift_node(
+        node: MilpNode,
+        var_map: &[usize],
+        eq_map: &[usize],
+        ineq_map: &[usize],
+        full_eqs: usize,
+        full_ineqs: usize,
+    ) -> MilpNode {
+        let pad = |src: Vec<String>, map: &[usize], total: usize| {
+            let mut out = vec!["0".to_string(); total];
+            for (v, &orig) in src.into_iter().zip(map) {
+                out[orig] = v;
+            }
+            out
+        };
+        match node {
+            MilpNode::Dual {
+                eq_mults,
+                ineq_mults,
+                cut_mults,
+            } => MilpNode::Dual {
+                eq_mults: pad(eq_mults, eq_map, full_eqs),
+                ineq_mults: pad(ineq_mults, ineq_map, full_ineqs),
+                cut_mults,
+            },
+            MilpNode::Cut {
+                eq_mults,
+                ineq_mults,
+                cut_mults,
+                child,
+            } => MilpNode::Cut {
+                eq_mults: pad(eq_mults, eq_map, full_eqs),
+                ineq_mults: pad(ineq_mults, ineq_map, full_ineqs),
+                cut_mults,
+                child: Box::new(lift_node(
+                    *child, var_map, eq_map, ineq_map, full_eqs, full_ineqs,
+                )),
+            },
+            MilpNode::Branch {
+                var,
+                floor,
+                left,
+                right,
+            } => MilpNode::Branch {
+                var: var_map[var],
+                floor,
+                left: Box::new(lift_node(
+                    *left, var_map, eq_map, ineq_map, full_eqs, full_ineqs,
+                )),
+                right: Box::new(lift_node(
+                    *right, var_map, eq_map, ineq_map, full_eqs, full_ineqs,
+                )),
+            },
+        }
+    }
+    for block in blocks {
+        let mut in_block = vec![false; n];
+        for &v in &block {
+            in_block[v] = true;
+        }
+        let mut eq_map = Vec::new();
+        let mut sub_eqs = Vec::new();
+        for (idx, (a, b)) in sys.eqs.iter().enumerate() {
+            if a.iter()
+                .enumerate()
+                .any(|(i, c)| !c.is_zero() && in_block[i])
+            {
+                eq_map.push(idx);
+                sub_eqs.push((block.iter().map(|&v| a[v].clone()).collect(), b.clone()));
+            }
+        }
+        let mut ineq_map = Vec::new();
+        let mut sub_ineqs = Vec::new();
+        for (idx, (a, b)) in sys.ineqs.iter().enumerate() {
+            if a.iter()
+                .enumerate()
+                .any(|(i, c)| !c.is_zero() && in_block[i])
+            {
+                ineq_map.push(idx);
+                sub_ineqs.push((block.iter().map(|&v| a[v].clone()).collect(), b.clone()));
+            }
+        }
+        let sub_sys = LinearSystem {
+            n: block.len(),
+            is_int: block.iter().map(|&v| sys.is_int[v]).collect(),
+            eqs: sub_eqs,
+            ineqs: sub_ineqs,
+            obj: None,
+        };
+        if let Some(sub_node) = lattice_infeasible(&sub_sys, left)? {
+            return Ok(Some(lift_node(
+                sub_node,
+                &block,
+                &eq_map,
+                &ineq_map,
+                sys.eqs.len(),
+                sys.ineqs.len(),
+            )));
+        }
+        let sub_root = root_ineq_gcd_cuts(&sub_sys);
+        let mut sub_cuts: Vec<(Vec<Q>, Q)> = sub_root
+            .iter()
+            .map(|(_, _, _, a, b)| (a.clone(), b.clone()))
+            .collect();
+        let sub_cost = vec![Q::zero(); sub_sys.n];
+        let mut best = None;
+        let mut nodes = MAX_NODES / 2;
+        if let BabOutcome::Proved(sub_node) = bab_search(
+            &sub_sys,
+            &sub_cost,
+            true,
+            &mut sub_cuts,
+            &mut best,
+            &mut nodes,
+            0,
+            left,
+        )? {
+            let full_sub = wrap_root_cuts(&sub_root, sub_node);
+            return Ok(Some(lift_node(
+                full_sub,
+                &block,
+                &eq_map,
+                &ineq_map,
+                sys.eqs.len(),
+                sys.ineqs.len(),
+            )));
+        }
+    }
+    Ok(None)
 }
 
 type RootCut = (Vec<String>, Vec<String>, Vec<String>, Vec<Q>, Q);
@@ -1111,7 +1761,54 @@ fn bab_search(
                     }));
                 }
             }
+            // Primal rounding heuristic: tighten incumbent or prove feasibility immediately.
+            if let Some(rounded) = try_round_point(sys, &all_ineqs, &point) {
+                if find_witness_only {
+                    return Ok(BabOutcome::Witness(rounded));
+                }
+                let r_val: Q = cost.iter().zip(&rounded).map(|(c, x)| c * x).sum();
+                if best.as_ref().is_none_or(|(b, _)| &r_val < b) {
+                    *best = Some((r_val.clone(), rounded));
+                }
+                if let Some((best_val, _)) = best.as_ref() {
+                    if &value >= best_val {
+                        return Ok(BabOutcome::Proved(MilpNode::Dual {
+                            eq_mults: to_strs(&eq_mults),
+                            ineq_mults: to_strs(&ineq_mults[..m_base]),
+                            cut_mults: to_strs(&ineq_mults[m_base..]),
+                        }));
+                    }
+                }
+            }
             let v = frac_var.unwrap();
+            // Vertex Chvátal-Gomory fractional cut at shallow nodes before branching.
+            if depth <= 6 && cuts.len() < 18 {
+                if let Some((c_eq, c_in, c_cut, lhs, rhs_ceil)) =
+                    vertex_gomory_cut(sys, cuts, &point, v, left)?
+                {
+                    cuts.push((lhs, rhs_ceil));
+                    let sub = bab_search(
+                        sys,
+                        cost,
+                        find_witness_only,
+                        cuts,
+                        best,
+                        nodes_left,
+                        depth + 1,
+                        left,
+                    )?;
+                    cuts.pop();
+                    return match sub {
+                        BabOutcome::Proved(child) => Ok(BabOutcome::Proved(MilpNode::Cut {
+                            eq_mults: to_strs(&c_eq),
+                            ineq_mults: to_strs(&c_in),
+                            cut_mults: to_strs(&c_cut),
+                            child: Box::new(child),
+                        })),
+                        other => Ok(other),
+                    };
+                }
+            }
             let fl = point[v].floor().to_integer();
             // Branch 1: x[v] <= fl  (-x[v] >= -fl)
             let mut a_lo = vec![Q::zero(); sys.n];
@@ -1185,7 +1882,19 @@ pub(super) fn solve(p: &Problem, left: &mut usize) -> Result<Option<(Answer, Opt
     };
     match p.task {
         Goal::Impossible => {
-            if let Some(node) = lattice_infeasible(&sys) {
+            if let Some(node) = lattice_infeasible(&sys, left)? {
+                let proof = MilpProof { node, upper: None };
+                let ans = Answer::Empty;
+                proof.verify(p, &ans, left)?;
+                return Ok(Some((
+                    ans,
+                    Some(Projection {
+                        milp: Some(Box::new(proof)),
+                        ..Projection::default()
+                    }),
+                )));
+            }
+            if let Some(node) = component_infeasible(&sys, left)? {
                 let proof = MilpProof { node, upper: None };
                 let ans = Answer::Empty;
                 proof.verify(p, &ans, left)?;

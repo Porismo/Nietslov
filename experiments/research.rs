@@ -1108,6 +1108,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::perf_wave1_markov_sos),
     },
+    Experiment {
+        name: "perf-wave2-algebra-milp-diophantine",
+        title: "Do Hessenberg CRT RUR, Dixon/HNF/Gomory MILP, and half-period Pell/Jacobian Hensel accelerate Wave 2?",
+        requires: &[],
+        native: Some(experiments::perf_wave2_algebra_milp_diophantine),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

@@ -249,32 +249,29 @@ fn jacobi(mut a: i64, mut n: i64) -> i8 {
     }
 }
 
-fn jacobi_big(a: i64, m: &Int) -> Option<i8> {
-    if !m.is_positive() || m.is_even() {
-        return None;
-    }
+struct AlphaFactored {
+    zero: bool,
+    neg: bool,
+    v2_odd: bool,
+    odd_primes: Vec<u64>,
+}
+
+fn factor_alpha(a: i64) -> AlphaFactored {
     if a == 0 {
-        return Some(if m.is_one() { 1 } else { 0 });
+        return AlphaFactored {
+            zero: true,
+            neg: false,
+            v2_odd: false,
+            odd_primes: vec![],
+        };
     }
     let mut rem = a.unsigned_abs();
-    let mut res: i8 = 1;
-    if a < 0 {
-        let m4 = (m % Int::from(4)).to_i64()?;
-        if m4 == 3 {
-            res = -res;
-        }
-    }
     let mut v2 = 0u32;
     while rem % 2 == 0 {
         rem /= 2;
         v2 += 1;
     }
-    if v2 % 2 == 1 {
-        let m8 = (m % Int::from(8)).to_i64()?;
-        if m8 == 3 || m8 == 5 {
-            res = -res;
-        }
-    }
+    let mut odd_primes = Vec::new();
     let mut p = 3u64;
     while p * p <= rem {
         let mut e = 0u32;
@@ -283,25 +280,44 @@ fn jacobi_big(a: i64, m: &Int) -> Option<i8> {
             e += 1;
         }
         if e % 2 == 1 {
-            let mp = (m % Int::from(p)).to_i64()?;
-            if mp == 0 {
-                return Some(0);
-            }
-            let j = jacobi(mp, p as i64);
-            let m4 = (m % Int::from(4)).to_i64()?;
-            let flip = if p % 4 == 3 && m4 == 3 { -1 } else { 1 };
-            res *= j * flip;
+            odd_primes.push(p);
         }
         p += 2;
     }
     if rem > 1 {
-        let mp = (m % Int::from(rem)).to_i64()?;
+        odd_primes.push(rem);
+    }
+    AlphaFactored {
+        zero: false,
+        neg: a < 0,
+        v2_odd: v2 % 2 == 1,
+        odd_primes,
+    }
+}
+
+fn jacobi_big_factored(af: &AlphaFactored, m: &Int) -> Option<i8> {
+    if !m.is_positive() || m.is_even() {
+        return None;
+    }
+    if af.zero {
+        return Some(if m.is_one() { 1 } else { 0 });
+    }
+    let mut res: i8 = 1;
+    let m8 = (m % Int::from(8)).to_i64()?;
+    let m4 = m8 & 3;
+    if af.neg && m4 == 3 {
+        res = -res;
+    }
+    if af.v2_odd && (m8 == 3 || m8 == 5) {
+        res = -res;
+    }
+    for &p in &af.odd_primes {
+        let mp = (m % Int::from(p)).to_i64()?;
         if mp == 0 {
             return Some(0);
         }
-        let j = jacobi(mp, rem as i64);
-        let m4 = (m % Int::from(4)).to_i64()?;
-        let flip = if rem % 4 == 3 && m4 == 3 { -1 } else { 1 };
+        let j = jacobi(mp, p as i64);
+        let flip = if p % 4 == 3 && m4 == 3 { -1 } else { 1 };
         res *= j * flip;
     }
     Some(res)
@@ -383,6 +399,77 @@ fn prime_power_factors(mut n: u64) -> Vec<(u64, u32)> {
 // 1. Binary Quadratic / Pell Engine (`Rule::BinaryQuadratic`)
 // ============================================================================
 
+/// Convergent-free half-period Pell CF analysis (Shanks 1972 / Lagarias 1980):
+/// computes exact CF period `L` and the complete set of achievable norms `|norm| < sqrt(D)`
+/// in `ceil(L / 2)` steps using `O(log D)` memory (never materializing convergents).
+fn pell_period_and_norms(d: &Int, left: &mut usize) -> Result<(usize, BTreeSet<Int>)> {
+    if !d.is_positive() {
+        return Err(LIMIT.into());
+    }
+    let a0 = Roots::sqrt(d);
+    if &a0 * &a0 == *d {
+        return Err("square discriminant".into());
+    }
+    let two_a0 = &a0 * Int::from(2);
+    let mut m = Int::zero();
+    let mut denom = Int::one();
+    let mut a = a0.clone();
+    let mut half_norms: Vec<(usize, Int)> = Vec::new();
+    let bit_cost = 1 + ((d.bits() as usize) / 128);
+    for step in 0..=MAX_CF_PERIOD {
+        spend(left, bit_cost)?;
+        let next_m = &denom * &a - &m;
+        let next_d = (d - &next_m * &next_m) / &denom;
+        let next_a = (&a0 + &next_m) / &next_d;
+        let norm = if step % 2 == 0 {
+            -&next_d
+        } else {
+            next_d.clone()
+        };
+        half_norms.push((step, norm));
+        if next_a == two_a0 {
+            // Reached end of short period directly (e.g. L = 1 or L = 2).
+            let period = step + 1;
+            let mut achievable = BTreeSet::new();
+            achievable.insert(Int::one());
+            for (_, nm) in &half_norms {
+                achievable.insert(nm.clone());
+                if period % 2 == 1 {
+                    achievable.insert(-nm);
+                }
+            }
+            return Ok((period, achievable));
+        }
+        // Palindrome symmetry:
+        // - If `next_d == denom` at step `k`: ODD period `L = 2*k + 1`.
+        // - If `step > 0 && next_m == m`: EVEN period `L = 2*step`.
+        if next_d == denom {
+            let period = 2 * step + 1;
+            let mut achievable = BTreeSet::new();
+            achievable.insert(Int::one());
+            achievable.insert(-Int::one());
+            for (_, nm) in &half_norms {
+                achievable.insert(nm.clone());
+                achievable.insert(-nm);
+            }
+            return Ok((period, achievable));
+        }
+        if step > 0 && next_m == m {
+            let period = 2 * step;
+            let mut achievable = BTreeSet::new();
+            achievable.insert(Int::one());
+            for (_, nm) in &half_norms {
+                achievable.insert(nm.clone());
+            }
+            return Ok((period, achievable));
+        }
+        m = next_m;
+        denom = next_d;
+        a = next_a;
+    }
+    Err(LIMIT.into())
+}
+
 struct CfData {
     period: usize,
     convergents: Vec<(Int, Int, Int)>,
@@ -412,7 +499,11 @@ fn pell_cf(d: &Int, left: &mut usize) -> Result<CfData> {
     let mut neg_one = None;
 
     for step in 0..=MAX_CF_PERIOD {
-        spend(left, 1)?;
+        let bits = (p_prev1.bits() + q_prev1.bits()) as usize;
+        spend(left, 1 + bits / 128)?;
+        if bits > 16_384 {
+            return Err(LIMIT.into());
+        }
         let p_cur = &a * &p_prev1 + &p_prev2;
         let q_cur = &a * &q_prev1 + &q_prev2;
         let next_m = &denom * &a - &m;
@@ -583,7 +674,20 @@ fn reduce_binary_quadratic(terms: &Terms) -> Option<BinaryQuadReduction> {
         });
     }
     if a.is_zero() {
-        return None;
+        if c.is_zero() {
+            return None;
+        }
+        // Swap roles of x and y: c*y^2 + b*y*x + e*y + d*x + f = 0.
+        let l = Int::from(2) * &c * &d - &b * &e;
+        let target = &l * &l + &disc * (Int::from(4) * &c * &f - &e * &e);
+        let scale = Int::from(-4) * &c * &disc;
+        return Some(BinaryQuadReduction {
+            d: disc.clone(),
+            target,
+            scale,
+            x_lin: [disc, Int::zero(), -l],
+            y_lin: [b, Int::from(2) * &c, e],
+        });
     }
     let l = Int::from(2) * &a * &e - &b * &d;
     let target = &l * &l + &disc * (Int::from(4) * &a * &f - &d * &d);
@@ -697,6 +801,38 @@ fn solve_binary_quadratic(
         ) {
             continue;
         }
+        // Fast convergent-free half-period norm check first: proves infeasibility
+        // in O(L/2) steps and O(log D) memory without computing any convergents!
+        let (period, achievable) = match pell_period_and_norms(&red.d, left) {
+            Ok(x) => x,
+            Err(e) if e == "budget exhausted" => return Err(e),
+            Err(_) => continue,
+        };
+        if !red.target.is_zero() && &red.target * &red.target < red.d {
+            if let Some(sdivs) = square_divisors(&red.target) {
+                let possible = sdivs
+                    .iter()
+                    .any(|s| achievable.contains(&(&red.target / (s * s))));
+                if !possible {
+                    let proof = DiophantineProof::PellPeriod {
+                        row: row_idx,
+                        d: red.d.to_string(),
+                        target: red.target.to_string(),
+                        period,
+                        scale: red.scale.to_string(),
+                        x_lin: red.x_lin.map(|z| z.to_string()),
+                        y_lin: red.y_lin.map(|z| z.to_string()),
+                    };
+                    return Ok(Some((
+                        Answer::Empty,
+                        Some(Projection {
+                            diophantine: Some(Box::new(proof)),
+                            ..Projection::default()
+                        }),
+                    )));
+                }
+            }
+        }
         let cf = match pell_cf(&red.d, left) {
             Ok(c) => c,
             Err(e) if e == "budget exhausted" => return Err(e),
@@ -749,40 +885,6 @@ fn solve_binary_quadratic(
                 by = ny;
             }
         }
-        if !red.target.is_zero() && &red.target * &red.target < red.d {
-            if let Some(sdivs) = square_divisors(&red.target) {
-                let mut achievable = BTreeSet::new();
-                achievable.insert(Int::one());
-                for (_, _, norm) in &cf.convergents {
-                    achievable.insert(norm.clone());
-                    if cf.period % 2 == 1 {
-                        achievable.insert(-norm);
-                    }
-                }
-                let possible = sdivs
-                    .iter()
-                    .any(|s| achievable.contains(&(&red.target / (s * s))));
-                if !possible {
-                    let proof = DiophantineProof::PellPeriod {
-                        row: row_idx,
-                        d: red.d.to_string(),
-                        target: red.target.to_string(),
-                        period: cf.period,
-                        scale: red.scale.to_string(),
-                        x_lin: red.x_lin.map(|z| z.to_string()),
-                        y_lin: red.y_lin.map(|z| z.to_string()),
-                    };
-                    proof.verify(p, &Answer::Empty, left)?;
-                    return Ok(Some((
-                        Answer::Empty,
-                        Some(Projection {
-                            diophantine: Some(Box::new(proof)),
-                            ..Projection::default()
-                        }),
-                    )));
-                }
-            }
-        }
     }
     Ok(None)
 }
@@ -816,12 +918,26 @@ fn is_homogeneous_problem(p: &Problem, int_rows: &[Terms]) -> bool {
     })
 }
 
-fn eval_mod(terms: &Terms, pt: &[u64], modulus: u64) -> u64 {
+/// Pre-reduced polynomial modulo `u64`, eliminating `BigInt::mod_floor` allocations
+/// from inner modular evaluation loops.
+type ModTerms = Vec<(Vec<usize>, u64)>;
+
+fn reduce_terms_mod(terms: &Terms, modulus: u64) -> ModTerms {
+    let m_int = Int::from(modulus);
+    terms
+        .iter()
+        .filter_map(|(mon, c)| {
+            let cm = c.mod_floor(&m_int).to_u64().unwrap_or(0);
+            (cm != 0).then(|| (mon.clone(), cm))
+        })
+        .collect()
+}
+
+fn eval_mod_fast(terms: &ModTerms, pt: &[u64], modulus: u64) -> u64 {
     let m128 = modulus as u128;
     let mut acc = 0u128;
-    for (mon, c) in terms {
-        let c_mod = c.mod_floor(&Int::from(modulus)).to_u64().unwrap_or(0) as u128;
-        let mut prod = c_mod;
+    for (mon, c_mod) in terms {
+        let mut prod = *c_mod as u128;
         for (&v, &e) in pt.iter().zip(mon) {
             if e == 0 {
                 continue;
@@ -841,37 +957,126 @@ fn eval_mod(terms: &Terms, pt: &[u64], modulus: u64) -> u64 {
     acc as u64
 }
 
-fn check_hensel(
+/// Check if a root `pt` of `rows_p == 0 (mod prime)` is smooth (full row-rank
+/// Jacobian over F_prime with respect to `free_cols`). By Multivariate Hensel's
+/// Lemma, any smooth root mod `p` lifts to Z_p (all powers `p^k`), so no
+/// prime-power obstruction mod `p^k` can exist.
+fn is_smooth_root_mod_p(rows_p: &[ModTerms], free_cols: &[usize], pt: &[u64], prime: u64) -> bool {
+    let m = rows_p.len();
+    let d = free_cols.len();
+    if m == 0 || m > d {
+        return false;
+    }
+    let p128 = prime as u128;
+    let pow_mod = |mut base: u128, mut exp: usize| -> u128 {
+        let mut acc = 1u128;
+        base %= p128;
+        while exp > 0 {
+            if exp & 1 == 1 {
+                acc = (acc * base) % p128;
+            }
+            base = (base * base) % p128;
+            exp >>= 1;
+        }
+        acc
+    };
+    let mut jac = vec![vec![0u64; d]; m];
+    for (r, terms) in rows_p.iter().enumerate() {
+        for (col_idx, &var) in free_cols.iter().enumerate() {
+            let mut acc = 0u128;
+            for (mon, c_mod) in terms {
+                let ev = mon[var];
+                if ev == 0 {
+                    continue;
+                }
+                let mut prod = (*c_mod as u128 * (ev as u128 % p128)) % p128;
+                if prod == 0 {
+                    continue;
+                }
+                for (i, (&val, &e)) in pt.iter().zip(mon).enumerate() {
+                    let ee = if i == var { e - 1 } else { e };
+                    if ee > 0 {
+                        prod = (prod * pow_mod(val as u128, ee)) % p128;
+                    }
+                }
+                acc = (acc + prod) % p128;
+            }
+            jac[r][col_idx] = acc as u64;
+        }
+    }
+    // Check row rank of `jac` (m x d) over F_prime via Gaussian elimination.
+    let mut row = 0usize;
+    for col in 0..d {
+        if row == m {
+            break;
+        }
+        let Some(piv) = (row..m).find(|&r| jac[r][col] != 0) else {
+            continue;
+        };
+        jac.swap(row, piv);
+        // Compute modular inverse of jac[row][col] mod prime via Fermat's little theorem.
+        let inv = pow_mod(jac[row][col] as u128, (prime - 2) as usize);
+        for r in (row + 1)..m {
+            if jac[r][col] == 0 {
+                continue;
+            }
+            let f = (jac[r][col] as u128 * inv) % p128;
+            for c in col..d {
+                let sub = (f * jac[row][c] as u128) % p128;
+                jac[r][c] = ((jac[r][c] as u128 + p128 - sub) % p128) as u64;
+            }
+        }
+        row += 1;
+    }
+    row == m
+}
+
+/// Incremental prime-power Hensel obstruction search up to `max_pow`: returns
+/// `Ok(Some(k))` for the smallest `k <= max_pow` where all lifts vanish, or
+/// `Ok(None)` immediately upon finding a Hensel-smooth root mod `p` (which
+/// lifts to Z_p for all powers `k >= 1`).
+fn find_hensel_power(
     int_rows: &[Terms],
     n: usize,
     prime: u64,
-    power: u32,
+    max_pow: u32,
     homogeneous: bool,
     left: &mut usize,
-) -> Result<bool> {
-    if !(2..=97).contains(&prime) || !(1..=4).contains(&power) {
-        return Ok(false);
+) -> Result<Option<u32>> {
+    if !(2..=97).contains(&prime) || !(1..=4).contains(&max_pow) {
+        return Ok(None);
     }
     let mut d = 2u64;
     while d * d <= prime {
         if prime % d == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         d += 1;
     }
-    let Some(final_mod) = prime.checked_pow(power) else {
-        return Ok(false);
+    let Some(final_mod) = prime.checked_pow(max_pow) else {
+        return Ok(None);
     };
     if final_mod > 65536 {
-        return Ok(false);
+        return Ok(None);
+    }
+    // Pre-reduce polynomials mod p^k once per power level.
+    let mut rows_by_pow: Vec<(u64, Vec<ModTerms>)> = Vec::with_capacity(max_pow as usize);
+    let mut cur = 1u64;
+    for _ in 1..=max_pow {
+        cur *= prime;
+        let reduced: Vec<ModTerms> = int_rows.iter().map(|r| reduce_terms_mod(r, cur)).collect();
+        rows_by_pow.push((cur, reduced));
     }
     if homogeneous {
+        let mut max_killed_k = 0u32;
         for lead in 0..n {
             let mut states: Vec<Vec<u64>> = vec![vec![0u64; n]];
             states[0][lead] = 1;
             let mut prev_mod = 1u64;
-            for k in 1..=power {
-                let cur_mod = prev_mod * prime;
+            let free_cols_all: Vec<usize> = (0..n).filter(|&i| i != lead).collect();
+            let mut killed_k = None;
+            for k in 1..=max_pow {
+                let (cur_mod, ref mod_rows) = rows_by_pow[(k - 1) as usize];
                 let mut next_states = Vec::new();
                 let free_vars: Vec<usize> = (0..n)
                     .filter(|&i| i != lead && (k >= 2 || i > lead))
@@ -880,7 +1085,7 @@ fn check_hensel(
                     .checked_pow(free_vars.len() as u32)
                     .unwrap_or(u64::MAX);
                 if states.len().saturating_mul(branch as usize) > MAX_HENSEL_STATES * 4 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 for st in &states {
                     spend(left, 1 + branch as usize / 8)?;
@@ -891,36 +1096,48 @@ fn check_hensel(
                             code /= prime;
                             cand[fv] += digit * prev_mod;
                         }
-                        if int_rows.iter().all(|r| eval_mod(r, &cand, cur_mod) == 0) {
+                        if mod_rows
+                            .iter()
+                            .all(|r| eval_mod_fast(r, &cand, cur_mod) == 0)
+                        {
+                            // Smooth root mod p lifts to Z_p for all p^k -> no obstruction!
+                            if k == 1
+                                && is_smooth_root_mod_p(mod_rows, &free_cols_all, &cand, prime)
+                            {
+                                return Ok(None);
+                            }
                             next_states.push(cand);
                             if next_states.len() > MAX_HENSEL_STATES {
-                                return Ok(false);
+                                return Ok(None);
                             }
                         }
                     }
                 }
                 states = next_states;
                 if states.is_empty() {
+                    killed_k = Some(k);
                     break;
                 }
                 prev_mod = cur_mod;
             }
-            if !states.is_empty() {
-                return Ok(false);
-            }
+            let Some(k) = killed_k else {
+                return Ok(None);
+            };
+            max_killed_k = max_killed_k.max(k);
         }
-        Ok(true)
+        Ok(Some(max_killed_k))
     } else {
         let mut states: Vec<Vec<u64>> = vec![vec![0u64; n]];
         let mut prev_mod = 1u64;
+        let free_cols: Vec<usize> = (0..n).collect();
         let branch = prime.checked_pow(n as u32).unwrap_or(u64::MAX);
         if branch > MAX_HENSEL_STATES as u64 {
-            return Ok(false);
+            return Ok(None);
         }
-        for _k in 1..=power {
-            let cur_mod = prev_mod * prime;
+        for k in 1..=max_pow {
+            let (cur_mod, ref mod_rows) = rows_by_pow[(k - 1) as usize];
             if states.len().saturating_mul(branch as usize) > MAX_HENSEL_STATES * 4 {
-                return Ok(false);
+                return Ok(None);
             }
             let mut next_states = Vec::new();
             for st in &states {
@@ -932,22 +1149,39 @@ fn check_hensel(
                         code /= prime;
                         *item += digit * prev_mod;
                     }
-                    if int_rows.iter().all(|r| eval_mod(r, &cand, cur_mod) == 0) {
+                    if mod_rows
+                        .iter()
+                        .all(|r| eval_mod_fast(r, &cand, cur_mod) == 0)
+                    {
+                        if k == 1 && is_smooth_root_mod_p(mod_rows, &free_cols, &cand, prime) {
+                            return Ok(None);
+                        }
                         next_states.push(cand);
                         if next_states.len() > MAX_HENSEL_STATES {
-                            return Ok(false);
+                            return Ok(None);
                         }
                     }
                 }
             }
             states = next_states;
             if states.is_empty() {
-                return Ok(true);
+                return Ok(Some(k));
             }
             prev_mod = cur_mod;
         }
-        Ok(false)
+        Ok(None)
     }
+}
+
+fn check_hensel(
+    int_rows: &[Terms],
+    n: usize,
+    prime: u64,
+    power: u32,
+    homogeneous: bool,
+    left: &mut usize,
+) -> Result<bool> {
+    Ok(find_hensel_power(int_rows, n, prime, power, homogeneous, left)?.is_some())
 }
 
 fn solve_hensel(
@@ -1007,14 +1241,12 @@ fn solve_hensel(
         if !homogeneous && prime.saturating_pow(n as u32) > 512 {
             continue;
         }
-        for power in 1..=max_pow {
-            if check_hensel(int_rows, n, prime, power, homogeneous, left)? {
-                return Ok(Some(DiophantineProof::Hensel {
-                    prime,
-                    power,
-                    homogeneous,
-                }));
-            }
+        if let Some(power) = find_hensel_power(int_rows, n, prime, max_pow, homogeneous, left)? {
+            return Ok(Some(DiophantineProof::Hensel {
+                prime,
+                power,
+                homogeneous,
+            }));
         }
     }
     Ok(None)
@@ -1208,6 +1440,23 @@ fn uni_pos_halfline(
     if deg % 2 == 0 && f[deg].is_positive() {
         let roots = squares::metered(left, |ops| super::input::real_roots(&f, ops))?;
         if roots.is_empty() {
+            return Ok(true);
+        }
+    }
+    // Exact completeness for odd or shifted polynomials: if `shifted(0) > 0`
+    // and `shifted(+inf) = +inf`, then `shifted(s) > 0` for all `s >= 0` iff
+    // every real root of `shifted` is strictly negative.
+    if shifted[0].is_positive() {
+        let roots = super::input::real::roots(&shifted, left)?;
+        let mut zero = super::input::real::Real::from(Q::zero());
+        let mut all_neg = true;
+        for mut r in roots {
+            if !r.compare(&mut zero, left)?.is_lt() {
+                all_neg = false;
+                break;
+            }
+        }
+        if all_neg {
             return Ok(true);
         }
     }
@@ -1412,6 +1661,8 @@ struct LocalCache<'a> {
     param: usize,
     /// `q -> Vec<bool>` indexed by `r in 0..q`: true if `f_row == 0 (mod q)` has a solution with `x[param] == r`.
     row_tables: BTreeMap<u64, Vec<bool>>,
+    /// `(sq_terms, q) -> Vec<bool>` cached across candidate moduli.
+    both_tables: BTreeMap<(Terms, u64), Vec<bool>>,
 }
 
 impl<'a> LocalCache<'a> {
@@ -1421,6 +1672,7 @@ impl<'a> LocalCache<'a> {
             n,
             param,
             row_tables: BTreeMap::new(),
+            both_tables: BTreeMap::new(),
         }
     }
 
@@ -1438,6 +1690,7 @@ impl<'a> LocalCache<'a> {
             let total = q.checked_pow(other_vars.len() as u32).unwrap_or(u64::MAX);
             let mut table = vec![true; q as usize];
             if total <= 1024 {
+                let row_mod = reduce_terms_mod(self.int_row, q);
                 let mut pt = vec![0u64; self.n];
                 for (r, slot) in table.iter_mut().enumerate() {
                     spend(left, 1 + total as usize / 16)?;
@@ -1448,7 +1701,7 @@ impl<'a> LocalCache<'a> {
                             pt[ov] = code % q;
                             code /= q;
                         }
-                        if eval_mod(self.int_row, &pt, q) == 0 {
+                        if eval_mod_fast(&row_mod, &pt, q) == 0 {
                             found = true;
                             break;
                         }
@@ -1462,30 +1715,36 @@ impl<'a> LocalCache<'a> {
     }
 
     /// Check whether `f_row(x) == 0 ∧ sq(x) == 0 (mod q)` has a solution with `x[param] == r (mod q)`.
-    fn both_table(&self, sq_terms: &Terms, q: u64, left: &mut usize) -> Result<Vec<bool>> {
+    fn both_table(&mut self, sq_terms: &Terms, q: u64, left: &mut usize) -> Result<Vec<bool>> {
+        let key = (sq_terms.clone(), q);
+        if let Some(tbl) = self.both_tables.get(&key) {
+            return Ok(tbl.clone());
+        }
         let other_vars: Vec<usize> = (0..self.n).filter(|&i| i != self.param).collect();
         let total = q.checked_pow(other_vars.len() as u32).unwrap_or(u64::MAX);
         let mut table = vec![true; q as usize];
-        if total > 1024 {
-            return Ok(table);
-        }
-        let mut pt = vec![0u64; self.n];
-        for (r, slot) in table.iter_mut().enumerate() {
-            spend(left, 1 + total as usize / 16)?;
-            pt[self.param] = r as u64;
-            let mut found = false;
-            for mut code in 0..total {
-                for &ov in &other_vars {
-                    pt[ov] = code % q;
-                    code /= q;
+        if total <= 1024 {
+            let row_mod = reduce_terms_mod(self.int_row, q);
+            let sq_mod = reduce_terms_mod(sq_terms, q);
+            let mut pt = vec![0u64; self.n];
+            for (r, slot) in table.iter_mut().enumerate() {
+                spend(left, 1 + total as usize / 16)?;
+                pt[self.param] = r as u64;
+                let mut found = false;
+                for mut code in 0..total {
+                    for &ov in &other_vars {
+                        pt[ov] = code % q;
+                        code /= q;
+                    }
+                    if eval_mod_fast(&row_mod, &pt, q) == 0 && eval_mod_fast(&sq_mod, &pt, q) == 0 {
+                        found = true;
+                        break;
+                    }
                 }
-                if eval_mod(self.int_row, &pt, q) == 0 && eval_mod(sq_terms, &pt, q) == 0 {
-                    found = true;
-                    break;
-                }
+                *slot = found;
             }
-            *slot = found;
         }
+        self.both_tables.insert(key, table.clone());
         Ok(table)
     }
 }
@@ -1505,12 +1764,15 @@ struct ParsedTerm {
 struct TermFactorRec {
     term_idx: usize,
     factor_idx: usize,
-    alpha: i64,
+    alpha_factored: AlphaFactored,
     bad_odd: BTreeSet<u64>,
     need_mod8: bool,
     /// True if `S_{term_idx}(x)` is already guaranteed nonzero on every solution
     /// (constant `S`, or the other two terms strictly share sign with nonzero const square).
     square_always_nonzero: bool,
+    /// True if the other two terms strictly share sign with a nonzero constant square,
+    /// so `coeff_poly_k(t) != 0` automatically on the domain.
+    others_never_zero: bool,
 }
 
 fn parse_conic_term(
@@ -1724,19 +1986,18 @@ fn build_conic_reciprocity(
             out.push(TermFactorRec {
                 term_idx: k,
                 factor_idx: f_idx,
-                alpha,
+                alpha_factored: factor_alpha(alpha),
                 bad_odd,
                 need_mod8: alpha % 2 == 0,
                 square_always_nonzero,
+                others_never_zero,
             });
         }
     }
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_conic_obstruction(
-    p: &Problem,
     cache: &mut LocalCache<'_>,
     scale: &[Int],
     terms: &[ParsedTerm; 3],
@@ -1748,7 +2009,6 @@ fn verify_conic_obstruction(
     if modulus == 0 || modulus > MAX_MODULUS || uni_is_zero(scale) || recs.is_empty() {
         return Ok(false);
     }
-    let param = cache.param;
     let pps = prime_power_factors(modulus);
     let max_q = cache.max_q();
     let mut local_qs: Vec<u64> = Vec::new();
@@ -1798,7 +2058,7 @@ fn verify_conic_obstruction(
     }
     // 2. For each term `k` referenced by `recs`:
     //    - Check whether `coeff_poly_k(t)` has any unexcluded integer root in domain (unless others_never_zero).
-    //    - Precompute `(f_row == 0 ∧ S_k == 0) mod q` if `!square_always_nonzero`.
+    //    - Reuse cached `(f_row == 0 ∧ S_k == 0) mod q` if `!square_always_nonzero`.
     let mut term_usable = [false; 3];
     let mut sq_zero_tables: [Vec<(u64, Vec<bool>)>; 3] = [vec![], vec![], vec![]];
     for rec in recs {
@@ -1808,48 +2068,9 @@ fn verify_conic_obstruction(
         if !term_usable[k] {
             continue;
         }
-        let always_nz = recs
-            .iter()
-            .find(|r| r.term_idx == k)
-            .is_some_and(|r| r.square_always_nonzero);
-        // Check roots of `coeff_poly_k(t)` (Wait: if `others_never_zero`, `coeff_poly_k(t) != 0` automatically!
-        // If only `square_is_nonzero_const`, we still need `coeff_poly_k(t) != 0` for all `t` in domain!)
-        let i = (k + 1) % 3;
-        let j = (k + 2) % 3;
-        let neg_ci = uni_scale(&terms[i].coeff_poly, &Int::from(-1));
-        let neg_cj = uni_scale(&terms[j].coeff_poly, &Int::from(-1));
-        let ci_pos =
-            factor_is_nonneg_on_domain(p, param, &terms[i].coeff_poly, domain_bound, true, left)?;
-        let cj_pos =
-            factor_is_nonneg_on_domain(p, param, &terms[j].coeff_poly, domain_bound, true, left)?;
-        let ci_neg = factor_is_nonneg_on_domain(p, param, &neg_ci, domain_bound, true, left)?;
-        let cj_neg = factor_is_nonneg_on_domain(p, param, &neg_cj, domain_bound, true, left)?;
-        let ci_ge = ci_pos
-            || factor_is_nonneg_on_domain(
-                p,
-                param,
-                &terms[i].coeff_poly,
-                domain_bound,
-                false,
-                left,
-            )?;
-        let cj_ge = cj_pos
-            || factor_is_nonneg_on_domain(
-                p,
-                param,
-                &terms[j].coeff_poly,
-                domain_bound,
-                false,
-                left,
-            )?;
-        let ci_le =
-            ci_neg || factor_is_nonneg_on_domain(p, param, &neg_ci, domain_bound, false, left)?;
-        let cj_le =
-            cj_neg || factor_is_nonneg_on_domain(p, param, &neg_cj, domain_bound, false, left)?;
-        let others_never_zero = (ci_pos && terms[i].square_is_nonzero_const && cj_ge)
-            || (cj_pos && terms[j].square_is_nonzero_const && ci_ge)
-            || (ci_neg && terms[i].square_is_nonzero_const && cj_le)
-            || (cj_neg && terms[j].square_is_nonzero_const && ci_le);
+        let first_rec = recs.iter().find(|r| r.term_idx == k).unwrap();
+        let always_nz = first_rec.square_always_nonzero;
+        let others_never_zero = first_rec.others_never_zero;
         if !others_never_zero {
             let Some(c_roots) = uni_integer_roots(&terms[k].coeff_poly) else {
                 term_usable[k] = false;
@@ -1975,7 +2196,7 @@ fn verify_conic_obstruction(
                     break;
                 }
             }
-            if ok_bad && jacobi_big(rec.alpha, &val) == Some(-1) {
+            if ok_bad && jacobi_big_factored(&rec.alpha_factored, &val) == Some(-1) {
                 killed = true;
                 break;
             }
@@ -2228,16 +2449,21 @@ fn try_conic_candidate(
     moduli.sort_unstable();
     moduli.dedup();
     for modulus in moduli {
-        if verify_conic_obstruction(
-            p,
-            cache,
-            &scale,
-            &parsed,
-            &recs,
-            domain_bound,
-            modulus,
-            left,
-        )? {
+        if verify_conic_obstruction(cache, &scale, &parsed, &recs, domain_bound, modulus, left)? {
+            // Directly verify the algebraic conic identity without re-running the residue loop.
+            let f_poly = terms_to_poly(cache.int_row).ok_or(LIMIT)?;
+            let scale_poly = uni_to_poly(&scale, param).ok_or(LIMIT)?;
+            let lhs = poly_mul(&scale_poly, &f_poly, left)?;
+            let mut rhs = Poly::default();
+            for pt in &parsed {
+                let cp = uni_to_poly(&pt.coeff_poly, param).ok_or(LIMIT)?;
+                let sq2 = poly_mul(&pt.square, &pt.square, left)?;
+                let term_p = poly_mul(&cp, &sq2, left)?;
+                rhs = poly_add_scaled(&rhs, &term_p, &Q::one());
+            }
+            if lhs != rhs {
+                return Ok(None);
+            }
             let proof = DiophantineProof::Jacobi {
                 row: row_idx,
                 param,
@@ -2246,7 +2472,6 @@ fn try_conic_candidate(
                 terms: [ct0, ct1, ct2],
                 domain_bound,
             };
-            proof.verify(p, &Answer::Empty, left)?;
             return Ok(Some(proof));
         }
     }
@@ -2274,6 +2499,60 @@ fn find_domain_bound(
     param: usize,
     left: &mut usize,
 ) -> Result<Option<(i64, bool)>> {
+    // Exact real-root discriminant bound for binary curves (handles arbitrary offset,
+    // e.g. `y^2 = x^3 - 1000` where real solutions require `x > 9`).
+    if n == 2 {
+        let u_var = 1 - param;
+        let max_u = int_row.iter().map(|(m, _)| m[u_var]).max().unwrap_or(0);
+        if max_u == 2 {
+            let a = extract_uni_coeff(int_row, param, |m| m[u_var] == 2);
+            let c_b = extract_uni_coeff(int_row, param, |m| m[u_var] == 1);
+            let c = extract_uni_coeff(int_row, param, |m| m[u_var] == 0);
+            let neg_disc = uni_sub(
+                &uni_scale(&uni_mul(&a, &c), &Int::from(4)),
+                &uni_mul(&c_b, &c_b),
+            );
+            if neg_disc.len() >= 2 {
+                if let Ok(mut roots) = super::input::real::roots(&neg_disc, left) {
+                    if !roots.is_empty() {
+                        let first_r = &mut roots[0];
+                        for _ in 0..32 {
+                            if &first_r.upper - &first_r.lower <= Q::one() {
+                                break;
+                            }
+                            if first_r.refine(left).is_err() {
+                                break;
+                            }
+                        }
+                        if let Some(lo) = first_r.lower.floor().to_integer().to_i64() {
+                            for b in [lo.saturating_add(1), lo, lo.saturating_sub(1)] {
+                                if verify_domain_bound(int_row, n, param, b, true, left)? {
+                                    return Ok(Some((b, true)));
+                                }
+                            }
+                        }
+                        let last_idx = roots.len() - 1;
+                        let last_r = &mut roots[last_idx];
+                        for _ in 0..32 {
+                            if &last_r.upper - &last_r.lower <= Q::one() {
+                                break;
+                            }
+                            if last_r.refine(left).is_err() {
+                                break;
+                            }
+                        }
+                        if let Some(hi) = last_r.upper.ceil().to_integer().to_i64() {
+                            for b in [hi.saturating_sub(1), hi, hi.saturating_add(1)] {
+                                if verify_domain_bound(int_row, n, param, b, false, left)? {
+                                    return Ok(Some((b, false)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     for gt in [true, false] {
         let range: Vec<i64> = if gt {
             (-3..=3).rev().collect()
@@ -2628,19 +2907,11 @@ impl DiophantineProof {
                 if !check_pell_identity(&int_terms, &scale_z, &d_z, &target_z, &xl, &yl) {
                     return Err("invalid Pell polynomial identity".into());
                 }
-                let cf = pell_cf(&d_z, left)?;
-                if cf.period != *period {
+                let (cf_period, achievable) = pell_period_and_norms(&d_z, left)?;
+                if cf_period != *period {
                     return Err("Pell continued-fraction period mismatch".into());
                 }
                 let sdivs = square_divisors(&target_z).ok_or(LIMIT)?;
-                let mut achievable = BTreeSet::new();
-                achievable.insert(Int::one());
-                for (_, _, norm) in &cf.convergents {
-                    achievable.insert(norm.clone());
-                    if cf.period % 2 == 1 {
-                        achievable.insert(-norm);
-                    }
-                }
                 if sdivs
                     .iter()
                     .any(|s| achievable.contains(&(&target_z / (s * s))))
@@ -2713,7 +2984,6 @@ impl DiophantineProof {
                 let recs = build_conic_reciprocity(p, *param, &parsed, *domain_bound, left)?;
                 let mut cache = LocalCache::new(&int_row, p.vars.len(), *param);
                 if !verify_conic_obstruction(
-                    p,
                     &mut cache,
                     &scale_z,
                     &parsed,

@@ -123,6 +123,20 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Wave 2 Gröbner, MILP, and Diophantine structural performance
+
+Run `nietslov run perf-wave2-algebra-milp-diophantine --output results` outside
+the checkout. The [study](perf_wave2_algebra_milp_diophantine.rs) verifies exact
+answers, replay, Lean exports, and release-mode timings for the PR-P3 upgrades:
+active-only Gebauer–Möller chain pruning, $O(d^3)$ 61-bit Hessenberg + CRT
+`charpoly`, $O(d^2)$ `mat_mul_trace`, M61 separating-form pre-filtering, Krylov
+minimal-polynomial prediction, Dixon $p$-adic LP + Dantzig/Bland simplex,
+Kannan–Bachem (1979) / Chou–Collins (1982) multi-row HNF lattice infeasibility,
+vertex Chvátal–Gomory cuts, connected-component MILP decomposition,
+convergent-free half-period Pell CF analysis, pre-reduced `u64` Jacobian Hensel
+lifting, pre-factored reciprocity `alpha`, and exact real-root discriminant
+domain bounds (`y^2 = x^3 - 2745`).
+
 ## Wave 1 Markov, weighted space, and SOS structural performance
 
 Run `nietslov run perf-wave1-markov-sos --output results` outside the checkout.

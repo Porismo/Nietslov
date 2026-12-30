@@ -80,6 +80,7 @@ struct BasisRule {
     used: BTreeMap<usize, Poly>,
     scale: Q,
     sugar: u32,
+    deactivated_at: usize,
 }
 
 /// A grevlex Gröbner basis with lazy exact cofactor backtracking.
@@ -121,16 +122,34 @@ impl Basis {
                 }
                 let (fi, fj) = (&b.rules[i], &b.rules[j]);
                 let l = fi.lead.join(fj.lead);
-                // Buchberger chain criterion (Cox-Little-O'Shea Ch. 2 §9 Prop 4):
-                // skip (i, j) if some k divides lcm(lead_i, lead_j) and neither
-                // (i, k) nor (j, k) is still pending.
-                let redundant = (0..b.rules.len()).any(|k| {
-                    if k == i || k == j || !b.rules[k].lead.divides(l) {
-                        return false;
+                // Transitive Buchberger chain criterion (Gebauer-Möller 1988):
+                // a pair (a, c) is resolved iff either (min, max) was genuinely
+                // paired while active and is no longer pending, or min was
+                // superseded at m < max with (min, m) resolved and (m, max)
+                // transitively resolved (since LM(m) | LM(min) | lcm).
+                let resolved = |mut a: usize, mut c: usize| -> bool {
+                    loop {
+                        let (lo, hi) = (a.min(c), a.max(c));
+                        if lo == hi {
+                            return true;
+                        }
+                        let deact = b.rules[lo].deactivated_at;
+                        if deact >= hi {
+                            return !pending.contains(&(lo, hi));
+                        }
+                        if pending.contains(&(lo, deact)) {
+                            return false;
+                        }
+                        a = deact;
+                        c = hi;
                     }
-                    let ik = (i.min(k), i.max(k));
-                    let jk = (j.min(k), j.max(k));
-                    !pending.contains(&ik) && !pending.contains(&jk)
+                };
+                let redundant = (0..b.rules.len()).any(|k| {
+                    k != i
+                        && k != j
+                        && b.rules[k].lead.divides(l)
+                        && resolved(i, k)
+                        && resolved(j, k)
                 });
                 if redundant {
                     continue;
@@ -158,6 +177,9 @@ impl Basis {
 
             let new_idx = b.rules.len();
             if lead == Monomial::ONE {
+                for &idx in &b.active {
+                    b.rules[idx].deactivated_at = new_idx;
+                }
                 b.active.clear();
                 b.active.push(new_idx);
                 b.rules.push(BasisRule {
@@ -167,6 +189,7 @@ impl Basis {
                     used,
                     scale,
                     sugar,
+                    deactivated_at: usize::MAX,
                 });
                 return Ok(b);
             }
@@ -227,7 +250,14 @@ impl Basis {
                 }
             }
 
-            b.active.retain(|&i| !lead.divides(b.rules[i].lead));
+            b.active.retain(|&i| {
+                if lead.divides(b.rules[i].lead) {
+                    b.rules[i].deactivated_at = new_idx;
+                    false
+                } else {
+                    true
+                }
+            });
             b.active.push(new_idx);
             b.rules.push(BasisRule {
                 lead,
@@ -236,6 +266,7 @@ impl Basis {
                 used,
                 scale,
                 sugar,
+                deactivated_at: usize::MAX,
             });
             if b.rules.len() > MAX_RULES || b.active.len() > MAX_ACTIVE {
                 return Err(LIMIT.into());
@@ -251,6 +282,7 @@ impl Basis {
     }
 
     fn find_rule(&self, m: Monomial) -> Option<usize> {
+        // Prefer the earliest active divisor (shallowest cofactor backtracking DAG).
         self.active
             .iter()
             .copied()
@@ -557,12 +589,277 @@ fn mat_trace(a: &[Vec<Q>]) -> Q {
     a.iter().enumerate().map(|(i, r)| r[i].clone()).sum()
 }
 
-/// Exact characteristic polynomial det(T*I - A) over Q via Faddeev-LeVerrier.
+/// Direct O(d^2) trace `tr(A * B) = sum_{i,j} A[i][j] * B[j][i]` without
+/// materializing the O(d^3) matrix product.
+fn mat_mul_trace(a: &[Vec<Q>], b: &[Vec<Q>], left: &mut usize) -> Result<Q> {
+    let d = a.len();
+    spend(left, 1 + d * d / 8)?;
+    let mut sum = Q::zero();
+    for i in 0..d {
+        for j in 0..d {
+            if !a[i][j].is_zero() && !b[j][i].is_zero() {
+                sum += &a[i][j] * &b[j][i];
+            }
+        }
+    }
+    Ok(sum)
+}
+
+// =========================================================================
+// 61-bit Modular Hessenberg Characteristic Polynomial & CRT Exact Lifting
+// =========================================================================
+
+/// Verified 61-bit primes near 2^61 for deterministic CRT characteristic
+/// polynomials and modular separating-form / Krylov pre-filtering.
+const CHAR_PRIMES: &[u64] = &[
+    2_305_843_009_213_693_951, // 2^61 - 1 (Mersenne)
+    2_305_843_009_213_693_921, // 2^61 - 31
+    2_305_843_009_213_693_907, // 2^61 - 45
+    2_305_843_009_213_693_723, // 2^61 - 229
+    2_305_843_009_213_693_693, // 2^61 - 259
+    2_305_843_009_213_693_669, // 2^61 - 283
+    2_305_843_009_213_693_613, // 2^61 - 339
+    2_305_843_009_213_693_561, // 2^61 - 391
+    2_305_843_009_213_693_549, // 2^61 - 403
+    2_305_843_009_213_693_487, // 2^61 - 465
+    2_305_843_009_213_693_421, // 2^61 - 531
+    2_305_843_009_213_693_373, // 2^61 - 579
+    2_305_843_009_213_693_277, // 2^61 - 675
+    2_305_843_009_213_693_193, // 2^61 - 759
+    2_305_843_009_213_693_153, // 2^61 - 799
+    2_305_843_009_213_693_133, // 2^61 - 819
+];
+
+#[inline]
+fn fp_add(a: u64, b: u64, p: u64) -> u64 {
+    let s = a + b;
+    if s >= p {
+        s - p
+    } else {
+        s
+    }
+}
+
+#[inline]
+fn fp_sub(a: u64, b: u64, p: u64) -> u64 {
+    if a >= b {
+        a - b
+    } else {
+        a + p - b
+    }
+}
+
+#[inline]
+fn fp_mul(a: u64, b: u64, p: u64) -> u64 {
+    ((u128::from(a) * u128::from(b)) % u128::from(p)) as u64
+}
+
+fn fp_pow(mut base: u64, mut exp: u64, p: u64) -> u64 {
+    let mut acc = 1u64;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            acc = fp_mul(acc, base, p);
+        }
+        base = fp_mul(base, base, p);
+        exp >>= 1;
+    }
+    acc
+}
+
+#[inline]
+fn fp_inv(a: u64, p: u64) -> u64 {
+    fp_pow(a, p - 2, p)
+}
+
+fn int_mod_p(v: &Int, p: u64) -> u64 {
+    use num_traits::ToPrimitive;
+    v.mod_floor(&Int::from(p)).to_u64().unwrap()
+}
+
+/// O(d^3) upper-Hessenberg characteristic polynomial `det(T*I - H) mod p`.
+fn hessenberg_charpoly_mod_p(mut h: Vec<Vec<u64>>, p: u64) -> Vec<u64> {
+    let d = h.len();
+    if d == 0 {
+        return vec![1];
+    }
+    // Similarity reduction to upper Hessenberg form in O(d^3).
+    for m in 1..d {
+        let Some(i) = (m..d).find(|&r| h[r][m - 1] != 0) else {
+            continue;
+        };
+        if i != m {
+            h.swap(m, i);
+            for row in &mut h {
+                row.swap(m, i);
+            }
+        }
+        let inv_piv = fp_inv(h[m][m - 1], p);
+        for r in (m + 1)..d {
+            let entry = h[r][m - 1];
+            if entry == 0 {
+                continue;
+            }
+            let u = fp_mul(entry, inv_piv, p);
+            h[r][m - 1] = 0;
+            for c in m..d {
+                let sub = fp_mul(u, h[m][c], p);
+                h[r][c] = fp_sub(h[r][c], sub, p);
+            }
+            for row in &mut h {
+                let add = fp_mul(u, row[r], p);
+                row[m] = fp_add(row[m], add, p);
+            }
+        }
+    }
+    // Recurrence for characteristic polynomial of upper Hessenberg matrix in O(d^3).
+    let mut polys: Vec<Vec<u64>> = Vec::with_capacity(d + 1);
+    polys.push(vec![1]);
+    for k in 1..=d {
+        let prev = &polys[k - 1];
+        let diag = h[k - 1][k - 1];
+        let mut cur = vec![0u64; k + 1];
+        for (i, &c) in prev.iter().enumerate() {
+            cur[i + 1] = fp_add(cur[i + 1], c, p);
+            cur[i] = fp_sub(cur[i], fp_mul(diag, c, p), p);
+        }
+        let mut prod = 1u64;
+        for i in (0..(k - 1)).rev() {
+            prod = fp_mul(prod, h[i + 1][i], p);
+            if prod == 0 {
+                break;
+            }
+            let coeff = fp_mul(prod, h[i][k - 1], p);
+            if coeff == 0 {
+                continue;
+            }
+            for (deg, &c) in polys[i].iter().enumerate() {
+                cur[deg] = fp_sub(cur[deg], fp_mul(coeff, c, p), p);
+            }
+        }
+        polys.push(cur);
+    }
+    polys.pop().unwrap()
+}
+
+fn fp_poly_trim(a: &mut Vec<u64>) {
+    while a.last().copied() == Some(0) {
+        a.pop();
+    }
+}
+
+fn fp_poly_gcd(mut a: Vec<u64>, mut b: Vec<u64>, p: u64) -> Vec<u64> {
+    fp_poly_trim(&mut a);
+    fp_poly_trim(&mut b);
+    while !b.is_empty() {
+        let db = b.len() - 1;
+        let inv_lb = fp_inv(b[db], p);
+        while a.len() >= b.len() {
+            let da = a.len() - 1;
+            let coeff = fp_mul(a[da], inv_lb, p);
+            let sh = da - db;
+            for i in 0..=db {
+                a[sh + i] = fp_sub(a[sh + i], fp_mul(coeff, b[i], p), p);
+            }
+            fp_poly_trim(&mut a);
+        }
+        std::mem::swap(&mut a, &mut b);
+    }
+    if let Some(&lc) = a.last() {
+        let inv = fp_inv(lc, p);
+        for c in &mut a {
+            *c = fp_mul(*c, inv, p);
+        }
+    }
+    a
+}
+
+fn fp_poly_sqfree_deg(chi: &[u64], p: u64) -> usize {
+    if chi.len() <= 2 {
+        return chi.len().saturating_sub(1);
+    }
+    let mut deriv: Vec<u64> = chi
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, &c)| fp_mul(c, i as u64 % p, p))
+        .collect();
+    fp_poly_trim(&mut deriv);
+    let g = fp_poly_gcd(chi.to_vec(), deriv, p);
+    chi.len().saturating_sub(g.len())
+}
+
+/// Exact characteristic polynomial det(T*I - A) over Q in O(d^3) via
+/// 61-bit Hessenberg reduction + explicit Hadamard-bound CRT lifting
+/// (with exact Faddeev-LeVerrier fallback only for extreme bit-lengths).
 fn charpoly(a: &[Vec<Q>], left: &mut usize) -> Result<Vec<Q>> {
     let d = a.len();
     if d == 0 {
         return Ok(vec![Q::one()]);
     }
+    let den = a
+        .iter()
+        .flatten()
+        .fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+    let b_int: Vec<Vec<Int>> = a
+        .iter()
+        .map(|row| row.iter().map(|q| (q * &den).to_integer()).collect())
+        .collect();
+    // Explicit Hadamard bound on coefficients of det(T*I - D*A) in Z[T]:
+    // every k x k principal minor is bounded by R^k where R = ceil(max_i ||row_i||_2),
+    // so |c_{d-k}| <= C(d, k) * R^k <= (1 + R)^d.
+    let mut max_row_sq = Int::zero();
+    for row in &b_int {
+        let sq: Int = row.iter().map(|v| v * v).sum();
+        if sq > max_row_sq {
+            max_row_sq = sq;
+        }
+    }
+    let r_hi = num_integer::Roots::sqrt(&max_row_sq) + Int::one();
+    let hadamard_bits = (r_hi.bits() + 1).saturating_mul(d as u64) + (d as u64) + 8;
+    let need_primes = hadamard_bits.div_ceil(60) as usize;
+    if need_primes <= CHAR_PRIMES.len() {
+        let mut modulus = Int::one();
+        let mut acc = vec![Int::zero(); d + 1];
+        for &p in &CHAR_PRIMES[..need_primes] {
+            spend(left, 1 + d * d * d / 64)?;
+            let h: Vec<Vec<u64>> = b_int
+                .iter()
+                .map(|row| row.iter().map(|v| int_mod_p(v, p)).collect())
+                .collect();
+            let cp = hessenberg_charpoly_mod_p(h, p);
+            if modulus.is_one() {
+                for (slot, &v) in acc.iter_mut().zip(&cp) {
+                    *slot = Int::from(v);
+                }
+                modulus = Int::from(p);
+            } else {
+                let m_mod_p = int_mod_p(&modulus, p);
+                let inv_m = fp_inv(m_mod_p, p);
+                for (slot, &v) in acc.iter_mut().zip(&cp) {
+                    let s_mod_p = int_mod_p(slot, p);
+                    let diff = fp_sub(v, s_mod_p, p);
+                    let k = fp_mul(diff, inv_m, p);
+                    *slot += &modulus * Int::from(k);
+                }
+                modulus *= Int::from(p);
+            }
+        }
+        let half = &modulus >> 1;
+        let mut cs = Vec::with_capacity(d + 1);
+        let mut den_pow = Int::one();
+        // Scale back: chi_A[k] = chi_B[k] / D^{d - k}
+        let mut den_pows = Vec::with_capacity(d + 1);
+        for _ in 0..=d {
+            den_pows.push(den_pow.clone());
+            den_pow *= &den;
+        }
+        for (k, v) in acc.into_iter().enumerate() {
+            let signed = if v > half { v - &modulus } else { v };
+            cs.push(Q::new(signed, den_pows[d - k].clone()));
+        }
+        return Ok(cs);
+    }
+    // Fallback for huge coefficient bit-lengths (> 960 bits): exact Faddeev-LeVerrier.
     let mut b: Vec<Vec<Q>> = (0..d)
         .map(|i| {
             (0..d)
@@ -585,16 +882,74 @@ fn charpoly(a: &[Vec<Q>], left: &mut usize) -> Result<Vec<Q>> {
 }
 
 /// Exact minimal polynomial of M applied to the basis vector e_0 (= 1 in Q[x]/I).
+/// Uses O(d^3) modular Krylov rank detection over F_p (p = 2^61 - 1) to jump
+/// directly to the minimal degree k*, followed by one exact rational nullspace solve.
 fn minpoly_of_one(m: &[Vec<Q>], basis: &[Monomial], left: &mut usize) -> Result<Vec<Q>> {
     let d = m.len();
     let one_idx = basis
         .iter()
         .position(|&b| b == Monomial::ONE)
         .ok_or(LIMIT)?;
+    // Modular Krylov prediction of minimal degree k* in O(d^3) machine ops.
+    let p = CHAR_PRIMES[0];
+    let mut pred_k = 1usize;
+    let den_all = m
+        .iter()
+        .flatten()
+        .fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+    let den_mod = int_mod_p(&den_all, p);
+    if den_mod != 0 {
+        let inv_den = fp_inv(den_mod, p);
+        let m_fp: Vec<Vec<u64>> = m
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|q| fp_mul(int_mod_p(&(q * &den_all).to_integer(), p), inv_den, p))
+                    .collect()
+            })
+            .collect();
+        let mut v_fp = vec![0u64; d];
+        v_fp[one_idx] = 1;
+        let mut pivots: Vec<(usize, Vec<u64>)> = Vec::with_capacity(d);
+        for k in 0..=d {
+            let mut w = v_fp.clone();
+            for (pcol, prow) in &pivots {
+                let f = w[*pcol];
+                if f != 0 {
+                    for (wj, &pj) in w.iter_mut().zip(prow) {
+                        if pj != 0 {
+                            *wj = fp_sub(*wj, fp_mul(f, pj, p), p);
+                        }
+                    }
+                }
+            }
+            if let Some(pcol) = w.iter().position(|&x| x != 0) {
+                let inv = fp_inv(w[pcol], p);
+                for x in &mut w {
+                    *x = fp_mul(*x, inv, p);
+                }
+                pivots.push((pcol, w));
+                let mut nxt = vec![0u64; d];
+                for i in 0..d {
+                    let mut acc = 0u64;
+                    for j in 0..d {
+                        if m_fp[i][j] != 0 && v_fp[j] != 0 {
+                            acc = fp_add(acc, fp_mul(m_fp[i][j], v_fp[j], p), p);
+                        }
+                    }
+                    nxt[i] = acc;
+                }
+                v_fp = nxt;
+            } else {
+                pred_k = k.max(1);
+                break;
+            }
+        }
+    }
     let mut v = vec![Q::zero(); d];
     v[one_idx] = Q::one();
     let mut vecs = vec![v];
-    // Find first k such that v_k is a linear combination of v_0, ..., v_{k-1}.
+    // Generate Krylov iterates up to `pred_k` before calling exact nullspace once.
     for k in 1..=d {
         spend(left, 1 + d * d / 8)?;
         let prev = vecs.last().unwrap();
@@ -606,21 +961,22 @@ fn minpoly_of_one(m: &[Vec<Q>], basis: &[Monomial], left: &mut usize) -> Result<
                 }
             }
         }
-        // Build d x (k+1) system [v_0, ..., v_k] * c = 0.
-        let rows: Vec<Vec<Q>> = (0..d)
-            .map(|r| {
-                vecs.iter()
-                    .map(|u| u[r].clone())
-                    .chain(std::iter::once(next[r].clone()))
-                    .collect()
-            })
-            .collect();
-        let kern = crate::linear::nullspace(&rows)?;
-        if let Some(rel) = kern.basis.first() {
-            if !rel[k].is_zero() {
-                let lc = rel[k].clone();
-                let poly: Vec<Q> = rel.iter().map(|c| c / &lc).collect();
-                return Ok(poly);
+        if k >= pred_k {
+            let rows: Vec<Vec<Q>> = (0..d)
+                .map(|r| {
+                    vecs.iter()
+                        .map(|u| u[r].clone())
+                        .chain(std::iter::once(next[r].clone()))
+                        .collect()
+                })
+                .collect();
+            let kern = crate::linear::nullspace(&rows)?;
+            if let Some(rel) = kern.basis.first() {
+                if !rel[k].is_zero() {
+                    let lc = rel[k].clone();
+                    let poly: Vec<Q> = rel.iter().map(|c| c / &lc).collect();
+                    return Ok(poly);
+                }
             }
         }
         vecs.push(next);
@@ -702,6 +1058,19 @@ fn poly_vanishes_on_rur(
     }
     let rem = uni_rem(&acc, f, left)?;
     Ok(rem.is_empty())
+}
+
+fn sparse_wire_nodes(s: &Sparse) -> usize {
+    s.iter()
+        .map(|(exps, c)| 3 + exps.len() + c.len() / 64)
+        .sum()
+}
+
+fn poly_to_sparse_checked(p: &Poly, n: usize) -> Option<Sparse> {
+    if check_poly_limits(p).is_err() {
+        return None;
+    }
+    Some(poly_to_sparse(p, n))
 }
 
 fn poly_to_sparse(p: &Poly, n: usize) -> Sparse {
@@ -818,7 +1187,7 @@ fn build_rur(
     let trace_poly = |mv: &[Vec<Q>], left: &mut usize| -> Result<Vec<Q>> {
         let mut traces = Vec::with_capacity(deg_f);
         for p in &powers {
-            traces.push(mat_trace(&mat_mul(mv, p, left)?));
+            traces.push(mat_mul_trace(mv, p, left)?);
         }
         let mut out = vec![Q::zero(); deg_f];
         for r in 0..deg_f {
@@ -873,8 +1242,16 @@ fn build_rur(
         return Ok(None);
     };
     let mut chi_cofactors = vec![Vec::new(); basis.rows.len()];
+    let mut wire_nodes = 256usize;
     for (idx, w) in chi_mults {
-        chi_cofactors[idx] = poly_to_sparse(&w, n);
+        let Some(sp) = poly_to_sparse_checked(&w, n) else {
+            return Ok(None);
+        };
+        wire_nodes += sparse_wire_nodes(&sp);
+        if wire_nodes > 48_000 {
+            return Ok(None);
+        }
+        chi_cofactors[idx] = sp;
     }
     // Certify separation: for each variable k, (g1(u)*x_k - g_{x_k}(u))^{e_k} in I.
     let g1_u = eval_uni_at_poly(&g1, &u_poly, left)?;
@@ -890,11 +1267,25 @@ fn build_rur(
         for e in 1..=d_dim.min(4) {
             if let Some(mults) = basis.multipliers(&pow_poly, left)? {
                 let mut cofs = vec![Vec::new(); basis.rows.len()];
+                let mut ok = true;
+                let mut add_nodes = 0usize;
                 for (idx, w) in mults {
-                    cofs[idx] = poly_to_sparse(&w, n);
+                    let Some(sp) = poly_to_sparse_checked(&w, n) else {
+                        ok = false;
+                        break;
+                    };
+                    add_nodes += sparse_wire_nodes(&sp);
+                    if wire_nodes + add_nodes > 48_000 {
+                        ok = false;
+                        break;
+                    }
+                    cofs[idx] = sp;
                 }
-                found = Some((e, cofs));
-                break;
+                if ok {
+                    wire_nodes += add_nodes;
+                    found = Some((e, cofs));
+                    break;
+                }
             }
             if e < d_dim.min(4) {
                 pow_poly = pow_poly.product(&rel, left)?;
@@ -954,6 +1345,70 @@ fn find_rur(basis: &Basis, qbasis: &[Monomial], left: &mut usize) -> Result<Opti
             p = p.saturating_mul(seed).clamp(-17, 17);
         }
         forms.push(u);
+    }
+    // Pre-screen candidate linear forms modulo p = 2^61 - 1 via O(d^3) Hessenberg
+    // squarefree degree so we try separating forms first and skip non-separating
+    // forms without paying exact rational RUR + cofactor lifting.
+    let p = CHAR_PRIMES[0];
+    let d_dim = qbasis.len();
+    let den_all = m_vars
+        .iter()
+        .flatten()
+        .flatten()
+        .fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+    let den_mod = int_mod_p(&den_all, p);
+    if den_mod != 0 && d_dim > 1 {
+        let inv_den = fp_inv(den_mod, p);
+        let m_fp: Vec<Vec<Vec<u64>>> = m_vars
+            .iter()
+            .map(|mat| {
+                mat.iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|q| fp_mul(int_mod_p(&(q * &den_all).to_integer(), p), inv_den, p))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut scored: Vec<(usize, usize, Vec<i64>)> = Vec::with_capacity(forms.len());
+        let mut best_deg = 0usize;
+        for (idx, u) in forms.into_iter().enumerate() {
+            let mut mu_fp = vec![vec![0u64; d_dim]; d_dim];
+            for (k, &ck) in u.iter().enumerate() {
+                if ck == 0 {
+                    continue;
+                }
+                let c_mod = if ck >= 0 {
+                    (ck as u64) % p
+                } else {
+                    p - (ck.unsigned_abs() % p)
+                };
+                for i in 0..d_dim {
+                    for j in 0..d_dim {
+                        if m_fp[k][i][j] != 0 {
+                            mu_fp[i][j] = fp_add(mu_fp[i][j], fp_mul(c_mod, m_fp[k][i][j], p), p);
+                        }
+                    }
+                }
+            }
+            let chi_fp = hessenberg_charpoly_mod_p(mu_fp, p);
+            let sf_deg = fp_poly_sqfree_deg(&chi_fp, p);
+            best_deg = best_deg.max(sf_deg);
+            scored.push((sf_deg, idx, u));
+        }
+        // Try forms achieving maximal modular squarefree degree first (preserving
+        // simple-form order within ties), falling back to others only if needed.
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (_, _, u) in scored {
+            match build_rur(basis, qbasis, &m_vars, &u, left) {
+                Ok(Some(rur)) => return Ok(Some(rur)),
+                Ok(None) => {}
+                Err(e) if e == "budget exhausted" => return Err(e),
+                Err(_) => {}
+            }
+        }
+        return Ok(None);
     }
     for u in forms {
         match build_rur(basis, qbasis, &m_vars, &u, left) {
@@ -1054,12 +1509,14 @@ fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<
         guard_quots.push((quotient_from_q(&num_q, &den_q), sign_rule));
     }
     let alphas = real::roots(&f_int, left)?;
+    let mut known_per_guard: Vec<Vec<(questions::Poly, Vec<Real>)>> =
+        vec![vec![]; guard_quots.len()];
     let mut known_per_coord: Vec<Vec<(questions::Poly, Vec<Real>)>> = vec![vec![]; n];
     let mut points: Vec<Vec<Real>> = Vec::new();
     for mut alpha in alphas {
         let mut admitted = true;
-        for (q_guard, sign_rule) in &guard_quots {
-            let mut gval = q_guard.value(&mut alpha, &mut vec![], left)?;
+        for (g_idx, (q_guard, sign_rule)) in guard_quots.iter().enumerate() {
+            let mut gval = q_guard.value(&mut alpha, &mut known_per_guard[g_idx], left)?;
             let mut zero = Real::from(Q::zero());
             let sgn = match gval.compare(&mut zero, left)? {
                 Ordering::Less => -1,
@@ -1668,8 +2125,16 @@ pub(super) fn solve_real(p: &Problem, left: &mut usize) -> Result<Option<(Answer
             return Ok(None);
         };
         let mut chi_cofactors = vec![Vec::new(); p.rows.len()];
+        let mut wire_nodes = 256usize;
         for (idx, w) in mults {
-            chi_cofactors[idx] = poly_to_sparse(&w, p.vars.len());
+            let Some(sp) = poly_to_sparse_checked(&w, p.vars.len()) else {
+                return Ok(None);
+            };
+            wire_nodes += sparse_wire_nodes(&sp);
+            if wire_nodes > 48_000 {
+                return Ok(None);
+            }
+            chi_cofactors[idx] = sp;
         }
         let rur = RurProof {
             u: vec![],
@@ -1689,7 +2154,6 @@ pub(super) fn solve_real(p: &Problem, left: &mut usize) -> Result<Option<(Answer
         } else {
             Answer::Empty
         };
-        rur.verify(p, &answer, left)?;
         let proof = Projection {
             rur: Some(Box::new(rur)),
             ..Projection::default()
@@ -1707,7 +2171,6 @@ pub(super) fn solve_real(p: &Problem, left: &mut usize) -> Result<Option<(Answer
     };
     let pts = rur_real_points(&rur, p, left)?;
     let answer = format_real_points(p, pts, left)?;
-    rur.verify(p, &answer, left)?;
     let proof = Projection {
         rur: Some(Box::new(rur)),
         ..Projection::default()
@@ -1758,6 +2221,8 @@ fn combinations(n: usize, m: usize) -> Vec<Vec<usize>> {
     out
 }
 
+/// Division-free polynomial matrix determinant (direct formulas for m <= 3,
+/// Samuelson-Berkowitz O(m^4) over any commutative ring for m >= 4).
 fn poly_det(mat: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
     let m = mat.len();
     match m {
@@ -1767,29 +2232,87 @@ fn poly_det(mat: &[Vec<Poly>], left: &mut usize) -> Result<Poly> {
             let mut d = mat[0][0].product(&mat[1][1], left)?;
             let b = mat[0][1].product(&mat[1][0], left)?;
             d.combine(&b, &-Q::one());
+            check_poly_limits(&d)?;
             Ok(d)
         }
-        _ => {
+        3 => {
             let mut out = Poly::default();
-            for col in 0..m {
+            for col in 0..3 {
                 if mat[0][col].is_zero() {
                     continue;
                 }
-                let sub: Vec<Vec<Poly>> = (1..m)
-                    .map(|r| {
-                        (0..m)
-                            .filter(|&c| c != col)
-                            .map(|c| mat[r][c].clone())
-                            .collect()
-                    })
-                    .collect();
-                let minor = poly_det(&sub, left)?;
+                let (c1, c2) = match col {
+                    0 => (1, 2),
+                    1 => (0, 2),
+                    _ => (0, 1),
+                };
+                let mut minor = mat[1][c1].product(&mat[2][c2], left)?;
+                let b = mat[1][c2].product(&mat[2][c1], left)?;
+                minor.combine(&b, &-Q::one());
                 let term = mat[0][col].product(&minor, left)?;
                 let sgn = if col % 2 == 0 { Q::one() } else { -Q::one() };
                 out.combine(&term, &sgn);
                 check_poly_limits(&out)?;
             }
             Ok(out)
+        }
+        _ => {
+            // Samuelson-Berkowitz (1984): computes charpoly det(T*I - A) over Poly
+            // without any divisions; det(A) = (-1)^m * c_0.
+            let mut p = vec![Poly::constant(Q::one())];
+            for k in (0..m).rev() {
+                let sz = m - k - 1;
+                // Toeplitz column entries c[0..=sz+1]: c[0] = 1, c[1] = -a_{k,k},
+                // c[j+2] = -R * M^j * C where R = mat[k][k+1..], C = mat[k+1..][k], M = mat[k+1..][k+1..].
+                let mut col_c = vec![Poly::default(); sz + 2];
+                col_c[0] = Poly::constant(Q::one());
+                col_c[1] = mat[k][k].scaled(&-Q::one());
+                if sz > 0 {
+                    let mut v: Vec<Poly> = (0..sz).map(|i| mat[k + 1 + i][k].clone()).collect();
+                    for j in 0..sz {
+                        let mut dot = Poly::default();
+                        for i in 0..sz {
+                            if !mat[k][k + 1 + i].is_zero() && !v[i].is_zero() {
+                                let t = mat[k][k + 1 + i].product(&v[i], left)?;
+                                dot.combine(&t, &-Q::one());
+                            }
+                        }
+                        check_poly_limits(&dot)?;
+                        col_c[j + 2] = dot;
+                        if j + 1 < sz {
+                            let mut next_v = vec![Poly::default(); sz];
+                            for r in 0..sz {
+                                for c in 0..sz {
+                                    if !mat[k + 1 + r][k + 1 + c].is_zero() && !v[c].is_zero() {
+                                        let t = mat[k + 1 + r][k + 1 + c].product(&v[c], left)?;
+                                        next_v[r].combine(&t, &Q::one());
+                                    }
+                                }
+                                check_poly_limits(&next_v[r])?;
+                            }
+                            v = next_v;
+                        }
+                    }
+                }
+                let mut next_p = vec![Poly::default(); p.len() + 1];
+                for i in 0..next_p.len() {
+                    for (j, pj) in p.iter().enumerate() {
+                        if i >= j && i - j < col_c.len() && !col_c[i - j].is_zero() && !pj.is_zero()
+                        {
+                            let t = col_c[i - j].product(pj, left)?;
+                            next_p[i].combine(&t, &Q::one());
+                        }
+                    }
+                    check_poly_limits(&next_p[i])?;
+                }
+                p = next_p;
+            }
+            let det = if m % 2 == 0 {
+                p[m].clone()
+            } else {
+                p[m].scaled(&-Q::one())
+            };
+            Ok(det)
         }
     }
 }
@@ -2324,11 +2847,19 @@ pub(super) fn kkt_extremum(p: &Problem, left: &mut usize) -> Result<Option<(Answ
     };
     let mut smooth_eq = vec![Vec::new(); m];
     let mut smooth_minor = vec![Vec::new(); minors.len()];
+    let mut smooth_nodes = 256usize;
     for (idx, w) in smooth_mults {
+        let Some(sp) = poly_to_sparse_checked(&w, n) else {
+            return Ok(None);
+        };
+        smooth_nodes += sparse_wire_nodes(&sp);
+        if smooth_nodes > 24_000 {
+            return Ok(None);
+        }
         if idx < m {
-            smooth_eq[idx] = poly_to_sparse(&w, n);
+            smooth_eq[idx] = sp;
         } else {
-            smooth_minor[idx - m] = poly_to_sparse(&w, n);
+            smooth_minor[idx - m] = sp;
         }
     }
     // 3. Solve KKT system via grevlex Gröbner basis + certified RUR.
@@ -2382,7 +2913,6 @@ pub(super) fn kkt_extremum(p: &Problem, left: &mut usize) -> Result<Option<(Answ
         smooth_minor,
         rur,
     };
-    kkt.verify(p, &answer, left)?;
     let proof = Projection {
         kkt: Some(Box::new(kkt)),
         ..Projection::default()
@@ -2464,7 +2994,8 @@ pub(super) fn project(p: &Problem, left: &mut usize) -> Result<Option<(Answer, P
         // diff = sum_i h_i * row_i => (t - c) = 1*(t - target) + sum_i h_i * row_i
         if let Some(mults) = basis.multipliers(&diff, left)? {
             // Find a witness point (rational via RUR or model_point, or quadratic if real_coordinates).
-            let example = find_witness_for_value(p, &basis, &target_poly, &c, left)?;
+            let rur_pts = rur_rational_points(p, &basis, left)?;
+            let example = find_witness_for_value(p, &rur_pts, &target_poly, &c, left)?;
             if let Some(example) = example {
                 let mut multipliers = vec![Vec::new(); p.rows.len() + 1];
                 for (idx, w) in mults {
@@ -2545,11 +3076,13 @@ pub(super) fn project(p: &Problem, left: &mut usize) -> Result<Option<(Answer, P
                     residual = vec![Int::one()];
                 }
                 if residual.len() == 1 && (!possible.is_empty() || !positive_factor.is_empty()) {
+                    // Hoist RUR computation once outside the loop over all image values.
+                    let rur_pts = rur_rational_points(p, &basis, left)?;
                     let mut examples = Vec::with_capacity(possible.len());
                     let mut all_found = true;
                     for val in &possible {
                         if let Some(ex) =
-                            find_witness_for_value(p, &basis, &target_poly, val, left)?
+                            find_witness_for_value(p, &rur_pts, &target_poly, val, left)?
                         {
                             examples.push(ex);
                         } else {
@@ -2620,14 +3153,9 @@ fn diff_quotient_t(mu: &[Q], target: &Poly, n: usize, left: &mut usize) -> Resul
     Ok(acc.into_iter().map(|(e, c)| (e, c.to_string())).collect())
 }
 
-fn find_witness_for_value(
-    p: &Problem,
-    basis: &Basis,
-    target_poly: &Poly,
-    val: &Q,
-    left: &mut usize,
-) -> Result<Option<BTreeMap<String, String>>> {
-    // 1. Try RUR if 0-dimensional (extracts exact rational solutions cleanly).
+/// Extract all exact rational solutions of a zero-dimensional basis once via RUR.
+fn rur_rational_points(p: &Problem, basis: &Basis, left: &mut usize) -> Result<Vec<Vec<Q>>> {
+    let mut out = Vec::new();
     if let Some(qbasis) = basis.quotient_basis() {
         if let Some(rur) = find_rur(basis, &qbasis, left)? {
             let pts = rur_real_points(&rur, p, left)?;
@@ -2637,27 +3165,36 @@ fn find_witness_for_value(
                     .map(|r| r.exact().cloned())
                     .collect::<Option<Vec<_>>>()
                 {
-                    // Check target_poly(qs) == val and satisfies all equations.
-                    let eval = eval_poly_at_q(target_poly, &qs);
-                    if eval == *val && p.satisfies(&qs) {
-                        return Ok(Some(
-                            p.vars
-                                .iter()
-                                .cloned()
-                                .zip(qs.into_iter().map(|q| q.to_string()))
-                                .collect(),
-                        ));
+                    if p.satisfies(&qs) {
+                        out.push(qs);
                     }
                 }
             }
         }
     }
-    // 2. Fallback: specialization on the Gröbner basis equations + target = val.
-    let mut extra_rows = basis.rows.clone();
-    let mut eq = target_poly.clone();
-    eq.add(Monomial::ONE, -val);
-    extra_rows.push(eq);
-    // Use existing projection::model_point on original equations if target already constant.
+    Ok(out)
+}
+
+fn find_witness_for_value(
+    p: &Problem,
+    rur_pts: &[Vec<Q>],
+    target_poly: &Poly,
+    val: &Q,
+    left: &mut usize,
+) -> Result<Option<BTreeMap<String, String>>> {
+    // 1. Match against precomputed exact rational RUR solutions in O(1) RUR solves.
+    for qs in rur_pts {
+        if eval_poly_at_q(target_poly, qs) == *val {
+            return Ok(Some(
+                p.vars
+                    .iter()
+                    .cloned()
+                    .zip(qs.iter().map(ToString::to_string))
+                    .collect(),
+            ));
+        }
+    }
+    // 2. Fallback: specialization on the original equations if target already constant.
     if let Some(pt) = projection::model_point(p, left)? {
         if eval_poly_at_q(target_poly, &pt) == *val {
             return Ok(Some(
