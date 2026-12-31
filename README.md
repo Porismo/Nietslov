@@ -12,30 +12,66 @@ A computer algebra system applies the method you choose. A solver such as an SMT
 
 ## Demonstration
 
-In how many ways can the six edges between four points be colored with two colors so that no triangle has a single color? Save the question as `edges.yaml`.
+### How many completed Sudoku grids are there?
+
+**6,670,903,752,021,072,936,960** completed grids. Start with an empty 9 × 9 grid. Each digit from 1 to 9 must appear once in every row, column and 3 × 3 box. Grids that differ only by a relabeling of the digits count separately.
+
+The two starts below differ in six cells. Each column still contains the same three digits. Every way to finish the first grid also finishes the second.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/sudoku-night.svg">
+  <img src="docs/figures/sudoku-paper.svg" width="680" alt="Two different fillings of the first three rows have identical column sets. Either can sit above the six rows on the right to make a valid Sudoku grid.">
+</picture>
+
+There are **948,109,639,680** ways to fill the first three rows. Nietslov records which digits each column has used, groups interchangeable digits and uses symmetry to reduce 22,620 patterns to **44 cases**. Each case carries the number of fillings it represents.
+
+Save the question as `sudoku.yaml`.
 
 ```yaml
 version: 1
-given: {V: 1..4}
+given: {N: 1..9, B: 0..2}
 unknowns:
-  color: {type: function, from: "subsets(V,2)", to: [0,1]}
+  cell: {type: function, from: [N, N], to: 1..9}
 constraints:
-  - forall: {T: "subsets(V,3)"}
-    require: "not all_equal(e in subsets(T,2): color(e))"
-goal: {count: color}
+  - forall: {r: N}
+    require: "all_different(c in N: cell(r,c))"
+  - forall: {c: N}
+    require: "all_different(r in N: cell(r,c))"
+  - forall: {a: B, b: B}
+    require: "all_different(i in 1..3, j in 1..3: cell(3*a+i,3*b+j))"
+goal: {count: cell}
 ```
+
+This count takes 38,493 work units, above the default budget of 16,384. Raise the budget for this run.
 
 ```console
-$ nietslov manifest edges.yaml | jq -c .answer
-{"kind":"count","count":"18"}
+$ nietslov manifest sudoku.yaml --budget 65536 | jq -r .answer.count
+6670903752021072936960
 ```
 
-There are **18**. The figure draws them all.
+[Check the certificate](#quickstart) or [see how the count changes with one clue or a fixed first row](docs/case-studies.md#sudoku).
+
+### How many colorings avoid a single-color triangle?
+
+Color the six edges between four labeled points with two colors. There are **18** ways to do it without making a triangle of a single color. Here they all are.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/demonstration-night.svg">
   <img src="docs/figures/demonstration-paper.svg" width="480" alt="The 18 ways to color the six edges between four points with two colors so that no triangle has a single color.">
 </picture>
+
+With five points there are **12** such colorings. With six there are **none**. [Run all three counts](docs/case-studies.md#edge-colorings).
+
+### Two more case studies
+
+- **[Five charges on a sphere](docs/case-studies.md#five-charges-on-a-sphere).** Where should five equal charges sit to minimize their energy? Put two at opposite poles and three at the vertices of an equilateral triangle on the equator. Nietslov certifies the exact minimum.
+- **[Ten queues sharing capacity](docs/case-studies.md#ten-queues-sharing-capacity).** Dividing spare capacity equally gives an average of 70 jobs in the system. With the same total capacity, Nietslov finds a split that brings the average to **55** and proves no split does better.
+
+## Performance
+
+The [performance canon](docs/performance-rubric.md) puts mathematical shortcuts first. In [one study](experiments/README.md#performance-canon-rollout), splitting four equations into two independent pairs cut the search from **18,116 to 5,134 work units**. Each pair has four solutions. Combining them gives all 16.
+
+In [paired release runs on Apple silicon](https://github.com/Porismo/Nietslov/pull/191), the [847-question study](experiments/README.md#methods-that-general-rules-replaced) ran **2.48× faster** (14.305 s to 5.773 s) with all 847 answers unchanged. Peak memory rose from 626.5 MB to 788.6 MB.
 
 ## Status
 
@@ -55,20 +91,21 @@ cd Nietslov
 cargo install --locked --path .
 ```
 
-The quickstart also uses [jq](https://jqlang.org/) to pass the certificate along.
+The demonstration and quickstart use [jq](https://jqlang.org/) to read the answer and pass the certificate along.
 
 ## Quickstart
 
-Inspect how `edges.yaml` was read, answer it, then check the certificate against the same declaration.
+Save [the Sudoku declaration](#how-many-completed-sudoku-grids-are-there) as `sudoku.yaml`. Inspect the compiled question, count the grids and check the certificate against the same file.
 
 ```sh
-nietslov compile_manifest edges.yaml
-nietslov manifest edges.yaml > result.json
-jq -n --rawfile manifest edges.yaml --slurpfile result result.json \
-  '{manifest: $manifest, certificate: $result[0].certificate}' | nietslov verify -
+nietslov compile_manifest sudoku.yaml
+nietslov manifest sudoku.yaml --budget 65536 > result.json
+jq -r .answer.count result.json
+jq -n --rawfile manifest sudoku.yaml --slurpfile result result.json \
+  '{manifest: $manifest, certificate: $result[0].certificate, budget: 65536}' | nietslov verify -
 ```
 
-The last command reports `"valid": true` and `"binding": "against_input"`: the proof is sound, and it is about the question you declared.
+The native verifier reports `"valid": true` and `"binding": "against_input"`. Add [one clue](docs/case-studies.md#sudoku) to `sudoku.yaml` and repeat just the verification step. The old certificate now fails because the question has changed.
 
 ## Usage
 
@@ -84,7 +121,7 @@ The last command reports `"valid": true` and `"binding": "against_input"`: the p
 
 The same operations are available from Rust through `nietslov::execute`.
 
-**Full documentation:** [Guide](docs/guide.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
+**Full documentation:** [Guide](docs/guide.md) · [Case studies](docs/case-studies.md) · [Reference](docs/reference.md) · [All pages](docs/README.md)
 
 ## Help
 

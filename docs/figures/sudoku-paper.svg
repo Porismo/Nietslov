@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 266" role="img" font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+  <title>Two legal top bands with the same column sets. Either one completes the six rows on the right.</title>
+  <text x="149" y="22" font-size="15" text-anchor="middle" fill="#3b3b3b" font-weight="700">Two ways to fill the first three rows</text>
+  <text x="531" y="22" font-size="15" text-anchor="middle" fill="#3b3b3b" font-weight="700">One finish that works for both</text>
+  <rect x="15" y="43" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="29" y="63" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">1</text>
+  <text x="59" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="89" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <rect x="105" y="43" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="119" y="63" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">4</text>
+  <text x="149" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="179" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="195" y="43" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="209" y="63" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">7</text>
+  <text x="239" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="269" y="63" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="15" y="73" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="29" y="93" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">4</text>
+  <text x="59" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="89" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="105" y="73" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="119" y="93" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">7</text>
+  <text x="149" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="179" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="195" y="73" width="28" height="28" fill="#0671a9" opacity="0.16" rx="0"/>
+  <text x="209" y="93" font-size="19" text-anchor="middle" fill="#0671a9" font-weight="700">1</text>
+  <text x="239" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="269" y="93" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="29" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="59" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="89" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="119" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="149" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="179" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="209" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="239" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="269" y="123" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <path d="M14 42 L14 132" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M44 42 L44 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M74 42 L74 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M104 42 L104 132" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M134 42 L134 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M164 42 L164 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M194 42 L194 132" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M224 42 L224 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M254 42 L254 132" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M284 42 L284 132" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M14 42 L284 42" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M14 72 L284 72" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M14 102 L284 102" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M14 132 L284 132" stroke="#3b3b3b" stroke-width="1.9"/>
+  <rect x="15" y="163" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="29" y="183" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">4</text>
+  <text x="59" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="89" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <rect x="105" y="163" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="119" y="183" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">7</text>
+  <text x="149" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="179" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="195" y="163" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="209" y="183" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">1</text>
+  <text x="239" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="269" y="183" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="15" y="193" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="29" y="213" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">1</text>
+  <text x="59" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="89" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="105" y="193" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="119" y="213" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">4</text>
+  <text x="149" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="179" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="195" y="193" width="28" height="28" fill="#a74e6b" opacity="0.16" rx="0"/>
+  <text x="209" y="213" font-size="19" text-anchor="middle" fill="#a74e6b" font-weight="700">7</text>
+  <text x="239" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="269" y="213" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="29" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="59" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="89" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="119" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="149" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="179" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="209" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="239" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="269" y="243" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <path d="M14 162 L14 252" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M44 162 L44 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M74 162 L74 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M104 162 L104 252" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M134 162 L134 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M164 162 L164 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M194 162 L194 252" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M224 162 L224 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M254 162 L254 252" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M284 162 L284 252" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M14 162 L284 162" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M14 192 L284 192" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M14 222 L284 222" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M14 252 L284 252" stroke="#3b3b3b" stroke-width="1.9"/>
+  <text x="411" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="441" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="471" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="501" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="531" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="561" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="591" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="621" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="651" y="78" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="411" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="441" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="471" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="501" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="531" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="561" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="591" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="621" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="651" y="108" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="411" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="441" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="471" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="501" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="531" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="561" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="591" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="621" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="651" y="138" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="411" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="441" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="471" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="501" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="531" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="561" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="591" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="621" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="651" y="168" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="411" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="441" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="471" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <text x="501" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="531" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="561" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="591" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="621" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="651" y="198" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="411" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <text x="441" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <text x="471" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <text x="501" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <text x="531" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <text x="561" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <text x="591" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <text x="621" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <text x="651" y="228" font-size="19" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <path d="M396 57 L396 237" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M426 57 L426 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M456 57 L456 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M486 57 L486 237" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M516 57 L516 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M546 57 L546 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M576 57 L576 237" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M606 57 L606 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M636 57 L636 237" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M666 57 L666 237" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M396 57 L666 57" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M396 87 L666 87" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M396 117 L666 117" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M396 147 L666 147" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M396 177 L666 177" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M396 207 L666 207" stroke="#a5b0b8" stroke-width="0.8"/>
+  <path d="M396 237 L666 237" stroke="#3b3b3b" stroke-width="1.9"/>
+  <path d="M295 87 C326 87 317 147 344 147" fill="none" stroke="#0671a9" stroke-width="2.4"/>
+  <path d="M295 207 C326 207 317 147 344 147" fill="none" stroke="#a74e6b" stroke-width="2.4"/>
+  <path d="M344 147 L382 147" stroke="#3b3b3b" stroke-width="2.4"/>
+  <path d="M382 147 L375 141" stroke="#3b3b3b" stroke-width="2.4"/>
+  <path d="M382 147 L375 153" stroke="#3b3b3b" stroke-width="2.4"/>
+  <circle cx="344" cy="147" r="4" fill="#3b3b3b"/>
+</svg>

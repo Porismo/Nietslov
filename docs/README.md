@@ -6,6 +6,7 @@ Everything about Nietslov beyond the [README](../README.md), one page per purpos
 
 ## Start here
 
+- [Case studies](case-studies.md) with runnable declarations for Sudoku, edge colorings, five charges on a sphere and ten queues.
 - [Guide](guide.md): worked questions, each with the command that answers it and the experiment behind it.
 - [Reference](reference.md): the declaration format, every operation, certificates and limits.
 
