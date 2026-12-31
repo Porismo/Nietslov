@@ -95,26 +95,32 @@ fn lean_libraries_satisfy_zero_search_tactic_hygiene() {
 
 #[test]
 fn performance_canon_documentation_wired() {
-    let canon = fs::read_to_string(root().join("docs/performance-rubric.md")).unwrap();
+    for competing in [
+        "docs/performance-rubric.md",
+        "docs/performance-doctrine.md",
+        "docs/performance-canon.md",
+    ] {
+        assert!(
+            !root().join(competing).exists(),
+            "competing local canon file `{competing}` must not exist; reference https://github.com/Porismo/Perf-Canon in AGENTS.md"
+        );
+    }
+    let agents = fs::read_to_string(root().join("AGENTS.md")).expect("AGENTS.md");
     for required in [
+        "https://github.com/Porismo/Perf-Canon",
         "Strict-Exact",
         "Safe-Rust Exact-BigInt",
         "Worker-Invariant Parallel",
         "Replay-Dominant",
-        "Tier 0",
-        "Tier 3",
         "completeness trade-off",
     ] {
-        assert!(
-            canon.contains(required),
-            "docs/performance-rubric.md missing `{required}`"
-        );
+        assert!(agents.contains(required), "AGENTS.md missing `{required}`");
     }
     for doc in ["AGENTS.md", "docs/README.md", "CONTRIBUTING.md"] {
         let text = fs::read_to_string(root().join(doc)).expect(doc);
         assert!(
-            text.contains("performance-rubric.md"),
-            "{doc} must link docs/performance-rubric.md"
+            text.contains("https://github.com/Porismo/Perf-Canon"),
+            "{doc} must link https://github.com/Porismo/Perf-Canon"
         );
     }
 }

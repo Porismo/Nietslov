@@ -128,8 +128,9 @@ that three tampered certificates fail replay.
 Run `nietslov run perf-canon --output results` outside the checkout. The
 [study](perf_canon.rs) verifies exact answers, native replay, standalone Lean
 4.37.1 proof exports, work boundaries (`work` reproduces, `work - 1` exhausts),
-and release-mode timings for Nietslov's Four-Tier Performance Canon adoption
-(`docs/performance-rubric.md`, enforced deterministically by
+and release-mode timings for Nietslov's adoption of the
+[Porismo Performance Canon](https://github.com/Porismo/Perf-Canon) (declared in
+`AGENTS.md`, enforced deterministically by
 `tests/perf_canon.rs`): Tier 0 Motzkin/Farkas closed-form linear &
 strict-linear real refutation hoisted before witness search
 (`goal_squares.rs`, `goal_squares_solve.rs`), Tier 0 modular +
@@ -213,7 +214,7 @@ SDPs, chordal cliques, cached `Ideal`, and Bareiss fraction-free LDLT).
 Run `nietslov run perf-core-algebra --output results` outside the checkout. The
 [study](perf_core_algebra.rs) measures release-mode work counts, exact work
 boundaries (`work` reproduces, `work - 1` exhausts), exact replay, and timings
-for the `docs/performance-rubric.md` core algebra upgrades: Mersenne-61 + Wang
+for the [Porismo Performance Canon](https://github.com/Porismo/Perf-Canon) core algebra upgrades: Mersenne-61 + Wang
 (1981) + Dixon (1982) exact rational linear factorization (including a
 10×10 Hilbert inverse requiring multi-step $p$-adic lifting and a dense 28×24
 system), balanced binary-tree quadratic Hensel + tight Landau–Mignotte
