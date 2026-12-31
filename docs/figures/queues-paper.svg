@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 648 232" role="img" font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+  <title>Each of ten queues gets 5.5 spare units in the equal split and 1 through 10 in the minimizing split. Both use 55 spare units.</title>
+  <text x="158" y="21" font-size="15" text-anchor="middle" fill="#3b3b3b" font-weight="700">Equal spare capacity</text>
+  <rect x="14" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="23" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="23" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <rect x="44" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="53" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="53" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <rect x="74" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="83" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="83" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <rect x="104" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="113" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="113" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <rect x="134" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="143" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="143" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <rect x="164" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="173" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="173" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="194" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="203" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="203" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <rect x="224" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="233" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="233" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <rect x="254" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="263" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="263" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="284" y="104.5" width="18" height="60.5" fill="#a74e6b" opacity="0.9" rx="2"/>
+  <text x="293" y="97.5" font-size="13" text-anchor="middle" fill="#a74e6b" font-weight="700">5.5</text>
+  <text x="293" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">10</text>
+  <path d="M9 165 L307 165" stroke="#3b3b3b" stroke-width="1.3"/>
+  <text x="158" y="218" font-size="18" text-anchor="middle" fill="#a74e6b" font-weight="700">70 jobs on average</text>
+  <text x="488" y="21" font-size="15" text-anchor="middle" fill="#3b3b3b" font-weight="700">Spare capacity by square root of load</text>
+  <rect x="344" y="154" width="18" height="11" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="353" y="147" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">1</text>
+  <text x="353" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">1</text>
+  <rect x="374" y="143" width="18" height="22" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="383" y="136" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">2</text>
+  <text x="383" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">2</text>
+  <rect x="404" y="132" width="18" height="33" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="413" y="125" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">3</text>
+  <text x="413" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">3</text>
+  <rect x="434" y="121" width="18" height="44" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="443" y="114" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">4</text>
+  <text x="443" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">4</text>
+  <rect x="464" y="110" width="18" height="55" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="473" y="103" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">5</text>
+  <text x="473" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">5</text>
+  <rect x="494" y="99" width="18" height="66" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="503" y="92" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">6</text>
+  <text x="503" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">6</text>
+  <rect x="524" y="88" width="18" height="77" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="533" y="81" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">7</text>
+  <text x="533" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">7</text>
+  <rect x="554" y="77" width="18" height="88" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="563" y="70" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">8</text>
+  <text x="563" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">8</text>
+  <rect x="584" y="66" width="18" height="99" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="593" y="59" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">9</text>
+  <text x="593" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">9</text>
+  <rect x="614" y="55" width="18" height="110" fill="#0671a9" opacity="0.9" rx="2"/>
+  <text x="623" y="48" font-size="13" text-anchor="middle" fill="#0671a9" font-weight="700">10</text>
+  <text x="623" y="183" font-size="12" text-anchor="middle" fill="#3b3b3b" font-weight="400">10</text>
+  <path d="M339 165 L637 165" stroke="#3b3b3b" stroke-width="1.3"/>
+  <text x="488" y="218" font-size="18" text-anchor="middle" fill="#0671a9" font-weight="700">55 jobs on average</text>
+</svg>
