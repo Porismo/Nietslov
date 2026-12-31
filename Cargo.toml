@@ -33,5 +33,6 @@ serde_json = "1"
 
 [workspace]
 members = ["bindings"]
+exclude = ["crates/problema-manifest"]
 default-members = ["."]
 resolver = "2"
