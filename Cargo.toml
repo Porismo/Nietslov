@@ -32,6 +32,7 @@ schemars = { version = "1.2", features = ["indexmap2"] }
 serde_json = "1"
 
 [workspace]
-members = ["bindings", "crates/problema-manifest"]
+members = ["bindings"]
+exclude = ["crates/problema-manifest"]
 default-members = ["."]
 resolver = "2"
