@@ -1,4 +1,5 @@
 //! Human interface for the Rust library.
+#![forbid(unsafe_code)]
 use nietslov::{api, Result, Session};
 use serde_json::{json, Value};
 use std::{

@@ -676,38 +676,40 @@ fn int_mod_p(v: &Int, p: u64) -> u64 {
     v.mod_floor(&Int::from(p)).to_u64().unwrap()
 }
 
-/// O(d^3) upper-Hessenberg characteristic polynomial `det(T*I - H) mod p`.
-fn hessenberg_charpoly_mod_p(mut h: Vec<Vec<u64>>, p: u64) -> Vec<u64> {
-    let d = h.len();
+/// O(d^3) upper-Hessenberg characteristic polynomial `det(T*I - H) mod p` on a
+/// contiguous row-major `d x d` flat buffer (eliminating `Vec<Vec<u64>>` indirection).
+fn hessenberg_charpoly_mod_p(h: &mut [u64], d: usize, p: u64) -> Vec<u64> {
     if d == 0 {
         return vec![1];
     }
     // Similarity reduction to upper Hessenberg form in O(d^3).
     for m in 1..d {
-        let Some(i) = (m..d).find(|&r| h[r][m - 1] != 0) else {
+        let Some(i) = (m..d).find(|&r| h[r * d + (m - 1)] != 0) else {
             continue;
         };
         if i != m {
-            h.swap(m, i);
-            for row in &mut h {
-                row.swap(m, i);
+            for c in 0..d {
+                h.swap(m * d + c, i * d + c);
+            }
+            for r in 0..d {
+                h.swap(r * d + m, r * d + i);
             }
         }
-        let inv_piv = fp_inv(h[m][m - 1], p);
+        let inv_piv = fp_inv(h[m * d + (m - 1)], p);
         for r in (m + 1)..d {
-            let entry = h[r][m - 1];
+            let entry = h[r * d + (m - 1)];
             if entry == 0 {
                 continue;
             }
             let u = fp_mul(entry, inv_piv, p);
-            h[r][m - 1] = 0;
+            h[r * d + (m - 1)] = 0;
             for c in m..d {
-                let sub = fp_mul(u, h[m][c], p);
-                h[r][c] = fp_sub(h[r][c], sub, p);
+                let sub = fp_mul(u, h[m * d + c], p);
+                h[r * d + c] = fp_sub(h[r * d + c], sub, p);
             }
-            for row in &mut h {
-                let add = fp_mul(u, row[r], p);
-                row[m] = fp_add(row[m], add, p);
+            for row in 0..d {
+                let add = fp_mul(u, h[row * d + r], p);
+                h[row * d + m] = fp_add(h[row * d + m], add, p);
             }
         }
     }
@@ -716,7 +718,7 @@ fn hessenberg_charpoly_mod_p(mut h: Vec<Vec<u64>>, p: u64) -> Vec<u64> {
     polys.push(vec![1]);
     for k in 1..=d {
         let prev = &polys[k - 1];
-        let diag = h[k - 1][k - 1];
+        let diag = h[(k - 1) * d + (k - 1)];
         let mut cur = vec![0u64; k + 1];
         for (i, &c) in prev.iter().enumerate() {
             cur[i + 1] = fp_add(cur[i + 1], c, p);
@@ -724,11 +726,11 @@ fn hessenberg_charpoly_mod_p(mut h: Vec<Vec<u64>>, p: u64) -> Vec<u64> {
         }
         let mut prod = 1u64;
         for i in (0..(k - 1)).rev() {
-            prod = fp_mul(prod, h[i + 1][i], p);
+            prod = fp_mul(prod, h[(i + 1) * d + i], p);
             if prod == 0 {
                 break;
             }
-            let coeff = fp_mul(prod, h[i][k - 1], p);
+            let coeff = fp_mul(prod, h[i * d + (k - 1)], p);
             if coeff == 0 {
                 continue;
             }
@@ -820,13 +822,15 @@ fn charpoly(a: &[Vec<Q>], left: &mut usize) -> Result<Vec<Q>> {
     if need_primes <= CHAR_PRIMES.len() {
         let mut modulus = Int::one();
         let mut acc = vec![Int::zero(); d + 1];
+        let mut h_buf = vec![0u64; d * d];
         for &p in &CHAR_PRIMES[..need_primes] {
             spend(left, 1 + d * d * d / 64)?;
-            let h: Vec<Vec<u64>> = b_int
-                .iter()
-                .map(|row| row.iter().map(|v| int_mod_p(v, p)).collect())
-                .collect();
-            let cp = hessenberg_charpoly_mod_p(h, p);
+            for (i, row) in b_int.iter().enumerate() {
+                for (j, v) in row.iter().enumerate() {
+                    h_buf[i * d + j] = int_mod_p(v, p);
+                }
+            }
+            let cp = hessenberg_charpoly_mod_p(&mut h_buf, d, p);
             if modulus.is_one() {
                 for (slot, &v) in acc.iter_mut().zip(&cp) {
                     *slot = Int::from(v);
@@ -988,6 +992,18 @@ fn minpoly_of_one(m: &[Vec<Q>], basis: &[Monomial], left: &mut usize) -> Result<
 // Rouillier's Rational Univariate Representation (RUR) + Certified Replay
 // =========================================================================
 
+/// One independent connected component of a decoupled zero-dimensional system.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RurComponent {
+    /// Sorted original variable indices belonging to this component.
+    pub vars: Vec<usize>,
+    /// Sorted original equation indices belonging to this component.
+    pub rows: Vec<usize>,
+    /// Standalone RUR certificate on the restricted subsystem.
+    pub rur: RurProof,
+}
+
 /// Standalone, independently checkable Rational Univariate Representation
 /// certificate for a zero-dimensional multivariate polynomial system.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
@@ -1009,6 +1025,9 @@ pub struct RurProof {
     pub coord_powers: Vec<usize>,
     /// Polynomial cofactors proving (g_1(u) * x_k - g_{x_k}(u))^{e_k} = sum_i h_{k,i} * p_i.
     pub coord_cofactors: Vec<Vec<Sparse>>,
+    /// Connected-component decomposition for decoupled multivariate systems.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<RurComponent>,
 }
 
 /// Evaluate a univariate polynomial `p(T)` at a multivariate `Poly` `arg`.
@@ -1171,7 +1190,17 @@ fn build_rur(
     if deg_f == 0 {
         return Ok(None);
     }
-    // Powers I, Mu, ..., Mu^{deg_f - 1}
+    // Powers I, Mu, ..., Mu^{deg_f - 1} using sparse rows of Mu.
+    let mu_sparse: Vec<Vec<(usize, Q)>> = mu
+        .iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .filter(|(_, c)| !c.is_zero())
+                .map(|(j, c)| (j, c.clone()))
+                .collect()
+        })
+        .collect();
     let eye: Vec<Vec<Q>> = (0..d_dim)
         .map(|i| {
             (0..d_dim)
@@ -1181,7 +1210,20 @@ fn build_rur(
         .collect();
     let mut powers = vec![eye.clone()];
     for _ in 1..deg_f {
-        let next = mat_mul(powers.last().unwrap(), &mu, left)?;
+        spend(left, 1 + d_dim * d_dim * d_dim / 16)?;
+        let prev = powers.last().unwrap();
+        let mut next = vec![vec![Q::zero(); d_dim]; d_dim];
+        for i in 0..d_dim {
+            for k in 0..d_dim {
+                if prev[i][k].is_zero() {
+                    continue;
+                }
+                let pik = &prev[i][k];
+                for (j, bkj) in &mu_sparse[k] {
+                    next[i][*j] += pik * bkj;
+                }
+            }
+        }
         powers.push(next);
     }
     let trace_poly = |mv: &[Vec<Q>], left: &mut usize| -> Result<Vec<Q>> {
@@ -1309,6 +1351,7 @@ fn build_rur(
         chi_cofactors,
         coord_powers,
         coord_cofactors,
+        components: vec![],
     }))
 }
 
@@ -1359,22 +1402,25 @@ fn find_rur(basis: &Basis, qbasis: &[Monomial], left: &mut usize) -> Result<Opti
     let den_mod = int_mod_p(&den_all, p);
     if den_mod != 0 && d_dim > 1 {
         let inv_den = fp_inv(den_mod, p);
-        let m_fp: Vec<Vec<Vec<u64>>> = m_vars
+        let m_fp: Vec<Vec<u64>> = m_vars
             .iter()
             .map(|mat| {
-                mat.iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|q| fp_mul(int_mod_p(&(q * &den_all).to_integer(), p), inv_den, p))
-                            .collect()
-                    })
-                    .collect()
+                let mut flat = vec![0u64; d_dim * d_dim];
+                for (i, row) in mat.iter().enumerate() {
+                    for (j, q) in row.iter().enumerate() {
+                        if !q.is_zero() {
+                            flat[i * d_dim + j] =
+                                fp_mul(int_mod_p(&(q * &den_all).to_integer(), p), inv_den, p);
+                        }
+                    }
+                }
+                flat
             })
             .collect();
+        let mut mu_fp = vec![0u64; d_dim * d_dim];
         let mut scored: Vec<(usize, usize, Vec<i64>)> = Vec::with_capacity(forms.len());
-        let mut best_deg = 0usize;
         for (idx, u) in forms.into_iter().enumerate() {
-            let mut mu_fp = vec![vec![0u64; d_dim]; d_dim];
+            mu_fp.fill(0);
             for (k, &ck) in u.iter().enumerate() {
                 if ck == 0 {
                     continue;
@@ -1384,21 +1430,27 @@ fn find_rur(basis: &Basis, qbasis: &[Monomial], left: &mut usize) -> Result<Opti
                 } else {
                     p - (ck.unsigned_abs() % p)
                 };
-                for i in 0..d_dim {
-                    for j in 0..d_dim {
-                        if m_fp[k][i][j] != 0 {
-                            mu_fp[i][j] = fp_add(mu_fp[i][j], fp_mul(c_mod, m_fp[k][i][j], p), p);
-                        }
+                for (dst, &mv) in mu_fp.iter_mut().zip(&m_fp[k]) {
+                    if mv != 0 {
+                        *dst = fp_add(*dst, fp_mul(c_mod, mv, p), p);
                     }
                 }
             }
-            let chi_fp = hessenberg_charpoly_mod_p(mu_fp, p);
+            let chi_fp = hessenberg_charpoly_mod_p(&mut mu_fp, d_dim, p);
             let sf_deg = fp_poly_sqfree_deg(&chi_fp, p);
-            best_deg = best_deg.max(sf_deg);
+            // Early exit on first separating form achieving maximal degree d_dim
+            // (preserving exact simple-form priority without screening the rest).
+            if sf_deg == d_dim {
+                match build_rur(basis, qbasis, &m_vars, &u, left) {
+                    Ok(Some(rur)) => return Ok(Some(rur)),
+                    Ok(None) => continue,
+                    Err(e) if e == "budget exhausted" => return Err(e),
+                    Err(_) => continue,
+                }
+            }
             scored.push((sf_deg, idx, u));
         }
-        // Try forms achieving maximal modular squarefree degree first (preserving
-        // simple-form order within ties), falling back to others only if needed.
+        // Try remaining forms achieving highest modular squarefree degree first.
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         for (_, _, u) in scored {
             match build_rur(basis, qbasis, &m_vars, &u, left) {
@@ -1465,26 +1517,37 @@ fn quotient_from_q(num_q: &[Q], den_q: &[Q]) -> Quotient {
     }
 }
 
-/// Extract all real points from a verified RUR parametrization, sorted
-/// lexicographically by exact `Real::compare`.
-fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<Vec<Real>>> {
-    if rur.is_nullstellensatz() {
-        return Ok(vec![]);
+/// Restrict `poly` to the variable subset described by `var_map[orig] = Some(local)`.
+/// Returns `None` if `poly` mentions any variable outside the subset.
+fn restrict_poly(poly: &Poly, var_map: &[Option<usize>]) -> Option<Poly> {
+    let mut out = Poly::default();
+    for (&m, c) in &poly.0 {
+        let mut nm = Monomial::ONE;
+        for (v, k) in m.powers() {
+            let lv = (*var_map.get(v)?)?;
+            nm = nm.times(Monomial::power(lv, k));
+        }
+        out.add(nm, c.clone());
     }
-    let n = p.vars.len();
-    let f_q: Vec<Q> = rur.f.iter().map(|s| number(s)).collect::<Result<_>>()?;
-    let g1_q: Vec<Q> = rur.g1.iter().map(|s| number(s)).collect::<Result<_>>()?;
-    let gxs_q: Vec<Vec<Q>> = rur
-        .gxs
-        .iter()
-        .map(|g| g.iter().map(|s| number(s)).collect::<Result<Vec<_>>>())
-        .collect::<Result<_>>()?;
-    let f_int = uni_integral(&f_q);
-    let quots: Vec<Quotient> = gxs_q
-        .iter()
-        .map(|gxk| quotient_from_q(gxk, &g1_q))
-        .collect();
-    let mut guard_quots = Vec::with_capacity(p.guards.len());
+    Some(out)
+}
+
+fn lift_sparse(sp: &Sparse, vars: &[usize], total_n: usize) -> Sparse {
+    sp.iter()
+        .map(|(exps, c)| {
+            let mut full = vec![0usize; total_n];
+            for (k, &e) in exps.iter().enumerate() {
+                if e != 0 {
+                    full[vars[k]] = e;
+                }
+            }
+            (full, c.clone())
+        })
+        .collect()
+}
+
+fn extract_guard_polys(p: &Problem) -> Result<Vec<(Poly, SignRule)>> {
+    let mut out = Vec::with_capacity(p.guards.len());
     for guard in &p.guards {
         let Some((_, strict)) = guard.row() else {
             return Err("unsupported guard in RUR".into());
@@ -1505,8 +1568,36 @@ fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<
             }
             gpoly.add(m, Q::new(c.clone(), den.clone()));
         }
-        let (num_q, den_q) = rur_eval_poly(&gpoly, &f_q, &g1_q, &gxs_q, left)?;
-        guard_quots.push((quotient_from_q(&num_q, &den_q), sign_rule));
+        out.push((gpoly, sign_rule));
+    }
+    Ok(out)
+}
+
+fn rur_single_real_points(
+    rur: &RurProof,
+    n: usize,
+    guards: &[(Poly, SignRule)],
+    left: &mut usize,
+) -> Result<Vec<Vec<Real>>> {
+    if rur.is_nullstellensatz() {
+        return Ok(vec![]);
+    }
+    let f_q: Vec<Q> = rur.f.iter().map(|s| number(s)).collect::<Result<_>>()?;
+    let g1_q: Vec<Q> = rur.g1.iter().map(|s| number(s)).collect::<Result<_>>()?;
+    let gxs_q: Vec<Vec<Q>> = rur
+        .gxs
+        .iter()
+        .map(|g| g.iter().map(|s| number(s)).collect::<Result<Vec<_>>>())
+        .collect::<Result<_>>()?;
+    let f_int = uni_integral(&f_q);
+    let quots: Vec<Quotient> = gxs_q
+        .iter()
+        .map(|gxk| quotient_from_q(gxk, &g1_q))
+        .collect();
+    let mut guard_quots = Vec::with_capacity(guards.len());
+    for (gpoly, sign_rule) in guards {
+        let (num_q, den_q) = rur_eval_poly(gpoly, &f_q, &g1_q, &gxs_q, left)?;
+        guard_quots.push((quotient_from_q(&num_q, &den_q), *sign_rule));
     }
     let alphas = real::roots(&f_int, left)?;
     let mut known_per_guard: Vec<Vec<(questions::Poly, Vec<Real>)>> =
@@ -1543,7 +1634,10 @@ fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<
         }
         points.push(pt);
     }
-    // Sort points lexicographically using exact Real::compare.
+    Ok(points)
+}
+
+fn sort_real_points(points: &mut [Vec<Real>], n: usize, left: &mut usize) -> Result<()> {
     for i in 1..points.len() {
         let mut j = i;
         while j > 0 {
@@ -1563,12 +1657,105 @@ fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<
             }
         }
     }
+    Ok(())
+}
+
+/// Extract all real points from a verified RUR parametrization, sorted
+/// lexicographically by exact `Real::compare`.
+fn rur_real_points(rur: &RurProof, p: &Problem, left: &mut usize) -> Result<Vec<Vec<Real>>> {
+    let n = p.vars.len();
+    let guards = extract_guard_polys(p)?;
+    if rur.is_decomposed() {
+        // Assign each guard to its unique containing component (if any).
+        let mut var_owner = vec![usize::MAX; n];
+        let mut var_local = vec![0usize; n];
+        for (c_idx, comp) in rur.components.iter().enumerate() {
+            for (loc, &v) in comp.vars.iter().enumerate() {
+                var_owner[v] = c_idx;
+                var_local[v] = loc;
+            }
+        }
+        let mut comp_guards: Vec<Vec<(Poly, SignRule)>> = vec![vec![]; rur.components.len()];
+        for (gpoly, rule) in &guards {
+            let mut owner = None;
+            let mut single = true;
+            for m in gpoly.0.keys() {
+                for (v, _) in m.powers() {
+                    let c = var_owner[v];
+                    if let Some(prev) = owner {
+                        if prev != c {
+                            single = false;
+                            break;
+                        }
+                    } else {
+                        owner = Some(c);
+                    }
+                }
+                if !single {
+                    break;
+                }
+            }
+            if !single {
+                return Err("cross-component guard unsupported in decomposed RUR".into());
+            }
+            if let Some(c) = owner {
+                let mut vmap = vec![None; n];
+                for (loc, &v) in rur.components[c].vars.iter().enumerate() {
+                    vmap[v] = Some(loc);
+                }
+                let sub = restrict_poly(gpoly, &vmap)
+                    .ok_or_else(|| "invalid guard in decomposed RUR".to_string())?;
+                comp_guards[c].push((sub, *rule));
+            } else {
+                // Constant guard: check directly on component 0.
+                comp_guards[0].push((gpoly.clone(), *rule));
+            }
+        }
+        let mut per_comp = Vec::with_capacity(rur.components.len());
+        let mut total = 1usize;
+        for (c_idx, comp) in rur.components.iter().enumerate() {
+            let pts =
+                rur_single_real_points(&comp.rur, comp.vars.len(), &comp_guards[c_idx], left)?;
+            if pts.is_empty() {
+                return Ok(vec![]);
+            }
+            total = total.saturating_mul(pts.len());
+            if total > 256 {
+                return Err(LIMIT.into());
+            }
+            per_comp.push(pts);
+        }
+        // Cartesian product of component real points.
+        let mut points: Vec<Vec<Real>> = vec![vec![Real::from(Q::zero()); n]];
+        for (comp, cpts) in rur.components.iter().zip(&per_comp) {
+            let mut next = Vec::with_capacity(points.len() * cpts.len());
+            for base in &points {
+                for cpt in cpts {
+                    let mut combined = base.clone();
+                    for (loc, &orig) in comp.vars.iter().enumerate() {
+                        combined[orig] = cpt[loc].clone();
+                    }
+                    next.push(combined);
+                }
+            }
+            points = next;
+        }
+        sort_real_points(&mut points, n, left)?;
+        return Ok(points);
+    }
+    let mut points = rur_single_real_points(rur, n, &guards, left)?;
+    sort_real_points(&mut points, n, left)?;
     Ok(points)
 }
 
 impl RurProof {
+    fn is_decomposed(&self) -> bool {
+        !self.components.is_empty()
+    }
+
     fn is_nullstellensatz(&self) -> bool {
-        self.f.as_slice() == ["1"]
+        self.components.is_empty()
+            && self.f.as_slice() == ["1"]
             && self.chi.as_slice() == ["1"]
             && self.g1.as_slice() == ["1"]
             && self.gxs.is_empty()
@@ -1577,6 +1764,55 @@ impl RurProof {
     }
 
     fn verify_polys(&self, rows: &[Poly], n: usize, left: &mut usize) -> Result<()> {
+        if self.is_decomposed() {
+            if self.components.len() < 2
+                || !self.u.is_empty()
+                || !self.chi.is_empty()
+                || !self.f.is_empty()
+                || !self.g1.is_empty()
+                || !self.gxs.is_empty()
+                || !self.chi_cofactors.is_empty()
+                || !self.coord_powers.is_empty()
+                || !self.coord_cofactors.is_empty()
+            {
+                return Err("invalid decomposed RUR certificate".into());
+            }
+            let mut seen_vars = vec![false; n];
+            let mut seen_rows = vec![false; rows.len()];
+            for comp in &self.components {
+                if comp.vars.is_empty()
+                    || comp.rows.is_empty()
+                    || comp.rur.is_decomposed()
+                    || comp.rur.is_nullstellensatz()
+                {
+                    return Err("invalid RUR component".into());
+                }
+                let mut vmap = vec![None; n];
+                for (loc, &v) in comp.vars.iter().enumerate() {
+                    if v >= n || seen_vars[v] || (loc > 0 && comp.vars[loc - 1] >= v) {
+                        return Err("invalid RUR component variables".into());
+                    }
+                    seen_vars[v] = true;
+                    vmap[v] = Some(loc);
+                }
+                let mut sub_rows = Vec::with_capacity(comp.rows.len());
+                for (k, &r) in comp.rows.iter().enumerate() {
+                    if r >= rows.len() || seen_rows[r] || (k > 0 && comp.rows[k - 1] >= r) {
+                        return Err("invalid RUR component equations".into());
+                    }
+                    seen_rows[r] = true;
+                    let sub = restrict_poly(&rows[r], &vmap).ok_or_else(|| {
+                        "RUR component equation leaks outside variables".to_string()
+                    })?;
+                    sub_rows.push(sub);
+                }
+                comp.rur.verify_polys(&sub_rows, comp.vars.len(), left)?;
+            }
+            if !seen_vars.iter().all(|&b| b) || !seen_rows.iter().all(|&b| b) {
+                return Err("RUR components do not partition variables and equations".into());
+            }
+            return Ok(());
+        }
         if self.is_nullstellensatz() {
             if !self.u.is_empty() || self.chi_cofactors.len() != rows.len() {
                 return Err("invalid Nullstellensatz RUR certificate".into());
@@ -1812,6 +2048,9 @@ impl RurProof {
             let theorem = p.theorem(&params, &claim, &proof);
             return Ok(format!("{HEADER}{theorem}\n#print axioms certified\n"));
         }
+        if self.is_decomposed() {
+            return self.lean_decomposed(p, answer, left);
+        }
         let Answer::RealPoints { points, .. } = answer else {
             return Err("RUR certificate has no Lean export".into());
         };
@@ -2028,6 +2267,460 @@ impl RurProof {
             "{HEADER}{ZEROS}{lemma}{theorem}\n#print axioms certified\n"
         ))
     }
+
+    fn lean_decomposed(&self, p: &Problem, answer: &Answer, left: &mut usize) -> Result<String> {
+        let Answer::RealPoints { points, .. } = answer else {
+            return Err("RUR certificate has no Lean export".into());
+        };
+        let n = p.vars.len();
+        let mut rat_points: Vec<Vec<Q>> = Vec::with_capacity(points.len());
+        for pt in points {
+            let mut row = Vec::with_capacity(n);
+            for coord in pt {
+                if coord.polynomial.len() != 2 || coord.lower != coord.upper {
+                    return Err("irrational multivariate real points have no Lean export".into());
+                }
+                row.push(number(&coord.lower)?);
+            }
+            rat_points.push(row);
+        }
+        let eqs: Vec<String> = p.original.iter().map(|e| e.lean()).collect();
+        let eq_facts: Vec<String> = eqs.iter().map(|e| format!("{e} = 0")).collect();
+        let has_guards = !p.guards.is_empty();
+        let guards_claim = p.order_claim();
+        let lhs = if has_guards {
+            format!("{} ∧ ({guards_claim})", eq_facts.join(" ∧ "))
+        } else {
+            eq_facts.join(" ∧ ")
+        };
+        let eq_names: Vec<String> = (0..eqs.len()).map(|i| format!("h{i}")).collect();
+        let mut hyp_names = eq_names.clone();
+        if has_guards {
+            hyp_names.push("hguard".into());
+        }
+        let split_hyps = if hyp_names.len() == 1 {
+            format!("intro {}", hyp_names[0])
+        } else {
+            format!("rintro ⟨{}⟩", hyp_names.join(", "))
+        };
+        let mut lemmas = String::new();
+        let mut comp_rat_pts: Vec<Vec<Vec<Q>>> = Vec::with_capacity(self.components.len());
+        for (c_idx, comp) in self.components.iter().enumerate() {
+            let cn = comp.vars.len();
+            let chi: Vec<Q> = comp
+                .rur
+                .chi
+                .iter()
+                .map(|s| number(s))
+                .collect::<Result<_>>()?;
+            let g1: Vec<Q> = comp
+                .rur
+                .g1
+                .iter()
+                .map(|s| number(s))
+                .collect::<Result<_>>()?;
+            let gxs: Vec<Vec<Q>> = comp
+                .rur
+                .gxs
+                .iter()
+                .map(|g| g.iter().map(|s| number(s)).collect::<Result<Vec<_>>>())
+                .collect::<Result<_>>()?;
+            let cand_roots = projection::candidates(&chi, left)?;
+            let mut residual = projection::primitive(&chi);
+            let mut root_factors: Vec<(Q, usize)> = Vec::new();
+            for r in cand_roots {
+                let mut pw = 0usize;
+                while residual.len() > 1 {
+                    let Some(d) = questions::divide(&residual, &[-r.numer(), r.denom().clone()])
+                    else {
+                        break;
+                    };
+                    residual = d;
+                    pw += 1;
+                }
+                if pw > 0 {
+                    root_factors.push((r, pw));
+                }
+            }
+            let mut pos_factor_str = String::new();
+            let has_pos = residual.len() > 1;
+            let apart_name = format!("apart_{c_idx}");
+            if has_pos {
+                if !real::roots(&residual, left)?.is_empty() {
+                    return Err("irrational multivariate real points have no Lean export".into());
+                }
+                let lead = residual.last().unwrap().clone();
+                let pos_q: Vec<Q> = residual
+                    .iter()
+                    .map(|c| Q::new(c.clone(), lead.clone()))
+                    .collect();
+                let (factor, apart_thm) = image_lean::apart(&pos_q, left)?;
+                pos_factor_str = format!(" * ({factor})");
+                lemmas += &apart_thm.replace(
+                    "private theorem apart ",
+                    &format!("private theorem {apart_name} "),
+                );
+            }
+            let mut cpts: Vec<Vec<Q>> = Vec::with_capacity(root_factors.len());
+            for (r, _) in &root_factors {
+                let g1_val = eval_uni_at_q(&g1, r);
+                if g1_val.is_zero() {
+                    return Err("RUR certificate has no Lean export".into());
+                }
+                cpts.push(gxs.iter().map(|g| eval_uni_at_q(g, r) / &g1_val).collect());
+            }
+            let lead_chi = chi.last().unwrap().clone();
+            let mut scale = lead_chi.denom().clone();
+            for (r, k) in &root_factors {
+                scale = scale.lcm(&r.denom().pow(*k as u32));
+            }
+            for cof in &comp.rur.chi_cofactors {
+                for (_, c) in cof {
+                    if c.contains('/') {
+                        scale = scale.lcm(number(c)?.denom());
+                    }
+                }
+            }
+            if scale.bits() > 1024 {
+                scale = Int::one();
+            }
+            let u_expr = render_linear_mapped(&comp.rur.u, &comp.vars);
+            let comp_eqs: Vec<&str> = comp.rows.iter().map(|&r| eqs[r].as_str()).collect();
+            let comp_hnames: Vec<String> = (0..comp.rows.len()).map(|i| format!("h{i}")).collect();
+            let chi_sum = comp_eqs
+                .iter()
+                .zip(&comp.rur.chi_cofactors)
+                .map(|(f, w)| {
+                    Ok(format!(
+                        "({}) * ({f})",
+                        render_sparse_mapped(w, &comp.vars, &scale)?
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?
+                .join(" + ");
+            let mut chi_prod = format!("({} : K)", &lead_chi * &scale);
+            for (r, k) in &root_factors {
+                write!(chi_prod, " * (t - ({r} : K)) ^ {k}").unwrap();
+            }
+            chi_prod += &pos_factor_str;
+            let cvars = comp
+                .vars
+                .iter()
+                .map(|&v| format!("v{v}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let clhs = comp_eqs
+                .iter()
+                .map(|e| format!("{e} = 0"))
+                .collect::<Vec<_>>()
+                .join(" ∧ ");
+            let crhs = if cpts.is_empty() {
+                "False".to_string()
+            } else {
+                cpts.iter()
+                    .map(|pt| {
+                        let cs = pt
+                            .iter()
+                            .enumerate()
+                            .map(|(k, val)| format!("v{} = ({val} : K)", comp.vars[k]))
+                            .collect::<Vec<_>>()
+                            .join(" ∧ ");
+                        format!("({cs})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ∨ ")
+            };
+            let csplit = if comp_hnames.len() == 1 {
+                format!("intro {}", comp_hnames[0])
+            } else {
+                format!("rintro ⟨{}⟩", comp_hnames.join(", "))
+            };
+            writeln!(
+                lemmas,
+                "private theorem comp_{c_idx} {ORDERED} ({cvars} : K) : ({clhs}) → ({crhs}) := by"
+            )
+            .unwrap();
+            writeln!(lemmas, "  {csplit}").unwrap();
+            writeln!(lemmas, "  let t : K := {u_expr}").unwrap();
+            writeln!(
+                lemmas,
+                "  have hchi : {chi_prod} = {chi_sum} := by grind (ringSteps := 500000)"
+            )
+            .unwrap();
+            writeln!(lemmas, "  simp only [{}] at hchi", comp_hnames.join(", ")).unwrap();
+            writeln!(
+                lemmas,
+                "  replace hchi := hchi.trans (show _ = (0 : K) by grind only)"
+            )
+            .unwrap();
+            if has_pos {
+                writeln!(lemmas, "  rcases split hchi with hchi | hpos").unwrap();
+                writeln!(lemmas, "  rotate_left").unwrap();
+                writeln!(lemmas, "  · exact absurd hpos ({apart_name} t)").unwrap();
+            }
+            for k in 0..cn {
+                let orig_v = comp.vars[k];
+                let e = comp.rur.coord_powers[k];
+                let g1_str = render_uni(&g1, "t");
+                let gxk_str = render_uni(&gxs[k], "t");
+                let mut cscale = Int::one();
+                for cof in &comp.rur.coord_cofactors[k] {
+                    for (_, c) in cof {
+                        if c.contains('/') {
+                            cscale = cscale.lcm(number(c)?.denom());
+                        }
+                    }
+                }
+                if cscale.bits() > 1024 {
+                    cscale = Int::one();
+                }
+                let csum = comp_eqs
+                    .iter()
+                    .zip(&comp.rur.coord_cofactors[k])
+                    .map(|(f, w)| {
+                        Ok(format!(
+                            "({}) * ({f})",
+                            render_sparse_mapped(w, &comp.vars, &cscale)?
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?
+                    .join(" + ");
+                writeln!(
+                    lemmas,
+                    "  have hc{k} : ({cscale} : K) * (({g1_str}) * v{orig_v} - ({gxk_str})) ^ {e} = {csum} := by grind (ringSteps := 500000)"
+                )
+                .unwrap();
+                writeln!(lemmas, "  simp only [{}] at hc{k}", comp_hnames.join(", ")).unwrap();
+                writeln!(
+                    lemmas,
+                    "  have hrel{k} : ({g1_str}) * v{orig_v} - ({gxk_str}) = 0 := by"
+                )
+                .unwrap();
+                writeln!(
+                    lemmas,
+                    "    have hz : (({g1_str}) * v{orig_v} - ({gxk_str})) ^ {e} = 0 := by grind"
+                )
+                .unwrap();
+                writeln!(lemmas, "    exact power hz").unwrap();
+            }
+            for (pos, ((r, _), pt_q)) in root_factors.iter().zip(&cpts).enumerate().rev() {
+                writeln!(lemmas, "  rcases split hchi with hchi | hrt").unwrap();
+                writeln!(lemmas, "  rotate_left").unwrap();
+                writeln!(
+                    lemmas,
+                    "  · have hu : t = ({r} : K) := by have := power hrt; grind only"
+                )
+                .unwrap();
+                for (k, val) in pt_q.iter().enumerate() {
+                    let orig_v = comp.vars[k];
+                    writeln!(
+                        lemmas,
+                        "    have hv{k} : v{orig_v} = ({val} : K) := by have hz := hrel{k}; rw [hu] at hz; grind"
+                    )
+                    .unwrap();
+                }
+                let hv_list = (0..cn)
+                    .map(|k| format!("hv{k}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut branch = if pos + 1 < cpts.len() {
+                    format!("Or.inl ⟨{hv_list}⟩")
+                } else {
+                    format!("⟨{hv_list}⟩")
+                };
+                for _ in 0..pos {
+                    branch = format!("Or.inr ({branch})");
+                }
+                writeln!(lemmas, "    exact {branch}").unwrap();
+            }
+            writeln!(lemmas, "  exact absurd hchi (by grind only)\n").unwrap();
+            comp_rat_pts.push(cpts);
+        }
+        let vars = (0..n)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let rhs = if rat_points.is_empty() {
+            "False".to_string()
+        } else {
+            rat_points
+                .iter()
+                .map(|pt| {
+                    let cs = pt
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| format!("v{i} = ({c} : K)"))
+                        .collect::<Vec<_>>()
+                        .join(" ∧ ");
+                    format!("({cs})")
+                })
+                .collect::<Vec<_>>()
+                .join(" ∨ ")
+        };
+        let mut fwd = String::new();
+        writeln!(fwd, "    {split_hyps}").unwrap();
+        for (c_idx, comp) in self.components.iter().enumerate() {
+            let cvars = comp
+                .vars
+                .iter()
+                .map(|&v| format!("v{v}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let args = if comp.rows.len() == 1 {
+                format!("h{}", comp.rows[0])
+            } else {
+                format!(
+                    "⟨{}⟩",
+                    comp.rows
+                        .iter()
+                        .map(|r| format!("h{r}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            writeln!(fwd, "    have hcomp{c_idx} := comp_{c_idx} {cvars} {args}").unwrap();
+        }
+        if let Some(empty_c) = comp_rat_pts.iter().position(Vec::is_empty) {
+            writeln!(fwd, "    exact hcomp{empty_c}").unwrap();
+        } else {
+            #[allow(clippy::too_many_arguments)]
+            fn emit_cases(
+                c_idx: usize,
+                indent: usize,
+                comps: &[RurComponent],
+                comp_pts: &[Vec<Vec<Q>>],
+                cur: &mut [Q],
+                rat_points: &[Vec<Q>],
+                has_guards: bool,
+                out: &mut String,
+            ) {
+                let pad = " ".repeat(indent);
+                if c_idx == comps.len() {
+                    let hv_list = (0..cur.len())
+                        .map(|k| format!("hv{k}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if let Some(pos) = rat_points.iter().position(|pt| pt.as_slice() == cur) {
+                        let mut branch = if pos + 1 < rat_points.len() {
+                            format!("Or.inl ⟨{hv_list}⟩")
+                        } else {
+                            format!("⟨{hv_list}⟩")
+                        };
+                        for _ in 0..pos {
+                            branch = format!("Or.inr ({branch})");
+                        }
+                        writeln!(out, "{pad}exact {branch}").unwrap();
+                    } else if has_guards {
+                        writeln!(out, "{pad}simp only [{hv_list}] at hguard").unwrap();
+                        writeln!(out, "{pad}grind").unwrap();
+                    }
+                    return;
+                }
+                let bind = if comps[c_idx].vars.len() == 1 {
+                    format!("hv{}", comps[c_idx].vars[0])
+                } else {
+                    format!(
+                        "⟨{}⟩",
+                        comps[c_idx]
+                            .vars
+                            .iter()
+                            .map(|v| format!("hv{v}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                let pats = vec![bind; comp_pts[c_idx].len()].join(" | ");
+                writeln!(out, "{pad}rcases hcomp{c_idx} with {pats}").unwrap();
+                for pt in &comp_pts[c_idx] {
+                    for (loc, &orig) in comps[c_idx].vars.iter().enumerate() {
+                        cur[orig] = pt[loc].clone();
+                    }
+                    if comp_pts[c_idx].len() > 1 {
+                        writeln!(out, "{pad}·").unwrap();
+                        emit_cases(
+                            c_idx + 1,
+                            indent + 2,
+                            comps,
+                            comp_pts,
+                            cur,
+                            rat_points,
+                            has_guards,
+                            out,
+                        );
+                    } else {
+                        emit_cases(
+                            c_idx + 1,
+                            indent,
+                            comps,
+                            comp_pts,
+                            cur,
+                            rat_points,
+                            has_guards,
+                            out,
+                        );
+                    }
+                }
+            }
+            let mut cur = vec![Q::zero(); n];
+            emit_cases(
+                0,
+                4,
+                &self.components,
+                &comp_rat_pts,
+                &mut cur,
+                &rat_points,
+                has_guards,
+                &mut fwd,
+            );
+        }
+        let bwd = if rat_points.is_empty() {
+            "    intro h\n    exact h.elim".to_string()
+        } else {
+            let pat = (0..rat_points.len())
+                .map(|_| format!("⟨{}⟩", vec!["rfl"; n].join(", ")))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            format!("    rintro ({pat})\n    all_goals grind")
+        };
+        let params = format!("{ORDERED} ({vars} : K)");
+        let claim = format!("({lhs}) ↔ ({rhs})");
+        let proof = format!("by\n  constructor\n  ·\n{fwd}  ·\n{bwd}");
+        let theorem = p.theorem(&params, &claim, &proof);
+        Ok(format!(
+            "{HEADER}{ZEROS}{lemmas}{theorem}\n#print axioms certified\n"
+        ))
+    }
+}
+
+fn render_sparse_mapped(poly: &Sparse, var_map: &[usize], scale: &Int) -> Result<String> {
+    let mut s = String::from("(0 : K)");
+    for (m, c) in poly {
+        if scale.is_one() {
+            write!(s, " + ({c} : K)").unwrap();
+        } else {
+            write!(s, " + ({} : K)", number(c)? * scale).unwrap();
+        }
+        for (i, &d) in m.iter().enumerate() {
+            if d != 0 {
+                write!(s, " * v{} ^ {d}", var_map[i]).unwrap();
+            }
+        }
+    }
+    Ok(s)
+}
+
+fn render_linear_mapped(u: &[i64], var_map: &[usize]) -> String {
+    let mut parts = Vec::new();
+    for (i, &c) in u.iter().enumerate() {
+        if c != 0 {
+            parts.push(format!("({c} : K) * v{}", var_map[i]));
+        }
+    }
+    if parts.is_empty() {
+        "(0 : K)".into()
+    } else {
+        parts.join(" + ")
+    }
 }
 
 fn eval_uni_at_q(p: &[Q], x: &Q) -> Q {
@@ -2115,6 +2808,170 @@ pub(super) fn solve_real(p: &Problem, left: &mut usize) -> Result<Option<(Answer
         return Ok(None);
     }
     let rows = problem_rows_as_polys(p)?;
+    // Tier 1 Connected-Component Decomposition: partition variables and
+    // equations into independent variable components so a system with k
+    // decoupled blocks solves k tiny O(d_i^3) RURs instead of one O((prod d_i)^3).
+    if p.real_coordinates && p.vars.len() >= 2 && rows.len() >= 2 {
+        let n = p.vars.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        let find = |parent: &mut [usize], mut x: usize| {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        let mut row_vars: Vec<Vec<usize>> = Vec::with_capacity(rows.len());
+        let mut all_nonconst = true;
+        for row in &rows {
+            let mut vs: Vec<usize> = row
+                .0
+                .keys()
+                .flat_map(|m| m.powers().map(|(v, _)| v))
+                .collect();
+            vs.sort_unstable();
+            vs.dedup();
+            if vs.is_empty() {
+                all_nonconst = false;
+                break;
+            }
+            let r0 = find(&mut parent, vs[0]);
+            for &v in &vs[1..] {
+                let rv = find(&mut parent, v);
+                if rv != r0 {
+                    parent[rv.max(r0)] = rv.min(r0);
+                }
+            }
+            row_vars.push(vs);
+        }
+        if all_nonconst {
+            let mut comp_by_root: BTreeMap<usize, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+            for v in 0..n {
+                let r = find(&mut parent, v);
+                comp_by_root.entry(r).or_default().0.push(v);
+            }
+            for (r_idx, vs) in row_vars.iter().enumerate() {
+                let r = find(&mut parent, vs[0]);
+                comp_by_root.entry(r).or_default().1.push(r_idx);
+            }
+            let guards_ok = extract_guard_polys(p).is_ok_and(|gs| {
+                gs.iter().all(|(gp, _)| {
+                    let mut root = None;
+                    for m in gp.0.keys() {
+                        for (v, _) in m.powers() {
+                            let r = find(&mut parent, v);
+                            if let Some(prev) = root {
+                                if prev != r {
+                                    return false;
+                                }
+                            } else {
+                                root = Some(r);
+                            }
+                        }
+                    }
+                    true
+                })
+            });
+            if comp_by_root.len() >= 2 && guards_ok {
+                if comp_by_root.values().any(|(_, rs)| rs.is_empty()) {
+                    // A component with free variables and no equations is positive-dimensional.
+                    return Ok(None);
+                }
+                let mut components = Vec::with_capacity(comp_by_root.len());
+                let mut all_ok = true;
+                for (_, (cvars, crows)) in comp_by_root {
+                    let mut vmap = vec![None; n];
+                    for (loc, &v) in cvars.iter().enumerate() {
+                        vmap[v] = Some(loc);
+                    }
+                    let sub_rows: Vec<Poly> = crows
+                        .iter()
+                        .map(|&r| restrict_poly(&rows[r], &vmap).unwrap())
+                        .collect();
+                    let sub_basis = match Basis::compute(cvars.len(), sub_rows, left) {
+                        Ok(b) => b,
+                        Err(e) if e == "budget exhausted" => return Err(e),
+                        Err(_) => {
+                            all_ok = false;
+                            break;
+                        }
+                    };
+                    if sub_basis.has_one() {
+                        if let Some(mults) =
+                            sub_basis.multipliers(&Poly::constant(Q::one()), left)?
+                        {
+                            let mut chi_cofactors = vec![Vec::new(); p.rows.len()];
+                            let mut wire_nodes = 256usize;
+                            let mut ok_ns = true;
+                            for (sub_idx, w) in mults {
+                                let Some(sp) = poly_to_sparse_checked(&w, cvars.len()) else {
+                                    ok_ns = false;
+                                    break;
+                                };
+                                let lifted = lift_sparse(&sp, &cvars, n);
+                                wire_nodes += sparse_wire_nodes(&lifted);
+                                if wire_nodes > 48_000 {
+                                    ok_ns = false;
+                                    break;
+                                }
+                                chi_cofactors[crows[sub_idx]] = lifted;
+                            }
+                            if ok_ns {
+                                let rur = RurProof {
+                                    u: vec![],
+                                    chi: vec!["1".into()],
+                                    f: vec!["1".into()],
+                                    g1: vec!["1".into()],
+                                    gxs: vec![],
+                                    chi_cofactors,
+                                    coord_powers: vec![],
+                                    coord_cofactors: vec![],
+                                    components: vec![],
+                                };
+                                let answer = Answer::RealPoints {
+                                    variables: p.vars.clone(),
+                                    points: vec![],
+                                };
+                                let proof = Projection {
+                                    rur: Some(Box::new(rur)),
+                                    ..Projection::default()
+                                };
+                                return Ok(Some((answer, proof)));
+                            }
+                        }
+                        all_ok = false;
+                        break;
+                    }
+                    let Some(sub_qbasis) = sub_basis.quotient_basis() else {
+                        return Ok(None);
+                    };
+                    let Some(sub_rur) = find_rur(&sub_basis, &sub_qbasis, left)? else {
+                        all_ok = false;
+                        break;
+                    };
+                    components.push(RurComponent {
+                        vars: cvars,
+                        rows: crows,
+                        rur: sub_rur,
+                    });
+                }
+                if all_ok {
+                    let rur = RurProof {
+                        components,
+                        ..RurProof::default()
+                    };
+                    if let Ok(pts) = rur_real_points(&rur, p, left) {
+                        let answer = format_real_points(p, pts, left)?;
+                        let proof = Projection {
+                            rur: Some(Box::new(rur)),
+                            ..Projection::default()
+                        };
+                        return Ok(Some((answer, proof)));
+                    }
+                }
+            }
+        }
+    }
     let basis = match Basis::compute(p.vars.len(), rows, left) {
         Ok(b) => b,
         Err(e) if e == "budget exhausted" => return Err(e),
@@ -2145,6 +3002,7 @@ pub(super) fn solve_real(p: &Problem, left: &mut usize) -> Result<Option<(Answer
             chi_cofactors,
             coord_powers: vec![],
             coord_cofactors: vec![],
+            components: vec![],
         };
         let answer = if p.real_coordinates {
             Answer::RealPoints {

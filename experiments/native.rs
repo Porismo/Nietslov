@@ -675,3 +675,7 @@ pub use perf_wave3_cad_series::study as perf_wave3_cad_series;
 #[path = "perf_wave3_finite_structural.rs"]
 mod perf_wave3_finite_structural;
 pub use perf_wave3_finite_structural::study as perf_wave3_finite_structural;
+
+#[path = "perf_canon.rs"]
+mod perf_canon;
+pub use perf_canon::study as perf_canon;

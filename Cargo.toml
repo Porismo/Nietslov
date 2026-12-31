@@ -36,3 +36,10 @@ members = ["bindings"]
 exclude = ["crates/problema-manifest"]
 default-members = ["."]
 resolver = "2"
+
+# Gold-standard release profile for the standalone engine and CLI.
+# Keeps default `panic = "unwind"` because the `bindings` workspace member is a
+# PyO3 `cdylib` that relies on panic unwinding across the FFI boundary.
+[profile.release]
+lto = "fat"
+codegen-units = 1

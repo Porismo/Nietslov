@@ -19,23 +19,93 @@ fn fast(p: &Poly) -> Fast {
         })
         .collect()
 }
+#[inline]
+fn pow_small(x: f64, k: i32) -> f64 {
+    match k {
+        0 => 1.0,
+        1 => x,
+        2 => x * x,
+        3 => x * x * x,
+        4 => {
+            let x2 = x * x;
+            x2 * x2
+        }
+        _ => x.powi(k),
+    }
+}
+
 fn at(p: &Fast, x: &[f64]) -> f64 {
     p.iter()
-        .map(|(c, m)| m.iter().fold(*c, |a, &(v, k)| a * x[v].powi(k)))
+        .map(|(c, m)| m.iter().fold(*c, |a, &(v, k)| a * pow_small(x[v], k)))
         .sum()
 }
-fn slope(p: &Fast, x: &[f64], scale: f64, g: &mut [f64]) {
+
+// Single-pass Baur-Strassen (1983) value + gradient accumulation in O(|m|)
+// per term instead of O(|m|^2) repeated `powi` loops.
+fn val_and_slope(p: &Fast, x: &[f64], scale: f64, g: &mut [f64]) -> f64 {
+    let mut sum = 0.0;
     for (c, m) in p {
-        for (i, &(v, k)) in m.iter().enumerate() {
-            let mut t = c * k as f64 * x[v].powi(k - 1);
-            for (j, &(w, l)) in m.iter().enumerate() {
-                if i != j {
-                    t *= x[w].powi(l);
+        match m.as_slice() {
+            [] => sum += *c,
+            &[(v, k)] => {
+                let b = pow_small(x[v], k - 1);
+                sum += c * b * x[v];
+                g[v] += scale * c * (k as f64) * b;
+            }
+            &[(v0, k0), (v1, k1)] => {
+                let b0 = pow_small(x[v0], k0 - 1);
+                let p0 = b0 * x[v0];
+                let b1 = pow_small(x[v1], k1 - 1);
+                let p1 = b1 * x[v1];
+                sum += c * p0 * p1;
+                g[v0] += scale * c * (k0 as f64) * b0 * p1;
+                g[v1] += scale * c * (k1 as f64) * p0 * b1;
+            }
+            ms => {
+                let len = ms.len();
+                let mut pref = [1.0f64; 16];
+                let mut bases = [1.0f64; 16];
+                if len <= 16 {
+                    let mut acc = 1.0;
+                    for (i, &(v, k)) in ms.iter().enumerate() {
+                        pref[i] = acc;
+                        let b = pow_small(x[v], k - 1);
+                        bases[i] = b;
+                        acc *= b * x[v];
+                    }
+                    sum += c * acc;
+                    let mut suf = *c * scale;
+                    for i in (0..len).rev() {
+                        let (v, k) = ms[i];
+                        g[v] += suf * pref[i] * (k as f64) * bases[i];
+                        suf *= bases[i] * x[v];
+                    }
+                } else {
+                    let mut pref_v = Vec::with_capacity(len);
+                    let mut base_v = Vec::with_capacity(len);
+                    let mut acc = 1.0;
+                    for &(v, k) in ms {
+                        pref_v.push(acc);
+                        let b = pow_small(x[v], k - 1);
+                        base_v.push(b);
+                        acc *= b * x[v];
+                    }
+                    sum += c * acc;
+                    let mut suf = *c * scale;
+                    for i in (0..len).rev() {
+                        let (v, k) = ms[i];
+                        g[v] += suf * pref_v[i] * (k as f64) * base_v[i];
+                        suf *= base_v[i] * x[v];
+                    }
                 }
             }
-            g[v] += scale * t;
         }
     }
+    sum
+}
+
+fn slope(p: &Fast, x: &[f64], scale: f64, g: &mut [f64]) {
+    let _ = val_and_slope(p, x, scale, g);
 }
 fn bend(p: &Fast, x: &[f64], scale: f64, h: &mut [Vec<f64>]) {
     for (c, m) in p {
@@ -180,15 +250,63 @@ pub(super) fn rational(x: f64, tolerance: f64) -> Q {
     exact(convergent(x, tolerance, u32::MAX))
 }
 
-/// All fractions with at most 60 above and below.
-static SMALL: LazyLock<Vec<Pair>> = LazyLock::new(|| {
-    let below = |k: i128| {
-        (-60..=60)
-            .filter(move |m| m.gcd(&k) == 1)
-            .map(move |m| (m, k))
-    };
-    (1..=60).flat_map(below).filter(|b| b.0 != 0).collect()
+/// All fractions with at most 60 above and below, precomputed as
+/// `(value, bits, numer, denom)` and sorted by `bits` ascending so `recognize`
+/// avoids `i128` float conversions and terminates early once `bits > most`.
+static SMALL: LazyLock<Vec<(f64, u32, i8, i8)>> = LazyLock::new(|| {
+    let mut out: Vec<(f64, u32, i8, i8)> = (1..=60i128)
+        .flat_map(|k| {
+            (-60..=60i128)
+                .filter(move |m| *m != 0 && m.gcd(&k) == 1)
+                .map(move |m| (m as f64 / k as f64, bits((m, k)), m as i8, k as i8))
+        })
+        .collect();
+    out.sort_unstable_by_key(|&(_, b, m, k)| (b, k, m));
+    out
 });
+
+#[inline]
+fn bits_i64(n: i64, d: i64) -> u32 {
+    128 - n.unsigned_abs().leading_zeros() - d.leading_zeros()
+}
+
+/// Fast native `i64` continued-fraction convergent for small bit bounds (`most <= 24`),
+/// eliminating software `i128` float conversions (`__floattidf` / `__fixdfti`).
+#[inline]
+fn convergent_small(x: f64, tolerance: f64, most: u32) -> Option<(i64, i64, u32)> {
+    if !x.is_finite() {
+        return None;
+    }
+    let fl = x.floor();
+    // Initial numerator alone must fit within `most - 1` bits (since d = 1 takes 1 bit).
+    if most < 2 || fl.abs() >= (1u64 << (most - 1)) as f64 {
+        return None;
+    }
+    let eps = tolerance * x.abs().max(1.0);
+    let (mut a, mut b, mut c, mut d) = (1i64, 0i64, fl as i64, 1i64);
+    let mut r = x - fl;
+    for _ in 0..40 {
+        let cur_bits = bits_i64(c, d);
+        if cur_bits > most {
+            return None;
+        }
+        if (c as f64 / d as f64 - x).abs() <= eps || r.abs() < 1e-14 {
+            return Some((c, d, cur_bits));
+        }
+        r = 1.0 / r;
+        let kf = r.floor();
+        r -= kf;
+        if kf > (1u64 << most) as f64 {
+            return Some((c, d, cur_bits));
+        }
+        let k = kf as i64;
+        let nc = k.checked_mul(c).and_then(|v| v.checked_add(a))?;
+        let nd = k.checked_mul(d).and_then(|v| v.checked_add(b))?;
+        (a, b, c, d) = (c, d, nc, nd);
+    }
+    let cur_bits = bits_i64(c, d);
+    (cur_bits <= most).then_some((c, d, cur_bits))
+}
 
 /// A short number a + b * sqrt(d), rational if possible.
 pub(super) fn recognize(x: f64, d: u64, tolerance: f64, left: &mut usize) -> Result<Surd> {
@@ -205,14 +323,18 @@ pub(super) fn recognize(x: f64, d: u64, tolerance: f64, left: &mut usize) -> Res
     };
     if best.0 > 20 {
         spend(left, SMALL.len() * 16 / FAST)?;
-        for &b in SMALL.iter() {
+        for &(bf, b_bits, bm, bk) in SMALL.iter() {
             let most = 24.min(best.0 - 1) - 4;
-            let Some(most) = most.checked_sub(bits(b)) else {
-                continue;
-            };
-            let a = convergent(x - b.0 as f64 / b.1 as f64 * r, tolerance, most);
-            if bits(a) <= most {
-                best = (bits(a) + bits(b) + 4, a, b);
+            if b_bits > most {
+                break;
+            }
+            let rem = most - b_bits;
+            if let Some((an, ad, a_bits)) = convergent_small(x - bf * r, tolerance, rem) {
+                best = (
+                    a_bits + b_bits + 4,
+                    (i128::from(an), i128::from(ad)),
+                    (i128::from(bm), i128::from(bk)),
+                );
             }
         }
     }
@@ -324,14 +446,32 @@ impl Numeric {
         self.steps.set(self.steps.get() + steps);
     }
 
-    fn merit(&self, z: &[f64], y: &[f64], r: f64, weight: f64, g: &mut [f64]) -> f64 {
+    fn place_into(&self, z: &[f64], out: &mut [f64]) {
+        for ((o, &z), &(l, h)) in out.iter_mut().zip(z).zip(&self.limits) {
+            *o = match (l.is_finite(), h.is_finite()) {
+                (true, true) => (l + h) / 2.0 + (h - l) / 2.0 * z.sin(),
+                (true, false) => l + z * z,
+                (false, true) => h - z * z,
+                _ => z,
+            };
+        }
+    }
+
+    fn merit_into(
+        &self,
+        z: &[f64],
+        y: &[f64],
+        r: f64,
+        weight: f64,
+        g: &mut [f64],
+        x: &mut [f64],
+    ) -> f64 {
         self.count(self.size + self.n);
-        let x = &self.place(z)[..];
+        self.place_into(z, x);
         g.fill(0.0);
         let mut v = 0.0;
         if weight != 0.0 {
-            slope(&self.f, x, weight, g);
-            v = weight * at(&self.f, x);
+            v = weight * val_and_slope(&self.f, x, weight, g);
         }
         for (i, row) in self.rows.iter().enumerate() {
             if self.in_limits[i] {
@@ -358,7 +498,8 @@ impl Numeric {
     /// Up to 400 steps, until the slope is as small as `near`.
     fn descend(&self, x: &mut Vec<f64>, y: &[f64], (r, weight): (f64, f64), near: f64) {
         let mut g = vec![0.0; self.n];
-        let mut v = self.merit(x, y, r, weight, &mut g);
+        let mut x_buf = vec![0.0; self.n];
+        let mut v = self.merit_into(x, y, r, weight, &mut g, &mut x_buf);
         let mut past: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = Default::default();
         for _ in 0..400 {
             if dot(&g, &g).sqrt() < near * (1.0 + v.abs()) {
@@ -390,11 +531,14 @@ impl Numeric {
             }
             let mut a = 1.0;
             let mut h = vec![0.0; self.n];
-            let (z, w) = loop {
-                let z: Vec<_> = x.iter().zip(&d).map(|(x, d)| x + a * d).collect();
-                let w = self.merit(&z, y, r, weight, &mut h);
+            let mut z = vec![0.0; self.n];
+            let w = loop {
+                for ((zi, &xi), &di) in z.iter_mut().zip(x.iter()).zip(&d) {
+                    *zi = xi + a * di;
+                }
+                let w = self.merit_into(&z, y, r, weight, &mut h, &mut x_buf);
                 if w <= v + 1e-4 * a * down {
-                    break (z, w);
+                    break w;
                 }
                 a /= 2.0;
                 if a < 1e-14 {

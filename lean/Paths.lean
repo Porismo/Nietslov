@@ -693,7 +693,10 @@ theorem settled_spec {d : Bool} {w R N : Nat} (c : Closed d w R) (hN : ∀ q, N.
         rw [Nat.beq_eq]; show N &&& R >>> (n * w) = N ↔ _
         refine ⟨fun h q hq => ?_, fun h => Nat.eq_of_testBit_eq fun q => ?_⟩
         · rw [← h, Nat.testBit_and, Nat.testBit_shiftRight, Bool.and_eq_true] at hq; exact hq.2
-        · rw [Nat.testBit_and, Nat.testBit_shiftRight]; have := h q; cases hq : N.testBit q <;> simp_all
+        · rw [Nat.testBit_and, Nat.testBit_shiftRight]
+          cases hq : N.testBit q with
+          | false => simp only [Bool.false_and]
+          | true => simp only [Bool.true_and, h q hq]
       show cond (taken N n) (cond (Nat.beq _ N) (settled w R N n) false) (settled w R N n) = true ↔ _
       rw [taken_eq]
       have split : ∀ P : Nat → Prop, (∀ p, p < n + 1 → P p) ↔ P n ∧ ∀ p, p < n → P p := fun P =>

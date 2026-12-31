@@ -185,47 +185,50 @@ fn wang_big(u: &Int, m: &Int) -> Option<Rational> {
     Some(Rational::new(n, d))
 }
 
-fn invert_m61_matrix(mat: &[Vec<u64>]) -> Option<Vec<Vec<u64>>> {
-    let n = mat.len();
+fn invert_m61_matrix(mat: &[u64], n: usize) -> Option<Vec<u64>> {
     let mut a = mat.to_vec();
-    let mut inv = vec![vec![0u64; n]; n];
-    for (i, row) in inv.iter_mut().enumerate() {
-        row[i] = 1;
+    let mut inv = vec![0u64; n * n];
+    for i in 0..n {
+        inv[i * n + i] = 1;
     }
     for col in 0..n {
-        let piv = (col..n).find(|&r| a[r][col] != 0)?;
+        let piv = (col..n).find(|&r| a[r * n + col] != 0)?;
         if piv != col {
-            a.swap(col, piv);
-            inv.swap(col, piv);
-        }
-        let inv_p = inv_m61(a[col][col])?;
-        if inv_p != 1 {
-            for v in &mut a[col][col..] {
-                *v = mul_m61(*v, inv_p);
+            for c in col..n {
+                a.swap(col * n + c, piv * n + c);
             }
-            for v in &mut inv[col] {
-                *v = mul_m61(*v, inv_p);
+            for c in 0..n {
+                inv.swap(col * n + c, piv * n + c);
+            }
+        }
+        let inv_p = inv_m61(a[col * n + col])?;
+        if inv_p != 1 {
+            for c in col..n {
+                a[col * n + c] = mul_m61(a[col * n + c], inv_p);
+            }
+            for c in 0..n {
+                inv[col * n + c] = mul_m61(inv[col * n + c], inv_p);
             }
         }
         for r in 0..n {
             if r == col {
                 continue;
             }
-            let f = a[r][col];
+            let f = a[r * n + col];
             if f == 0 {
                 continue;
             }
-            a[r][col] = 0;
+            a[r * n + col] = 0;
             for c in (col + 1)..n {
-                let pc = a[col][c];
+                let pc = a[col * n + c];
                 if pc != 0 {
-                    a[r][c] = sub_m61(a[r][c], mul_m61(f, pc));
+                    a[r * n + c] = sub_m61(a[r * n + c], mul_m61(f, pc));
                 }
             }
             for c in 0..n {
-                let ic = inv[col][c];
+                let ic = inv[col * n + c];
                 if ic != 0 {
-                    inv[r][c] = sub_m61(inv[r][c], mul_m61(f, ic));
+                    inv[r * n + c] = sub_m61(inv[r * n + c], mul_m61(f, ic));
                 }
             }
         }
@@ -287,7 +290,7 @@ fn dixon_lift_row(
     pcols: &[usize],
     ports: &[usize],
     int_rows: &[Vec<Int>],
-    inv_m: &[Vec<u64>],
+    inv_m: &[u64],
     max_steps: usize,
 ) -> Option<Vec<Rational>> {
     let r = ports.len();
@@ -303,7 +306,8 @@ fn dixon_lift_row(
             if rv == 0 {
                 continue;
             }
-            for (c, &iv) in inv_m[j].iter().enumerate() {
+            let row_slice = &inv_m[j * r..(j + 1) * r];
+            for (c, &iv) in row_slice.iter().enumerate() {
                 if iv != 0 {
                     d_mod[c] = add_m61(d_mod[c], mul_m61(rv, iv));
                 }
@@ -448,7 +452,7 @@ fn factor_dixon(rows: &[Vec<Rational>], queries: &[Vec<Rational>]) -> Option<Fac
     }
 
     // Lazy M^{-1} mod M61: only computed if any row needs multi-step Dixon lifting (>10^9 entries).
-    let mut inv_m_cache: Option<Vec<Vec<u64>>> = None;
+    let mut inv_m_cache: Option<Vec<u64>> = None;
     let max_bits = int_rows
         .iter()
         .chain(&int_queries)
@@ -477,18 +481,15 @@ fn factor_dixon(rows: &[Vec<Rational>], queries: &[Vec<Rational>]) -> Option<Fac
             }
             // Multi-step Dixon p-adic lifting for large numerators/denominators.
             if inv_m_cache.is_none() {
-                let sub_m: Vec<Vec<u64>> = ports
-                    .iter()
-                    .map(|&p| {
-                        pcols
-                            .iter()
-                            .map(|&c| int_mod_m61(&int_rows[p][c]))
-                            .collect()
-                    })
-                    .collect();
-                inv_m_cache = Some(invert_m61_matrix(&sub_m)?);
+                let mut sub_m = Vec::with_capacity(r * r);
+                for &p in &ports {
+                    for &c in &pcols {
+                        sub_m.push(int_mod_m61(&int_rows[p][c]));
+                    }
+                }
+                inv_m_cache = Some(invert_m61_matrix(&sub_m, r)?);
             }
-            let inv_m = inv_m_cache.as_ref().unwrap();
+            let inv_m = inv_m_cache.as_deref().unwrap();
             let w = dixon_lift_row(target, &pcols, &ports, &int_rows, inv_m, max_steps)?;
             if let Some(lim) = row_limit {
                 if w.iter()

@@ -1,6 +1,6 @@
 //! Exact numbers a + b * sqrt(d) for one shared positive integer d.
 use crate::{Int, Rational as Q};
-use num_traits::{One, Zero};
+use num_traits::{One, Signed, Zero};
 use std::{
     cmp::Ordering,
     fmt,
@@ -35,7 +35,19 @@ impl Surd {
         self.d
     }
     fn sign(&self) -> Ordering {
-        let (a, b) = (self.a.cmp(&Q::zero()), self.b.cmp(&Q::zero()));
+        let ord_q = |q: &Q| {
+            if q.is_zero() {
+                Ordering::Equal
+            } else if q.is_positive() {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        };
+        if self.d == 0 {
+            return ord_q(&self.a);
+        }
+        let (a, b) = (ord_q(&self.a), ord_q(&self.b));
         if b == Ordering::Equal || a == b {
             return a;
         }
@@ -43,19 +55,25 @@ impl Surd {
             return b;
         }
         let gap = &self.a * &self.a - &self.b * &self.b * Q::from_integer(self.d.into());
-        match gap.cmp(&Q::zero()) {
+        match ord_q(&gap) {
             Ordering::Greater => a,
             Ordering::Less => b,
             Ordering::Equal => Ordering::Equal,
         }
     }
     pub fn is_zero(&self) -> bool {
-        self.sign() == Ordering::Equal
+        self.a.is_zero() && self.b.is_zero()
     }
     pub fn is_positive(&self) -> bool {
+        if self.d == 0 {
+            return self.a.is_positive();
+        }
         self.sign() == Ordering::Greater
     }
     pub fn is_negative(&self) -> bool {
+        if self.d == 0 {
+            return self.a.is_negative();
+        }
         self.sign() == Ordering::Less
     }
     pub fn zero() -> Self {
@@ -126,12 +144,18 @@ fn shared(x: &Surd, y: &Surd) -> u64 {
 impl Add for &Surd {
     type Output = Surd;
     fn add(self, o: Self) -> Surd {
+        if self.d == 0 && o.d == 0 {
+            return (&self.a + &o.a).into();
+        }
         Surd::new(&self.a + &o.a, &self.b + &o.b, shared(self, o))
     }
 }
 impl Sub for &Surd {
     type Output = Surd;
     fn sub(self, o: Self) -> Surd {
+        if self.d == 0 && o.d == 0 {
+            return (&self.a - &o.a).into();
+        }
         Surd::new(&self.a - &o.a, &self.b - &o.b, shared(self, o))
     }
 }
@@ -149,6 +173,9 @@ impl Mul for &Surd {
 impl Div for &Surd {
     type Output = Surd;
     fn div(self, o: Self) -> Surd {
+        if self.d == 0 && o.d == 0 {
+            return (&self.a / &o.a).into();
+        }
         if o.d == 0 {
             return Surd::new(&self.a / &o.a, &self.b / &o.a, self.d);
         }
@@ -182,21 +209,37 @@ macro_rules! owned {
 owned!(Add add, Sub sub, Mul mul, Div div);
 impl AddAssign<&Surd> for Surd {
     fn add_assign(&mut self, o: &Surd) {
+        if self.d == 0 && o.d == 0 {
+            self.a += &o.a;
+            return;
+        }
         *self = &*self + o;
     }
 }
 impl AddAssign for Surd {
     fn add_assign(&mut self, o: Surd) {
+        if self.d == 0 && o.d == 0 {
+            self.a += o.a;
+            return;
+        }
         *self += &o;
     }
 }
 impl SubAssign<&Surd> for Surd {
     fn sub_assign(&mut self, o: &Surd) {
+        if self.d == 0 && o.d == 0 {
+            self.a -= &o.a;
+            return;
+        }
         *self = &*self - o;
     }
 }
 impl SubAssign for Surd {
     fn sub_assign(&mut self, o: Surd) {
+        if self.d == 0 && o.d == 0 {
+            self.a -= o.a;
+            return;
+        }
         *self -= &o;
     }
 }

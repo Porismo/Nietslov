@@ -55,8 +55,27 @@ pub(super) fn add(p: &mut Poly, m: Monomial, c: Surd) {
 }
 
 pub(super) fn combine(p: &mut Poly, q: &Poly, scale: &Surd) {
+    if scale.is_zero() {
+        return;
+    }
+    let one = *scale == Surd::one();
+    let neg_one = !one && *scale == -Surd::one();
     for (m, c) in q {
-        add(p, m.clone(), c * scale);
+        let term = if one {
+            c.clone()
+        } else if neg_one {
+            -c
+        } else {
+            c * scale
+        };
+        if let Some(existing) = p.get_mut(m) {
+            *existing += term;
+            if existing.is_zero() {
+                p.remove(m);
+            }
+        } else {
+            add(p, m.clone(), term);
+        }
     }
 }
 
@@ -72,11 +91,34 @@ fn without(p: &Poly, a: &Poly) -> (Surd, Poly) {
 }
 
 fn merge(a: &Monomial, b: &Monomial) -> Monomial {
-    let mut m: BTreeMap<usize, u32> = a.iter().copied().collect();
-    for &(v, k) in b {
-        *m.entry(v).or_default() += k;
+    if a.is_empty() {
+        return b.clone();
     }
-    m.into_iter().collect()
+    if b.is_empty() {
+        return a.clone();
+    }
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].0.cmp(&b[j].0) {
+            std::cmp::Ordering::Less => {
+                out.push(a[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(b[j]);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push((a[i].0, a[i].1 + b[j].1));
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
 }
 
 pub(super) fn times(a: &Poly, b: &Poly, left: &mut usize) -> Result<Poly> {
@@ -327,6 +369,9 @@ impl Graph {
         let Some(s) = self.system(p.task, left)? else {
             return Ok(None);
         };
+        if !s.can_split() {
+            return Ok(None);
+        }
         let Some(mut search) = search::Search::new(&s) else {
             return Ok(None);
         };
@@ -560,6 +605,211 @@ impl System {
                 }
             }
         }
+    }
+
+    /// Tier 0 admissibility pre-check: rejects systems where at least one
+    /// objective component is untouched by any active cross-part row (so
+    /// `Search::found` cannot assign nonzero weights to it) and mathematically
+    /// cannot be proved by either `quadratic` or `Piece::holds` for any shift.
+    fn can_split(&self) -> bool {
+        let parts = self.parts();
+        let n = self.width();
+        let all_rows: Vec<&Poly> = self.equal.iter().chain(&self.least).collect();
+        // Identify cross-part rows and check if any cross-part row is forced to
+        // have weight 0 because one of its parts has a unique degree > 2 term
+        // and no `Fraction` or free-var elimination available.
+        let mut cross_indices: Vec<usize> = Vec::new();
+        for (idx, row) in all_rows.iter().enumerate() {
+            let sup = support(row);
+            let mut it = sup.iter().map(|&v| parts[v]);
+            if let Some(first) = it.next() {
+                if it.any(|p| p != first) {
+                    cross_indices.push(idx);
+                }
+            }
+        }
+        let mut part_rows: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &idx in &cross_indices {
+            let mut seen = BTreeSet::new();
+            for v in support(all_rows[idx]) {
+                if seen.insert(parts[v]) {
+                    part_rows.entry(parts[v]).or_default().push(idx);
+                }
+            }
+        }
+        let mut active_cross = vec![false; all_rows.len()];
+        for &idx in &cross_indices {
+            active_cross[idx] = true;
+        }
+        // A cross-part row touching a part `part` with NO other cross-part rows
+        // and NO objective terms in `part` cannot take a nonzero weight if its
+        // restriction to `part` has degree > 2, > 1 variables, no `Fraction`,
+        // and at least 2 variables that cannot be free linear variables.
+        let obj_parts_set: BTreeSet<usize> = self
+            .objective
+            .keys()
+            .filter_map(|m| m.first().map(|&(v, _)| parts[v]))
+            .collect();
+        for (&part, ridxs) in &part_rows {
+            if ridxs.len() != 1 || obj_parts_set.contains(&part) {
+                continue;
+            }
+            let ridx = ridxs[0];
+            let mut proj = Poly::new();
+            for (m, c) in all_rows[ridx] {
+                if let Some(&(v, _)) = m.first() {
+                    if parts[v] == part {
+                        proj.insert(m.clone(), c.clone());
+                    }
+                }
+            }
+            if degree(&proj) <= 2 || support(&proj).len() <= 1 {
+                continue;
+            }
+            let inside = |q: &&Poly| {
+                let v = support(q);
+                !v.is_empty() && v.iter().all(|&v| parts[v] == part)
+            };
+            let eq_in: Vec<&Poly> = self.equal.iter().filter(inside).collect();
+            let le_in: Vec<&Poly> = self.least.iter().filter(inside).collect();
+            let has_fraction = eq_in.iter().any(|row| {
+                support(row)
+                    .into_iter()
+                    .any(|v| pieces::Fraction::new(self, row, v).is_some())
+            });
+            let has_free = support(&proj).iter().any(|&v| {
+                self.nonnegative[v]
+                    && pieces::along(&proj, v).len() == 2
+                    && eq_in.iter().chain(&le_in).all(|r| !support(r).contains(&v))
+            });
+            if !has_fraction && !has_free {
+                active_cross[ridx] = false;
+                continue;
+            }
+            // If all equations in `part` that admit `Fraction::new` are linear
+            // and leave >= 2 non-`nonnegative` variables untouched in a pure
+            // monomial of `proj` (and untouched by every other `Fraction`-able
+            // equation, with remaining nonlinear equations having degree >= 2 in
+            // every variable), then `Piece::holds` can never reduce `proj` to <= 1
+            // variable, so `ridx` is forced to weight 0.
+            let frac_eqs: Vec<&Poly> = eq_in
+                .iter()
+                .copied()
+                .filter(|row| {
+                    support(row)
+                        .into_iter()
+                        .any(|v| pieces::Fraction::new(self, row, v).is_some())
+                })
+                .collect();
+            let non_frac_eqs: Vec<&Poly> = eq_in
+                .iter()
+                .copied()
+                .filter(|row| {
+                    !support(row)
+                        .into_iter()
+                        .any(|v| pieces::Fraction::new(self, row, v).is_some())
+                })
+                .collect();
+            if !frac_eqs.is_empty() && frac_eqs.iter().all(|e| degree(e) == 1) {
+                let mut lin_vars = BTreeSet::new();
+                for e in &frac_eqs {
+                    lin_vars.extend(support(e));
+                }
+                // Check every non-frac equation stays degree >= 2 in all outside
+                // variables even after arbitrary linear substitutions of `lin_vars`.
+                let non_frac_locked = non_frac_eqs.iter().all(|e| {
+                    support(e).into_iter().all(|v| {
+                        lin_vars.contains(&v)
+                            || pieces::along(e, v).len() > 2
+                            || pieces::along(e, v).get(1).is_none_or(Poly::is_empty)
+                    })
+                });
+                if non_frac_locked {
+                    let mut outside_monomial_vars = BTreeSet::new();
+                    for m in proj.keys() {
+                        if !m.is_empty()
+                            && m.iter()
+                                .all(|&(v, _)| !lin_vars.contains(&v) && !self.nonnegative[v])
+                        {
+                            for &(v, _) in m {
+                                outside_monomial_vars.insert(v);
+                            }
+                        }
+                    }
+                    if outside_monomial_vars.len() >= 2 {
+                        active_cross[ridx] = false;
+                    }
+                }
+            }
+        }
+        let mut touched_by_cross = vec![false; n];
+        for &idx in &cross_indices {
+            if active_cross[idx] {
+                for v in support(all_rows[idx]) {
+                    touched_by_cross[parts[v]] = true;
+                }
+            }
+        }
+        let mut obj_parts: BTreeMap<usize, Poly> = BTreeMap::new();
+        for (m, c) in &self.objective {
+            if let Some(&(v, _)) = m.first() {
+                obj_parts
+                    .entry(parts[v])
+                    .or_default()
+                    .insert(m.clone(), c.clone());
+            }
+        }
+        for (&part, obj_p) in &obj_parts {
+            if touched_by_cross[part] {
+                continue;
+            }
+            let d = degree(obj_p);
+            if d == 0 {
+                continue;
+            }
+            let inside = |q: &&Poly| {
+                let v = support(q);
+                !v.is_empty() && v.iter().all(|&v| parts[v] == part)
+            };
+            let eq_in: Vec<&Poly> = self.equal.iter().filter(inside).collect();
+            let le_in: Vec<&Poly> = self.least.iter().filter(inside).collect();
+            let vars = support(obj_p);
+            if d == 2 {
+                // If an untouched degree-2 single-variable unconstrained real
+                // piece has a negative leading coefficient (e.g. `-n0^2` after
+                // dropping a forced-zero cross-row), neither `quadratic` nor
+                // `line` can ever certify it nonnegative for any constant shift.
+                if vars.len() == 1 && eq_in.is_empty() && le_in.is_empty() {
+                    let v = *vars.first().unwrap();
+                    if !self.nonnegative[v]
+                        && obj_p.get(&vec![(v, 2)]).is_some_and(Surd::is_negative)
+                    {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            if vars.len() <= 1 {
+                continue;
+            }
+            let has_fraction = eq_in.iter().any(|row| {
+                support(row)
+                    .into_iter()
+                    .any(|v| pieces::Fraction::new(self, row, v).is_some())
+            });
+            let has_free = vars.iter().any(|&v| {
+                self.nonnegative[v]
+                    && pieces::along(obj_p, v).len() == 2
+                    && eq_in.iter().chain(&le_in).all(|r| !support(r).contains(&v))
+            });
+            if !has_fraction && !has_free {
+                return false;
+            }
+            if !has_free && pieces::linear_tangent_obstructed(self, obj_p, &eq_in, &le_in) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Unknowns that meet in a monomial belong to one piece.
