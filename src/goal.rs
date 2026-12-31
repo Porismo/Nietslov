@@ -28,7 +28,7 @@ pub use factor::IrreducibleFactor;
 mod finite;
 #[path = "goal_grobner.rs"]
 mod grobner;
-pub use grobner::{KktProof, RurProof};
+pub use grobner::{KktProof, RurComponent, RurProof};
 #[path = "goal_input.rs"]
 mod input;
 pub(crate) use input::{fits, lean_formula, parts, polynomial_terms, series, EXPANSION, LIMIT};

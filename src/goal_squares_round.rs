@@ -35,7 +35,7 @@ pub(super) struct Face<N> {
 
 /// Directions of one block in which every solution is zero: the pivot
 /// coordinates, and every other coordinate in terms of them.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct Kernel<N> {
     pivots: Vec<usize>,
     others: Vec<(usize, Vec<N>)>,
@@ -231,7 +231,7 @@ impl Relaxation {
         left: &mut usize,
     ) -> Result<Option<Certificate>> {
         let spread = n.outcome.ratios(&self.sizes());
-        let mut tried = BTreeSet::new();
+        let mut tried: Vec<Vec<Kernel<S::N>>> = Vec::new();
         for cut in cuts(&spread, true) {
             let own = below(&spread, cut);
             let ranks: Vec<usize> = own.iter().map(Vec::len).collect();
@@ -242,10 +242,11 @@ impl Relaxation {
             let (kernels, true) = kernels(scalars, own, &n.scale, left)? else {
                 continue;
             };
-            if tried.insert(format!("{kernels:?}")) {
+            if !tried.contains(&kernels) {
                 if let Some(c) = self.apart(scalars, value, &kernels, n, size, quick, left)? {
                     return Ok(Some(c));
                 }
+                tried.push(kernels);
             }
         }
         Ok(None)
@@ -556,21 +557,20 @@ impl Relaxation {
                 let ratios = o.ratios(&program.sizes);
                 let list = (cuts(&ratios, true).into_iter().map(|c| (&ratios, c)))
                     .chain(cuts(&spread, false).into_iter().map(|c| (&spread, c)));
-                let mut tried = BTreeSet::new();
+                let mut tried: Vec<Vec<Kernel<S::N>>> = Vec::new();
                 for (spread, cut) in list {
                     let (kernels, true) = kernels(scalars, &below(spread, cut), &f.scale, left)?
                     else {
                         continue;
                     };
-                    if kernels.iter().all(|k| k.pivots.is_empty())
-                        || !tried.insert(format!("{kernels:?}"))
-                    {
+                    if kernels.iter().all(|k| k.pivots.is_empty()) || tried.contains(&kernels) {
                         continue;
                     }
                     let next = f.without(&kernels, left)?;
                     if let Some(c) = self.round(scalars, value, next, None, size, 1, left)? {
                         return Ok(Some(c));
                     }
+                    tried.push(kernels);
                 }
             }
         }

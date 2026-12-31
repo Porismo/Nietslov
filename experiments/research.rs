@@ -1126,6 +1126,12 @@ pub const CATALOG: &[Experiment] = &[
         requires: &[],
         native: Some(experiments::perf_wave3_finite_structural),
     },
+    Experiment {
+        name: "perf-canon",
+        title: "Do Tier 0 Farkas/cubic dissolutions, canonical multiplier/surd/SDP upgrades, SWAR monomials, and fat-LTO codegen elevate Nietslov to full Performance Canon compliance?",
+        requires: &[],
+        native: Some(experiments::perf_canon),
+    },
 ];
 
 /// A study has to say which of its answers have no Lean export. An export

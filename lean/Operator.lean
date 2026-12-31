@@ -35,7 +35,9 @@ theorem linear (a : Rat) (r s p : Row) (B : Nat) :
   | succ i ih => simp only [pair, ih, combine]; grind
 
 theorem empty (p : Row) (B : Nat) : pair (fun _ => 0) p B = 0 := by
-  induction B <;> simp_all [pair] <;> grind
+  induction B with
+  | zero => rfl
+  | succ i ih => simp only [pair, ih]; grind
 
 theorem agrees (r s p : Row) (B N : Nat) (hp : ∀ i ≥ N, p i = 0)
     (eq : ∀ i : Fin N, r i = s i) : pair r p B = pair s p B := by

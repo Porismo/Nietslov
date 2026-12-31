@@ -33,6 +33,40 @@ pub(in crate::goal) struct Found {
     pub proof: Squares,
 }
 
+/// Exact check of trivial rational points (`0`, `1`, `-1` broadcast across all
+/// variables) against the non-strict subsystem (`equal == 0`, `least >= 0`).
+/// If any point satisfies every non-strict row, Stage 1 Positivstellensatz
+/// (without Rabinowitsch inverses) is mathematically infeasible by soundness.
+fn trivial_nonstrict_feasible(s: &Statement) -> bool {
+    // Check x = (0, ..., 0): value of every polynomial is its constant term.
+    let zero_ok = s.equal.iter().all(|p| p.get(Monomial::ONE).is_zero())
+        && s.least.iter().all(|p| !p.get(Monomial::ONE).is_negative());
+    if zero_ok {
+        return true;
+    }
+    // Check x = (1, ..., 1): value of every polynomial is sum of its coefficients.
+    let eval_one = |p: &Poly| -> Q { p.0.values().cloned().sum() };
+    let one_ok = s.equal.iter().all(|p| eval_one(p).is_zero())
+        && s.least.iter().all(|p| !eval_one(p).is_negative());
+    if one_ok {
+        return true;
+    }
+    // Check x = (-1, ..., -1): alternating sum by monomial total degree parity.
+    let eval_neg = |p: &Poly| -> Q {
+        let mut acc = Q::zero();
+        for (m, c) in &p.0 {
+            if m.degree() % 2 == 0 {
+                acc += c;
+            } else {
+                acc -= c;
+            }
+        }
+        acc
+    };
+    s.equal.iter().all(|p| eval_neg(p).is_zero())
+        && s.least.iter().all(|p| !eval_neg(p).is_negative())
+}
+
 impl Statement {
     /// Show that the equations fix the objective.
     pub fn determine(&self, left: &mut usize) -> Result<Option<Found>> {
@@ -229,6 +263,23 @@ impl Statement {
         Ok(None)
     }
 
+    /// Tier 0 Motzkin/Farkas fast check executed before random-start Newton
+    /// witness search: if the linear/strict-linear subsystem already has an
+    /// exact Farkas refutation, no real witness can exist by soundness.
+    pub fn farkas_only(&self, left: &mut usize) -> Result<Option<Squares>> {
+        if !may(Rule::Refutation)
+            || !self.open.is_empty()
+            || !self.least.iter().any(|p| !p.is_zero() && p.degree() <= 1)
+        {
+            return Ok(None);
+        }
+        let mut base = self.clone();
+        base.objective = Poly::default();
+        let mut stage = Stage::new(base.clone(), Field::default());
+        let _ = stage.settle(false, left);
+        base.farkas_refute(&stage, left)
+    }
+
     pub fn refute(&self, left: &mut usize) -> Result<Option<Squares>> {
         if !may(Rule::Refutation) || !self.open.is_empty() {
             return Ok(None);
@@ -238,8 +289,22 @@ impl Statement {
         // Stage 1: direct Positivstellensatz without adding inverses.
         let mut stage = Stage::new(base.clone(), Field::default());
         let _ = stage.settle(false, left);
-        if let Some(proof) = base.refute_stage(&stage, left)? {
+        // Tier 0 dissolution: decide linear / strict-linear real infeasibility
+        // via Motzkin's Transposition Theorem directly into a degree-0/1 exact
+        // `Squares` certificate without invoking SOS/SDP relaxations.
+        if let Some(proof) = base.farkas_refute(&stage, left)? {
             return Ok(Some(proof));
+        }
+        // If `apart` or `strict` rows exist and a trivial exact rational point
+        // already satisfies all non-strict constraints (`equal == 0`, `least >= 0`),
+        // Stage 1 cannot possibly refute `-1` (soundness); skip directly to Stage 2/3.
+        let has_strict = base.strict.iter().any(|&s| s);
+        let stage1_feasible =
+            (!base.apart.is_empty() || has_strict) && trivial_nonstrict_feasible(&stage.s);
+        if !stage1_feasible {
+            if let Some(proof) = base.refute_stage(&stage, left)? {
+                return Ok(Some(proof));
+            }
         }
         // Stage 2: invert nonzero (`apart`) rows via Rabinowitsch trick.
         if !base.apart.is_empty() && base.names.len() + base.apart.len() <= WIDTH {
@@ -331,6 +396,190 @@ impl Statement {
                     return Ok(Some(proof));
                 }
             }
+        }
+        Ok(None)
+    }
+
+    /// Tier 0 Motzkin/Farkas dissolution for linear and strict-linear real
+    /// refutations: finds exact nonnegative multipliers `lambda_i >= 0` for
+    /// linear inequalities `g_i >= 0` and `mu_j` for linear equalities `h_j = 0`
+    /// with `sum lambda_i g_i + sum mu_j h_j = -s` (`s >= 0`) and
+    /// `s + sum_{strict i} lambda_i = 1`. Emits an exact, Lean-verifiable
+    /// `Squares` certificate directly without entering SOS/SDP.
+    fn farkas_refute(&self, stage: &Stage, left: &mut usize) -> Result<Option<Squares>> {
+        let s = &stage.s;
+        let le_lin: Vec<usize> = s
+            .least
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (!p.is_zero() && p.degree() <= 1).then_some(i))
+            .collect();
+        if le_lin.is_empty() {
+            return Ok(None);
+        }
+        let eq_lin: Vec<usize> = s
+            .equal
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (!p.is_zero() && p.degree() <= 1).then_some(i))
+            .collect();
+        let mut var_set = BTreeSet::new();
+        for &i in &le_lin {
+            for m in s.least[i].0.keys() {
+                for (v, _) in m.powers() {
+                    var_set.insert(v);
+                }
+            }
+        }
+        for &j in &eq_lin {
+            for m in s.equal[j].0.keys() {
+                for (v, _) in m.powers() {
+                    var_set.insert(v);
+                }
+            }
+        }
+        let vars: Vec<usize> = var_set.into_iter().collect();
+        let (m_le, m_eq) = (le_lin.len(), eq_lin.len());
+        let s_col = m_le + 2 * m_eq;
+        let n_cols = s_col + 1;
+        // Skip oversized linear subsystems so Farkas stays strictly cheap.
+        if n_cols > 192 || vars.len() > 96 {
+            return Ok(None);
+        }
+        let mut rows: Vec<Vec<Q>> = Vec::with_capacity(vars.len() + 2);
+        // Zero-gradient rows for every variable appearing in the linear subsystem.
+        for &v in &vars {
+            let mv = Monomial::power(v, 1);
+            let mut row = vec![Q::zero(); n_cols + 1];
+            for (k, &i) in le_lin.iter().enumerate() {
+                row[k] = s.least[i].get(mv);
+            }
+            for (k, &j) in eq_lin.iter().enumerate() {
+                let c = s.equal[j].get(mv);
+                row[m_le + k] = c.clone();
+                row[m_le + m_eq + k] = -c;
+            }
+            if row.iter().any(|c| !c.is_zero()) {
+                rows.push(row);
+            }
+        }
+        // Constant row: sum lambda_k g_k(0) + sum mu_k h_k(0) + s = 0.
+        let mut const_row = vec![Q::zero(); n_cols + 1];
+        for (k, &i) in le_lin.iter().enumerate() {
+            const_row[k] = s.least[i].get(Monomial::ONE);
+        }
+        for (k, &j) in eq_lin.iter().enumerate() {
+            let c = s.equal[j].get(Monomial::ONE);
+            const_row[m_le + k] = c.clone();
+            const_row[m_le + m_eq + k] = -c;
+        }
+        const_row[s_col] = Q::one();
+        rows.push(const_row);
+        // Motzkin normalization row: s + sum_{strict k} lambda_k = 1.
+        let mut norm_row = vec![Q::zero(); n_cols + 1];
+        norm_row[s_col] = Q::one();
+        for (k, &i) in le_lin.iter().enumerate() {
+            if s.strict.get(i).copied().unwrap_or(false) {
+                norm_row[k] = Q::one();
+            }
+        }
+        norm_row[n_cols] = Q::one();
+        rows.push(norm_row);
+        // Prefer a non-strict proof (maximizing `s`, i.e., minimizing `-s`) so
+        // no Rabinowitsch inverse is added unless strictness is genuinely needed.
+        let mut cost = vec![Q::zero(); n_cols + 1];
+        cost[s_col] = -Q::one();
+        let found = lend(left, 8, |left| {
+            crate::goal::input::cheapest(rows, cost, left)
+        })?;
+        let Some([y, _]) = found else {
+            return Ok(None);
+        };
+        let one = Poly::constant(Q::one());
+        let s_val = &y[s_col];
+        if s_val.is_positive() {
+            let mut squares = Vec::new();
+            for (k, &i) in le_lin.iter().enumerate() {
+                if y[k].is_positive() {
+                    squares.push(SquareBlock {
+                        rows: vec![i],
+                        basis: vec!["1".into()],
+                        gram: vec![vec![(&y[k] / s_val).to_string()]],
+                    });
+                }
+            }
+            let mut equations = Vec::new();
+            for (k, &j) in eq_lin.iter().enumerate() {
+                let mu = &y[m_le + k] - &y[m_le + m_eq + k];
+                if !mu.is_zero() {
+                    equations.push((j, (mu / s_val).to_string()));
+                }
+            }
+            let proof = Squares {
+                steps: stage.steps.clone(),
+                squares,
+                equations,
+                ..Squares::default()
+            };
+            if self.proves(Field::default(), &one, &proof, left)? {
+                return Ok(Some(proof));
+            }
+            return Ok(None);
+        }
+        // Strict Farkas (`s == 0`): invert one strict row `r` with `lambda_r > 0`.
+        let Some(r_k) = le_lin.iter().enumerate().find_map(|(k, &i)| {
+            (s.strict.get(i).copied().unwrap_or(false) && y[k].is_positive()).then_some(k)
+        }) else {
+            return Ok(None);
+        };
+        if s.names.len() >= WIDTH {
+            return Ok(None);
+        }
+        let r_row = le_lin[r_k];
+        let lam_r = &y[r_k];
+        let mut inv_stage = stage.clone();
+        if inv_stage
+            .apply(
+                Step::Inverse {
+                    strict: true,
+                    row: r_row,
+                },
+                left,
+            )
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let t_idx = inv_stage.s.names.len() - 1;
+        let eq_inv = inv_stage.s.equal.len() - 1;
+        let least_inv = inv_stage.s.least.len() - 1;
+        let mut squares = Vec::new();
+        for (k, &i) in le_lin.iter().enumerate() {
+            if k != r_k && y[k].is_positive() {
+                squares.push(SquareBlock {
+                    rows: vec![i, least_inv],
+                    basis: vec!["1".into()],
+                    gram: vec![vec![(&y[k] / lam_r).to_string()]],
+                });
+            }
+        }
+        let mut equations = Vec::new();
+        for (k, &j) in eq_lin.iter().enumerate() {
+            let mu = &y[m_le + k] - &y[m_le + m_eq + k];
+            if !mu.is_zero() {
+                let mult = Poly::term(Monomial::power(t_idx, 1), mu / lam_r);
+                equations.push((j, mult.write(&inv_stage.s.names)));
+            }
+        }
+        equations.push((eq_inv, "1".into()));
+        let proof = Squares {
+            steps: inv_stage.steps,
+            squares,
+            equations,
+            ..Squares::default()
+        };
+        if self.proves(Field::default(), &one, &proof, left)? {
+            return Ok(Some(proof));
         }
         Ok(None)
     }

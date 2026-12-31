@@ -485,6 +485,52 @@ fn factors(p: &Terms, left: &mut usize) -> Result<Option<Points>> {
     Ok(Some((i, j, points)))
 }
 
+// Fast modular filter: returns false if `p(x) == 0 (mod m)` has no residue
+// root for some small prime `m`, proving zero integer roots in nanoseconds.
+fn has_small_mod_roots(p: &[Int]) -> bool {
+    // Fast mod 2 check: constant term p[0] must be even, or sum of coeffs even.
+    let mut sum_odd = false;
+    for c in p {
+        if c.is_odd() {
+            sum_odd = !sum_odd;
+        }
+    }
+    if p[0].is_odd() && sum_odd {
+        return false;
+    }
+    let mut rem = Vec::with_capacity(p.len());
+    for m in [3i64, 5, 7, 11] {
+        rem.clear();
+        let m_big = Int::from(m);
+        for c in p {
+            let r = match c.to_i64() {
+                Some(v) => v.rem_euclid(m),
+                None => c.mod_floor(&m_big).to_i64().unwrap_or(0),
+            };
+            rem.push(r);
+        }
+        let mut any = false;
+        for x in 0..m {
+            let mut acc = 0i64;
+            for &c in rem.iter().rev() {
+                acc = (acc * x + c) % m;
+            }
+            if acc == 0 {
+                any = true;
+                break;
+            }
+        }
+        if !any {
+            return false;
+        }
+    }
+    true
+}
+
+fn eval_int_horner(p: &[Int], x: &Int) -> Int {
+    p.iter().rev().fold(Int::zero(), |acc, c| acc * x + c)
+}
+
 // Integer roots of a nonzero polynomial.
 fn integer_roots(p: &[Int], left: &mut usize) -> Result<Vec<Int>> {
     let low = p.iter().position(|c| !c.is_zero()).unwrap_or(0);
@@ -518,6 +564,69 @@ fn integer_roots(p: &[Int], left: &mut usize) -> Result<Vec<Int>> {
             }
         }
         p => {
+            // Tier 0 dissolution: reject polynomials with no root mod 2,3,5,7,11
+            // before invoking finite-field polynomial factorization (`real::roots`).
+            if !has_small_mod_roots(p) {
+                return Ok(out);
+            }
+            // For moderate constant terms, solve integer roots directly via the
+            // Integer Root Theorem + Cauchy bound + f(1)/f(-1) divisibility filter.
+            if let Some(a0) = p[0].abs().to_u64().filter(|&v| v <= 1_000_000) {
+                let one = Int::one();
+                let neg_one = -Int::one();
+                let f1 = eval_int_horner(p, &one);
+                if f1.is_zero() {
+                    out.push(one);
+                }
+                let fm1 = eval_int_horner(p, &neg_one);
+                if fm1.is_zero() {
+                    out.push(neg_one);
+                }
+                let lead = p[p.len() - 1].abs();
+                let max_other = p[..p.len() - 1]
+                    .iter()
+                    .map(Signed::abs)
+                    .max()
+                    .unwrap_or_else(Int::zero);
+                let cauchy = (&max_other / &lead)
+                    .to_u64()
+                    .map_or(u64::MAX, |q| q.saturating_add(1));
+                let f1_i128 = f1.to_i128();
+                let fm1_i128 = fm1.to_i128();
+                let limit = a0.isqrt();
+                let mut found = Vec::new();
+                for d in 1..=limit {
+                    if a0 % d != 0 {
+                        continue;
+                    }
+                    let q = a0 / d;
+                    let cands = if q == d { [d, 0] } else { [d, q] };
+                    for &u in &cands {
+                        if u <= 1 || u > cauchy {
+                            continue;
+                        }
+                        for r in [u as i128, -(u as i128)] {
+                            if let Some(v1) = f1_i128 {
+                                if v1 != 0 && v1 % (r - 1) != 0 {
+                                    continue;
+                                }
+                            }
+                            if let Some(vm1) = fm1_i128 {
+                                if vm1 != 0 && vm1 % (r + 1) != 0 {
+                                    continue;
+                                }
+                            }
+                            let r_int = Int::from(r);
+                            if eval_int_horner(p, &r_int).is_zero() {
+                                found.push(r_int);
+                            }
+                        }
+                    }
+                }
+                out.extend(found);
+                out.sort();
+                return Ok(out);
+            }
             let found = roots(p, left)?;
             let whole = found.iter().filter_map(|x| x.exact());
             out.extend(whole.filter(|x| x.is_integer()).map(Q::to_integer));

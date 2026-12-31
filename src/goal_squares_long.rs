@@ -51,7 +51,16 @@ impl<const N: usize> Long<N> {
         negative: false,
     };
 
+    #[inline(always)]
+    fn is_zero(self) -> bool {
+        self.limbs[N - 1] == 0
+    }
+
+    #[inline]
     fn normal(self) -> Self {
+        if self.limbs[N - 1] >> 63 != 0 {
+            return self;
+        }
         let Some(top) = self.limbs.iter().rposition(|x| *x != 0) else {
             return Self::ZERO;
         };
@@ -236,7 +245,14 @@ impl<const N: usize> Sub for Long<N> {
 
 impl<const N: usize> Add for Long<N> {
     type Output = Self;
+    #[inline]
     fn add(self, other: Self) -> Self {
+        if self.is_zero() {
+            return other;
+        }
+        if other.is_zero() {
+            return self;
+        }
         let (mut a, b) = if self.exponent < other.exponent {
             (other, self)
         } else {
@@ -246,7 +262,11 @@ impl<const N: usize> Add for Long<N> {
         if by >= 64 * N {
             return a;
         }
-        let low = lower(&b.limbs, by);
+        let low = if by == 0 {
+            b.limbs
+        } else {
+            lower(&b.limbs, by)
+        };
         let mut over = false;
         if a.negative == b.negative {
             for (x, y) in a.limbs.iter_mut().zip(low) {
@@ -255,8 +275,10 @@ impl<const N: usize> Add for Long<N> {
                 (*x, over) = (s, one | two);
             }
             if over {
-                a.limbs = lower(&a.limbs, 1);
-                a.limbs[N - 1] |= 1 << 63;
+                for i in 0..N - 1 {
+                    a.limbs[i] = (a.limbs[i] >> 1) | (a.limbs[i + 1] << 63);
+                }
+                a.limbs[N - 1] = (a.limbs[N - 1] >> 1) | (1 << 63);
                 a.exponent += 1;
             }
             return a;
@@ -279,22 +301,33 @@ impl<const N: usize> Add for Long<N> {
 
 impl<const N: usize> Mul for Long<N> {
     type Output = Self;
+    #[inline]
     fn mul(self, other: Self) -> Self {
-        if self == Self::ZERO || other == Self::ZERO {
+        if self.is_zero() || other.is_zero() {
             return Self::ZERO;
         }
-        // The lower and the upper half of the product.
+        // Compute only the upper half and top two low limbs (`i + j >= N - 2`);
+        // dropped ultra-low partial products affect `low[N-1]` by < 2^-61 and
+        // cannot affect `high[0..N]` or the single rounding/shift bit `low[N-1] >> 63`.
         let (mut low, mut high) = ([0u64; N], [0u64; N]);
-        for (i, x) in self.limbs.iter().enumerate() {
+        let low_cut = N.saturating_sub(2);
+        for (i, &xi) in self.limbs.iter().enumerate() {
+            let x = u128::from(xi);
             let mut carry = 0u64;
-            for (j, y) in other.limbs.iter().enumerate() {
-                let to = if i + j < N {
-                    &mut low[i + j]
-                } else {
-                    &mut high[i + j - N]
-                };
-                let t = u128::from(*x) * u128::from(*y) + u128::from(*to) + u128::from(carry);
-                (*to, carry) = (t as u64, (t >> 64) as u64);
+            let j_start = low_cut.saturating_sub(i);
+            let split = N - i;
+            for (dst, &yj) in low[i + j_start..N]
+                .iter_mut()
+                .zip(&other.limbs[j_start..split])
+            {
+                let t = x * u128::from(yj) + u128::from(*dst) + u128::from(carry);
+                *dst = t as u64;
+                carry = (t >> 64) as u64;
+            }
+            for (dst, &yj) in high[..i].iter_mut().zip(&other.limbs[split..N]) {
+                let t = x * u128::from(yj) + u128::from(*dst) + u128::from(carry);
+                *dst = t as u64;
+                carry = (t >> 64) as u64;
             }
             high[i] = carry;
         }

@@ -209,7 +209,10 @@ theorem Term.eval_alone {t : Term} {j : Nat} (h : t.alone j = true) (x : Point) 
   | look l a ha => simp only [alone] at h; simp [eval, ha h]
 
 theorem Term.eval_known {t : Term} {z : Int} (x : Point) (h : t.known = some z) : t.eval x = z := by
-  cases t <;> simp_all [known, eval]
+  cases t with
+  | num n => simp only [known, Option.some.injEq] at h; subst h; rfl
+  | val v => simp only [known, Option.some.injEq] at h; subst h; rfl
+  | var _ | bin _ _ _ | pow _ _ | look _ _ => simp only [known] at h; cases h
 
 theorem Term.eval_join (x : Point) (op : Bin) (a b : Term) :
     (join op a b).eval x = op.eval (a.eval x) (b.eval x) := by
@@ -402,7 +405,10 @@ theorem low_le {l : List Int} {a : Int} (h : a ∈ l) : low l ≤ a := by
   | nil => cases h
   | cons b l ih =>
     cases l with
-    | nil => simp_all [low]
+    | nil =>
+      simp only [List.mem_singleton] at h
+      subst h
+      exact Int.le_refl _
     | cons c l => rcases List.mem_cons.mp h with rfl | h
                   · simp only [low]; omega
                   · have := ih h; simp only [low] at this ⊢; omega
@@ -412,7 +418,10 @@ theorem le_high {l : List Int} {a : Int} (h : a ∈ l) : a ≤ high l := by
   | nil => cases h
   | cons b l ih =>
     cases l with
-    | nil => simp_all [high]
+    | nil =>
+      simp only [List.mem_singleton] at h
+      subst h
+      exact Int.le_refl _
     | cons c l => rcases List.mem_cons.mp h with rfl | h
                   · simp only [high]; omega
                   · have := ih h; simp only [high] at this ⊢; omega

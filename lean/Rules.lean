@@ -896,8 +896,22 @@ noncomputable def same (a b : V) : Bool :=
       eqb x y && (Nat.beq d e && !Nat.beq d 0)
 
 theorem same_eq {a b : V} (h : same a b = true) : a = b ∧ a ≠ .bad ∧ Is a.number a := by
-  cases a <;> cases b <;> simp_all [same, V.split, eqb_iff, Is, V.number]
-  exact Nat.ne_of_beq_eq_false (h.2.1 ▸ h.2.2)
+  cases a with
+  | bad => simp only [same, V.split] at h; cases h
+  | int x =>
+    cases b with
+    | bad | frac _ _ => simp only [same, V.split] at h; cases h
+    | int y =>
+      simp only [same, V.split, eqb_iff] at h
+      subst h
+      exact ⟨rfl, V.noConfusion, rfl⟩
+  | frac x d =>
+    cases b with
+    | bad | int _ => simp only [same, V.split] at h; cases h
+    | frac y e =>
+      simp only [same, V.split, Bool.and_eq_true, Bool.not_eq_true', eqb_iff, Nat.beq_eq] at h
+      obtain ⟨rfl, rfl, hd⟩ := h
+      exact ⟨rfl, V.noConfusion, Nat.ne_of_beq_eq_false hd, rfl⟩
 theorem Is.number {r : Rat} {v : V} (h : Is r v) (hv : v ≠ .bad) : r = v.number := by
   cases v with
   | bad => exact absurd rfl hv

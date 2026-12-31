@@ -484,6 +484,16 @@ fn direct(
         let Some(divisors) = lend(left, 2, |left| s.divisors(left))? else {
             return Ok(None);
         };
+        if let Some(mut proof) = s.farkas_only(left)? {
+            proof.divisors = divisors;
+            return Ok(Some(Certificate {
+                projection: Some(Projection {
+                    identity: vec![proof],
+                    ..Projection::default()
+                }),
+                ..Certificate::direct(text, Answer::Empty)
+            }));
+        }
         if let Some((field, x)) = lend(left, 4, |left| s.witness(p.vars.len(), left))? {
             let values = s.example_map(&p, &field, &x);
             return Ok(Some(Certificate::direct(text, Answer::Witness { values })));

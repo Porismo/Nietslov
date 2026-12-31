@@ -117,11 +117,8 @@ fn axpy<T: Real>(out: &mut [T], c: T, x: &[T]) {
     }
 }
 
-pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
+fn cholesky_into<T: Real>(a: &[T], n: usize, l: &mut [T], by: &mut [T]) -> bool {
     let zero = T::of(0.0);
-    let mut l = vec![zero; n * n];
-    // Dividing by the diagonal is slow, so it is done once.
-    let mut by = vec![zero; n];
     for i in 0..n {
         let (head, row) = l.split_at_mut(i * n);
         for j in 0..=i {
@@ -129,7 +126,7 @@ pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
             if i == j {
                 let s = s - T::dot(&row[..i], &row[..i]);
                 if s.partial_cmp(&zero) != Some(Ordering::Greater) {
-                    return None;
+                    return false;
                 }
                 row[i] = s.sqrt();
                 by[i] = T::of(1.0) / row[i];
@@ -139,7 +136,15 @@ pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
             }
         }
     }
-    Some(l)
+    true
+}
+
+pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
+    let zero = T::of(0.0);
+    let mut l = vec![zero; n * n];
+    // Dividing by the diagonal is slow, so it is done once.
+    let mut by = vec![zero; n];
+    cholesky_into(a, n, &mut l, &mut by).then_some(l)
 }
 
 fn inverse<T: Real>(l: &[T], n: usize) -> Matrix<T> {
@@ -165,9 +170,9 @@ fn inverse<T: Real>(l: &[T], n: usize) -> Matrix<T> {
     out
 }
 
-fn multiply<T: Real>(a: &[T], b: &[T], n: usize) -> Matrix<T> {
+fn multiply_into<T: Real>(a: &[T], b: &[T], n: usize, c: &mut [T]) {
     let zero = T::of(0.0);
-    let mut c = vec![zero; n * n];
+    c[..n * n].fill(zero);
     for i in 0..n {
         for k in 0..n {
             let v = a[i * n + k];
@@ -176,6 +181,11 @@ fn multiply<T: Real>(a: &[T], b: &[T], n: usize) -> Matrix<T> {
             }
         }
     }
+}
+
+fn multiply<T: Real>(a: &[T], b: &[T], n: usize) -> Matrix<T> {
+    let mut c = vec![T::of(0.0); n * n];
+    multiply_into(a, b, n, &mut c);
     c
 }
 
@@ -221,13 +231,42 @@ fn largest<'a, T: Real + 'a>(x: impl IntoIterator<Item = &'a T>) -> f64 {
 /// the edge anyway, so a rough length is enough.
 const LOOKS: u32 = 6;
 
+/// Reusable scratch buffers for zero-allocation line-search and Schur assembly.
+struct Scratch<T> {
+    t: Vec<T>,
+    l: Vec<T>,
+    by: Vec<T>,
+    u: Vec<T>,
+}
+
+impl<T: Real> Scratch<T> {
+    fn new(max_n: usize) -> Self {
+        let zero = T::of(0.0);
+        Self {
+            t: vec![zero; max_n * max_n],
+            l: vec![zero; max_n * max_n],
+            by: vec![zero; max_n],
+            u: vec![zero; max_n * max_n],
+        }
+    }
+}
+
 /// The longest step, up to one, that keeps every block positive.
-fn reach<T: Real>(x: &[Matrix<T>], d: &[Matrix<T>], sizes: &[usize]) -> f64 {
-    let inside = |a: f64| {
+fn reach<T: Real>(
+    x: &[Matrix<T>],
+    d: &[Matrix<T>],
+    sizes: &[usize],
+    scratch: &mut Scratch<T>,
+) -> f64 {
+    let mut inside = |a: f64| {
         let a = T::of(a);
         x.iter().zip(d).zip(sizes).all(|((x, d), &n)| {
-            let t: Matrix<T> = x.iter().zip(d).map(|(p, q)| *p + a * *q).collect();
-            cholesky(&t, n).is_some()
+            let nn = n * n;
+            let t = &mut scratch.t[..nn];
+            for ((dst, p), q) in t.iter_mut().zip(x).zip(d) {
+                *dst = *p + a * *q;
+            }
+            cholesky_into(t, n, &mut scratch.l[..nn], &mut scratch.by[..n])
         })
     };
     if inside(1.0) {
@@ -359,23 +398,35 @@ impl<T: Real> Program<T> {
         self.rows.iter().map(|r| inner(r, x, &self.sizes)).collect()
     }
 
-    // Entry (r, s) is row r * X * row s * inverse of Z.
-    fn schur(&self, x: &[Matrix<T>], inv: &[Matrix<T>]) -> Matrix<T> {
-        let (m, zero) = (self.rows.len(), T::of(0.0));
-        let mut out = vec![zero; m * m];
+    fn block_users(&self) -> Vec<Vec<(usize, usize)>> {
         let mut users = vec![vec![]; self.sizes.len()];
         for (r, row) in self.rows.iter().enumerate() {
             for (at, (b, _)) in row.iter().enumerate() {
                 users[*b].push((r, at));
             }
         }
+        users
+    }
+
+    // Entry (r, s) is row r * X * row s * inverse of Z.
+    fn schur(
+        &self,
+        x: &[Matrix<T>],
+        inv: &[Matrix<T>],
+        users: &[Vec<(usize, usize)>],
+        scratch: &mut Scratch<T>,
+    ) -> Matrix<T> {
+        let (m, zero) = (self.rows.len(), T::of(0.0));
+        let mut out = vec![zero; m * m];
         for (b, users) in users.iter().enumerate() {
             let n = self.sizes[b];
+            let nn = n * n;
             let (x, inv) = (&x[b], &inv[b]);
             for (k, &(s, at)) in users.iter().enumerate() {
                 let entries = &self.rows[s][at].1;
-                let mut u = vec![zero; n * n];
+                let u = &mut scratch.u[..nn];
                 if 2 * entries.len() <= n {
+                    u.fill(zero);
                     let mut add = |p: usize, q: usize, v: T| {
                         for i in 0..n {
                             let t = v * x[i * n + p];
@@ -389,14 +440,15 @@ impl<T: Real> Program<T> {
                         }
                     }
                 } else {
-                    let mut t = vec![zero; n * n];
+                    let t = &mut scratch.t[..nn];
+                    t.fill(zero);
                     for &(p, q, v) in entries {
                         axpy(&mut t[p * n..p * n + n], v, &inv[q * n..q * n + n]);
                         if p != q {
                             axpy(&mut t[q * n..q * n + n], v, &inv[p * n..p * n + n]);
                         }
                     }
-                    u = multiply(x, &t, n);
+                    multiply_into(x, t, n, u);
                 }
                 for &(r, at) in &users[k..] {
                     let mut sum = zero;
@@ -455,6 +507,9 @@ impl<T: Real> Program<T> {
         };
         let (mut x, mut y, mut z) = (identity(big), vec![zero; m], identity(high));
         let cost = self.costs();
+        let users = self.block_users();
+        let max_n = sizes.iter().copied().max().unwrap_or(0);
+        let mut scratch = Scratch::new(max_n);
         let (right, scale) = (1.0 + largest(&self.right), 1.0 + norm(&self.cost));
         let mut best: Option<(f64, Outcome<T>)> = None;
         let mut settled = 0;
@@ -522,7 +577,7 @@ impl<T: Real> Program<T> {
                     break;
                 }
             }
-            let factor = Factor::new(self.schur(&x, &inv), m);
+            let factor = Factor::new(self.schur(&x, &inv, &users, &mut scratch), m);
             let around = |d: &[Matrix<T>], e: &[Matrix<T>]| -> Vec<Matrix<T>> {
                 let parts = d.iter().zip(e).zip(&inv).zip(sizes);
                 parts
@@ -560,7 +615,10 @@ impl<T: Real> Program<T> {
                 direction(mean, None)
             } else {
                 let (ax, _, az) = direction(zero, None);
-                let (p, d) = (reach(&x, &ax, sizes), reach(&z, &az, sizes));
+                let (p, d) = (
+                    reach(&x, &ax, sizes, &mut scratch),
+                    reach(&z, &az, sizes, &mut scratch),
+                );
                 let (by, own) = (T::of(p), T::of(d));
                 let mut after = zero;
                 for b in 0..sizes.len() {
@@ -577,7 +635,10 @@ impl<T: Real> Program<T> {
                 direction(T::of(pull) * mean, Some([&ax, &az]))
             };
             let near = |a: f64| if a >= 1.0 { 1.0 } else { 0.95 * a };
-            let (p, d) = (near(reach(&x, &dx, sizes)), near(reach(&z, &dz, sizes)));
+            let (p, d) = (
+                near(reach(&x, &dx, sizes, &mut scratch)),
+                near(reach(&z, &dz, sizes, &mut scratch)),
+            );
             for b in 0..sizes.len() {
                 axpy(&mut x[b], T::of(p), &dx[b]);
                 axpy(&mut z[b], T::of(d), &dz[b]);

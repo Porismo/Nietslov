@@ -51,13 +51,48 @@ impl Monomial {
             .all(|(a, b)| fits(*a, *b) && fits(a >> 8, b >> 8))
     }
     pub fn join(self, o: Self) -> Self {
-        o.powers().fold(self, |m, (i, k)| {
-            m.times(Self::power(i, k.saturating_sub(m.get(i))))
-        })
+        // SWAR byte-wise max across all 63 exponent lanes (portable safe Rust).
+        let max_half = |a: u128, b: u128| {
+            let diff = (a | GUARD) - b;
+            let ge = diff & GUARD;
+            let mask = ge - (ge >> 8);
+            b ^ ((a ^ b) & mask)
+        };
+        let mut out = [0u128; WORDS];
+        for w in 0..WORDS {
+            let (a, b) = (self.0[w], o.0[w]);
+            let lo = max_half(a & LANES, b & LANES);
+            let hi = max_half((a >> 8) & LANES, (b >> 8) & LANES);
+            out[w] = lo | (hi << 8);
+        }
+        // Recompute total degree in byte 0 of word 0 by summing all 63 exponent
+        // bytes in u16 lanes (no overflow possible: max lane sum <= 4 * 510).
+        out[0] &= !0xff;
+        let mut sum: u128 = 0;
+        for w in out {
+            sum += (w & LANES) + ((w >> 8) & LANES);
+        }
+        sum += sum >> 64;
+        sum += sum >> 32;
+        sum += sum >> 16;
+        out[0] |= sum & 0xff;
+        Self(out)
     }
     /// The exponents modulo two.
     pub fn signs(self) -> u64 {
-        self.powers().fold(0, |g, (i, k)| g | u64::from(k & 1) << i)
+        // Pack the LSB of each of 8 bytes in a u64 into bits 0..8 via one multiply.
+        #[inline]
+        fn pack8(x: u64) -> u64 {
+            ((x & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080)) >> 56
+        }
+        let mut bits = 0u64;
+        for (w, &word) in self.0.iter().enumerate() {
+            let lo = pack8(word as u64);
+            let hi = pack8((word >> 64) as u64);
+            bits |= (lo | (hi << 8)) << (16 * w);
+        }
+        // Byte 0 of word 0 is the total degree; variables 0..63 occupy bytes 1..64.
+        bits >> 1
     }
     pub fn powers(self) -> impl Iterator<Item = (usize, u32)> {
         let mut rest = self.0;
@@ -476,6 +511,45 @@ mod tests {
         assert_eq!(p.write(&names), "-3/2 + x*y1^2 + 5*x^3");
         for bad in ["", "z", "x*x", "x^0", "0*x", "x + x", "1/0", "x^61", "2*3"] {
             assert!(Poly::read(bad, &names).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn swar_join_and_signs_match_reference() {
+        let mut seed = 0x517c_c1b7_2722_0a95u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let rand_mono = |next: &mut dyn FnMut() -> u64| {
+            let mut m = Monomial::ONE;
+            let mut rem = DEGREE;
+            let terms = (next() % 8) as usize;
+            for _ in 0..terms {
+                if rem == 0 {
+                    break;
+                }
+                let var = (next() as usize) % WIDTH;
+                let max_add = rem.min(12);
+                let k = ((next() as u32) % max_add) + 1;
+                if m.get(var) + k <= DEGREE && m.degree() + k <= DEGREE {
+                    m = m.times(Monomial::power(var, k));
+                    rem -= k;
+                }
+            }
+            m
+        };
+        for _ in 0..2000 {
+            let a = rand_mono(&mut next);
+            let b = rand_mono(&mut next);
+            let ref_join = b.powers().fold(a, |m, (i, k)| {
+                m.times(Monomial::power(i, k.saturating_sub(m.get(i))))
+            });
+            assert_eq!(a.join(b), ref_join);
+            assert_eq!(b.join(a), ref_join);
+            let ref_signs = a.powers().fold(0u64, |g, (i, k)| g | u64::from(k & 1) << i);
+            assert_eq!(a.signs(), ref_signs);
         }
     }
     #[test]

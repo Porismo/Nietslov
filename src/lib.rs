@@ -1,4 +1,5 @@
 //! Exact linear, relational and finite representations.
+#![forbid(unsafe_code)]
 pub mod affine;
 pub mod closure;
 pub mod exclusion;

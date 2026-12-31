@@ -38,24 +38,30 @@ with a reproducible experiment in the same pull request.**
 - Keep reusable behavior in the package. Keep the question, setup, controls
   and evidence in the experiment.
 
-## Keep the hot path hot
+## Dissolve the hot path
 
-- Follow the eight structural principles and six verifiable invariants in
-  [`docs/performance-rubric.md`](docs/performance-rubric.md) across every
-  engine: decompose and block-triangularize coupled systems before solving,
-  factor polynomials to primitive irreducibles before isolation/projection/
-  dispersion, eliminate intermediate expression swell via fraction-free /
-  modular-CRT / $p$-adic / subtraction-free arithmetic, prefer sign-variation
-  and linear-algebra minimalism over remainder chains, quotient by symmetry
-  and cache canonical invariants, carry witnesses in a single pass without
-  redundant re-discovery, avoid AST-to-text round-trips and full-vector scans,
-  and pre-charge bit-length work before allocating large numbers.
-- Factor independent subproblems and common expressions wherever applicable.
-  Prepare, validate and compile once. Keep parsing, serialization, setup and
+- Nietslov follows the **Four-Tier Performance Canon** in
+  [`docs/performance-rubric.md`](docs/performance-rubric.md) under four
+  declared profiles: **`Strict-Exact`** (exactness & search; document any
+  uncertified float early-exit gate explicitly as a completeness trade-off),
+  **`Safe-Rust Exact-BigInt`** (`#![forbid(unsafe_code)]`, zero explicit SIMD
+  intrinsics, `[profile.release]` with `lto = "fat"` and `codegen-units = 1`,
+  keeping `panic = "unwind"` for the PyO3 `bindings/` crate),
+  **`Worker-Invariant Parallel`**, and **`Replay-Dominant`** (zero
+  `sorry`/`axiom`/`native_decide`/`simp_all`/`interval_cases` in `lean/*.lean`).
+- Work top-down from **Tier 0 (dissolve the hot path)** to **Tier 3 (execute
+  the residual floor)**: prefer coordinate bijections, packed word arithmetic,
+  closed-form certificates (Motzkin/Farkas, hypergeometric/C-finite, modular
+  filters), full structural decomposition & irreducible factorization,
+  canonical symmetry quotienting, single-pass witness-carrying & swell-free
+  arithmetic, and zero-allocation flat layouts over micro-tuning brute force.
+- Prepare, validate and compile once. Keep parsing, serialization, setup and
   evidence gathering outside repeated computation.
-- Measure the changed path against its predecessor in release mode. Report
-  the workload, results, work counts and any regressions. Verify equality
-  independently of timings.
+- Measure changed paths against the unmodified release baseline in alternating
+  fresh-process pairs. Report exact output parity (independently of timings),
+  `work` counts, wall time, CPU time, peak RSS, and any regressions. Enforce
+  only fast, deterministic, zero-flake invariants in CI (`tests/perf_canon.rs`)
+  —never flaky wall-clock merge blocks.
 
 ## One engine
 

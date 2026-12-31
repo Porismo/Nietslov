@@ -123,6 +123,33 @@ Fibonacci), confirming standalone Lean 4.37.1 inductive proof export on
 rational/exponential-polynomial sums and rational-root recurrences and verifying
 that three tampered certificates fail replay.
 
+## Performance Canon rollout
+
+Run `nietslov run perf-canon --output results` outside the checkout. The
+[study](perf_canon.rs) verifies exact answers, native replay, standalone Lean
+4.37.1 proof exports, work boundaries (`work` reproduces, `work - 1` exhausts),
+and release-mode timings for Nietslov's Four-Tier Performance Canon adoption
+(`docs/performance-rubric.md`, enforced deterministically by
+`tests/perf_canon.rs`): Tier 0 Motzkin/Farkas closed-form linear &
+strict-linear real refutation hoisted before witness search
+(`goal_squares.rs`, `goal_squares_solve.rs`), Tier 0 modular +
+Integer-Root-Theorem cubic dissolution (`goal_integers.rs`), Tier 0/1
+`Split` structural admissibility + `F_p` linear-tangent obstruction over
+`Q(sqrt(d))` + Pigeonhole single-equation forcing + canonical state memoization
++ `f64` critical-point exact-`Surd` counterexample screen + `F_p` modular
+squarefree certification + integer pseudo-remainder Sturm chains
+(`goal_multipliers.rs`, `goal_multiplier_pieces.rs`), Tier 1 connected-component
+`RurProof` decomposition with modular Lean 4.37.1 proof export (`goal_grobner.rs`),
+precomputed `SMALL` lookup table + native `i64` `convergent_small` + single-pass
+Baur–Strassen value+gradient (`goal_multiplier_search.rs`), O(1) rational fast
+paths (`goal_surd.rs`), Tier 2/3 fast `Long<N>` arithmetic
+(`goal_squares_long.rs`), portable SWAR `u128` `Monomial::join`/`signs`
+(`goal_squares_polynomial.rs`), zero-alloc IPM scratch buffers
+(`goal_squares_numeric.rs`), structural `Kernel` deduplication
+(`goal_squares_round.rs`), flat `Vec<u64>` modular matrices (`linear.rs`,
+`goal_grobner.rs`), `#![forbid(unsafe_code)]`, gold-standard `lto = "fat"` +
+`codegen-units = 1` release codegen, and zero-`simp_all` Lean library hygiene.
+
 ## Wave 3-B finite solver structural performance
 
 Run `nietslov run perf-wave3-finite-structural --output results` outside the
