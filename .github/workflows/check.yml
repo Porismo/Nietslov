@@ -10,10 +10,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check formatting and lints
+      - name: Check formatting, lints, and Perf-Canon gates
         run: |
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --test perf_canon
       - name: Install pinned Lean
         uses: ./.github/actions/lean
       - name: Test the library and CLI, including the Lean proofs
