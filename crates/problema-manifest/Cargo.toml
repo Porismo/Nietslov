@@ -20,3 +20,9 @@ serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order
 sha2 = "0.10"
 
 [workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

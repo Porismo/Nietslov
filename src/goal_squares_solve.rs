@@ -736,8 +736,10 @@ pub(super) struct Climb<'a> {
     /// Permutations that keep the question, once they are needed.
     group: Option<Vec<Permutation>>,
     pub(super) dice: Dice,
-    /// The programs that were solved without success.
-    done: BTreeSet<u64>,
+    /// The programs that were solved without success, indexed by hash and
+    /// checked by exact structural equality (never hash-only skipping).
+    /// Stored via `Rc<Relaxation>` so recording a seen relaxation performs zero deep clones.
+    done: HashMap<u64, Vec<Rc<Relaxation>>>,
     /// The last bound in each view, with points that meet its rows.
     last: Vec<(Rc<View>, Reach, Samples)>,
     /// Views whose best bound is only reached where a strict row is zero.
@@ -769,7 +771,7 @@ impl<'a> Climb<'a> {
             point: None,
             group: None,
             dice: Dice::new(1),
-            done: BTreeSet::new(),
+            done: HashMap::new(),
             last: vec![],
             edge: vec![],
             below: None,
@@ -952,9 +954,12 @@ impl<'a> Climb<'a> {
         let Some(r) = v.relax(reach, ideal, left)? else {
             return Ok((None, false));
         };
-        if !self.done.insert(r.print()) {
+        let r = Rc::new(r);
+        let bucket = self.done.entry(r.print()).or_default();
+        if bucket.iter().any(|seen| seen.same_as(&r)) {
             return Ok((None, false));
         }
+        bucket.push(Rc::clone(&r));
         let mut size = v.size.clone();
         let Some(mut n) = r.numeric(&size, left)? else {
             return Ok((None, false));

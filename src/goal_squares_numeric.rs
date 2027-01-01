@@ -147,12 +147,14 @@ pub(super) fn cholesky<T: Real>(a: &[T], n: usize) -> Option<Matrix<T>> {
     cholesky_into(a, n, &mut l, &mut by).then_some(l)
 }
 
-fn inverse<T: Real>(l: &[T], n: usize) -> Matrix<T> {
+fn inverse_into<T: Real>(l: &[T], n: usize, low: &mut [T], out: &mut [T]) {
     // Rows of the inverse of the triangular factor, then their products.
     let (zero, one) = (T::of(0.0), T::of(1.0));
-    let mut low = vec![zero; n * n];
+    let nn = n * n;
+    low[..nn].fill(zero);
+    out[..nn].fill(zero);
     for i in 0..n {
-        let (head, row) = low.split_at_mut(i * n);
+        let (head, row) = low[..nn].split_at_mut(i * n);
         for k in 0..i {
             axpy(&mut row[..=k], -l[i * n + k], &head[k * n..=k * n + k]);
         }
@@ -160,14 +162,12 @@ fn inverse<T: Real>(l: &[T], n: usize) -> Matrix<T> {
         let d = one / l[i * n + i];
         row[..=i].iter_mut().for_each(|v| *v = *v * d);
     }
-    let mut out = vec![zero; n * n];
     for k in 0..n {
         let row = &low[k * n..=k * n + k];
         for i in 0..=k {
             axpy(&mut out[i * n..=i * n + k], row[i], row);
         }
     }
-    out
 }
 
 fn multiply_into<T: Real>(a: &[T], b: &[T], n: usize, c: &mut [T]) {
@@ -183,10 +183,19 @@ fn multiply_into<T: Real>(a: &[T], b: &[T], n: usize, c: &mut [T]) {
     }
 }
 
-fn multiply<T: Real>(a: &[T], b: &[T], n: usize) -> Matrix<T> {
-    let mut c = vec![T::of(0.0); n * n];
-    multiply_into(a, b, n, &mut c);
-    c
+fn around_into<T: Real>(
+    d: &[Matrix<T>],
+    e: &[Matrix<T>],
+    inv: &[Matrix<T>],
+    sizes: &[usize],
+    tmp: &mut [T],
+    out: &mut [Matrix<T>],
+) {
+    for b in 0..sizes.len() {
+        let n = sizes[b];
+        multiply_into(&d[b], &e[b], n, tmp);
+        multiply_into(tmp, &inv[b], n, &mut out[b]);
+    }
 }
 
 fn symmetric<T: Real>(a: &mut [T], n: usize) {
@@ -362,9 +371,11 @@ impl<T: Real> Factor<T> {
 }
 
 impl<T: Real> Program<T> {
-    fn adjoint(&self, y: &[T]) -> Vec<Matrix<T>> {
-        let zero = |n: &usize| vec![T::of(0.0); n * n];
-        let mut out: Vec<_> = self.sizes.iter().map(zero).collect();
+    fn adjoint_into(&self, y: &[T], out: &mut [Matrix<T>]) {
+        let zero = T::of(0.0);
+        for blk in out.iter_mut() {
+            blk.fill(zero);
+        }
         for (row, &w) in self.rows.iter().zip(y) {
             for (b, entries) in row {
                 let (n, to) = (self.sizes[*b], &mut out[*b]);
@@ -376,6 +387,12 @@ impl<T: Real> Program<T> {
                 }
             }
         }
+    }
+
+    fn adjoint(&self, y: &[T]) -> Vec<Matrix<T>> {
+        let zero = |n: &usize| vec![T::of(0.0); n * n];
+        let mut out: Vec<_> = self.sizes.iter().map(zero).collect();
+        self.adjoint_into(y, &mut out);
         out
     }
 
@@ -394,8 +411,10 @@ impl<T: Real> Program<T> {
         out
     }
 
-    fn apply(&self, x: &[Matrix<T>]) -> Vec<T> {
-        self.rows.iter().map(|r| inner(r, x, &self.sizes)).collect()
+    fn apply_into(&self, x: &[Matrix<T>], out: &mut [T]) {
+        for (dst, r) in out.iter_mut().zip(&self.rows) {
+            *dst = inner(r, x, &self.sizes);
+        }
     }
 
     fn block_users(&self) -> Vec<Vec<(usize, usize)>> {
@@ -510,29 +529,58 @@ impl<T: Real> Program<T> {
         let users = self.block_users();
         let max_n = sizes.iter().copied().max().unwrap_or(0);
         let mut scratch = Scratch::new(max_n);
+        let zero_blocks =
+            || -> Vec<Matrix<T>> { sizes.iter().map(|&n| vec![zero; n * n]).collect() };
+        let mut factors = zero_blocks();
+        let mut inv = zero_blocks();
+        let mut back = zero_blocks();
+        let mut open = zero_blocks();
+        let mut ahead_blocks = zero_blocks();
+        let mut rest = vec![zero; m];
+        let mut applied = vec![zero; m];
+        let mut ahead = vec![zero; m];
+        let mut traces = vec![zero; m];
+        let mut dir_tmp = vec![zero; max_n * max_n];
+        let mut dir_right = vec![zero; m];
+        let mut extra_applied = vec![zero; m];
+        let mut extra_blocks = zero_blocks();
+        let mut ax = zero_blocks();
+        let mut az = zero_blocks();
+        let mut dx = zero_blocks();
+        let mut dz = zero_blocks();
         let (right, scale) = (1.0 + largest(&self.right), 1.0 + norm(&self.cost));
         let mut best: Option<(f64, Outcome<T>)> = None;
         let mut settled = 0;
         for _ in 0..rounds {
             spend(left, effort)?;
-            let factors: Option<Vec<_>> =
-                z.iter().zip(sizes).map(|(z, &n)| cholesky(z, n)).collect();
-            let Some(factors) = factors else { break };
-            let inv: Vec<_> = factors
-                .iter()
-                .zip(sizes)
-                .map(|(l, &n)| inverse(l, n))
-                .collect();
-            let rest: Vec<_> = (self.right.iter().zip(self.apply(&x)))
-                .map(|(b, a)| *b - a)
-                .collect();
-            let back = self.adjoint(&y);
-            let open: Vec<Matrix<T>> = (0..sizes.len())
-                .map(|b| {
-                    let parts = cost[b].iter().zip(&z[b]).zip(&back[b]);
-                    parts.map(|((c, z), a)| *c - *z - *a).collect()
-                })
-                .collect();
+            let mut spd = true;
+            for b in 0..sizes.len() {
+                let n = sizes[b];
+                if !cholesky_into(&z[b], n, &mut factors[b], &mut scratch.by) {
+                    spd = false;
+                    break;
+                }
+            }
+            if !spd {
+                break;
+            }
+            for b in 0..sizes.len() {
+                inverse_into(&factors[b], sizes[b], &mut scratch.t, &mut inv[b]);
+            }
+            self.apply_into(&x, &mut applied);
+            for k in 0..m {
+                rest[k] = self.right[k] - applied[k];
+            }
+            self.adjoint_into(&y, &mut back);
+            for b in 0..sizes.len() {
+                for ((o, (&c, &zv)), &av) in open[b]
+                    .iter_mut()
+                    .zip(cost[b].iter().zip(&z[b]))
+                    .zip(&back[b])
+                {
+                    *o = c - zv - av;
+                }
+            }
             let pairs = x.iter().zip(&z).map(|(a, b)| T::dot(a, b));
             let mean = pairs.fold(zero, |a, b| a + b) / T::of(total);
             // The value of X as if it met the rows exactly.
@@ -551,16 +599,36 @@ impl<T: Real> Program<T> {
                 break;
             }
             if centre || best.as_ref().is_none_or(|b| score < b.0) {
-                let now = Outcome {
-                    x: x.clone(),
-                    y: y.clone(),
-                    z: z.clone(),
-                    primal: primal.float(),
-                    miss,
-                    slack,
-                    gap,
-                };
-                best = Some((score, now));
+                match &mut best {
+                    Some((best_score, now)) => {
+                        *best_score = score;
+                        for (dst, src) in now.x.iter_mut().zip(&x) {
+                            dst.copy_from_slice(src);
+                        }
+                        now.y.copy_from_slice(&y);
+                        for (dst, src) in now.z.iter_mut().zip(&z) {
+                            dst.copy_from_slice(src);
+                        }
+                        now.primal = primal.float();
+                        now.miss = miss;
+                        now.slack = slack;
+                        now.gap = gap;
+                    }
+                    None => {
+                        best = Some((
+                            score,
+                            Outcome {
+                                x: x.clone(),
+                                y: y.clone(),
+                                z: z.clone(),
+                                primal: primal.float(),
+                                miss,
+                                slack,
+                                gap,
+                            },
+                        ));
+                    }
+                }
             }
             if centre {
                 if miss < tolerance && slack < 1e-6 {
@@ -578,43 +646,53 @@ impl<T: Real> Program<T> {
                 }
             }
             let factor = Factor::new(self.schur(&x, &inv, &users, &mut scratch), m);
-            let around = |d: &[Matrix<T>], e: &[Matrix<T>]| -> Vec<Matrix<T>> {
-                let parts = d.iter().zip(e).zip(&inv).zip(sizes);
-                parts
-                    .map(|(((d, e), inv), &n)| multiply(&multiply(d, e, n), inv, n))
-                    .collect()
-            };
-            let ahead = self.apply(&around(&x, &open));
-            let traces = self.apply(&inv);
-            let direction = |target: T, second: Option<[&[Matrix<T>]; 2]>| {
-                let extra = second.map(|[dx, dz]| around(dx, dz));
-                let mut right: Vec<T> = (0..m)
-                    .map(|k| self.right[k] - target * traces[k] + ahead[k])
-                    .collect();
-                if let Some(e) = &extra {
-                    axpy(&mut right, T::of(1.0), &self.apply(e));
+            around_into(&x, &open, &inv, sizes, &mut dir_tmp, &mut ahead_blocks);
+            self.apply_into(&ahead_blocks, &mut ahead);
+            self.apply_into(&inv, &mut traces);
+            let mut direction = |target: T,
+                                 second: Option<[&[Matrix<T>]; 2]>,
+                                 out_dx: &mut [Matrix<T>],
+                                 out_dz: &mut [Matrix<T>]|
+             -> Vec<T> {
+                let has_extra = if let Some([sdx, sdz]) = second {
+                    around_into(sdx, sdz, &inv, sizes, &mut dir_tmp, &mut extra_blocks);
+                    true
+                } else {
+                    false
+                };
+                for k in 0..m {
+                    dir_right[k] = self.right[k] - target * traces[k] + ahead[k];
                 }
-                let dy = factor.solve(&right);
-                let mut dz = open.clone();
-                for (d, a) in dz.iter_mut().zip(self.adjoint(&dy)) {
-                    axpy(d, T::of(-1.0), &a);
+                if has_extra {
+                    self.apply_into(&extra_blocks, &mut extra_applied);
+                    axpy(&mut dir_right, T::of(1.0), &extra_applied);
                 }
-                let mut dx = around(&x, &dz);
-                for (b, d) in dx.iter_mut().enumerate() {
-                    for i in 0..d.len() {
-                        d[i] = target * inv[b][i] - x[b][i] - d[i];
-                        if let Some(e) = &extra {
-                            d[i] = d[i] - e[b][i];
+                let dy = factor.solve(&dir_right);
+                self.adjoint_into(&dy, &mut back);
+                for b in 0..sizes.len() {
+                    for ((dst, &op), &av) in out_dz[b].iter_mut().zip(&open[b]).zip(&back[b]) {
+                        *dst = op - av;
+                    }
+                }
+                around_into(&x, out_dz, &inv, sizes, &mut dir_tmp, out_dx);
+                for (b, d) in out_dx.iter_mut().enumerate() {
+                    if has_extra {
+                        for i in 0..d.len() {
+                            d[i] = target * inv[b][i] - x[b][i] - d[i] - extra_blocks[b][i];
+                        }
+                    } else {
+                        for i in 0..d.len() {
+                            d[i] = target * inv[b][i] - x[b][i] - d[i];
                         }
                     }
                     symmetric(d, sizes[b]);
                 }
-                (dx, dy, dz)
+                dy
             };
-            let (dx, dy, dz) = if centre && settled > 0 {
-                direction(mean, None)
+            let dy = if centre && settled > 0 {
+                direction(mean, None, &mut dx, &mut dz)
             } else {
-                let (ax, _, az) = direction(zero, None);
+                direction(zero, None, &mut ax, &mut az);
                 let (p, d) = (
                     reach(&x, &ax, sizes, &mut scratch),
                     reach(&z, &az, sizes, &mut scratch),
@@ -632,7 +710,7 @@ impl<T: Real> Program<T> {
                     pull = pull.max(0.3);
                 }
                 pull = pull.clamp(if centre { 0.1 } else { 1e-6 }, 1.0);
-                direction(T::of(pull) * mean, Some([&ax, &az]))
+                direction(T::of(pull) * mean, Some([&ax, &az]), &mut dx, &mut dz)
             };
             let near = |a: f64| if a >= 1.0 { 1.0 } else { 0.95 * a };
             let (p, d) = (
@@ -783,17 +861,34 @@ impl Program<f64> {
     }
 }
 
-/// Ascending eigenvalues and their vectors, by rotations.
+/// Ascending eigenvalues and their vectors, via Rutishauser symmetric
+/// upper-triangle Jacobi rotations with flat eigenvector storage.
 pub(super) fn spectrum<T: Real>(a: &[T], n: usize) -> Vec<(T, Vec<T>)> {
-    let (zero, one) = (T::of(0.0), T::of(1.0));
+    let (zero, one, two, half) = (T::of(0.0), T::of(1.0), T::of(2.0), T::of(0.5));
     let mut a = a.to_vec();
-    let mut v: Vec<Vec<T>> = (0..n)
-        .map(|i| (0..n).map(|j| if i == j { one } else { zero }).collect())
-        .collect();
+    for p in 0..n {
+        for q in p + 1..n {
+            a[p * n + q] = half * (a[p * n + q] + a[q * n + p]);
+        }
+    }
+    let mut v = vec![zero; n * n];
+    for i in 0..n {
+        v[i * n + i] = one;
+    }
     let small = T::of(10.0 * T::UNIT) * T::of(10.0 * T::UNIT);
     for _ in 0..60 {
-        let off = (0..n * n).filter(|i| i % (n + 1) != 0);
-        if off.fold(zero, |s, i| s + a[i] * a[i]) <= small * T::dot(&a, &a) {
+        let mut off_half = zero;
+        let mut diag2 = zero;
+        for p in 0..n {
+            let d = a[p * n + p];
+            diag2 = diag2 + d * d;
+            for q in p + 1..n {
+                let x = a[p * n + q];
+                off_half = off_half + x * x;
+            }
+        }
+        let off2 = two * off_half;
+        if off2 <= small * (diag2 + off2) {
             break;
         }
         for p in 0..n {
@@ -802,7 +897,7 @@ pub(super) fn spectrum<T: Real>(a: &[T], n: usize) -> Vec<(T, Vec<T>)> {
                 if pivot == zero {
                     continue;
                 }
-                let turn = (a[q * n + q] - a[p * n + p]) / (T::of(2.0) * pivot);
+                let turn = (a[q * n + q] - a[p * n + p]) / (two * pivot);
                 let (sign, size) = if turn < zero {
                     (-one, -turn)
                 } else {
@@ -811,26 +906,38 @@ pub(super) fn spectrum<T: Real>(a: &[T], n: usize) -> Vec<(T, Vec<T>)> {
                 let t = sign / (size + (turn * turn + one).sqrt());
                 let c = one / (t * t + one).sqrt();
                 let s = t * c;
-                for k in 0..n {
+                let h = t * pivot;
+                a[p * n + p] = a[p * n + p] - h;
+                a[q * n + q] = a[q * n + q] + h;
+                a[p * n + q] = zero;
+                for k in 0..p {
                     let (x, y) = (a[k * n + p], a[k * n + q]);
                     a[k * n + p] = c * x - s * y;
                     a[k * n + q] = s * x + c * y;
                 }
-                for k in 0..n {
+                for k in p + 1..q {
+                    let (x, y) = (a[p * n + k], a[k * n + q]);
+                    a[p * n + k] = c * x - s * y;
+                    a[k * n + q] = s * x + c * y;
+                }
+                for k in q + 1..n {
                     let (x, y) = (a[p * n + k], a[q * n + k]);
                     a[p * n + k] = c * x - s * y;
                     a[q * n + k] = s * x + c * y;
                 }
-                for k in 0..n {
-                    let (x, y) = (v[p][k], v[q][k]);
-                    v[p][k] = c * x - s * y;
-                    v[q][k] = s * x + c * y;
+                let (lo, hi) = v.split_at_mut(q * n);
+                let vp = &mut lo[p * n..p * n + n];
+                let vq = &mut hi[..n];
+                for (x, y) in vp.iter_mut().zip(vq.iter_mut()) {
+                    let (xv, yv) = (*x, *y);
+                    *x = c * xv - s * yv;
+                    *y = s * xv + c * yv;
                 }
             }
         }
     }
     let mut out: Vec<_> = (0..n)
-        .map(|i| (a[i * n + i], std::mem::take(&mut v[i])))
+        .map(|i| (a[i * n + i], v[i * n..(i + 1) * n].to_vec()))
         .collect();
     out.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal));
     out

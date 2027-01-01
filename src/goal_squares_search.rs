@@ -57,6 +57,20 @@ pub(super) struct Relaxation {
     pub unit: Poly,
 }
 
+impl Relaxation {
+    /// Exact structural equality for Law 0.3 collision-free deduplication.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.claim == other.claim
+            && self.unit == other.unit
+            && self.blocks.len() == other.blocks.len()
+            && self
+                .blocks
+                .iter()
+                .zip(&other.blocks)
+                .all(|(a, b)| a.rows == b.rows && a.basis == b.basis && a.products == b.products)
+    }
+}
+
 pub(super) struct Numeric {
     pub bound: f64,
     pub converged: bool,

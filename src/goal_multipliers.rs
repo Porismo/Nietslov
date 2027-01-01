@@ -8,7 +8,7 @@ use crate::{
         squares::rows::holds,
         Answer, BoundProof, Goal, Problem,
     },
-    Result,
+    Rational as Q, Result,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,10 +169,12 @@ pub(super) struct System {
     pub taken: Vec<(usize, Surd, usize)>,
 }
 
+type SeenKey = Vec<(Monomial, (Q, Q, u64))>;
+
 struct Lower<'a> {
     graph: &'a Graph,
     names: Vec<Poly>,
-    seen: BTreeMap<Vec<(Monomial, String)>, usize>,
+    seen: BTreeMap<SeenKey, usize>,
     memo: BTreeMap<Id, Poly>,
 }
 
@@ -184,7 +186,10 @@ impl Lower<'_> {
         let unit: Poly = p.iter().map(|(m, c)| (m.clone(), c / &lead)).collect();
         let key: Vec<_> = unit
             .iter()
-            .map(|(m, c)| (m.clone(), c.to_string()))
+            .map(|(m, c)| {
+                let (a, b, d) = c.parts();
+                (m.clone(), (a.clone(), b.clone(), d))
+            })
             .collect();
         let next = self.graph.domains.len() + self.names.len();
         let v = *self.seen.entry(key).or_insert_with(|| {

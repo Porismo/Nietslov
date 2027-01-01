@@ -924,24 +924,37 @@ fn solve_lp(
             }
             (eq_mults, ineq_mults)
         };
-    // Fast path: float-guided Dixon p-adic LP solver (`goal_corner::best`) — zero BigRational pivots!
-    if let Some([y, w]) = super::input::corner_best(std_rows.clone(), std_cost.clone(), left)? {
-        let point: Vec<Q> = (0..n)
-            .map(|i| match col_neg[i] {
-                Some(cn) => &y[col_pos[i]] - &y[cn],
-                None => y[col_pos[i]].clone(),
-            })
-            .collect();
-        let value: Q = cost.iter().zip(&point).map(|(c, x)| c * x).sum();
-        let (eq_mults, ineq_mults) = finish_dual(w[..m_e].to_vec(), &w[m_e..], Some(cost));
-        if ineq_mults.iter().all(|v| !v.is_negative()) {
-            return Ok(LpResult::Optimal {
-                point,
-                value,
-                eq_mults,
-                ineq_mults,
-            });
+    // Fast path: float-guided Dixon p-adic LP solver (`goal_corner::best`) — zero BigRational pivots
+    // for both optimal corners and certified Phase-I Farkas infeasibility!
+    match super::input::corner_solve(std_rows.clone(), std_cost.clone(), left)? {
+        super::input::CornerOutcome::Optimal([y, w]) => {
+            let point: Vec<Q> = (0..n)
+                .map(|i| match col_neg[i] {
+                    Some(cn) => &y[col_pos[i]] - &y[cn],
+                    None => y[col_pos[i]].clone(),
+                })
+                .collect();
+            let value: Q = cost.iter().zip(&point).map(|(c, x)| c * x).sum();
+            let (eq_mults, ineq_mults) = finish_dual(w[..m_e].to_vec(), &w[m_e..], Some(cost));
+            if ineq_mults.iter().all(|v| !v.is_negative()) {
+                return Ok(LpResult::Optimal {
+                    point,
+                    value,
+                    eq_mults,
+                    ineq_mults,
+                });
+            }
         }
+        super::input::CornerOutcome::Infeasible(w) => {
+            let (eq_mults, ineq_mults) = finish_dual(w[..m_e].to_vec(), &w[m_e..], None);
+            if ineq_mults.iter().all(|v| !v.is_negative()) {
+                return Ok(LpResult::Infeasible {
+                    eq_mults,
+                    ineq_mults,
+                });
+            }
+        }
+        super::input::CornerOutcome::Unsure => {}
     }
     // Exact two-phase simplex fallback (also provides Farkas proofs for Infeasible and detects Unbounded).
     let mut rows = Vec::with_capacity(m + 2);
