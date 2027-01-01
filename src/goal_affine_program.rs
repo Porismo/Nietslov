@@ -123,26 +123,41 @@ impl Dictionary {
     }
 }
 
+pub(in crate::goal) enum CornerOutcome {
+    Optimal([Vec<Q>; 2]),
+    Infeasible(Vec<Q>),
+    Unsure,
+}
+
 /// Fast float-guided Dixon p-adic LP solver without exact simplex fallback.
-/// Returns `Ok(Some([point, weights]))` when certified optimal, or `Ok(None)`
-/// when infeasible, unbounded, or numerically unsure.
-pub(in crate::goal) fn corner_best(
+/// Certifies both optimal corners (`Optimal([point, weights])`) and Phase-I
+/// Farkas infeasibility (`Infeasible(weights)`), falling back to `Unsure`
+/// whenever unbounded or numerically uncertain.
+pub(in crate::goal) fn corner_solve(
     mut rows: Vec<Vec<Q>>,
     cost: Vec<Q>,
     left: &mut usize,
-) -> Result<Option<[Vec<Q>; 2]>> {
+) -> Result<CornerOutcome> {
     let below = |r: &Vec<Q>| r.last().is_some_and(Signed::is_negative);
     let below: Vec<bool> = rows.iter().map(below).collect();
     for (r, _) in rows.iter_mut().zip(&below).filter(|x| *x.1) {
         r.iter_mut().for_each(|x| *x = -std::mem::take(x));
     }
-    let Corner::Best([point, mut weights]) = best(&rows, &cost, left)? else {
-        return Ok(None);
-    };
-    for (w, _) in weights.iter_mut().zip(&below).filter(|x| *x.1) {
-        *w = -std::mem::take(w);
+    match best(&rows, &cost, left)? {
+        Corner::Best([point, mut weights]) => {
+            for (w, _) in weights.iter_mut().zip(&below).filter(|x| *x.1) {
+                *w = -std::mem::take(w);
+            }
+            Ok(CornerOutcome::Optimal([point, weights]))
+        }
+        Corner::Infeasible(mut weights) => {
+            for (w, _) in weights.iter_mut().zip(&below).filter(|x| *x.1) {
+                *w = -std::mem::take(w);
+            }
+            Ok(CornerOutcome::Infeasible(weights))
+        }
+        Corner::Nothing | Corner::Unsure => Ok(CornerOutcome::Unsure),
     }
-    Ok(Some([point, weights]))
 }
 
 /// A point x >= 0 with Ax = b and the least cost, if one is found, and the
@@ -160,7 +175,7 @@ pub(in crate::goal) fn cheapest(
     }
     let [point, mut weights] = match best(&rows, &cost, left)? {
         Corner::Best(found) => found,
-        Corner::Nothing => return Ok(None),
+        Corner::Infeasible(_) | Corner::Nothing => return Ok(None),
         Corner::Unsure => {
             spend(left, (rows.len() + 2) * cost.len())?;
             let mut d = Dictionary::new(rows, cost);
@@ -191,7 +206,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (state >> 33) % n
         };
-        let mut seen = [0; 3];
+        let mut seen = [0; 4];
         for _ in 0..3000 {
             let (m, n) = (1 + dice(5) as usize, 1 + dice(7) as usize);
             let mut entry = |zeros: u64| {
@@ -218,13 +233,26 @@ mod tests {
                     let right: Vec<Q> = rows.iter().map(|r| r[n].clone()).collect();
                     assert_eq!(dot(&cost, &x), dot(&right, &y));
                 }
-                Corner::Nothing => {
+                Corner::Infeasible(w) => {
                     seen[1] += 1;
                     assert_eq!(exact, None);
+                    let rhs: Q = rows.iter().zip(&w).map(|(r, wi)| &r[n] * wi).sum();
+                    assert!(rhs.is_positive(), "Farkas RHS must be positive");
+                    for j in 0..n {
+                        let col: Q = rows.iter().zip(&w).map(|(r, wi)| &r[j] * wi).sum();
+                        assert!(!col.is_positive(), "Farkas column {j} must be <= 0");
+                    }
                 }
-                Corner::Unsure => seen[2] += 1,
+                Corner::Nothing => {
+                    seen[2] += 1;
+                    assert_eq!(exact, None);
+                }
+                Corner::Unsure => seen[3] += 1,
             }
         }
-        assert!(seen[0] > 500 && seen[1] > 500 && seen[2] < 10, "{seen:?}");
+        assert!(
+            seen[0] > 500 && seen[1] > 200 && seen[1] + seen[2] > 500 && seen[3] < 20,
+            "{seen:?}"
+        );
     }
 }

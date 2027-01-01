@@ -17,39 +17,68 @@ const NEAR: f64 = 1e-9;
 pub(super) enum Corner {
     /// The point, and the multipliers of the rows that prove it best.
     Best([Vec<Q>; 2]),
-    /// No point, or no least value.
+    /// Certified Farkas multipliers `w` proving `w^T A <= 0` and `w^T b > 0`.
+    Infeasible(Vec<Q>),
+    /// No least value (unbounded).
     Nothing,
+    Unsure,
+}
+
+enum Walk {
+    Optimal(Vec<usize>),
+    Infeasible(Vec<usize>, Vec<i32>),
+    Unbounded,
     Unsure,
 }
 
 /// Every row ends with its right side, which is not negative. The cost ends
 /// with a zero.
 pub(super) fn best(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Corner> {
-    let Some(basic) = walk(rows, cost, left)? else {
-        return Ok(Corner::Unsure);
-    };
-    let Some(basic) = basic else {
-        return Ok(Corner::Nothing);
-    };
-    let found = proved(rows, cost, &basic, left)?;
-    Ok(found.map_or(Corner::Unsure, Corner::Best))
+    match walk(rows, cost, left)? {
+        Walk::Unsure => Ok(Corner::Unsure),
+        Walk::Unbounded => Ok(Corner::Nothing),
+        Walk::Infeasible(basic, row_exps) => {
+            let found = proved_infeasible(rows, cost.len() - 1, &basic, &row_exps, left)?;
+            Ok(found.map_or(Corner::Unsure, Corner::Infeasible))
+        }
+        Walk::Optimal(basic) => {
+            let found = proved(rows, cost, &basic, left)?;
+            Ok(found.map_or(Corner::Unsure, Corner::Best))
+        }
+    }
+}
+
+/// Scale a row by an exact power of two `2^(-exp)` so its largest entry lies in
+/// `[1, 2)`. Returning `exp` keeps the Phase-I artificial weights exact.
+fn scale_pow2(r: &[Q]) -> (Vec<f64>, i32) {
+    let vals: Vec<f64> = r.iter().map(|q| q.to_f64().unwrap_or(f64::NAN)).collect();
+    let top = vals.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+    if !top.is_finite() || top == 0.0 {
+        return (vals, 0);
+    }
+    let exp = (top.log2().floor() as i32).clamp(-512, 512);
+    let factor = 2.0f64.powi(-exp);
+    (vals.into_iter().map(|x| x * factor).collect(), exp)
 }
 
 /// The columns where a walk with floats ends. The number n + i stands for a
-/// row i that the others imply. The inner None says that there is no end.
-fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Option<Option<Vec<usize>>>> {
+/// row i that the others imply.
+fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Walk> {
     let (m, n) = (rows.len(), cost.len() - 1);
-    let scaled = |r: &[Q]| -> Vec<f64> {
-        let r: Vec<f64> = r.iter().map(|q| q.to_f64().unwrap_or(f64::NAN)).collect();
-        let top = r.iter().fold(f64::MIN_POSITIVE, |a, x| a.max(x.abs()));
-        r.iter().map(|x| x / top).collect()
-    };
-    let mut t: Vec<Vec<f64>> = rows.iter().map(|r| scaled(r)).collect();
-    let sums = (0..=n).map(|j| -t.iter().map(|r| r[j]).sum::<f64>());
-    let sums = sums.collect();
-    t.extend([sums, scaled(cost)]);
+    let mut t: Vec<Vec<f64>> = Vec::with_capacity(m + 2);
+    let mut row_exps: Vec<i32> = Vec::with_capacity(m);
+    for r in rows {
+        let (scaled_row, exp) = scale_pow2(r);
+        t.push(scaled_row);
+        row_exps.push(exp);
+    }
+    let sums: Vec<f64> = (0..=n)
+        .map(|j| -t.iter().map(|r| r[j]).sum::<f64>())
+        .collect();
+    let (cost_row, _) = scale_pow2(cost);
+    t.extend([sums, cost_row]);
     if t.iter().flatten().any(|x| !x.is_finite()) {
-        return Ok(None);
+        return Ok(Walk::Unsure);
     }
     t.iter_mut().for_each(|r| r.push(0.0));
     let mut dice = Dice::new(1);
@@ -79,21 +108,26 @@ fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Option<Option<V
             let ends = ends.filter(|&i| t[i][j] > 0.01 * top);
             let first = |a: &usize, b: &usize| step(*a, n + 1).total_cmp(&step(*b, n + 1));
             let Some(i) = ends.min_by(first) else {
-                return Ok(Some(None));
+                // Phase I is bounded below by 0; an unbounded pivot there is numerical noise.
+                return Ok(if goal == m {
+                    Walk::Unsure
+                } else {
+                    Walk::Unbounded
+                });
             };
             turn(&mut t, i, j);
             std::mem::swap(&mut basic[i], &mut free[j]);
             steps -= 1;
             if steps == 0 {
-                return Ok(None);
+                return Ok(Walk::Unsure);
             }
         }
         if goal > m {
             break;
         }
         match t[m][n].abs() {
-            x if x > 1e-6 => return Ok(Some(None)),
-            x if x > 1e-8 => return Ok(None),
+            x if x > 1e-6 => return Ok(Walk::Infeasible(basic, row_exps)),
+            x if x > 1e-8 => return Ok(Walk::Unsure),
             _ => {}
         }
         for i in (0..m).filter(|&i| basic[i] >= n).collect::<Vec<_>>() {
@@ -105,7 +139,7 @@ fn walk(rows: &[Vec<Q>], cost: &[Q], left: &mut usize) -> Result<Option<Option<V
             }
         }
     }
-    Ok(Some(Some(basic)))
+    Ok(Walk::Optimal(basic))
 }
 
 /// Exchange the unknown of row i for that of column j.
@@ -121,6 +155,105 @@ fn turn(t: &mut [Vec<f64>], i: usize, j: usize) {
         }
     }
     t[i] = own;
+}
+
+/// Exact Phase-I Farkas proof via Dixon p-adic lifting from the float Phase-I
+/// basis: finds integer multipliers `w` with `w^T A <= 0` and `w^T b > 0`.
+fn proved_infeasible(
+    rows: &[Vec<Q>],
+    n: usize,
+    basic: &[usize],
+    row_exps: &[i32],
+    left: &mut usize,
+) -> Result<Option<Vec<Q>>> {
+    let m = rows.len();
+    spend(left, (m + 1) * (n + 1))?;
+    let whole = |r: &[Q]| -> (Vec<Int>, Int) {
+        let by = r.iter().fold(Int::one(), |a, q| a.lcm(q.denom()));
+        (
+            r.iter().map(|q| q.numer() * (&by / q.denom())).collect(),
+            by,
+        )
+    };
+    let (rows_z, scale): (Vec<_>, Vec<_>) = rows.iter().map(|r| whole(r)).unzip();
+    let columns: Vec<usize> = basic.iter().copied().filter(|&j| j < n).collect();
+    let mut is_art = vec![false; m];
+    for &b in basic {
+        if b >= n && b - n < m {
+            is_art[b - n] = true;
+        }
+    }
+    let lines: Vec<usize> = (0..m).filter(|&i| !is_art[i]).collect();
+    let art: Vec<usize> = (0..m).filter(|&i| is_art[i]).collect();
+    if art.is_empty() || lines.len() != columns.len() {
+        return Ok(None);
+    }
+    let max_exp = art.iter().map(|&i| row_exps[i]).max().unwrap();
+    if art.iter().any(|&i| max_exp - row_exps[i] > 64) {
+        return Ok(None);
+    }
+    let lcm_scale = art.iter().fold(Int::one(), |acc, &i| acc.lcm(&scale[i]));
+    let z_art: Vec<Int> = art
+        .iter()
+        .map(|&i| (Int::one() << ((max_exp - row_exps[i]) as u32)) * (&lcm_scale / &scale[i]))
+        .collect();
+    let mut z_all = vec![Int::zero(); m];
+    if lines.is_empty() {
+        for (&i, z) in art.iter().zip(z_art) {
+            z_all[i] = z;
+        }
+    } else {
+        let a: Vec<Vec<Int>> = lines
+            .iter()
+            .map(|&i| columns.iter().map(|&j| rows_z[i][j].clone()).collect())
+            .collect();
+        let Some(back) = inverse(&a, left)? else {
+            return Ok(None);
+        };
+        let rhs: Vec<Int> = columns
+            .iter()
+            .map(|&j| {
+                -art.iter()
+                    .zip(&z_art)
+                    .map(|(&i, z)| z * &rows_z[i][j])
+                    .sum::<Int>()
+            })
+            .collect();
+        let k = lines.len();
+        let (z_lines, dz) = solved(&turned(&a), &rhs, &turned_flat(&back, k), left)?;
+        if !dz.is_positive() {
+            return Ok(None);
+        }
+        for (&i, z) in lines.iter().zip(z_lines) {
+            z_all[i] = z;
+        }
+        for (&i, z) in art.iter().zip(&z_art) {
+            z_all[i] = z * &dz;
+        }
+    }
+    spend(left, m * (n + 1))?;
+    // Exact Farkas verification: `w^T A <= 0` for all columns and `w^T b > 0`.
+    let rhs_sum: Int = (0..m).map(|i| &z_all[i] * &rows_z[i][n]).sum();
+    if !rhs_sum.is_positive() {
+        return Ok(None);
+    }
+    if (0..n).any(|j| {
+        (0..m)
+            .map(|i| &z_all[i] * &rows_z[i][j])
+            .sum::<Int>()
+            .is_positive()
+    }) {
+        return Ok(None);
+    }
+    // Emit primitive integer Farkas multipliers `w[i] = (z_all[i] * scale[i]) / gcd`.
+    let w_int: Vec<Int> = (0..m).map(|i| &z_all[i] * &scale[i]).collect();
+    let g = w_int.iter().fold(Int::zero(), |acc, v| acc.gcd(v));
+    if g.is_zero() {
+        return Ok(None);
+    }
+    Ok(Some(
+        w_int.into_iter().map(|v| Q::from_integer(v / &g)).collect(),
+    ))
 }
 
 /// The corner in exact numbers, if it is one and no other is better.
@@ -156,7 +289,8 @@ fn proved(
         return Ok(None);
     }
     let right: Vec<Int> = columns.iter().map(|&j| cost[j].clone()).collect();
-    let (y, dy) = solved(&turned(&a), &right, &turned(&back), left)?;
+    let k = lines.len();
+    let (y, dy) = solved(&turned(&a), &right, &turned_flat(&back, k), left)?;
     spend(left, (m + n) * lines.len())?;
     let sum = |i: usize| -> Int { columns.iter().zip(&x).map(|(&j, x)| &rows[i][j] * x).sum() };
     let reached = |j: usize| -> Int { lines.iter().zip(&y).map(|(&i, y)| &rows[i][j] * y).sum() };
@@ -178,6 +312,27 @@ fn turned<T: Clone>(a: &[Vec<T>]) -> Vec<Vec<T>> {
     (0..a.len()).map(row).collect()
 }
 
+fn turned_flat(a: &[u64], n: usize) -> Vec<u64> {
+    let mut out = vec![0u64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            out[j * n + i] = a[i * n + j];
+        }
+    }
+    out
+}
+
+#[inline]
+fn add_m61(a: u64, b: u64) -> u64 {
+    let s = a + b;
+    if s >= P {
+        s - P
+    } else {
+        s
+    }
+}
+
+#[inline]
 fn times(a: u64, b: u64) -> u64 {
     let v = u128::from(a) * u128::from(b);
     let v = (v as u64 & P) + (v >> 61) as u64;
@@ -188,71 +343,124 @@ fn times(a: u64, b: u64) -> u64 {
     }
 }
 
-fn residue(v: &Int) -> u64 {
-    v.mod_floor(&Int::from(P)).to_u64().unwrap()
+#[inline]
+fn pow_m61(mut base: u64, mut exp: u64) -> u64 {
+    let mut acc = 1u64;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            acc = times(acc, base);
+        }
+        base = times(base, base);
+        exp >>= 1;
+    }
+    acc
 }
 
-/// The inverse of a square table modulo P.
-fn inverse(a: &[Vec<Int>], left: &mut usize) -> Result<Option<Vec<Vec<u64>>>> {
+#[inline]
+fn residue(v: &Int, p_big: &Int) -> u64 {
+    if let Some(x) = v.to_i64() {
+        return x.rem_euclid(P as i64) as u64;
+    }
+    v.mod_floor(p_big).to_u64().unwrap()
+}
+
+/// The inverse of a square table modulo P, stored row-major in a flat buffer.
+fn inverse(a: &[Vec<Int>], left: &mut usize) -> Result<Option<Vec<u64>>> {
     let n = a.len();
     spend(left, n * n + n * n * n / 16)?;
-    let mut t: Vec<Vec<u64>> = a.iter().map(|r| r.iter().map(residue).collect()).collect();
+    let p_big = Int::from(P);
+    let mut t = vec![0u64; n * n];
+    for (i, row) in a.iter().enumerate() {
+        for (j, v) in row.iter().enumerate() {
+            t[i * n + j] = residue(v, &p_big);
+        }
+    }
     let mut order: Vec<usize> = (0..n).collect();
+    let mut own = vec![0u64; n];
     for k in 0..n {
-        let Some(i) = (k..n).find(|&i| t[i][k] != 0) else {
+        let Some(i) = (k..n).find(|&i| t[i * n + k] != 0) else {
             return Ok(None);
         };
-        t.swap(i, k);
-        order.swap(i, k);
-        let by = std::mem::replace(&mut t[k][k], 1);
-        let by = Int::from(by).modinv(&Int::from(P)).map(|v| residue(&v));
-        let by = by.unwrap();
-        t[k].iter_mut().for_each(|x| *x = times(*x, by));
-        let own = std::mem::take(&mut t[k]);
-        for r in t.iter_mut().filter(|r| r.get(k).is_some_and(|x| *x != 0)) {
-            let by = P - std::mem::take(&mut r[k]);
-            for (x, y) in r.iter_mut().zip(&own).filter(|p| *p.1 != 0) {
-                *x = (*x + times(by, *y)) % P;
+        if i != k {
+            for j in 0..n {
+                t.swap(i * n + j, k * n + j);
+            }
+            order.swap(i, k);
+        }
+        let piv = std::mem::replace(&mut t[k * n + k], 1);
+        let inv_piv = pow_m61(piv, P - 2);
+        let row_k = &mut t[k * n..(k + 1) * n];
+        for x in row_k.iter_mut() {
+            *x = times(*x, inv_piv);
+        }
+        own.copy_from_slice(row_k);
+        for r in 0..n {
+            if r == k {
+                continue;
+            }
+            let r_off = r * n;
+            let entry = t[r_off + k];
+            if entry == 0 {
+                continue;
+            }
+            t[r_off + k] = 0;
+            let by = P - entry;
+            let row_r = &mut t[r_off..r_off + n];
+            for (x, &y) in row_r.iter_mut().zip(&own) {
+                if y != 0 {
+                    *x = add_m61(*x, times(by, y));
+                }
             }
         }
-        t[k] = own;
     }
     // Rows that changed places are columns of the inverse that do.
-    let mut out = vec![vec![0; n]; n];
-    for (out, r) in out.iter_mut().zip(&t) {
-        order.iter().zip(r).for_each(|(&j, x)| out[j] = *x);
+    let mut out = vec![0u64; n * n];
+    for i in 0..n {
+        let src = &t[i * n..(i + 1) * n];
+        let dst = &mut out[i * n..(i + 1) * n];
+        for (&j, &x) in order.iter().zip(src) {
+            dst[j] = x;
+        }
     }
     Ok(Some(out))
 }
 
 /// The only x with A*x = b, as whole numbers over a common divisor. `back` is
-/// the inverse of A modulo P, and each round gives one more digit.
-fn solved(
-    a: &[Vec<Int>],
-    b: &[Int],
-    back: &[Vec<u64>],
-    left: &mut usize,
-) -> Result<(Vec<Int>, Int)> {
+/// the flat row-major inverse of A modulo P, and each round gives one more digit.
+fn solved(a: &[Vec<Int>], b: &[Int], back: &[u64], left: &mut usize) -> Result<(Vec<Int>, Int)> {
     let n = a.len();
+    let p_big = Int::from(P);
     let mut rest = b.to_vec();
+    let mut low = vec![0u64; n];
+    let mut digit = vec![0u64; n];
     let (mut x, mut base) = (vec![Int::zero(); n], Int::one());
     loop {
         spend(left, 2 * n * n + n)?;
-        let low: Vec<u64> = rest.iter().map(residue).collect();
-        let sum = |r: &Vec<u64>| {
-            r.iter()
-                .zip(&low)
-                .fold(0, |s, (a, b)| (s + times(*a, *b)) % P)
-        };
-        let digit: Vec<u64> = back.iter().map(sum).collect();
+        for (dst, v) in low.iter_mut().zip(&rest) {
+            *dst = residue(v, &p_big);
+        }
+        for i in 0..n {
+            let row = &back[i * n..(i + 1) * n];
+            let mut s = 0u64;
+            for (&a, &b) in row.iter().zip(&low) {
+                if a != 0 && b != 0 {
+                    s = add_m61(s, times(a, b));
+                }
+            }
+            digit[i] = s;
+        }
         for (v, r) in rest.iter_mut().zip(a) {
-            for (a, d) in r.iter().zip(&digit).filter(|p| !p.0.is_zero()) {
-                *v -= a * d;
+            for (a, &d) in r.iter().zip(&digit) {
+                if !a.is_zero() && d != 0 {
+                    *v -= a * d;
+                }
             }
             *v /= P;
         }
-        for (x, d) in x.iter_mut().zip(&digit) {
-            *x += &base * d;
+        for (x, &d) in x.iter_mut().zip(&digit) {
+            if d != 0 {
+                *x += &base * d;
+            }
         }
         base *= P;
         let Some((x, by)) = short(&x, &base) else {

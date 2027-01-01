@@ -225,7 +225,7 @@ fn q_divmod(a: &[Q], b: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
     Ok((quo, r))
 }
 
-fn q_gcd(a: &[Q], b: &[Q]) -> Result<Vec<Q>> {
+fn q_gcd_budget(a: &[Q], b: &[Q], left: &mut usize) -> Result<Vec<Q>> {
     let mut r0 = a.to_vec();
     let mut r1 = b.to_vec();
     q_trim(&mut r0);
@@ -246,8 +246,7 @@ fn q_gcd(a: &[Q], b: &[Q]) -> Result<Vec<Q>> {
         let den = p.iter().fold(Int::one(), |acc, c| acc.lcm(c.denom()));
         p.iter().map(|c| (c * &den).to_integer()).collect()
     };
-    let mut ops = 1usize << 26;
-    let g = super::factor::gcd_univariate_ops(&to_z(&r0), &to_z(&r1), &mut ops)?;
+    let g = super::factor::gcd_univariate_ops(&to_z(&r0), &to_z(&r1), left)?;
     let mut out: Vec<Q> = g.into_iter().map(Q::from_integer).collect();
     if let Some(lead) = out.last().cloned() {
         out = q_scale(&out, &(Q::one() / lead));
@@ -255,7 +254,7 @@ fn q_gcd(a: &[Q], b: &[Q]) -> Result<Vec<Q>> {
     Ok(out)
 }
 
-fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
+fn q_cancel_budget(num: &[Q], den: &[Q], left: &mut usize) -> Result<(Vec<Q>, Vec<Q>)> {
     let mut n = num.to_vec();
     let mut d = den.to_vec();
     q_trim(&mut n);
@@ -266,7 +265,7 @@ fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
     if d.is_empty() {
         return Err("zero denominator".into());
     }
-    let g = q_gcd(&n, &d)?;
+    let g = q_gcd_budget(&n, &d, left)?;
     if g.len() > 1 {
         n = q_divmod(&n, &g)?.0;
         d = q_divmod(&d, &g)?.0;
@@ -278,6 +277,11 @@ fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
         d = q_scale(&d, &inv);
     }
     Ok((n, d))
+}
+
+fn q_cancel(num: &[Q], den: &[Q]) -> Result<(Vec<Q>, Vec<Q>)> {
+    let mut ops = 1usize << 20;
+    q_cancel_budget(num, den, &mut ops)
 }
 
 /// Find all nonnegative integer shifts `h >= 0` such that `gcd(a(i), b(i + h))` is nonconstant.
@@ -893,7 +897,7 @@ impl HyperSum {
         for &u in &self.fact_den {
             q = q_mul(&q, &[Q::from_integer(Int::from(u + 1)), Q::one()]);
         }
-        let (p, q) = q_cancel(&p, &q)?;
+        let (p, q) = q_cancel_budget(&p, &q, left)?;
 
         // 2. Gosper normal form `(a, b, c)` with `p/q = (a/b) * (c(i+1)/c(i))`.
         let mut a = p;
@@ -903,7 +907,7 @@ impl HyperSum {
         for h in shifts {
             let hq = Q::from_integer(Int::from(h));
             loop {
-                let g = q_gcd(&a, &q_shift(&b, &hq))?;
+                let g = q_gcd_budget(&a, &q_shift(&b, &hq), left)?;
                 if g.len() <= 1 {
                     break;
                 }
@@ -1006,9 +1010,10 @@ impl HyperSum {
         };
         q_trim(&mut f);
         // 5. Reconstruct `G(i) = (b(i-1) * f(i) * num(i)) / (c(i) * den(i)) * base^i * fact_part(i)`.
-        let (g_num, g_den) = q_cancel(
+        let (g_num, g_den) = q_cancel_budget(
             &q_mul(&q_mul(&b_prev, &f), &self.num),
             &q_mul(&c, &self.den),
+            left,
         )?;
         let tmp_cf = ClosedForm {
             num: g_num.iter().map(ToString::to_string).collect(),

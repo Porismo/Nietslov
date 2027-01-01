@@ -4,34 +4,59 @@
 //! release codegen, Lean library zero-search hygiene, documentation wiring,
 //! and exact Tier 0-3 algebraic behavior + work monotonicity). Never gates CI
 //! on noisy wall-clock timers.
-use nietslov::goal::{discover, Answer, BoundProof, DEFAULT_BUDGET};
-use std::{fs, path::Path};
+use nietslov::goal::{
+    discover, discover_with_resources, Answer, BoundProof, Resources, DEFAULT_BUDGET,
+};
+use std::{fs, num::NonZeroUsize, path::Path};
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
-fn forbid_unsafe_code_and_zero_unsafe_in_src() {
-    for entry in ["src/lib.rs", "src/main.rs"] {
+fn forbid_unsafe_code_and_zero_unsafe_or_simd_in_src() {
+    for entry in [
+        "src/lib.rs",
+        "src/main.rs",
+        "crates/problema-manifest/src/lib.rs",
+        "crates/problema-manifest/src/main.rs",
+    ] {
         let text = fs::read_to_string(root().join(entry)).expect(entry);
         assert!(
             text.contains("#![forbid(unsafe_code)]"),
             "{entry} must declare #![forbid(unsafe_code)]"
         );
     }
-    for entry in fs::read_dir(root().join("src")).expect("read src/") {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
-        }
+    let mut files = Vec::new();
+    collect_rs_files(&root().join("src"), &mut files);
+    collect_rs_files(&root().join("crates/problema-manifest/src"), &mut files);
+    for path in files {
         let text = fs::read_to_string(&path).unwrap();
         for (line_no, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.starts_with("//") || line.contains("forbid(unsafe_code)") {
                 continue;
             }
-            for banned in ["unsafe {", "unsafe fn ", "unsafe impl ", "unsafe trait "] {
+            for banned in [
+                "unsafe {",
+                "unsafe fn ",
+                "unsafe impl ",
+                "unsafe trait ",
+                "std::arch",
+                "core::arch",
+                "target_feature",
+            ] {
                 assert!(
                     !line.contains(banned),
                     "forbidden `{banned}` in {}:{}",
@@ -51,14 +76,30 @@ fn gold_standard_release_profile_configured() {
         .nth(1)
         .expect("Cargo.toml must define [profile.release]");
     let body = section.split("\n[").next().unwrap_or(section);
-    assert!(
-        body.contains("lto = \"fat\""),
-        "[profile.release] must set lto = \"fat\""
-    );
-    assert!(
-        body.contains("codegen-units = 1"),
-        "[profile.release] must set codegen-units = 1"
-    );
+    for required in ["lto = \"fat\"", "codegen-units = 1", "strip = \"symbols\""] {
+        assert!(
+            body.contains(required),
+            "Cargo.toml [profile.release] must set {required}"
+        );
+    }
+    let manifest_cargo = fs::read_to_string(root().join("crates/problema-manifest/Cargo.toml"))
+        .expect("crates/problema-manifest/Cargo.toml");
+    let m_section = manifest_cargo
+        .split("[profile.release]")
+        .nth(1)
+        .expect("crates/problema-manifest/Cargo.toml must define [profile.release]");
+    let m_body = m_section.split("\n[").next().unwrap_or(m_section);
+    for required in [
+        "lto = \"fat\"",
+        "codegen-units = 1",
+        "strip = \"symbols\"",
+        "panic = \"abort\"",
+    ] {
+        assert!(
+            m_body.contains(required),
+            "crates/problema-manifest/Cargo.toml [profile.release] must set {required}"
+        );
+    }
 }
 
 #[test]
@@ -314,4 +355,45 @@ fn tier0_split_admissibility_dissolves_coupled_waste_without_losing_split_wins()
         "expected BoundProof::Split, got {:?}",
         c2.answer
     );
+}
+
+#[test]
+fn worker_count_invariance_matches_answer_and_work() {
+    let problem = "Space a,b,c in 0..8; a+b+c=12; a<b; b<c; count";
+    let base = discover_with_resources(
+        problem,
+        Resources {
+            workers: NonZeroUsize::new(1),
+            ..Resources::with_work(DEFAULT_BUDGET)
+        },
+    );
+    let base_cert = base.certificate.as_ref().expect("workers=1 must solve");
+    assert!(base_cert.verify());
+    for workers in [2usize, 4] {
+        let run = discover_with_resources(
+            problem,
+            Resources {
+                workers: NonZeroUsize::new(workers),
+                ..Resources::with_work(DEFAULT_BUDGET)
+            },
+        );
+        let cert = run
+            .certificate
+            .as_ref()
+            .unwrap_or_else(|| panic!("workers={workers} must solve"));
+        assert!(cert.verify());
+        assert_eq!(cert.answer, base_cert.answer, "workers={workers} answer");
+        assert_eq!(run.work, base.work, "workers={workers} work");
+    }
+}
+
+#[test]
+fn milp_infeasible_dixon_farkas_certifies_and_replays() {
+    // Integer-infeasible LP with fractional simplex relaxation requiring B&B
+    // infeasible leaves that hit the certified Dixon Farkas fast path.
+    let problem = "Model integer x,y,z; x>=0; y>=0; z>=0; 2*x+2*y+2*z=5; impossible";
+    let d = discover(problem, DEFAULT_BUDGET);
+    let cert = d.certificate.as_ref().expect("expected MILP Empty");
+    assert_eq!(cert.answer, Answer::Empty);
+    assert!(cert.verify(), "MILP Farkas certificate must replay");
 }

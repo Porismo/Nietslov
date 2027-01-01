@@ -5,8 +5,9 @@ use super::{
 };
 use crate::{
     goal::{Answer, Goal, Trial},
-    linear, Rational as Q, Result,
+    linear, Int, Rational as Q, Result,
 };
+use num_integer::Integer;
 use num_traits::{One, Zero};
 
 const SHAPE: &str = "expected a rectangular matrix";
@@ -170,6 +171,9 @@ impl Reader<'_> {
         if n > 4 {
             return Err(LIMIT.into());
         }
+        if let Some(det) = closed_determinant(&rows)? {
+            return Ok(Expr::Number(det));
+        }
         let e = determinant(&rows, (1 << n) - 1);
         e.lower()?;
         Ok(e)
@@ -255,6 +259,35 @@ fn matrix_power(rows: &[Vec<Expr>], mut k: usize, left: &mut usize) -> Result<Ve
             })
             .collect()
     }))
+}
+
+/// Exact Bareiss fraction-free determinant for closed numeric matrices,
+/// avoiding Laplace expansion expression trees when all entries are constant.
+fn closed_determinant(rows: &[Vec<Expr>]) -> Result<Option<Q>> {
+    let mut vals = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut r = Vec::with_capacity(row.len());
+        for e in row {
+            match closed(e) {
+                Ok(v) => r.push(v),
+                Err(_) => return Ok(None),
+            }
+        }
+        vals.push(r);
+    }
+    let mut int_rows = Vec::with_capacity(vals.len());
+    let mut denom_prod = Int::one();
+    for row in &vals {
+        let row_lcm = row.iter().fold(Int::one(), |acc, q| acc.lcm(q.denom()));
+        let int_row: Vec<Int> = row
+            .iter()
+            .map(|q| q.numer() * (&row_lcm / q.denom()))
+            .collect();
+        denom_prod *= row_lcm;
+        int_rows.push(int_row);
+    }
+    let num = linear::bareiss_det(&int_rows);
+    Ok(Some(Q::new(num, denom_prod)))
 }
 
 // Expanding by the first row leaves only a column mask to carry.

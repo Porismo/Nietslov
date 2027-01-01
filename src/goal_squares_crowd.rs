@@ -353,12 +353,12 @@ impl Statement<Wide> {
             for (tag, terms, own) in &items {
                 spend(left, terms.len() * (own.len() + 1))?;
                 let look = |see: &dyn Fn(usize, usize) -> u64| {
-                    let mut all: Vec<(Vec<(u64, u32)>, String)> = vec![];
+                    let mut all: Vec<(Vec<(u64, u32)>, &Q)> = Vec::with_capacity(terms.len());
                     for (m, c) in terms {
                         let mut m: Vec<_> =
                             m.iter().map(|&(i, k)| (see(i, k as usize), k)).collect();
                         m.sort_unstable();
-                        all.push((m, c.to_string()));
+                        all.push((m, c));
                     }
                     all.sort();
                     hash(&(tag, all))

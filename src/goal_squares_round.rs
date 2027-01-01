@@ -489,16 +489,16 @@ impl Relaxation {
         let ratios = o.ratios(&program.sizes);
         let list = (cuts(&ratios, true).into_iter().map(|c| (&ratios, c)))
             .chain(cuts(&spread, false).into_iter().map(|c| (&spread, c)));
-        let mut tried = BTreeSet::new();
+        let mut tried: Vec<Vec<Kernel<S::N>>> = Vec::new();
         for (spread, cut) in list {
             let (kernels, true) = kernels(scalars, &below(spread, cut), &f.scale, left)? else {
                 continue;
             };
-            if kernels.iter().all(|k| k.pivots.is_empty()) || !tried.insert(format!("{kernels:?}"))
-            {
+            if kernels.iter().all(|k| k.pivots.is_empty()) || tried.contains(&kernels) {
                 continue;
             }
             let next = f.without(&kernels, left)?;
+            tried.push(kernels);
             if let Some(c) = self.round(scalars, value, next, None, size, depth + 1, left)? {
                 return Ok(Some(c));
             }
@@ -1128,7 +1128,8 @@ impl<S: Scalars> System<'_, S> {
         Ok(())
     }
 
-    // Sparse elimination that starts with the shortest rows.
+    // Sparse elimination that starts with the shortest rows, maintaining
+    // column-to-row incidence incrementally across pivots in flat vectors.
     fn triangle(&self, order: &Order, left: &mut usize) -> Result<Triangle<S::N>> {
         let scalars = self.scalars;
         let zero = || scalars.number(&Q::zero());
@@ -1137,35 +1138,61 @@ impl<S: Scalars> System<'_, S> {
             own.cloned().collect()
         };
         let mut rows: Vec<BTreeMap<usize, S::N>> = order.core.iter().map(own).collect();
-        let mut open: BTreeSet<usize> = (0..rows.len()).collect();
-        let mut steps = vec![];
-        while let Some(&r) = open.iter().min_by_key(|r| rows[**r].len()) {
-            open.remove(&r);
-            let mut count: BTreeMap<usize, usize> = rows[r].keys().map(|c| (*c, 0)).collect();
-            for k in &open {
-                for c in rows[*k].keys() {
-                    if let Some(n) = count.get_mut(c) {
-                        *n += 1;
+        let m = rows.len();
+        let mut alive = vec![true; m];
+        let mut col_rows: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (r, row) in rows.iter().enumerate() {
+            for &d in row.keys() {
+                col_rows.entry(d).or_default().push(r);
+            }
+        }
+        let mut steps = Vec::with_capacity(m);
+        for _ in 0..m {
+            let Some(r) = (0..m).filter(|&i| alive[i]).min_by_key(|&i| rows[i].len()) else {
+                break;
+            };
+            alive[r] = false;
+            let row = std::mem::take(&mut rows[r]);
+            for &d in row.keys() {
+                if let Some(list) = col_rows.get_mut(&d) {
+                    if let Some(pos) = list.iter().position(|&x| x == r) {
+                        list.swap_remove(pos);
                     }
                 }
             }
-            let c = count.into_iter().min_by_key(|x| x.1).ok_or(SINGULAR)?.0;
-            let row = rows[r].clone();
+            let c = row
+                .keys()
+                .copied()
+                .min_by_key(|d| col_rows.get(d).map_or(0, Vec::len))
+                .ok_or(SINGULAR)?;
             let one = scalars.inverse(&row[&c], left)?.ok_or(SINGULAR)?;
-            let mut others = vec![];
-            for &k in &open {
+            let mut affected = col_rows.remove(&c).unwrap_or_default();
+            affected.sort_unstable();
+            let mut others = Vec::with_capacity(affected.len());
+            for k in affected {
                 let Some(v) = rows[k].get(&c) else { continue };
                 let by = scalars.minus(&zero(), &scalars.times(v, &one, left)?);
                 spend(left, row.len())?;
-                for (d, w) in &row {
-                    let x = rows[k].entry(*d).or_insert_with(zero);
+                for (&d, w) in &row {
+                    let was_present = rows[k].contains_key(&d);
+                    let x = rows[k].entry(d).or_insert_with(zero);
                     scalars.gather(x, &by, w, left)?;
                     if scalars.vanishes(x) {
-                        rows[k].remove(d);
+                        rows[k].remove(&d);
+                        if was_present && d != c {
+                            if let Some(list) = col_rows.get_mut(&d) {
+                                if let Some(pos) = list.iter().position(|&x| x == k) {
+                                    list.swap_remove(pos);
+                                }
+                            }
+                        }
+                    } else if !was_present && d != c {
+                        col_rows.entry(d).or_default().push(k);
                     }
                 }
                 others.push((k, by));
             }
+            rows[r] = row;
             steps.push((r, c, one, others));
         }
         Ok(Triangle { rows, steps })

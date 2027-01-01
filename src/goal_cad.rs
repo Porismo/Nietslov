@@ -27,7 +27,10 @@ use crate::{
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashSet},
+};
 
 const MAX_DEG: usize = 12;
 const MAX_PROJ: usize = 96;
@@ -1501,8 +1504,9 @@ impl CadProof {
             given.push(poly);
         }
         // Every polynomial in the required Collins projection must appear in `given`.
+        let given_set: HashSet<&[Int]> = given.iter().map(Vec::as_slice).collect();
         for req in &required {
-            if !given.contains(req) {
+            if !given_set.contains(req.as_slice()) {
                 return Err("incomplete CAD projection set".into());
             }
         }

@@ -52,15 +52,18 @@ with a reproducible experiment in the same pull request.**
     before `Long<4>`/`Long<8>`—is documented explicitly as a bounded
     completeness trade-off, never a soundness trade-off).
   - **Substrate & Safety:** `Safe-Rust Exact-BigInt` (`#![forbid(unsafe_code)]`
-    on `src/lib.rs` and `src/main.rs`, zero explicit SIMD intrinsics,
-    `[profile.release]` with `lto = "fat"` and `codegen-units = 1`, keeping
-    `panic = "unwind"` for the PyO3 `bindings/` crate).
+    on `src/lib.rs`, `src/main.rs`, and `crates/problema-manifest/src/`, zero
+    explicit SIMD intrinsics, `[profile.release]` with `lto = "fat"`,
+    `codegen-units = 1`, and `strip = "symbols"`, keeping `panic = "unwind"`
+    for the PyO3 `bindings/` crate).
   - **Concurrency & Cadence:** `Worker-Invariant Parallel` (identical answers
     and deterministic work counts across worker counts; report peak RSS
     alongside `table_bytes`).
   - **Verification:** `Replay-Dominant` (native and Lean 4.37.1 `Std` replay
     strictly cheaper than discovery; zero `sorry`/`axiom`/`native_decide`/
-    `simp_all`/`interval_cases` in `lean/*.lean`).
+    `simp_all`/`interval_cases` in `lean/*.lean`; bundled static Lean libraries
+    are content-addressed `.olean`-cached under `NIETSLOV_CACHE_DIR` with
+    `NIETSLOV_NO_CACHE=1` / `NO_CACHE=1` cold-replay bypass).
 - Enforce deterministic, zero-flake invariants automatically in
   [`tests/perf_canon.rs`](tests/perf_canon.rs) (never flaky wall-clock merge
   blocks). Measure performance changes against the unmodified release baseline

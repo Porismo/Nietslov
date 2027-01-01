@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashSet};
 mod affine_program;
 #[path = "goal_alike.rs"]
 mod alike;
-pub(in crate::goal) use affine_program::{cheapest, corner_best};
+pub(in crate::goal) use affine_program::{cheapest, corner_solve, CornerOutcome};
 #[path = "goal_box.rs"]
 mod boxes;
 #[path = "goal_choices.rs"]

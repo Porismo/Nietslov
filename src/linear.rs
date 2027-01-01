@@ -821,7 +821,6 @@ fn factor_blocks(
 }
 
 /// Bareiss (1968) exact fraction-free integer determinant with sparse zero skipping.
-#[allow(dead_code)]
 pub(crate) fn bareiss_det(mat: &[Vec<Int>]) -> Int {
     let n = mat.len();
     if n == 0 {
