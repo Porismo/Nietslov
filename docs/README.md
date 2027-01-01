@@ -13,7 +13,7 @@ Everything about Nietslov beyond the [README](../README.md), one page per purpos
 ## How it works
 
 - [Numerical representations](numerical-representations.md): how one count becomes a coordinate system that can be read both ways.
-- [Performance canon](performance-rubric.md): the four-tier performance canon, declared profiles, classical structural principles, and verifiable invariants.
+- [Performance canon](https://github.com/Porismo/Perf-Canon): the single Porismo Performance Canon governing every engine (Nietslov's declared profiles live in [AGENTS.md](../AGENTS.md)).
 - [How Nietslov grows](../AGENTS.md): the rules for changing the engine.
 
 ## Results

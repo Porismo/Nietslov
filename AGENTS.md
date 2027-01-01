@@ -38,30 +38,34 @@ with a reproducible experiment in the same pull request.**
 - Keep reusable behavior in the package. Keep the question, setup, controls
   and evidence in the experiment.
 
-## Dissolve the hot path
+## Performance Canon
 
-- Nietslov follows the **Four-Tier Performance Canon** in
-  [`docs/performance-rubric.md`](docs/performance-rubric.md) under four
-  declared profiles: **`Strict-Exact`** (exactness & search; document any
-  uncertified float early-exit gate explicitly as a completeness trade-off),
-  **`Safe-Rust Exact-BigInt`** (`#![forbid(unsafe_code)]`, zero explicit SIMD
-  intrinsics, `[profile.release]` with `lto = "fat"` and `codegen-units = 1`,
-  keeping `panic = "unwind"` for the PyO3 `bindings/` crate),
-  **`Worker-Invariant Parallel`**, and **`Replay-Dominant`** (zero
-  `sorry`/`axiom`/`native_decide`/`simp_all`/`interval_cases` in `lean/*.lean`).
-- Work top-down from **Tier 0 (dissolve the hot path)** to **Tier 3 (execute
-  the residual floor)**: prefer coordinate bijections, packed word arithmetic,
-  closed-form certificates (Motzkin/Farkas, hypergeometric/C-finite, modular
-  filters), full structural decomposition & irreducible factorization,
-  canonical symmetry quotienting, single-pass witness-carrying & swell-free
-  arithmetic, and zero-allocation flat layouts over micro-tuning brute force.
-- Prepare, validate and compile once. Keep parsing, serialization, setup and
-  evidence gathering outside repeated computation.
-- Measure changed paths against the unmodified release baseline in alternating
-  fresh-process pairs. Report exact output parity (independently of timings),
-  `work` counts, wall time, CPU time, peak RSS, and any regressions. Enforce
-  only fast, deterministic, zero-flake invariants in CI (`tests/perf_canon.rs`)
-  —never flaky wall-clock merge blocks.
+- This repository is governed by the single **Porismo Performance Canon** at
+  <https://github.com/Porismo/Perf-Canon>. Read it before designing, editing,
+  or reviewing any performance-sensitive path. Do not copy, paraphrase, or
+  maintain competing local performance doctrines, rubrics, or law lists in
+  this repository.
+- **Declared Profiles:**
+  - **Exactness & Search:** `Strict-Exact` (zero approximate answers; any
+    uncertified floating-point early-exit gate—specifically `f64` SDP
+    infeasibility short-circuiting `miss > 1e-2` in `src/goal_squares_round.rs`
+    before `Long<4>`/`Long<8>`—is documented explicitly as a bounded
+    completeness trade-off, never a soundness trade-off).
+  - **Substrate & Safety:** `Safe-Rust Exact-BigInt` (`#![forbid(unsafe_code)]`
+    on `src/lib.rs` and `src/main.rs`, zero explicit SIMD intrinsics,
+    `[profile.release]` with `lto = "fat"` and `codegen-units = 1`, keeping
+    `panic = "unwind"` for the PyO3 `bindings/` crate).
+  - **Concurrency & Cadence:** `Worker-Invariant Parallel` (identical answers
+    and deterministic work counts across worker counts; report peak RSS
+    alongside `table_bytes`).
+  - **Verification:** `Replay-Dominant` (native and Lean 4.37.1 `Std` replay
+    strictly cheaper than discovery; zero `sorry`/`axiom`/`native_decide`/
+    `simp_all`/`interval_cases` in `lean/*.lean`).
+- Enforce deterministic, zero-flake invariants automatically in
+  [`tests/perf_canon.rs`](tests/perf_canon.rs) (never flaky wall-clock merge
+  blocks). Measure performance changes against the unmodified release baseline
+  in alternating fresh-process pairs, reporting exact output parity, `work`,
+  wall time, CPU time, peak RSS, and any regressions.
 
 ## One engine
 

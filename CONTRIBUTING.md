@@ -11,7 +11,7 @@ A question that should have an answer and returns `unknown` is as useful to repo
 ## Propose a change
 
 1. Follow the [installation instructions](README.md#install) and create a branch from the latest `main`.
-2. Keep the change focused on one result. Every change to the engine needs a reproducible experiment in the same pull request. [AGENTS.md](AGENTS.md) sets out how the engine grows, and the [performance canon](docs/performance-rubric.md) sets out its four-tier performance principles and deterministic invariants (checked by `tests/perf_canon.rs`).
+2. Keep the change focused on one result. Every change to the engine needs a reproducible experiment in the same pull request. [AGENTS.md](AGENTS.md) sets out how the engine grows and declares Nietslov's profiles under the single [Porismo Performance Canon](https://github.com/Porismo/Perf-Canon) (checked by `tests/perf_canon.rs`).
 3. Run the [checks](#checks) and note which ones you ran.
 4. Open a pull request with a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) title. Say what changed and how you checked it. Add a line to the [changelog](CHANGELOG.md) if a reader would notice the change.
 
